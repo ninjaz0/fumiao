@@ -17,7 +17,7 @@ viewSchema.parse(page);
 
 ```sh
 npm init -y
-pnpm add -D ./fumiao-plugin-sdk-0.3.0.tgz
+pnpm add -D ./fumiao-plugin-sdk-0.4.0.tgz
 pnpm exec fumiao-plugin create chatTools voice-length
 pnpm exec fumiao-plugin test voice-length
 pnpm exec fumiao-plugin dev voice-length
@@ -46,7 +46,7 @@ pnpm exec fumiao-plugin build voice-length
 | `settings` | 保存全站与工作区的显示选项，升级时迁移旧值 | `package/release.json` 的设置 schema、`package/migrate.js` |
 | `pages` | 工作台侧栏的审片清单 | `package/board.js` |
 | `canvasNodes` | 把输入文案和景别转换为镜头提示词 | `package/compose.js` |
-| `actions` | 从任务菜单写入、读取审片备注 | `package/save.js`、`package/read.js` |
+| `actions` | 从任务菜单写入、读取审片备注，在画布节点菜单检查文案 | `package/save.js`、`package/read.js`、`package/check-copy.js` |
 | `events` | 收到 `asset.created` 后保存素材分类 | `package/classify.js` |
 | `chatTools` | 估算一段旁白的朗读时长 | `package/reading-time.js` |
 | `exporters` | 为分镜视频生成拼接计划 | `package/plan.js` |

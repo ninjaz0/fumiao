@@ -1,3 +1,4 @@
+import { PluginActionForm } from "./PluginActionForm";
 import type { MenuEntry } from "@fumiao/plugin-sdk/contributions";
 import {
   Fragment,
@@ -241,41 +242,14 @@ export function AssetDialog({
           </>
         )}
         {content?.kind === "plugin-action" && (
-          <form
+          <PluginActionForm
             key={content.entry.plugin + "/" + content.entry.id}
-            onSubmit={(e) => {
-              e.preventDefault();
-              const data = new FormData(e.currentTarget);
-              void confirm(
-                Object.fromEntries(
-                  (content.entry.fields ?? []).map((f) => [
-                    f.name,
-                    String(data.get(f.name) ?? ""),
-                  ]),
-                ),
-              );
-            }}
-          >
-            <h2 id="modal-heading">{content.entry.title}</h2>
-            {content.entry.fields?.map((field) => (
-              <label key={field.name}>
-                {field.label}
-                <input
-                  name={field.name}
-                  required={field.required}
-                  maxLength={300}
-                />
-              </label>
-            ))}
-            <div className="buttons">
-              <button className="primary" disabled={confirming}>
-                执行
-              </button>
-              <button type="button" className="ghost" onClick={closeDialog}>
-                取消
-              </button>
-            </div>
-          </form>
+            entry={content.entry}
+            busy={confirming}
+            heading={<h2 id="modal-heading">{content.entry.title}</h2>}
+            submit={confirm}
+            close={closeDialog}
+          />
         )}
         {content?.kind === "confirm" && (
           <>

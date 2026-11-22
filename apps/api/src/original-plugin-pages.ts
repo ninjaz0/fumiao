@@ -10,6 +10,7 @@ import {
 import type { Request } from "express";
 import { z } from "zod";
 import { readOriginalBody } from "@fumiao/original-api/canvas-http.js";
+import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import { PluginImports } from "@fumiao/original-api/plugin-importers.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
@@ -94,6 +95,13 @@ export class OriginalPluginPagesController {
           plugin,
           action,
           body,
+          (target) =>
+            new OriginalCanvases(identity.p).actionNode(
+              sql,
+              current,
+              space.id,
+              target,
+            ),
         );
       });
       if (result instanceof DomainError) throw result;

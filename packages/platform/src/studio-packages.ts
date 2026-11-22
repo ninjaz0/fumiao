@@ -372,7 +372,7 @@ function permissionSummary(
   for (const a of next.actions ?? [])
     lines.push(
       added(
-        (a.target === "asset" ? "素材" : "任务") +
+        { asset: "素材", job: "任务", canvasNode: "画布节点" }[a.target] +
           "菜单 · " +
           a.title +
           " · " +

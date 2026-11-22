@@ -900,6 +900,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function actionButtons(jobId?: number, assetId?: string) {
     const entries = state?.plugin_actions ?? [];
     return entries.flatMap((entry) => {
+      if (entry.target === "canvasNode") return [];
       const target = entry.target === "asset" ? assetId : jobId;
       if (!target || !state) return [];
       const space = String(state.workspace_id);

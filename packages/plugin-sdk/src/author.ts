@@ -24,6 +24,8 @@ export {
   type Contributes,
   type View,
   type ViewBlock,
+  type CanvasActionTarget,
+  type CanvasActionResource,
   type HostCapability,
   type HostFunction,
   type ProgramActionOutput,

@@ -1,7 +1,7 @@
 {
   "id": "example-review-notes",
-  "version": "1.0.0",
-  "notes": "首次发布",
+  "version": "1.1.0",
+  "notes": "可在画布节点菜单检查文案字数",
   "package": "example-review-notes.fmplugin.json",
-  "sha256": "b9ca6df70cfd2a3a5fc6675e3a19783ddd848b6a73e809a5a0cb735aff2443f9"
+  "sha256": "4dec083dd7350007dd66cb06161ecefe5dec8d98ead81093c256a2f37e88476f"
 }

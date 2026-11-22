@@ -2,7 +2,7 @@
   "format": 1,
   "id": "example-review-notes",
   "label": "审片备注",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "adapterVersion": "1.0.0",
   "extensionOnly": true,
   "contributes": {
@@ -31,6 +31,13 @@
         "target": "job",
         "audience": "member",
         "program": "{\n  async run(job, values, host) {\n    const note = await host.data.get(\"review/\" + job.id);\n    return { notice: note ? note.slice(0, 300) : \"暂无审片备注\" };\n  },\n}"
+      },
+      {
+        "id": "check-copy",
+        "title": "检查节点文案",
+        "target": "canvasNode",
+        "audience": "member",
+        "program": "{\n  run(node) {\n    const text = node.text || node.prompt || \"\";\n    const count = value => Array.from(value.trim()).length;\n    return {notice: \"节点文案 \" + count(text) + \" 字，旁白 \" + count(node.narration_text) + \" 字\"};\n  },\n}"
       }
     ]
   }

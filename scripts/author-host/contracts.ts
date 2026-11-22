@@ -239,7 +239,21 @@ export async function authorSuite(directory: string, release?: unknown) {
       "actions." + a.id,
       [
         {
-          ...(a.target === "asset" ? mediaAsset : job),
+          ...{
+            asset: mediaAsset,
+            job,
+            canvasNode: {
+              id: "shot-1",
+              project: "1".repeat(32),
+              revision: 1,
+              type: "video",
+              title: "开场",
+              text: "",
+              prompt: "海面日出",
+              narration_text: "日出",
+              media_id: null,
+            },
+          }[a.target],
           requestId: job.requestId,
         },
         values,

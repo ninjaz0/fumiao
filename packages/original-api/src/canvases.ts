@@ -1,4 +1,5 @@
 import { validateCanvasDefinitions } from "@fumiao/platform/canvas-node-plugins.js";
+import type { CanvasActionTarget } from "@fumiao/plugin-sdk/contributions.js";
 import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
@@ -255,6 +256,40 @@ export class OriginalCanvases {
       await this.nodes(sql, row.id, document);
       return this.publicProject(row, user);
     });
+  }
+  async actionNode(
+    sql: Sql,
+    user: Actor,
+    workspace: string,
+    target: CanvasActionTarget,
+  ) {
+    const row = await this.project(sql, user, target.project, true);
+    requireValue(row.workspace_id === workspace, 404, "画布不在当前工作区");
+    const { revision } = row;
+    if (revision !== target.expected_revision) return { revision };
+    const node = parseCanvasDocument(
+      canvasDocumentJson(row.document),
+    ).nodes.find((n) => n.id === target.node);
+    if (!node) return { revision };
+    const { id, type, title, text, prompt, narration_text } = node;
+    const media_id =
+      type === "image" || type === "video"
+        ? await this.mediaForNode(sql, row.id, node)
+        : null;
+    return {
+      revision,
+      resource: {
+        id,
+        project: target.project,
+        revision,
+        type,
+        title,
+        text,
+        prompt,
+        narration_text,
+        media_id,
+      },
+    };
   }
   async mediaForNode(
     sql: Sql,

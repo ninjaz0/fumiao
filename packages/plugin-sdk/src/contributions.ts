@@ -284,7 +284,7 @@ const resourceAction = z
   .object({
     id: slug,
     title: label,
-    target: z.enum(["asset", "job"]),
+    target: z.enum(["asset", "job", "canvasNode"]),
     audience: z.enum(["admin", "member"]).default("admin"),
     fields: z
       .array(
@@ -298,6 +298,34 @@ const resourceAction = z
   })
   .strict();
 export type ResourceAction = z.infer<typeof resourceAction>;
+export const canvasActionTarget = z
+  .object({
+    project: z
+      .string()
+      .min(1)
+      .max(256)
+      .refine((value) => !value.includes("\0")),
+    node: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
+    expected_revision: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type CanvasActionTarget = z.infer<typeof canvasActionTarget>;
+export type CanvasActionResource = {
+  requestId: string;
+  id: string;
+  project: string;
+  revision: number;
+  type: "text" | "sticky" | "image" | "video" | "plugin";
+  title: string;
+  text: string;
+  prompt: string;
+  narration_text: string;
+  media_id: string | null;
+};
 export type MenuEntry = Omit<ResourceAction, "program"> & {
   plugin: string;
   version: string;

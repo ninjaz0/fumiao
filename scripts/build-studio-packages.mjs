@@ -140,13 +140,15 @@ for (const { id, archive, archiveDigest, program, sandboxBuild, clientBuild } of
       id,
       version: file.version,
       notes:
-        id === "compatible-chat"
-          ? "创作对话支持调用已启用的插件工具"
-          : id === "gpu"
-            ? "节点池协议升级，排空任务后重新接入实例"
-            : id === "muse" || id === "flow"
-              ? "图片和视频生成请求迁入沙箱，服务地址须使用公网 HTTPS"
-              : "首次发布",
+        id === "example-review-notes"
+          ? "可在画布节点菜单检查文案字数"
+          : id === "compatible-chat"
+            ? "创作对话支持调用已启用的插件工具"
+            : id === "gpu"
+              ? "节点池协议升级，排空任务后重新接入实例"
+              : id === "muse" || id === "flow"
+                ? "图片和视频生成请求迁入沙箱，服务地址须使用公网 HTTPS"
+                : "首次发布",
       package: path,
       sha256: hash(data),
     }),

@@ -1,5 +1,6 @@
 import { verifyImporters } from "./studio-importers.js";
 import { verifyPublisherRotation } from "./studio-publisher.js";
+import { verifyCanvasNodeMenu } from "./studio-canvas-node-menu.js";
 import { verifyCanvasPluginNode } from "./studio-canvas-plugin-node.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -1053,6 +1054,7 @@ export async function studioBrowser(
     await settings(page);
     await verifyPublisherRotation(page);
     await verifyImporters(page, workspace);
+    await verifyCanvasNodeMenu(page, workspace);
     await verifyCanvasPluginNode(page, workspace);
     await page.goto(studio);
     const savedCanvas = await document();

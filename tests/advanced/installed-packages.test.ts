@@ -2151,7 +2151,7 @@ test("subscribers receive committed job transitions and actual team membership c
     const state = await new OriginalState(f.p).read(current, String(team.id));
     assert.deepEqual(
       state.plugin_actions.map((a: { id: string }) => a.id),
-      ["read-note"],
+      ["read-note", "check-copy"],
     );
     const newJob = async () =>
       await one(

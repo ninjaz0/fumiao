@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   packageContributions,
+  canvasActionTarget,
+  type CanvasActionTarget,
+  type CanvasActionResource,
   type MenuEntry,
   type ResolvedContributions,
 } from "@fumiao/plugin-sdk/contributions.js";
@@ -41,6 +44,7 @@ const request = z
     requestId: z.string().uuid(),
     version: z.string().max(32),
     target: z.union([
+      canvasActionTarget,
       z.string().regex(/^[a-f0-9]{32}$/),
       z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     ]),
@@ -105,10 +109,21 @@ export async function resourceAction(
   plugin: string,
   action: string,
   body: unknown,
+  loadCanvasNode?: (
+    target: CanvasActionTarget,
+  ) => Promise<{
+    revision: number;
+    resource?: Omit<CanvasActionResource, "requestId">;
+  }>,
 ) {
   const parsed = request.safeParse(body);
   requireValue(parsed.success, 400, "菜单操作请求无效");
   const { version, target, values } = parsed.data;
+  // Canvas saves and node runs lock the document before consulting an installed package.
+  const node =
+    typeof target === "object" && loadCanvasNode
+      ? await loadCanvasNode(target)
+      : undefined;
   const pkg = await one(sql, active + " AND p.id=$1 FOR UPDATE OF p", [plugin]);
   requireValue(pkg, 404, "插件未启用");
   requireValue(pkg.version === version, 409, "插件已更新，请刷新菜单");
@@ -129,25 +144,34 @@ export async function resourceAction(
   const asset = decl.target === "asset";
   requireValue(
     (asset && typeof target === "string") ||
-      (!asset && typeof target === "number"),
+      (decl.target === "job" && typeof target === "number") ||
+      (decl.target === "canvasNode" && !!node),
     400,
     "目标类型无效",
   );
-  const row = await one(
-    sql,
-    asset
-      ? "SELECT public_id AS id,mime,size::float8 AS size FROM assets WHERE public_id=$1 AND workspace_id=$2 AND state='ready' FOR SHARE"
-      : "SELECT public_id::float8 AS id,kind,state FROM jobs WHERE public_id=$1 AND workspace_id=$2 AND deleted_at IS NULL FOR SHARE",
-    [target, workspace],
-  );
-  requireValue(row, 404, "目标不存在或不在当前工作区");
+  const row = node
+    ? node.resource
+    : await one(
+        sql,
+        asset
+          ? "SELECT public_id AS id,mime,size::float8 AS size FROM assets WHERE public_id=$1 AND workspace_id=$2 AND state='ready' FOR SHARE"
+          : "SELECT public_id::float8 AS id,kind,state FROM jobs WHERE public_id=$1 AND workspace_id=$2 AND deleted_at IS NULL FOR SHARE",
+        [target, workspace],
+      );
+  if (!node) requireValue(row, 404, "目标不存在或不在当前工作区");
+  const auditTarget =
+    typeof target === "object"
+      ? JSON.stringify([target.project, target.node])
+      : String(target);
   const key = [plugin, workspace, actor.id, parsed.data.requestId];
   const fingerprint = createHash("sha256")
     .update(
       JSON.stringify([
         version,
         action,
-        target,
+        typeof target === "object"
+          ? [target.project, target.node, target.expected_revision]
+          : target,
         fields.map((f) => values[f.name] ?? ""),
       ]),
     )
@@ -164,6 +188,14 @@ export async function resourceAction(
       "此请求编号已用于其他操作",
     );
     return output.parse(receipt.response);
+  }
+  if (node && typeof target === "object") {
+    requireValue(
+      node.revision === target.expected_revision,
+      409,
+      "画布版本已变化，请确认当前节点后重试",
+    );
+    requireValue(row, 404, "节点不存在或已删除");
   }
   const host = hostFor(sql, plugin, workspace, grants, media, actor.id);
   await sql.query("SAVEPOINT menu_handler");
@@ -189,7 +221,7 @@ export async function resourceAction(
       action,
       actor.id,
       workspace,
-      String(target),
+      auditTarget,
       "succeeded",
       host.summary(),
     );
@@ -205,7 +237,7 @@ export async function resourceAction(
       action,
       actor.id,
       workspace,
-      String(target),
+      auditTarget,
       "failed",
       host.summary(),
     );

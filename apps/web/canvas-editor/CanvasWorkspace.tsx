@@ -1,3 +1,6 @@
+import { IconButton, Modal } from "./CanvasDialog";
+import type { MenuEntry } from "@fumiao/plugin-sdk/contributions";
+import { CanvasNodeAction } from "./CanvasNodeAction";
 import type { CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import { PluginNodeForm, PluginNodePorts, PluginNodeOutputs } from "./PluginNode";
 import { matches, normalizeForm } from "@fumiao/plugin-sdk/model-form";
@@ -158,77 +161,6 @@ const colors = ["none", "mint", "blue", "purple", "orange", "yellow"];
 const colorNames = ["无标签", "青绿", "蓝色", "紫色", "橙色", "黄色"];
 const mediaURL = (id: string) => "/media/" + id;
 type Preview = { node: CanvasNode; media: string; run?: Job };
-function IconButton({
-  icon: Icon,
-  label,
-  active = false,
-  children,
-  ...props
-}: {
-  icon: LucideIcon;
-  label: string;
-  active?: boolean;
-  children?: React.ReactNode;
-} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      type="button"
-      className={"icon-button " + (active ? "active" : "")}
-      title={label}
-      aria-label={label}
-      aria-pressed={active || undefined}
-      {...props}
-    >
-      <Icon size={18} />
-      {children}
-    </button>
-  );
-}
-function Modal({
-  title,
-  children,
-  onClose,
-  wide = false,
-}: {
-  title: string;
-  children: React.ReactNode;
-  onClose: () => void;
-  wide?: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className={"cv-dialog " + (wide ? "wide" : "")}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === ref.current) {
-          const r = ref.current!.getBoundingClientRect();
-          if (
-            e.clientX < r.left ||
-            e.clientX > r.right ||
-            e.clientY < r.top ||
-            e.clientY > r.bottom
-          )
-            onClose();
-        }
-      }}
-      aria-label={title}
-    >
-      <div className="dialog-head">
-        <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} />
-      </div>
-      {children}
-    </dialog>
-  );
-}
 function Brand() {
   return (
     <a className="cv-brand" href={workspaceURL("/studio")} title="返回工作台" aria-label="返回工作台">
@@ -502,6 +434,16 @@ export function CanvasWorkspace({
       y: number;
       node?: string;
     } | null>(null);
+  const contextActions =
+    context?.node && selected.length === 1 && selected[0] === context.node
+      ? (studio.plugin_actions ?? []).filter(
+          (entry) => entry.target === "canvasNode",
+        )
+      : [];
+  const [nodeAction, setNodeAction] = useState<{
+    entry: MenuEntry;
+    node: string;
+  } | null>(null);
   const [menu, setMenu] = useState<
       | "h3-mode"
       | "project"
@@ -1324,6 +1266,30 @@ export function CanvasWorkspace({
         setDownstream(null);
         setPanel(null);
         setSelected([]);
+        return;
+      }
+      if (
+        (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) &&
+        selected.length === 1
+      ) {
+        const bounds = document
+          .querySelector(
+            '.react-flow__node[data-id="' + CSS.escape(selected[0]) + '"]',
+          )
+          ?.getBoundingClientRect();
+        if (bounds) {
+          e.preventDefault();
+          setContext({
+            node: selected[0],
+            x: bounds.left + 16,
+            y: bounds.top + 16,
+          });
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLButtonElement>(".context-menu button")
+              ?.focus(),
+          );
+        }
         return;
       }
       if (mod && e.key.toLowerCase() === "z") {
@@ -2718,12 +2684,42 @@ export function CanvasWorkspace({
           </button>
         </div>
       )}
+      {nodeAction && (
+        <CanvasNodeAction
+          entry={nodeAction.entry}
+          project={project.id}
+          node={nodeAction.node}
+          flush={doc.flush}
+          close={() => setNodeAction(null)}
+          done={(notice) => {
+            setNodeAction(null);
+            notify(notice);
+          }}
+        />
+      )}
       {context && (
         <div
           className="cv-menu context-menu"
           style={{
-            left: Math.min(context.x, windowSize.w - 210),
-            top: Math.min(context.y, windowSize.h - 300),
+            ...(contextActions.length > 0 && {
+              maxHeight: "min(72vh, 28rem)",
+              overflowY: "auto",
+            }),
+            left: Math.max(0, Math.min(context.x, windowSize.w - 210)),
+            top: Math.max(
+              0,
+              Math.min(
+                context.y,
+                windowSize.h -
+                  (contextActions.length
+                    ? Math.min(
+                        windowSize.h * 0.72,
+                        180 + contextActions.length * 38,
+                        448,
+                      )
+                    : 300),
+              ),
+            ),
           }}
         >
           {context.node ? (
@@ -2740,6 +2736,17 @@ export function CanvasWorkspace({
               <button onClick={() => paste(true)}>
                 复制副本<span>⌘D</span>
               </button>
+              {contextActions.map((entry) => (
+                <button
+                  key={entry.plugin + "/" + entry.id}
+                  onClick={() => {
+                    setNodeAction({ entry, node: context.node! });
+                    setContext(null);
+                  }}
+                >
+                  {entry.title}
+                </button>
+              ))}
               <button disabled={!canDownloadSelected} onClick={downloadNodes}>
                 <Download size={16} />
                 下载

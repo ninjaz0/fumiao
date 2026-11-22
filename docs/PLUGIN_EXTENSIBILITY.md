@@ -208,3 +208,9 @@ QuickJS 沿用现有限制（16 MB 内存、100 ms、2 MB 输出），无网络�
 项目返回 `{target:"canvas", assets, canvas:{title,nodes,edges,shots}}`。图片节点可用 `image` 指向本次清单的图片键，生成参考素材用 `references` 引用清单中的键。宿主将这些键替换为本工作区的新素材 ID，校验节点、连线与分镜，并创建一幅新画布。每次可导入 8 个文件，图片原文件最多 16 MiB，整批输入和转换后的输出各最多 64 MiB。宿主下载并解码实际内容，音视频遵循参考素材的转码与时长规则。
 
 `POST /api/plugins/:plugin/importers/:id` 接受 `version`、随机 UUID `requestId` 和 `source`。客户端携带 `X-Workspace-Id`。同一操作者在同一工作区重试相同请求可取回原结果，复用编号且更改输入会得到 409。提交前再次校验工作区权限和启用版本。素材、画布、成功回执共同提交，失败的批次不会出现在资产库或画布列表。
+
+## 画布节点菜单
+
+`contributes.actions[].target` 支持 `"canvasNode"`。选择单个节点，右键菜单会列出当前成员可用的操作。执行之前，编辑器通过已有的版本化保存流程提交本地草稿。保存冲突会保留草稿并停止本次操作。
+
+菜单表单沿用 `fields` 和受众声明。客户端提交的目标为 `{project, node, expected_revision}`。宿主在当前工作区检查画布访问权，锁定文档，核对版本，并从已保存节点构造 `run(resource, values, host)` 的输入。资源包含 `project`、`revision`、节点的 `id`、`type`、`title`、`text`、`prompt`、`narration_text` 和当前媒体的 `media_id`。处理器返回 `{notice}`。同一请求编号重试可取回已提交结果，工作区内的写入和审计使用与素材、任务操作相同的事务。
