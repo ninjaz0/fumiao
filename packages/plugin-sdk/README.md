@@ -17,7 +17,7 @@ viewSchema.parse(page);
 
 ```sh
 npm init -y
-pnpm add -D ./fumiao-plugin-sdk-0.7.0.tgz
+pnpm add -D ./fumiao-plugin-sdk-0.7.1.tgz
 pnpm exec fumiao-plugin create chatTools voice-length
 pnpm exec fumiao-plugin test voice-length
 pnpm exec fumiao-plugin dev voice-length

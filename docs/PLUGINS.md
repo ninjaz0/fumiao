@@ -124,7 +124,7 @@ Flow 和 Muse 的 1.0.0 发行包、GPU 和兼容对话的旧版发行包保存�
 | `http` | `"hostCapabilities": ["http"]` 加 `"http": {"origins": ["https://api.example.com"]}` | `host.http.fetch(url, {method?, headers?, json? 或 body?})`，返回 `{status, ok, contentType, text, json}` |
 
 - **读和写分开**。`view` 只拿到读函数（`data.get`、`data.list`、`media.probe`）。`http.fetch` 和写入只在 `action` 里可用，并和这次操作的审计记录一起提交；操作失败时已写入的数据一并撤销。
-- **`data`** 是属于这个插件的键值存储，`scope` 为 `workspace`（默认）或 `global`。键最长 200 个字符，单个值上限 256 KB，每个插件合计 16 MB、2000 个键。插件不建表，移除插件时数据一并清除。
+- **`data`** 是属于这个插件的键值存储，`scope` 为 `workspace`（默认）或 `global`。键最长 200 个字符，单个值上限 256 KB，全站和各工作区共用每个插件的 16 MiB、2000 键额度。宿主按序列化后的 UTF-8 JSON 字节计量，重写已有键按新旧值的差额占用容量。插件不建表，移除插件时数据一并清除。
 - **`http`** 只能访问声明过的 HTTPS 源。宿主拒绝指向回环、内网、链路本地和云元数据地址的请求，不跟随重定向（3xx 原样返回），请求正文上限 256 KB，响应上限 1 MB，单次 10 秒超时。不能设置 `Cookie`、`Host` 等由宿主负责的请求头。
 - **限额**。一次调用最多 32 次宿主调用，插件自身的执行时间上限 250 毫秒（等待宿主的时间不计），总时长上限 15 秒。
 - **失败**。宿主调用失败时 `await` 抛出 `Error`，`message` 是简短说明，可以用 `try / catch` 处理。

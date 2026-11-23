@@ -3,9 +3,11 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
-import { one } from "@fumiao/platform/db.js";
+import { one, type Sql } from "@fumiao/platform/db.js";
 import {
   hostLimits,
+  PluginHost,
+  purgePluginData,
   publicAddress,
   type HttpTransport,
 } from "@fumiao/platform/plugin-host.js";
@@ -421,3 +423,149 @@ test("plugin data is scoped, bounded, rolled back with a failed action and remov
     0,
   );
 });
+
+test(
+  "concurrent workspace writes share plugin byte and key limits, while other plugins write independently",
+  {
+    skip:
+      !process.env.TEST_DATABASE_URL &&
+      "requires separate PostgreSQL transactions",
+  },
+  async (t) => {
+    const f = await setup(t, { hostCapabilities: ["data"] });
+    const { rows: spaces } = await f.db.query(
+      "SELECT id FROM workspaces ORDER BY public_id LIMIT 2",
+    );
+    assert.equal(spaces.length, 2);
+    const grants = contributesSchema.parse({
+      version: 1,
+      hostCapabilities: ["data"],
+    });
+    const signal = new AbortController().signal;
+    const host = (sql: Sql, pluginId: string, workspace: string) =>
+      new PluginHost(sql, {
+        pluginId,
+        workspace,
+        mode: "write",
+        scopes: ["global", "workspace"],
+        contributions: grants,
+      });
+    const originals = {
+      dataPluginBytes: hostLimits.dataPluginBytes,
+      dataPluginKeys: hostLimits.dataPluginKeys,
+    };
+    t.after(() => {
+      Object.assign(hostLimits, originals);
+    });
+    // Each JSON string uses five UTF-8 bytes including the enclosing quotes.
+    for (const [limit, bytes, keys] of [
+      ["bytes", 9, 10],
+      ["keys", 100, 1],
+    ] as const) {
+      Object.assign(hostLimits, {
+        dataPluginBytes: bytes,
+        dataPluginKeys: keys,
+      });
+      const plugin = "quota-" + limit;
+      let signalStarted!: (pid: number) => void;
+      const started = new Promise<number>((resolve) => {
+        signalStarted = resolve;
+      });
+      let second: Promise<unknown> | undefined;
+      await f.db.transaction(async (sql) => {
+        await host(sql, plugin, spaces[0].id).call(
+          "data.put",
+          ["same", "镜"],
+          signal,
+        );
+        const owner = (await one(sql, "SELECT pg_backend_pid() AS pid")).pid;
+        second = f.db
+          .transaction(async (other) => {
+            signalStarted(
+              (await one(other, "SELECT pg_backend_pid() AS pid")).pid,
+            );
+            return host(other, plugin, spaces[1].id).call(
+              "data.put",
+              ["same", "头"],
+              signal,
+            );
+          })
+          .catch((err: unknown) => err);
+        const waiter = await started;
+        let blocked = false;
+        for (let i = 0; i < 100 && !blocked; i++) {
+          blocked = (
+            await one(
+              f.db,
+              "SELECT $1::int=ANY(pg_blocking_pids($2)) AS blocked",
+              [owner, waiter],
+            )
+          ).blocked;
+          if (!blocked) await new Promise((done) => setTimeout(done, 10));
+        }
+        assert.ok(
+          blocked,
+          "the two workspace writes must share an admission boundary",
+        );
+        await f.db.transaction(async (other) => {
+          await other.query("SET LOCAL lock_timeout='2s'");
+          assert.equal(
+            await host(other, "independent-" + limit, spaces[1].id).call(
+              "data.put",
+              ["same", "头"],
+              signal,
+            ),
+            true,
+          );
+        });
+      });
+      const error = await second;
+      assert.ok(error instanceof Error);
+      assert.equal((error as Error & { status: number }).status, 413);
+      const putGlobal = (sql: Sql) =>
+        host(sql, plugin, spaces[1].id).call(
+          "data.put",
+          ["same", "头", { scope: "global" }],
+          signal,
+        );
+      await assert.rejects(f.db.transaction(putGlobal), failure(413));
+      await f.db.transaction(async (sql) => {
+        const first = host(sql, plugin, spaces[0].id);
+        assert.equal(
+          await first.call("data.put", ["same", "景"], signal),
+          true,
+        );
+        assert.equal(await first.call("data.delete", ["same"], signal), true);
+        assert.equal(await putGlobal(sql), true);
+      });
+      assert.deepEqual(
+        (
+          await f.db.query(
+            "SELECT key,scope,bytes FROM studio_plugin_data WHERE plugin_id=$1",
+            [plugin],
+          )
+        ).rows,
+        [{ key: "same", scope: "global", bytes: 5 }],
+      );
+      await assert.rejects(
+        f.db.transaction(async (sql) => {
+          await purgePluginData(sql, plugin);
+          throw Error("rollback");
+        }),
+        /rollback/,
+      );
+      assert.equal(
+        (
+          await one(
+            f.db,
+            "SELECT count(*)::int AS n FROM studio_plugin_data WHERE plugin_id=$1",
+            [plugin],
+          )
+        ).n,
+        1,
+      );
+      await f.db.transaction((sql) => purgePluginData(sql, plugin));
+      assert.equal(await f.db.transaction(putGlobal), true);
+    }
+  },
+);

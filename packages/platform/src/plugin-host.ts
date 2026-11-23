@@ -8,6 +8,7 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { z } from "zod";
 import {
+  dataLimits,
   hostFunctions,
   type HostCapability,
   type HostFunction,
@@ -22,10 +23,7 @@ export const hostLimits = {
   httpTimeoutMs: 10_000,
   httpRequestBytes: 256 * 1024,
   httpResponseBytes: 1024 * 1024,
-  dataValueBytes: 256 * 1024,
-  dataPluginBytes: 16 * 1024 * 1024,
-  dataPluginKeys: 2000,
-  dataListKeys: 200,
+  ...dataLimits,
 };
 
 // Addresses a plugin must never reach through the host: loopback, private
@@ -315,10 +313,12 @@ export class PluginHost {
   limit?: DomainError;
   private pending: Promise<unknown> = Promise.resolve();
   readonly call: HostCall = (name, args, signal) => {
-    if (name.startsWith("http.") || !this.granted.includes("jobs.submit"))
-      return this.invoke(name, args, signal);
-    // A job submission owns a savepoint on the shared SQL connection. Finish
-    // each database call before starting another, including unrelated guest writes.
+    // Concurrent data calls share one SQL connection. A job submission also
+    // owns a savepoint, so serialize its other database calls on that connection.
+    if (
+      name.startsWith("http.") ||
+      (!name.startsWith("data.") && !this.granted.includes("jobs.submit"))
+    ) return this.invoke(name, args, signal);
     const call = this.pending.then(() => this.invoke(name, args, signal));
     this.pending = call.catch(() => {});
     return call;
@@ -559,6 +559,7 @@ export class PluginHost {
         )?.value ?? null
       );
     if (fn === "data.delete") {
+      await lockPluginData(this.sql, pluginId);
       const { rows } = await this.sql.query(
         `DELETE FROM studio_plugin_data WHERE ${where.clause} AND key=$${n + 1} RETURNING 1`,
         [...where.params, name.data],
@@ -573,8 +574,9 @@ export class PluginHost {
       413,
       "保存的值超过 256 KB",
     );
-    // The installation lock serializes independent transactions. Within the
-    // same invocation, parallel puts must check and change quota in one statement.
+    // Take the lock in its own statement: a waiting writer must start its
+    // usage query with a fresh snapshot after the previous writer commits.
+    await lockPluginData(this.sql, pluginId);
     const conflict =
       target === "global"
         ? "(plugin_id,key) WHERE scope='global'"
@@ -617,8 +619,17 @@ const lower = (headers: Record<string, string>) =>
     Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
   );
 
+// Menu actions, canvas nodes and chat tools can run on different connections.
+// Global keys and all workspace keys share the same capacity for a plugin.
+async function lockPluginData(sql: Sql, plugin: string) {
+  await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+    "studio-plugin-data:" + plugin,
+  ]);
+}
+
 /** Removal completed: plugin data does not survive a later reinstall. */
 export async function purgePluginData(sql: Sql, pluginId: string) {
+  await lockPluginData(sql, pluginId);
   await sql.query("DELETE FROM studio_plugin_data WHERE plugin_id=$1", [
     pluginId,
   ]);

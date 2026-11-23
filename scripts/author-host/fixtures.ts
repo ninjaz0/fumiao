@@ -16,7 +16,7 @@ import {
 import { canonicalJson } from "@fumiao/plugin-sdk/package-signing.js";
 import { notificationInput } from "@fumiao/plugin-sdk/notifications.js";
 import { randomUUID } from "node:crypto";
-import { hostFunctions } from "@fumiao/plugin-sdk/contributions.js";
+import { dataLimits, hostFunctions } from "@fumiao/plugin-sdk/contributions.js";
 import type { HostCall } from "@fumiao/platform/plugin-program.js";
 
 export const mediaAsset = {
@@ -69,7 +69,8 @@ export function fixtureHost(
   grants: ResolvedContributions,
   responses: Record<string, unknown> = {},
 ) {
-  let data = new Map<string, unknown>();
+  let data = new Map<string, { value: unknown; bytes: number }>();
+  let dataBytes = 0;
   let assets = new Map<string, AssetMetadata>([
     [
       mediaAsset.id,
@@ -163,18 +164,35 @@ export function fixtureHost(
         )
           throw Error("存储键无效");
         const key = scope + "/" + String(first ?? "");
-        if (name === "data.get") return data.get(key) ?? null;
+        const previous = data.get(key);
+        if (name === "data.get") return previous?.value ?? null;
         if (name === "data.put") {
-          data.set(key, structuredClone(second));
+          if (second === undefined) throw Error("缺少要保存的值");
+          const bytes = Buffer.byteLength(JSON.stringify(second));
+          if (bytes > dataLimits.dataValueBytes)
+            throw Error("保存的值超过 256 KB");
+          const total = dataBytes - (previous?.bytes ?? 0) + bytes;
+          if (
+            total > dataLimits.dataPluginBytes ||
+            (!previous && data.size >= dataLimits.dataPluginKeys)
+          )
+            throw Error("插件数据超过容量上限");
+          data.set(key, { value: structuredClone(second), bytes });
+          dataBytes = total;
           return true;
         }
-        if (name === "data.delete") return data.delete(key);
+        if (name === "data.delete") {
+          dataBytes -= previous?.bytes ?? 0;
+          return data.delete(key);
+        }
         const matches = [...data.keys()]
           .filter((k) => k.startsWith(key))
           .sort();
         return {
-          keys: matches.slice(0, 200).map((k) => k.slice(scope.length + 1)),
-          more: matches.length > 200,
+          keys: matches
+            .slice(0, dataLimits.dataListKeys)
+            .map((k) => k.slice(scope.length + 1)),
+          more: matches.length > dataLimits.dataListKeys,
         };
       }
       if (name.startsWith("assets.")) {
@@ -301,6 +319,7 @@ export function fixtureHost(
   function transaction(run: () => Promise<unknown>) {
     const work = pending.then(async () => {
       const previous = data,
+        previousBytes = dataBytes,
         previousAssets = assets,
         previousNotices = notices,
         previousJobs = jobs;
@@ -313,6 +332,7 @@ export function fixtureHost(
         return { result: await run(), calls: [...calls] };
       } catch (error) {
         data = previous;
+        dataBytes = previousBytes;
         assets = previousAssets;
         notices = previousNotices;
         jobs = previousJobs;

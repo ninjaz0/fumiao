@@ -1,3 +1,5 @@
+import { fixtureHost } from "../../scripts/author-host/fixtures.js";
+import { contributesSchema, dataLimits } from "@fumiao/plugin-sdk/contributions.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -60,6 +62,49 @@ async function ready(
   }
   throw Error("本地服务未就绪");
 }
+test("the author host enforces the Studio byte and key budgets across both scopes, including rolled back writes", async () => {
+  const grants = contributesSchema.parse({
+    version: 1,
+    hostCapabilities: ["data"],
+  });
+  const host = fixtureHost(grants);
+  const call = (name: string, ...args: unknown[]) =>
+    host.adminCall("data." + name, args, new AbortController().signal);
+  const count = Math.floor((dataLimits.dataValueBytes - 2) / 3);
+  const value =
+    "镜".repeat(count) + "a".repeat(dataLimits.dataValueBytes - 2 - count * 3);
+  assert.equal(
+    Buffer.byteLength(JSON.stringify(value)),
+    dataLimits.dataValueBytes,
+  );
+  await assert.rejects(call("put", "large", value + "x"), /256 KB/);
+  const global = { scope: "global" };
+  for (
+    let i = 0;
+    i < dataLimits.dataPluginBytes / dataLimits.dataValueBytes;
+    i++
+  )
+    await call("put", "full/" + i, value, global);
+  await assert.rejects(call("put", "full/0", 1), /容量上限/);
+  await assert.rejects(
+    host.transaction(async () => {
+      await call("delete", "full/0", global);
+      throw Error("rollback");
+    }),
+    /rollback/,
+  );
+  await assert.rejects(call("put", "again", 1), /容量上限/);
+  await call("put", "full/0", 1, global);
+  await call("put", "again", "可以写入");
+  assert.equal(await call("get", "again"), "可以写入");
+  const small = fixtureHost(grants);
+  const write = (key: string) =>
+    small.call("data.put", [key, 1], new AbortController().signal);
+  for (let i = 0; i < dataLimits.dataPluginKeys; i++) await write("key/" + i);
+  assert.equal(await write("key/0"), true);
+  await assert.rejects(write("extra"), /容量上限/);
+});
+
 test("each shipped scaffold builds, passes its hook contracts and receives an unsigned Studio import preview", async (t) => {
   const dir = await temp(t),
     fixture = await databaseFixture();

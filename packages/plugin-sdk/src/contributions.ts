@@ -102,6 +102,14 @@ export const hostCapabilities = [
 ] as const;
 export type HostCapability = (typeof hostCapabilities)[number];
 
+/** Shared by Studio and the plugin author's local host. Sizes refer to UTF-8 JSON. */
+export const dataLimits = {
+  dataValueBytes: 256 * 1024,
+  dataPluginBytes: 16 * 1024 * 1024,
+  dataPluginKeys: 2000,
+  dataListKeys: 200,
+};
+
 /**
  * Functions a page program reaches as `host.<name>(...)`. Hooks receive
  * `host` as their last argument and may be async:

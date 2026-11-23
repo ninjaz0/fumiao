@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import sharp from "sharp";
+import { dataLimits } from "@fumiao/plugin-sdk/contributions.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { one } from "@fumiao/platform/db.js";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
@@ -371,6 +372,20 @@ export async function prepareStudioMediaRestore(
   };
   const live = await gpuJob("GPU live lease");
   const liveTicket = await claim(liveNode.node, live, 1);
+  const notes = JSON.parse(await readFile("plugins/example-review-notes/example-review-notes.fmplugin.json", "utf8"));
+  await packages.install(admin, notes);
+  await packages.change(admin, notes.id, 1, "enable");
+  await source.db.query(
+    `INSERT INTO studio_plugin_data(plugin_id,scope,key,value,bytes)
+     SELECT $1,'global','fixture/'||i,'0'::jsonb,1 FROM generate_series(1,$2::int) i`,
+    [notes.id, dataLimits.dataPluginKeys - 1],
+  );
+  const notesPath = "/api/plugins/" + notes.id + "/actions/";
+  const noteAction = (target: number, values: Record<string, string> = {}) => ({
+    requestId: randomUUID(), version: notes.version, target, values,
+  });
+  const text = "恢复后可读的审片备注";
+  await client.write(notesPath + "note", noteAction(live.id, { note: text }));
   const narration = JSON.parse(await readFile("plugins/example-narration-jobs/example-narration-jobs.fmplugin.json", "utf8"));
   await packages.install(admin, narration);
   await packages.change(admin, narration.id, 1, "enable");
@@ -683,6 +698,12 @@ export async function prepareStudioMediaRestore(
         requestId: randomUUID(), version: narration.version, target: expired.id,
       });
       assert.equal(status.notice, "旁白任务 #" + expired.id + " · 已完成");
+      const note = await recovered.write(notesPath + "read-note", noteAction(live.id));
+      assert.equal(note.notice, text);
+      await recovered.json(
+        await recovered.request(notesPath + "note", "POST", noteAction(expired.id, { note: "新的键" })),
+        422,
+      );
       assert.deepEqual(provider.calls(false), sourceCalls);
       assert.deepEqual(provider.calls(true), targetCalls);
     },
