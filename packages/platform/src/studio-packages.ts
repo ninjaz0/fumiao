@@ -430,6 +430,8 @@ function permissionSummary(
       "宿主能力：" +
         added("节点管理", !prior?.hostCapabilities.includes("nodes")),
     );
+  if (next.hostCapabilities.includes("notify"))
+    lines.push(added("向当前工作区用户发送站内通知", !prior?.hostCapabilities.includes("notify")));
   if (next.hostCapabilities.includes("assets"))
     lines.push(
       "宿主能力：" +

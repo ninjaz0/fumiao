@@ -15,7 +15,7 @@ const nav = [
   ["library", "资产", "library"],
   ["queue", "任务队列", "queue"],
 ] as const;
-export type Destination = (typeof nav)[number][0] | PluginPageEntry["key"];
+export type Destination = (typeof nav)[number][0] | PluginPageEntry["key"] | "notifications";
 export type SidebarMenu = "workspaces" | "account";
 export type Menu = SidebarMenu | "detail-more";
 
@@ -75,6 +75,9 @@ export function Sidebar({
   const name = displayName(state.me);
   const destinations = [
     ...nav,
+    ...(state.notification_latest || page === "notifications"
+      ? [["notifications", state.notification_unread ? "通知（有未读）" : "通知", "inbox"] as const]
+      : []),
     ...(state.studio_pages ?? []).map(p => [p.key, p.title, p.icon] as const),
     ...(page === "settings" ? [["settings", "设置", "settings"] as const] : []),
   ];

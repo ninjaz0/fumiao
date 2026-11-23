@@ -158,6 +158,8 @@ export async function restoreSnapshot(
     "nodes",
     "node_pairings",
     "studio_plugin_quota_policy",
+    "studio_plugin_notifications",
+    "studio_plugin_notification_senders",
     ...(includeWorkerState
       ? ["studio_plugin_quota_windows", "studio_plugin_audit"]
       : []),

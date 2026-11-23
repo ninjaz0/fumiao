@@ -68,6 +68,7 @@ import {
   originalRechargeRequest,
 } from "./original-recharge.js";
 import { OriginalChatController } from "./original-chat.js";
+import { OriginalNotificationsController } from "./original-notifications.js";
 import { OriginalPluginPagesController, isPluginPageAction } from "./original-plugin-pages.js";
 import { OriginalProviderController } from "./original-providers.js";
 import {
@@ -691,6 +692,7 @@ export async function createOriginalApp(p: Platform) {
       OriginalChatController,
       OriginalProviderController,
       OriginalPluginPagesController,
+      OriginalNotificationsController,
       OriginalNodesController,
       OriginalAgentController,
       OriginalRechargeController,

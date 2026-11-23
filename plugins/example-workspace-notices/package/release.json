@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "example-workspace-notices",
+  "label": "生成与素材提醒",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "extensionOnly": true,
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "notify"
+    ],
+    "events": [
+      {
+        "type": "job.completed",
+        "programFile": "notify.js"
+      },
+      {
+        "type": "asset.created",
+        "programFile": "notify.js"
+      }
+    ]
+  }
+}

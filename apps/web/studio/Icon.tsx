@@ -1,5 +1,6 @@
 // SVG path data from the pinned studio bundle.
 const paths = {
+  inbox: "M3 5h18v14H3z M3 6l9 7 9-7",
   gpu: "M6 6h12v12H6z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4",
   drive: "M4 5h16l2 10v4H2v-4z M3 14h18 M16 17h2",
   sun: "M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19",

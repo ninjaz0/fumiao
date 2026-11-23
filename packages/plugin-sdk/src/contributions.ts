@@ -86,6 +86,7 @@ export const memberScopes: readonly PageScope[] = [
  * - secrets: inject the saved connection credential into an authorized HTTP request.
  * - data:  a key-value store owned by this plugin.
  * - media: inspect and transform private assets in the active workspace.
+ * - notify: send an in-app notification to a user in the active workspace.
  * - assets: read workspace asset metadata, save validated media, and issue temporary download URLs.
  */
 export const hostCapabilities = [
@@ -94,6 +95,7 @@ export const hostCapabilities = [
   "data",
   "media",
   "assets",
+  "notify",
   "secrets",
 ] as const;
 export type HostCapability = (typeof hostCapabilities)[number];
@@ -106,6 +108,7 @@ export type HostCapability = (typeof hostCapabilities)[number];
  *
  * | Function    | Arguments                                   | Result                                         |
  * |-------------|---------------------------------------------|------------------------------------------------|
+ * | notify.send | { key, title, message, recipient? } | { id } |
  * | assets.metadata | asset public ID | workspace asset metadata |
  * | assets.signedUrl | asset public ID, optional { ttlSeconds } | { url, expiresAt } |
  * | assets.save | { kind, name?, url } or { kind, name?, base64 } | new workspace asset metadata |
@@ -124,6 +127,7 @@ export type HostCapability = (typeof hostCapabilities)[number];
  * followed. A failed call rejects with an Error carrying a short message.
  */
 export const hostFunctions = {
+  "notify.send": { capability: "notify", access: "write" },
   "assets.metadata": { capability: "assets", access: "read" },
   "assets.signedUrl": { capability: "assets", access: "write" },
   "assets.save": { capability: "assets", access: "write" },

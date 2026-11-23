@@ -1,3 +1,4 @@
+import { verifyNotifications } from "./studio-notifications.js";
 import { verifyPluginQuotas } from "./studio-plugin-quotas.js";
 import { verifyPluginAssets } from "./studio-plugin-assets.js";
 import { verifyImporters } from "./studio-importers.js";
@@ -1058,6 +1059,8 @@ export async function studioBrowser(
     await verifyPluginAssets(page);
     await settings(page);
     await verifyPluginQuotas(page, platform.db, workspace);
+    await verifyNotifications(page, workspace);
+    await settings(page);
     await verifyImporters(page, workspace);
     await verifyCanvasNodeMenu(page, workspace);
     await verifyCanvasPluginNode(page, workspace);

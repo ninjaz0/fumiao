@@ -19,6 +19,7 @@ import {
   type AssetDialogState,
   type DialogContent,
 } from "./AssetDialog";
+import { Notifications } from "./Notifications";
 import { PluginImport } from "./PluginImport";
 import { Library, isOwner, useLibrary, type LibraryFilter } from "./Library";
 import type {
@@ -1630,6 +1631,14 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       </div>
                     </section>
                   </div>
+                ) : page === "notifications" ? (
+                  <Notifications
+                    key={`${state.me.id}:${state.workspace_id}`}
+                    workspace={state.workspace_id}
+                    latest={state.notification_latest}
+                    unread={state.notification_unread ?? undefined}
+                    refresh={refreshSettings}
+                  />
                 ) : page === "chat" ? (
                   <div id="chat-root">
                     <ChatWorkspace

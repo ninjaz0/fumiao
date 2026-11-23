@@ -1,3 +1,4 @@
+export { notificationInput, type NotificationInput } from "./notifications.js";
 export {
   importerSchema,
   importPlanSchema,

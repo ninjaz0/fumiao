@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "example-workspace-notices",
+  "label": "生成与素材提醒",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "extensionOnly": true,
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "notify"
+    ],
+    "events": [
+      {
+        "type": "job.completed",
+        "program": "{\n  async handle(event, host) {\n    const job = event.type === \"job.completed\";\n    await host.notify.send({\n      key: event.type + \"/\" + event.id,\n      title: job ? \"生成任务已完成\" : \"素材已就绪\",\n      message: job ? \"任务 #\" + event.resource.id + \" 已完成，可在生成历史中查看。\" : \"素材 \" + event.resource.id + \" 已保存到当前工作区的资产库。\",\n    });\n    return true;\n  },\n}"
+      },
+      {
+        "type": "asset.created",
+        "program": "{\n  async handle(event, host) {\n    const job = event.type === \"job.completed\";\n    await host.notify.send({\n      key: event.type + \"/\" + event.id,\n      title: job ? \"生成任务已完成\" : \"素材已就绪\",\n      message: job ? \"任务 #\" + event.resource.id + \" 已完成，可在生成历史中查看。\" : \"素材 \" + event.resource.id + \" 已保存到当前工作区的资产库。\",\n    });\n    return true;\n  },\n}"
+      }
+    ]
+  }
+}

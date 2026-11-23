@@ -1,3 +1,4 @@
+import { sendPluginNotification } from "./plugin-notifications.js";
 import { measurePlugin } from "./usage-meter.js";
 import { Readable } from "node:stream";
 import type { PluginMedia } from "./plugin-media.js";
@@ -289,7 +290,7 @@ export class PluginHost {
     private readonly sql: Sql,
     private readonly grant: HostGrant,
     private readonly http: HttpTransport = transport,
-    private readonly media?: { session: PluginMedia; actor: string },
+    private readonly invocation?: { session: PluginMedia; actor: string },
   ) {}
 
   /** Function names this invocation may call. */
@@ -323,14 +324,16 @@ export class PluginHost {
     requireValue(this.granted.includes(fn), 403, "插件未声明此宿主能力");
     this.used[fn] = (this.used[fn] ?? 0) + 1;
     switch (fn) {
+      case "notify.send":
+        return sendPluginNotification(this.sql, this.grant, this.invocation?.actor, args);
       case "assets.metadata":
       case "assets.signedUrl":
       case "assets.save":
-        requireValue(this.media, 403, "无法访问工作区素材");
-        return this.media.session.assets(
+        requireValue(this.invocation, 403, "无法访问工作区素材");
+        return this.invocation.session.assets(
           this.sql,
           this.grant,
-          this.media.actor,
+          this.invocation.actor,
           fn,
           args,
           signal,
@@ -340,11 +343,11 @@ export class PluginHost {
       case "media.transcode":
       case "media.concat":
       case "media.extractFrame":
-        requireValue(this.media, 403, "无法访问工作区媒体");
-        return this.media.session.call(
+        requireValue(this.invocation, 403, "无法访问工作区媒体");
+        return this.invocation.session.call(
           this.sql,
           this.grant.workspace,
-          this.media.actor,
+          this.invocation.actor,
           fn,
           args,
           signal,

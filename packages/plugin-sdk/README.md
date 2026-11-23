@@ -17,7 +17,7 @@ viewSchema.parse(page);
 
 ```sh
 npm init -y
-pnpm add -D ./fumiao-plugin-sdk-0.5.0.tgz
+pnpm add -D ./fumiao-plugin-sdk-0.6.0.tgz
 pnpm exec fumiao-plugin create chatTools voice-length
 pnpm exec fumiao-plugin test voice-length
 pnpm exec fumiao-plugin dev voice-length
@@ -109,3 +109,20 @@ npx fumiao-plugin verify demo.signed.fmplugin.json
 私钥属于发布者，保存在项目和发行文件以外。签名命令输出公钥的 SHA-256 指纹。首次导入签名包时，请管理员从独立渠道核对发布者指纹。后续换钥时，管理员在更新确认页看到原指纹和新指纹，核对后确认更换。
 
 管理员首次导入无签名包时可以继续，预览页与安装详情会标明“未签名”。这个插件首次采用签名后，Studio 固定公钥。更新、回退和卸载后重装均核对该公钥，换回无签名包会被拒绝。
+
+## 站内通知
+
+在 `contributes.hostCapabilities` 申请 `notify`。可写入口调用 `host.notify.send({key, title, message, recipient?})` 会得到 `{id}`。例如在 `job.completed` 的处理器里发送完成提醒。
+
+```js
+async handle(event, host) {
+  await host.notify.send({
+    key: "done/" + event.id,
+    title: "生成任务已完成",
+    message: "可以在生成历史中查看任务 #" + event.resource.id + "。",
+  });
+  return true;
+}
+```
+
+交互操作默认发给当前操作者。任务和素材事件默认发给资源所有者。可以用当前工作区成员的公开号指定 `recipient`；缺少默认接收者的事件需显式指定。由同一插件在相同工作区发给同一人的同键同内容通知只投递一次。改变内容需要新键。每个插件在最近 60 秒内最多投递 60 条，每位接收者最多收到其中 5 条。标为已读后，通知仍可在原工作区查看。

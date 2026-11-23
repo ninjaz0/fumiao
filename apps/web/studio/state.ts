@@ -135,6 +135,8 @@ export type Job = {
   };
 };
 export type StudioState = {
+  notification_latest?: number;
+  notification_unread?: number | null;
   settings_pages?: InstalledSettingsPage[];
   studio_plugins?: boolean;
   plugin_importers?: import("@fumiao/plugin-sdk/importers.js").ImporterEntry[];

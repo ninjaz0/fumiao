@@ -70,7 +70,7 @@ export class OriginalState {
           requireValue(workspace, 403, "无法访问这个工作区");
           const settings = await one(
             sql,
-            "SELECT s.*,w.public_id FROM original_state_settings s LEFT JOIN workspaces w ON w.id=s.legacy_workspace_id",
+            "SELECT s.*,w.public_id,to_regclass('studio_plugin_notifications') AS notification_table FROM original_state_settings s LEFT JOIN workspaces w ON w.id=s.legacy_workspace_id",
           );
           requireValue(settings?.public_id, 503, "原默认工作区尚未完成迁移");
           await new Executor(this.p).recoverOn(sql, true);
@@ -98,6 +98,13 @@ export class OriginalState {
           const pages = await new PluginPages(this.p).list(sql, actor);
           const out: Record<string, any> = {
             ...(plugins.profile ? { studio_plugins: true } : {}),
+            ...(settings.notification_table && await one(sql,
+              `SELECT n.id::float8 AS notification_latest,
+                (SELECT id::float8 FROM studio_plugin_notifications WHERE workspace_id=$1 AND recipient_id=$2
+                 AND read_at IS NULL ORDER BY id DESC LIMIT 1) AS notification_unread
+               FROM studio_plugin_notifications n WHERE n.workspace_id=$1 AND n.recipient_id=$2 ORDER BY n.id DESC LIMIT 1`,
+              [workspace.id, actor.id],
+            )),
             server_time: stamp,
             workspace_id: Number(workspace.public_id),
             legacy_workspace_id: Number(settings.public_id),

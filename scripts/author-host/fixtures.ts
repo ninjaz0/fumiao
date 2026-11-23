@@ -8,6 +8,7 @@ import {
   assetLinkOptions,
   type AssetMetadata,
 } from "@fumiao/plugin-sdk/asset-capability.js";
+import { notificationInput } from "@fumiao/plugin-sdk/notifications.js";
 import { randomUUID } from "node:crypto";
 import { hostFunctions } from "@fumiao/plugin-sdk/contributions.js";
 import type { HostCall } from "@fumiao/platform/plugin-program.js";
@@ -64,14 +65,53 @@ export function fixtureHost(
 ) {
   let data = new Map<string, unknown>();
   let assets = new Map<string, AssetMetadata>([
-    [mediaAsset.id, { ...mediaAsset, kind: "image", name: "参考图", seconds: null }],
+    [
+      mediaAsset.id,
+      { ...mediaAsset, kind: "image", name: "参考图", seconds: null },
+    ],
   ]);
+  let notices = new Map<
+    string,
+    {
+      id: number;
+      recipient: number;
+      title: string;
+      message: string;
+      sent: number;
+    }
+  >();
   const calls: string[] = [];
   const scopedCall =
     (allowGlobal: boolean): HostCall =>
     async (name, args) => {
       calls.push(name);
       const [first, second, third] = args as any[];
+      if (name === "notify.send") {
+        if (args.length !== 1) throw Error("通知参数无效");
+        const {
+          recipient = 1,
+          key,
+          title,
+          message,
+        } = notificationInput.parse(first);
+        const delivery = JSON.stringify([recipient, key]);
+        const old = notices.get(delivery);
+        if (old && (old.title !== title || old.message !== message))
+          throw Error("通知编号已用于其他内容");
+        if (old) return { id: old.id };
+        const sent = Date.now();
+        const recent = [...notices.values()].filter(
+          (n) => n.sent > sent - 60_000,
+        );
+        if (
+          recent.length >= 60 ||
+          recent.filter((n) => n.recipient === recipient).length >= 5
+        )
+          throw Error("插件通知发送过于频繁，请稍后重试");
+        const id = notices.size + 1;
+        notices.set(delivery, { id, recipient, title, message, sent });
+        return { id };
+      }
       if (name.startsWith("data.")) {
         const scope =
           (name === "data.put" ? third : second)?.scope ?? "workspace";
@@ -224,7 +264,9 @@ export function fixtureHost(
   function transaction(run: () => Promise<unknown>) {
     const work = pending.then(async () => {
       const previous = data,
-        previousAssets = assets;
+        previousAssets = assets,
+        previousNotices = notices;
+      notices = new Map(previousNotices);
       data = new Map(previous);
       assets = new Map(previousAssets);
       calls.length = 0;
@@ -233,6 +275,7 @@ export function fixtureHost(
       } catch (error) {
         data = previous;
         assets = previousAssets;
+        notices = previousNotices;
         throw error;
       }
     });
