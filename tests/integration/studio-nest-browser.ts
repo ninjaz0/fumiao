@@ -1,3 +1,4 @@
+import { verifyPluginQuotas } from "./studio-plugin-quotas.js";
 import { verifyPluginAssets } from "./studio-plugin-assets.js";
 import { verifyImporters } from "./studio-importers.js";
 import { verifyPublisherRotation } from "./studio-publisher.js";
@@ -1056,6 +1057,7 @@ export async function studioBrowser(
     await verifyPublisherRotation(page);
     await verifyPluginAssets(page);
     await settings(page);
+    await verifyPluginQuotas(page, platform.db, workspace);
     await verifyImporters(page, workspace);
     await verifyCanvasNodeMenu(page, workspace);
     await verifyCanvasPluginNode(page, workspace);

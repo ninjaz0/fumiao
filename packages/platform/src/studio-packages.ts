@@ -1,3 +1,5 @@
+import { measurePlugin } from "./usage-meter.js";
+import { quotaLabels } from "./plugin-quotas.js";
 import {
   addressPause,
   connectionBase,
@@ -282,7 +284,9 @@ async function inspectPackage(file: PackageFile, registry: PluginRegistry) {
   const adapter = file.extensionOnly
     ? undefined
     : file.remote
-      ? remotePlugin(manifest, file.remote.endpoint)
+      ? remotePlugin(manifest, file.remote.endpoint, (n) =>
+          measurePlugin(manifest.id, 0, 0, n),
+        )
       : manifest.chat?.sandbox
         ? await registry.chatAdapter(manifest)
         : request && file.studioProgram
@@ -1144,6 +1148,41 @@ export class StudioPackages {
       row.rollbackPublisher = row.previousVersion ? publisherReview(current, prior) : null;
       delete row.publisher_signature;
       delete row.previous_signature;
+    }
+    if (
+      rows.length &&
+      (
+        await one(
+          this.p.db,
+          "SELECT to_regclass('studio_plugin_quota_windows') AS available",
+        )
+      ).available
+    ) {
+      await this.p.db.query("SELECT studio_plugin_resume_quotas()");
+      const quotas = await this.p.db.query(
+        `SELECT plugin_id,paused_for,resets_at,GREATEST(0,extract(epoch FROM resets_at-clock_timestamp())*1000)::float8 AS remaining
+         FROM studio_plugin_quota_windows WHERE plugin_id=ANY($1::text[]) AND paused_for IS NOT NULL AND resets_at>clock_timestamp()`,
+        [rows.map((r) => r.id)],
+      );
+      const recent = await this.p.db.query(
+        `SELECT DISTINCT ON (plugin_id) plugin_id,action_id,created_at FROM studio_plugin_audit
+         WHERE page_id='quota' AND action_id IN ('paused','resumed') AND kind IS NULL AND plugin_id=ANY($1::text[]) ORDER BY plugin_id,id DESC`,
+        [rows.map((r) => r.id)],
+      );
+      for (const row of rows) {
+        const quota = quotas.rows.find((q) => q.plugin_id === row.id);
+        row.quotaPause = quota
+          ? {
+              reason: quotaLabels[quota.paused_for as keyof typeof quotaLabels],
+              resetsAt: quota.resets_at,
+              remainingMs: quota.remaining,
+            }
+          : null;
+        const event = recent.rows.find((q) => q.plugin_id === row.id);
+        row.quotaEvent = event
+          ? { action: event.action_id, time: event.created_at }
+          : null;
+      }
     }
     const providers = rows.filter(row=>row.paymentMethods.length);
     if (providers.length) {

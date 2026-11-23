@@ -23,6 +23,11 @@ test("Flow serial FIFO admission ignores the global image flag and preserves its
   try {
     const first = await f.create(flowImage),
       second = await f.create(flowVideo);
+    await f.db.query("UPDATE studio_plugin_quota_policy SET host_calls=0");
+    await f.db.query("SELECT studio_plugin_charge_quota($1,0,1,0)", [
+      (await row(f, first.id)).plugin_id,
+    ]);
+    await assert.rejects(f.create(flowVideo), /窗口重置/);
     await f.db.query("UPDATE original_state_settings SET image_enabled=false");
     assert.equal(await f.executor.claim(second.id), undefined);
     const claimed = await f.executor.claim(first.id);

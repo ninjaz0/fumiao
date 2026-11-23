@@ -15,5 +15,5 @@ export async function nodePoolProgram(sql: Sql, id: string, version?: string) {
     version === undefined ? [id] : [id, version],
   );
   requireValue(row?.program, 409, "节点池程序版本不可用");
-  return loadProgram(row.program);
+  return loadProgram(row.program, id);
 }

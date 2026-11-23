@@ -10,6 +10,8 @@ import {
 import { remoteForm } from "@fumiao/plugin-remote/form.js";
 import { originalRemoteSubmission } from "@fumiao/plugin-remote/original.js";
 
+import { measurePlugin } from "./usage-meter.js";
+
 // The host owns HTTP, authentication and the immutable task identity. The
 // package maps JSON inputs and receipts without receiving the service key.
 export function portablePlugin(manifest: Manifest): ProviderPlugin {
@@ -20,6 +22,7 @@ export function portablePlugin(manifest: Manifest): ProviderPlugin {
       e,
       e.mappedRequest.path.slice(1),
       e.mappedRequest.body,
+      (bytes) => measurePlugin(manifest.id, 0, 0, bytes),
     );
     try {
       return receiptSchema.parse(e.mapResult(raw));

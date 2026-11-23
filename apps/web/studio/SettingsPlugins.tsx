@@ -71,6 +71,8 @@ type Plugin = {
   adapterVersion: string;
   removing: boolean;
   enabled: boolean;
+  quotaPause?: { reason: string; resetsAt: string; remainingMs: number } | null;
+  quotaEvent?: { action: "paused" | "resumed"; time: string } | null;
   revision: number;
   mode: string;
   configSchema: { properties?: Record<string, Field>; required?: string[] };
@@ -491,6 +493,18 @@ export function PluginSettings({
       }
     }
   }
+  useEffect(() => {
+    const delays =
+      plugins?.flatMap((plugin) =>
+        plugin.quotaPause ? [plugin.quotaPause.remainingMs] : [],
+      ) ?? [];
+    if (!delays.length) return;
+    const timer = window.setTimeout(
+      () => void loadPlugins(),
+      Math.min(...delays) + 250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [plugins, workspace]);
   async function loadServices() {
     const seq = ++servicesReq.current;
     if (active.current) setLoadingServices(true);
@@ -882,6 +896,15 @@ export function PluginSettings({
                         ? "已启用"
                         : "已停用"}
                   </span>
+                  {p.quotaPause && (
+                    <span>
+                      新任务因{p.quotaPause.reason}超额暂停，将于
+                      {new Date(p.quotaPause.resetsAt).toLocaleTimeString(
+                        "zh-CN",
+                      )}
+                      重置配额
+                    </span>
+                  )}
                   {p.updateInfo?.version && <span>有可用更新</span>}
                 </div>
                 <div className="plugin-card-foot">
@@ -976,6 +999,18 @@ export function PluginSettings({
                         </p>
                       </section>
 
+                      {p.quotaEvent && (
+                        <p>
+                          最近配额记录 ·{" "}
+                          {new Date(p.quotaEvent.time).toLocaleString(
+                            "zh-CN",
+                          )}{" "}
+                          ·{" "}
+                          {p.quotaEvent.action === "paused"
+                            ? "超过配额，暂停接收新任务"
+                            : "窗口已重置，配额暂停已解除"}
+                        </p>
+                      )}
                       {p.enabled && p.paymentMethods?.map(method=>(
                         <section className="plugin-drawer-card" key={method.id}>
                           <h4>{method.title}</h4>

@@ -480,7 +480,7 @@ export class OriginalPairedAgent {
       [job.plugin_id, job.package_version],
     );
     if (!release?.program) return protocol.canRun(node, queueJob(job));
-    const run = await loadProgram(release.program);
+    const run = await loadProgram(release.program, job.plugin_id);
     return run("eligible", node, queueJob(job)) === true;
   }
 

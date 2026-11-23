@@ -100,34 +100,41 @@ export async function assetCall(
             name: source.name,
             bytes: Buffer.from(source.base64, "base64"),
           };
-    return prepareImportFiles([item], origins, signal, http, async (files) => {
-      // Downloading and decoding may outlast a membership or release change.
-      const current = await one(sql, accessQuery(true), scope);
-      requireValue(
-        current?.revision === access.revision,
-        403,
-        "插件未获准访问此工作区素材",
-      );
-      const objects: string[] = [];
-      try {
-        const [saved] = await storeImportFiles(
-          sql,
-          storage,
-          grant.workspace,
-          actor,
-          files,
-          (object) => {
-            objects.push(object);
-            track(object);
-          },
-          signal,
+    return prepareImportFiles(
+      [item],
+      origins,
+      signal,
+      http,
+      async (files) => {
+        // Downloading and decoding may outlast a membership or release change.
+        const current = await one(sql, accessQuery(true), scope);
+        requireValue(
+          current?.revision === access.revision,
+          403,
+          "插件未获准访问此工作区素材",
         );
-        return await metadata(sql, grant.workspace, saved.id);
-      } catch (error) {
-        await Promise.all(objects.map((object) => storage.remove(object)));
-        throw error;
-      }
-    });
+        const objects: string[] = [];
+        try {
+          const [saved] = await storeImportFiles(
+            sql,
+            storage,
+            grant.workspace,
+            actor,
+            files,
+            (object) => {
+              objects.push(object);
+              track(object);
+            },
+            signal,
+          );
+          return await metadata(sql, grant.workspace, saved.id);
+        } catch (error) {
+          await Promise.all(objects.map((object) => storage.remove(object)));
+          throw error;
+        }
+      },
+      grant.pluginId,
+    );
   }
   if (fn === "assets.metadata") {
     const parsed = z.tuple([assetPublicId]).safeParse(argv);

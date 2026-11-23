@@ -1,3 +1,4 @@
+import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
 import {
   canvasResultSchema,
   validCanvasResult,
@@ -70,6 +71,7 @@ export async function runCanvasPlugin(
         409,
         "此版本的插件节点不可运行，请检查已启用的插件",
       );
+      await admitPluginWork(sql, definition.plugin);
       const grants = packageContributions(pkg);
       const decl = grants.canvasNodes?.find((n) => n.id === definition.id);
       requireValue(decl, 409, "插件已移除此节点");
@@ -126,6 +128,7 @@ export async function runCanvasPlugin(
           [{ inputs, values: extension.values, uid: body.uid }],
           host.granted,
           host.call,
+          definition.plugin,
         ),
       );
       requireValue(

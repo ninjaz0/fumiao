@@ -21,6 +21,7 @@ const safeStatus = new Set([400, 403, 404, 409, 422, 429, 503]);
 export async function loadStudioPolicy(
   source: string,
   hooks: readonly string[],
+  plugin?: string,
 ) {
   const describe = await loadProgram(
     `({hooks(){const p=(${source}\n);return Object.keys(p).filter(k=>typeof p[k]==="function")}})`,
@@ -37,7 +38,7 @@ export async function loadStudioPolicy(
       try { const v=f(...args); return v && typeof v.then==="function" ? v.then(value=>({value}),fail) : {value:v}; }
       catch(e){return fail(e)}
     }]))})()`;
-  const invoke = await loadProgram(wrapped);
+  const invoke = await loadProgram(wrapped, plugin);
   function unpack(result: any) {
     if (result?.error)
       throw new DomainError(
@@ -68,6 +69,7 @@ export async function loadStudioPolicy(
           throw e;
         }
       },
+      plugin,
     );
     if (failure) throw failure;
     return unpack(result);

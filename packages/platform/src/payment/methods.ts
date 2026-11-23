@@ -4,8 +4,9 @@ import {
   packageContributions,
   type Contributes,
 } from "@fumiao/plugin-sdk/contributions.js";
-import type { Sql } from "../db.js";
-import { runProgram } from "../plugin-program.js";
+import type { Database, Sql } from "../db.js";
+import { measurePlugin, withQuotaAccounting } from "../usage-meter.js";
+import { runProgram, type HostCall } from "../plugin-program.js";
 import { requireValue } from "../security.js";
 import {
   gatewayBytes,
@@ -64,7 +65,17 @@ function field(value: unknown, path: string) {
   return value;
 }
 
-export function paymentProvider(method: Method, studio = true) {
+export function paymentProvider(method: Method, studio = true, db?: Database) {
+  const execute = (
+    hook: string,
+    args: unknown[],
+    grants: string[] = [],
+    call?: HostCall,
+  ) => {
+    const work = () =>
+      runProgram(method.program, hook, args, grants, call, method.plugin);
+    return db ? withQuotaAccounting(db, work) : work();
+  };
   const hmac = method.signature === "hmac-sha256";
   const signFields = (fields: PaymentValues, key: string, strict = true) =>
     sign(fields, key, hmac, strict ? paymentScalar : undefined, (a, b) =>
@@ -93,8 +104,7 @@ export function paymentProvider(method: Method, studio = true) {
       hook === "create"
         ? ["payment.checkout", "payment.post"]
         : ["payment.query"];
-    const result = await runProgram(
-      method.program,
+    const result = await execute(
       hook,
       [{ ...envelope(order, config), ...extra }],
       grant,
@@ -135,6 +145,7 @@ export function paymentProvider(method: Method, studio = true) {
           url + (query && form ? "?" + form : ""),
           post ? form : undefined,
           true,
+          (bytes) => measurePlugin(method.plugin, 0, 0, bytes),
         );
         const raw = paymentJson(bytes);
         if (query) {
@@ -249,7 +260,7 @@ export function paymentProvider(method: Method, studio = true) {
         "回调商户或金额不匹配",
       );
       const signedTrade = trade.parse(values[method.callbackTrade]);
-      const result = await runProgram(method.program, "callback", [
+      const result = await execute("callback", [
         { ...envelope(order, config), document: gatewayDocument(document) },
       ]);
       requireValue(result === signedTrade, 400, "回调交易号不匹配");

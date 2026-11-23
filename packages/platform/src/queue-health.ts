@@ -1,3 +1,4 @@
+import { withQuotaAccounting } from "./usage-meter.js";
 import { randomUUID } from "node:crypto";
 import type { Platform } from "./platform.js";
 import { executableJob } from "./retired-jobs.js";
@@ -65,6 +66,9 @@ export class FrozenQueueHealth {
 export class QueueHealthPoller {
   constructor(readonly p: Platform) {}
   async refresh(id: string) {
+    return withQuotaAccounting(this.p.db, () => this.refreshConnection(id));
+  }
+  private async refreshConnection(id: string) {
     const current = await one(
       this.p.db,
       "SELECT plugin_id,plugin_version,revision FROM connections c WHERE id=$1 AND enabled AND to_jsonb(c)->>'sandbox_address_pause' IS NULL",

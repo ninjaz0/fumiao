@@ -26,6 +26,7 @@ export async function databaseFixture(throughMigration?: string) {
     const instance = new Postgres(url.toString());
     db = {
       query: instance.query.bind(instance),
+      quotaWriter: instance.quotaWriter,
       transaction: instance.transaction.bind(instance),
       close: async () => {
         await instance.close();

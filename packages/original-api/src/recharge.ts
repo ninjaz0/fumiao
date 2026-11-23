@@ -1,3 +1,4 @@
+import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
 import { randomBytes } from "node:crypto";
 import { one, type Sql } from "@fumiao/platform/db.js";
 import { DomainError, hash, requireValue } from "@fumiao/platform/security.js";
@@ -157,7 +158,7 @@ export class OriginalRecharge {
     });
     const method = methods.find((m) => m.id === order.method);
     requireValue(method, 503, "订单的支付插件版本不可用");
-    return paymentProvider(method);
+    return paymentProvider(method, true, this.p.db);
   }
 
   private async ownedOrder(actor: OriginalActor, id: string) {
@@ -270,6 +271,7 @@ export class OriginalRecharge {
         (m) => m.id === input.method && m.plugin === channel?.plugin_id,
       );
       requireValue(config && method, 503, "此付款方式暂不可用");
+      await admitPluginWork(sql, method.plugin);
       const created = now();
       const { n } = await one(
         sql,

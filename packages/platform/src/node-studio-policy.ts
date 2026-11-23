@@ -42,7 +42,7 @@ export async function nodeStudioPlugin(
     400,
     "节点池工作台程序摘要不符",
   );
-  const { sync, resource } = await loadStudioPolicy(source, hooks);
+  const { sync, resource } = await loadStudioPolicy(source, hooks, manifest.id);
   return {
     manifest,
     health: async () => true,

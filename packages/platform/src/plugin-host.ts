@@ -1,3 +1,4 @@
+import { measurePlugin } from "./usage-meter.js";
 import { Readable } from "node:stream";
 import type { PluginMedia } from "./plugin-media.js";
 import { lookup as resolve } from "node:dns";
@@ -157,8 +158,10 @@ async function* httpChunks(
   body: Buffer | ReadableStream<Uint8Array>,
   signal: AbortSignal,
   limit = hostLimits.httpResponseBytes,
+  plugin?: string,
 ) {
   if (Buffer.isBuffer(body)) {
+    measurePlugin(plugin, 0, 0, body.length);
     requireValue(body.length <= limit, 413, "上游响应过大");
     yield body;
     return;
@@ -176,6 +179,7 @@ async function* httpChunks(
       signal.throwIfAborted();
       if (chunk.done) return;
       bytes += chunk.value.byteLength;
+      measurePlugin(plugin, 0, 0, chunk.value.byteLength);
       requireValue(bytes <= limit, 413, "上游响应过大");
       yield Buffer.from(chunk.value);
     }
@@ -216,6 +220,7 @@ export async function* importBody(
   limit: number,
   signal: AbortSignal,
   http: HttpTransport = transport,
+  plugin?: string,
 ) {
   signal.throwIfAborted();
   const url = approvedURL(target, origins);
@@ -230,7 +235,7 @@ export async function* importBody(
       await response.body.cancel().catch(() => {});
     throw new DomainError(502, "素材来源未返回完整文件");
   }
-  yield* httpChunks(response.body, signal, limit);
+  yield* httpChunks(response.body, signal, limit, plugin);
 }
 
 const fetchInput = z.tuple([
@@ -288,6 +293,9 @@ export class PluginHost {
   ) {}
 
   /** Function names this invocation may call. */
+  get pluginId() {
+    return this.grant.pluginId;
+  }
   get granted(): HostFunction[] {
     const caps = new Set<HostCapability>(
       this.grant.contributions.hostCapabilities,
@@ -424,6 +432,7 @@ export class PluginHost {
     );
     let response: Awaited<ReturnType<HttpTransport>>;
     try {
+      measurePlugin(this.pluginId, 0, 0, Buffer.byteLength(body ?? ""));
       response = await this.http(
         url,
         { method: init.method, headers, body },
@@ -439,7 +448,12 @@ export class PluginHost {
       );
     }
     // A redirect would leave the declared origins; hand it back unfollowed.
-    const chunks = httpChunks(response.body, signal);
+    const chunks = httpChunks(
+      response.body,
+      signal,
+      hostLimits.httpResponseBytes,
+      this.pluginId,
+    );
     if (streaming) {
       this.stream = chunks;
       // The invocation can return before reading the first chunk.

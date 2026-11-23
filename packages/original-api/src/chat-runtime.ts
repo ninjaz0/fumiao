@@ -1,3 +1,4 @@
+import { withQuotaAccounting } from "@fumiao/platform/usage-meter.js";
 import { chatContext } from "@fumiao/platform/chat-context.js";
 import { chatText } from "@fumiao/platform/chat-values.js";
 import {
@@ -49,7 +50,9 @@ export class ChatRuntime {
   execute(id: string): Promise<void> {
     if (this.stopping || this.active.has(id)) return Promise.resolve();
     const controller = new AbortController();
-    const task = this.run(id, controller).finally(() => this.active.delete(id));
+    const task = withQuotaAccounting(this.store.p.db, () =>
+      this.run(id, controller),
+    ).finally(() => this.active.delete(id));
     this.active.set(id, { controller, task });
     return task;
   }

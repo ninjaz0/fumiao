@@ -321,6 +321,7 @@ export async function requestJson(
   execution: Execution,
   path: string,
   body?: unknown,
+  onBytes?: (bytes: number) => void,
 ): Promise<any> {
   const url = new URL(
     path,
@@ -333,6 +334,8 @@ export async function requestJson(
   )
     throw new ProviderError("请求地址必须属于已配置的服务", "rejected");
   try {
+    const encoded = body === undefined ? undefined : JSON.stringify(body);
+    if (encoded) onBytes?.(Buffer.byteLength(encoded));
     const response = await fetch(url, {
       method: body === undefined ? "GET" : "POST",
       redirect: "error",
@@ -342,7 +345,7 @@ export async function requestJson(
         "Content-Type": "application/json",
         "Idempotency-Key": execution.idempotencyKey,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: encoded,
     });
     if (!response.ok)
       throw new ProviderError(
@@ -358,6 +361,7 @@ export async function requestJson(
     let size = 0;
     for await (const chunk of response.body as any) {
       size += chunk.length;
+      onBytes?.(chunk.length);
       if (size > 8 * 1024 * 1024)
         throw new ProviderError("提供方响应超过限制", "uncertain");
       chunks.push(chunk);

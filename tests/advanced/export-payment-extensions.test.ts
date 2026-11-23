@@ -196,6 +196,13 @@ test("a merchant rotation and plugin removal preserve the accepted order and con
     };
     const order = await recharge.create(f.member, request);
     assert.equal(order.state, "pending");
+    await f.db.query("UPDATE studio_plugin_quota_policy SET host_calls=0");
+    await f.db.query("SELECT studio_plugin_charge_quota('payments',0,1,0)");
+    await assert.rejects(
+      recharge.create(f.member, { ...request, uid: randomUUID() }),
+      /窗口重置/,
+    );
+    assert.equal((await recharge.create(f.member, request)).id, order.id);
     await channels.configure(
       f.admin,
       "alipay",

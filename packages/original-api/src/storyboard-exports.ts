@@ -1,3 +1,4 @@
+import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
 import {
   canvasExporters,
   planComposition,
@@ -142,6 +143,7 @@ export class OriginalStoryboardExports {
         await canvasExporters(sql, body.exporter.split("/")[0])
       ).find((e) => e.key === body.exporter);
       requireValue(exporter, 503, "成片合成服务尚未配置，请联系管理员");
+      await admitPluginWork(sql, exporter.plugin);
       requireValue(
         project.revision === body.expected_revision,
         409,
@@ -274,7 +276,9 @@ export class OriginalStoryboardExports {
           project.id,
           project.revision,
           canvasBytes(
-            JSON.stringify(await planComposition(exporter.program, shots)),
+            JSON.stringify(
+              await planComposition(exporter.program, shots, exporter.plugin),
+            ),
           ),
           canvasBytes(""),
           stamp,

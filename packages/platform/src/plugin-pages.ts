@@ -1,3 +1,4 @@
+import { admitPluginWork } from "./plugin-quotas.js";
 import { canonicalJson } from "@fumiao/plugin-sdk/package-signing.js";
 import { viewLeaves } from "@fumiao/plugin-sdk/view-blocks.js";
 import { PluginMedia } from "./plugin-media.js";
@@ -93,11 +94,12 @@ async function invoke(
   hook: "action" | "view",
   args: unknown[],
   host?: PluginHost,
+  plugin = host?.pluginId,
 ) {
   try {
     return host
-      ? await runProgram(source, hook, args, host.granted, host.call)
-      : (await loadProgram(source))(hook, ...args);
+      ? await runProgram(source, hook, args, host.granted, host.call, plugin)
+      : (await loadProgram(source, plugin))(hook, ...args);
   } catch (error) {
     // A limit the host enforced is the administrator's to see; what went
     // wrong inside the program is not.
@@ -426,17 +428,24 @@ export class PluginPages {
       result = await this.p.db.transaction(async (sql) => {
         await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
         const ctx = await this.context(sql, actor, selected, plugin, page);
+        await admitPluginWork(sql, plugin);
         const input = await this.input(sql, ctx);
         if (ctx.page.legacy)
-          return invoke("({view:" + ctx.page.program + "\n})", "view", [
-            {
-              enabled: ctx.release.enabled,
-              pending: input.plugin!.pending,
-              nodes: input.nodes!.nodes,
-              models: input.nodes!.nodeModels,
-              jobs: input.jobs,
-            },
-          ]);
+          return invoke(
+            "({view:" + ctx.page.program + "\n})",
+            "view",
+            [
+              {
+                enabled: ctx.release.enabled,
+                pending: input.plugin!.pending,
+                nodes: input.nodes!.nodes,
+                models: input.nodes!.nodeModels,
+                jobs: input.jobs,
+              },
+            ],
+            undefined,
+            plugin,
+          );
         const host = this.pluginHost(sql, ctx, "read");
         try {
           return await validateView(
@@ -678,6 +687,7 @@ export class PluginPages {
             return prior.response as ActionResult;
           }
         }
+        if (declaration.kind === "program") await admitPluginWork(sql, plugin);
         const result = await this.execute(
           sql,
           ctx,

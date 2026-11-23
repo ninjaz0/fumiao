@@ -1,3 +1,5 @@
+import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
+import { withQuotaAccounting } from "@fumiao/platform/usage-meter.js";
 import { Payments } from "@fumiao/platform/payments.js";
 import { loadProgram } from "@fumiao/platform/plugin-program.js";
 import {
@@ -49,7 +51,7 @@ export class OriginalProviderController {
     const actor = await this.identity.actor(originalSessionToken(req));
     this.identity.p.admin(actor);
     try {
-      return await action(actor);
+      return await withQuotaAccounting(this.identity.p.db, () => action(actor));
     } catch (error) {
       if (error instanceof ZodError)
         throw new DomainError(400, "插件或连接配置无效");
@@ -122,7 +124,8 @@ export class OriginalProviderController {
         [id],
       );
       requireValue(r?.render, 404, "未安装此设置页");
-      const run = await loadProgram("({view:" + r.render + "})");
+      await admitPluginWork(this.identity.p.db, id);
+      const run = await loadProgram("({view:" + r.render + "})", id);
       return run("view", input);
     });
   }

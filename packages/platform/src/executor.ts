@@ -1,3 +1,4 @@
+import { measurePlugin, withQuotaAccounting } from "./usage-meter.js";
 import { queuedModelPolicy } from "./studio-plugin-profile.js";
 import { loadProgram } from "./plugin-program.js";
 import { randomUUID } from "node:crypto";
@@ -505,6 +506,9 @@ export class Executor {
     };
   }
   async execute(id: string) {
+    return withQuotaAccounting(this.platform.db, () => this.executeAccepted(id));
+  }
+  private async executeAccepted(id: string) {
     const p = this.platform;
     const job = await this.claim(id);
     if (!job) return;
@@ -546,7 +550,7 @@ export class Executor {
           [job.plugin_id, job.package_version],
         );
         if (release?.program) {
-          const run = await loadProgram(release.program);
+          const run = await loadProgram(release.program, job.plugin_id);
           const descriptor = plugin.manifest.models.find(
             (m) => m.id === execution.model,
           )?.studio?.descriptor;
@@ -842,6 +846,7 @@ export class Executor {
         let size = 0;
         for await (const chunk of response.body as any) {
           size += chunk.length;
+          measurePlugin(job.plugin_id, 0, 0, chunk.length);
           requireValue(size <= 128 * 1024 * 1024, 413, "产物超过大小限制");
           chunks.push(chunk);
         }

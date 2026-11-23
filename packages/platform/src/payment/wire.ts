@@ -53,7 +53,9 @@ export async function gatewayBytes(
   url: string,
   body?: URLSearchParams | string,
   original = false,
+  onBytes?: (n: number) => void,
 ) {
+  if (body) onBytes?.(Buffer.byteLength(body.toString()));
   const response = await fetch(url, {
     method: body ? "POST" : "GET",
     body,
@@ -72,6 +74,7 @@ export async function gatewayBytes(
   const chunks: Uint8Array[] = [];
   for await (const chunk of response.body as any) {
     size += chunk.length;
+    onBytes?.(chunk.length);
     if (size > 131072) throw new Error("Gateway response too large");
     chunks.push(chunk);
   }

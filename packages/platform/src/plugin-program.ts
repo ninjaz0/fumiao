@@ -1,23 +1,26 @@
 import { getQuickJS, type QuickJSWASMModule } from "quickjs-emscripten";
+import { measurePlugin } from "./usage-meter.js";
 import { DomainError, requireValue } from "./security.js";
 
 // Guest programs receive JSON only. No host objects, credentials, filesystem,
 // network, timers or process bindings are installed in the interpreter.
-export async function loadProgram(source: string) {
+export async function loadProgram(source: string, plugin?: string) {
   const engine = await getQuickJS();
   return (hook: string, ...args: unknown[]) =>
-    invoke(engine, source, hook, args);
+    invoke(engine, source, hook, args, plugin);
 }
 function invoke(
   engine: QuickJSWASMModule,
   source: string,
   hook: string,
   args: unknown[],
+  plugin?: string,
 ) {
   const rt = engine.newRuntime();
   rt.setMemoryLimit(16 * 1024 * 1024);
   rt.setMaxStackSize(256 * 1024);
-  const deadline = performance.now() + 100;
+  const started = performance.now();
+  const deadline = started + 100;
   rt.setInterruptHandler(() => performance.now() > deadline);
   const ctx = rt.newContext();
   try {
@@ -44,6 +47,7 @@ function invoke(
       result.value.dispose();
     }
   } finally {
+    measurePlugin(plugin, performance.now() - started);
     ctx.dispose();
     rt.dispose();
   }
@@ -72,6 +76,7 @@ export async function runProgram(
   args: unknown[],
   granted: readonly string[] = [],
   call?: HostCall,
+  plugin?: string,
 ) {
   const engine = await getQuickJS();
   const rt = engine.newRuntime();
@@ -96,7 +101,9 @@ export async function runProgram(
     try {
       return run();
     } finally {
-      spent += performance.now() - slice;
+      const elapsed = performance.now() - slice;
+      spent += elapsed;
+      measurePlugin(plugin, elapsed);
     }
   };
   const bridge = ctx.newFunction("__host", (nameHandle, argsHandle) => {
@@ -117,6 +124,7 @@ export async function runProgram(
     const operation = (async () => {
       if (!call || !granted.includes(name))
         throw new DomainError(403, "插件未声明此宿主能力");
+      measurePlugin(plugin, 0, 1);
       if (++calls > programLimits.hostCalls)
         throw new DomainError(429, "插件程序调用宿主次数过多");
       const result = JSON.stringify(

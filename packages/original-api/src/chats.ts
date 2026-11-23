@@ -1,3 +1,4 @@
+import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
 import { listedStudioCatalog } from "@fumiao/platform/studio-plugin-profile.js";
 import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
@@ -455,6 +456,7 @@ export class OriginalChats {
         workspace.id,
         body.context,
       );
+      await admitPluginWork(sql, connection.plugin.manifest.id);
       let userMessage: string;
       if (body.retry) {
         const last = await one(

@@ -9,6 +9,7 @@ import { originalRemoteSubmission } from "./original.js";
 export function remotePlugin(
   manifest: Manifest,
   endpoint: string,
+  onBytes?: (bytes: number) => void,
 ): ProviderPlugin {
   return {
     manifest,
@@ -42,6 +43,7 @@ export function remotePlugin(
           reportTiming: undefined,
           reportProviderClock: undefined,
         },
+        onBytes,
       ) as Promise<Receipt>;
     },
     async inspect(e, remoteId) {
@@ -55,6 +57,7 @@ export function remotePlugin(
           reportProviderClock: undefined,
           remoteId,
         },
+        onBytes,
       ) as Promise<Receipt>;
     },
   };

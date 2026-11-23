@@ -36,8 +36,12 @@ const segments = z
   .min(1)
   .max(30);
 
-export async function planComposition(program: string, shots: Shot[]) {
-  const run = await loadProgram(program);
+export async function planComposition(
+  program: string,
+  shots: Shot[],
+  plugin?: string,
+) {
+  const run = await loadProgram(program, plugin);
   const plan = segments.safeParse(run("plan", { shots }));
   requireValue(plan.success, 400, "导出器返回了无效的分镜计划");
   return plan.data.map(({ index, narration, subtitles }) => {

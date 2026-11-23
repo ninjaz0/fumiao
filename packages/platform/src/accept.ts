@@ -1,3 +1,4 @@
+import { admitPluginWork } from "./plugin-quotas.js";
 import { hasStudioPackages } from "./studio-plugin-profile.js";
 import { randomUUID } from "node:crypto";
 import type { Platform, Actor } from "./platform.js";
@@ -23,6 +24,7 @@ export async function acceptTask(
   quote: { amount: number; key: string | null; revision: number | null },
   snapshots: unknown[] = [],
 ) {
+  await admitPluginWork(sql, model.plugin_id);
   const installation =
     (await hasStudioPackages(sql)) &&
     (await one(

@@ -61,6 +61,7 @@ async function dispatch() {
         [row.id],
       );
     }
+    await p.db.query("SELECT studio_plugin_resume_quotas()");
   } catch (error) {
     console.error("Dispatch retry pending", (error as Error).name);
   } finally {

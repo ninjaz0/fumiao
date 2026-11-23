@@ -1,3 +1,4 @@
+import { admitPluginWork } from "./plugin-quotas.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
@@ -189,6 +190,7 @@ export async function resourceAction(
     );
     return output.parse(receipt.response);
   }
+  await admitPluginWork(sql, plugin);
   if (node && typeof target === "object") {
     requireValue(
       node.revision === target.expected_revision,
@@ -207,6 +209,7 @@ export async function resourceAction(
         [{ ...row, requestId: parsed.data.requestId }, values],
         host.granted,
         host.call,
+        plugin,
       ),
     );
     await sql.query(
@@ -254,7 +257,7 @@ export async function deliverPluginEvent(p: Platform): Promise<boolean> {
       const d = await one(
         sql,
         `SELECT d.*,w.public_id AS space_number FROM studio_event_deliveries d JOIN workspaces w ON w.id=d.workspace_id
-        WHERE NOT dead AND available_at<=now() ORDER BY available_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`,
+        WHERE NOT dead AND available_at<=now() AND NOT EXISTS (SELECT 1 FROM studio_plugin_quota_windows q WHERE q.plugin_id=d.plugin_id AND q.paused_at<=d.created_at AND q.resets_at>clock_timestamp()) ORDER BY available_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`,
       );
       if (!d) return false;
       const pkg = await one(
@@ -298,6 +301,7 @@ export async function deliverPluginEvent(p: Platform): Promise<boolean> {
             ],
             host.granted,
             host.call,
+            d.plugin_id,
           );
           await audit(
             sql,

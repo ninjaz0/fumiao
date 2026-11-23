@@ -32,6 +32,7 @@ import { JobTiming } from "./timing.js";
 import { acceptTask } from "./accept.js";
 import { prepareSubmission } from "./prepare-input.js";
 import type { TimingReport } from "@fumiao/plugin-sdk/timing.js";
+import { meteredDatabase } from "./usage-meter.js";
 export type Actor = {
   id: string;
   name: string;
@@ -61,7 +62,9 @@ export class Platform {
     public vault: Vault,
     public registry: PluginRegistry,
     public storage: Storage,
-  ) {}
+  ) {
+    this.db = meteredDatabase(db);
+  }
   admin(user: Actor) {
     requireValue(user.role === "admin", 403, "需要管理员权限");
   }

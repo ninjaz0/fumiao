@@ -1,3 +1,5 @@
+import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
+import { withQuotaAccounting } from "@fumiao/platform/usage-meter.js";
 import {
   importRequestSchema,
   importerSchema,
@@ -69,6 +71,7 @@ async function definition(
     403,
     "无权使用此导入器",
   );
+  if (!lock) await admitPluginWork(sql, plugin);
   return { item, grants };
 }
 export class PluginImports {
@@ -77,6 +80,18 @@ export class PluginImports {
     readonly http?: HttpTransport,
   ) {}
   async run(
+    user: Actor,
+    selected: string | undefined,
+    plugin: string,
+    id: string,
+    body: unknown,
+    signal: AbortSignal,
+  ) {
+    return withQuotaAccounting(this.p.db, () =>
+      this.execute(user, selected, plugin, id, body, signal),
+    );
+  }
+  private async execute(
     user: Actor,
     selected: string | undefined,
     plugin: string,
@@ -147,6 +162,7 @@ export class PluginImports {
           );
           return host.call(name, args, AbortSignal.any([signal, inner]));
         },
+        plugin,
       );
       const origins = grants.hostCapabilities.includes("http")
         ? (grants.http?.origins ?? [])
@@ -215,6 +231,7 @@ export class PluginImports {
             signal.throwIfAborted();
             return output;
           }),
+        plugin,
       );
       return result;
     } catch (error) {

@@ -1,3 +1,4 @@
+import { measurePlugin } from "./usage-meter.js";
 import {
   chatHttp,
   chatLines,
@@ -62,7 +63,7 @@ export async function sandboxChat(
 ): Promise<ProviderPlugin> {
   const policy = manifest.chat!;
   const sandbox = policy.sandbox!;
-  const invoke = await loadProgram(sandbox.program);
+  const invoke = await loadProgram(sandbox.program, manifest.id);
   const hooks = (
     await loadProgram(
       `({inspect(){const p=(${sandbox.program}\n);return Object.keys(p).filter(k=>typeof p[k]==="function")}})`,
@@ -137,6 +138,7 @@ export async function sandboxChat(
     // Only the host attaches the saved bearer token; guests cannot supply URLs,
     // headers, redirects, timeouts or credentials.
     return send(destination, {
+      onBytes: (bytes) => measurePlugin(manifest.id, 0, 0, bytes),
       method: kind === "probe" ? "GET" : "POST",
       key: credential(config),
       body: plan.body,

@@ -90,6 +90,8 @@ export async function chatHttp(
     idempotencyKey?: string;
     maxRequestBytes?: number;
     maxResponseBytes?: number;
+    /** Host-side accounting for request and decoded response body bytes. */
+    onBytes?: (bytes: number) => void;
   },
 ) {
   if (!["http:", "https:"].includes(url.protocol))
@@ -147,6 +149,7 @@ export async function chatHttp(
     source = await new Promise<IncomingMessage>((resolve, reject) => {
       req.once("response", resolve);
       req.once("error", reject);
+      if (body) options.onBytes?.(body.length);
       req.end(body);
     });
   } catch {
@@ -183,6 +186,7 @@ export async function chatHttp(
       let received = 0;
       for await (const chunk of decoded) {
         received += chunk.length;
+        options.onBytes?.(chunk.length);
         if (received > (options.maxResponseBytes ?? Infinity))
           throw new ProviderBodyTooLarge(
             "Provider response exceeds byte limit",

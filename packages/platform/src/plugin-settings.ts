@@ -167,7 +167,7 @@ export class PluginSettingsStore {
     ).rows;
     if (!rows.length) return;
     const run = declaration?.migrate
-      ? await loadProgram("({migrate:" + declaration.migrate + "\n})")
+      ? await loadProgram("({migrate:" + declaration.migrate + "\n})", pluginId)
       : null;
     for (const row of rows) {
       const scope = row.scope as SettingsScope;

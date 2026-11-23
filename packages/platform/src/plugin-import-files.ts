@@ -40,6 +40,7 @@ export async function prepareImportFiles<T>(
   signal: AbortSignal,
   http: HttpTransport | undefined,
   commit: (files: Prepared[]) => Promise<T>,
+  plugin?: string,
 ) {
   if (!assets.length) return commit([]);
   requireValue(active < 4, 429, "导入任务繁忙，请稍后重试");
@@ -63,7 +64,7 @@ export async function prepareImportFiles<T>(
       const body =
         "bytes" in asset
           ? asset.bytes
-          : importBody(asset.url, origins, limit, signal, http);
+          : importBody(asset.url, origins, limit, signal, http, plugin);
       await writeFile(input, body, { flag: "wx", mode: 0o600, signal });
       const raw = (await stat(input)).size;
       requireValue(raw > 0, 422, "素材文件为空");

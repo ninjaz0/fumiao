@@ -7,12 +7,16 @@ export interface Sql {
   ): Promise<{ rows: T[] }>;
 }
 export interface Database extends Sql {
+  /** A separate connection allows metering even when all business connections hold locks. */
+  readonly quotaWriter?: Sql;
   transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 export class Postgres implements Database {
   pool: pg.Pool;
+  readonly quotaWriter: pg.Pool;
   constructor(url: string) {
+    this.quotaWriter = new pg.Pool({ connectionString: url, max: 2 });
     this.pool = new pg.Pool({ connectionString: url, max: 15 });
   }
   async query<T extends Record<string, any> = Record<string, any>>(
@@ -36,7 +40,7 @@ export class Postgres implements Database {
     }
   }
   async close() {
-    await this.pool.end();
+    await Promise.all([this.pool.end(), this.quotaWriter.end()]);
   }
 }
 export async function one(sql: Sql, statement: string, params: any[] = []) {

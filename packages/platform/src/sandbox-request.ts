@@ -1,3 +1,4 @@
+import { measurePlugin } from "./usage-meter.js";
 import {
   readProviderStream,
   ProviderStreamInterpreterError,
@@ -115,16 +116,20 @@ export async function sandboxRequest(
     400,
     "请求提供方工作台程序摘要不符",
   );
-  const hooks = await loadStudioPolicy(source, [
-    ...workbenchHooks,
-    ...(policy.stream ? ["stream"] : []),
-    "request",
-    "result",
-    "serviceProbe",
-    "queueHealth",
-    "artifact",
-    "downloadError",
-  ]);
+  const hooks = await loadStudioPolicy(
+    source,
+    [
+      ...workbenchHooks,
+      ...(policy.stream ? ["stream"] : []),
+      "request",
+      "result",
+      "serviceProbe",
+      "queueHealth",
+      "artifact",
+      "downloadError",
+    ],
+    manifest.id,
+  );
   const { sync, resource } = hooks;
   function service(config: Config) {
     const base = new URL(String(config.baseUrl));
@@ -149,6 +154,7 @@ export async function sandboxRequest(
     const url = service(config);
     url.pathname = url.pathname.replace(/\/+$/, "") + pathSchema.parse(path);
     return send(url, {
+      onBytes: (bytes) => measurePlugin(manifest.id, 0, 0, bytes),
       method: body === undefined ? "GET" : "POST",
       key: String(config.apiKey),
       body,
@@ -411,6 +417,7 @@ export async function sandboxRequest(
             "成品域名未获授权",
           );
           response = await send(destination, {
+            onBytes: (bytes) => measurePlugin(manifest.id, 0, 0, bytes),
             method: "GET",
             signal,
             lookup: guardedLookup,

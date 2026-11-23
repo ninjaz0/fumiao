@@ -1,3 +1,4 @@
+import { measurePlugin } from "./usage-meter.js";
 import { sandboxRequest } from "./sandbox-request.js";
 import type { chatHttp } from "@fumiao/plugin-sdk/chat-transport.js";
 import { sandboxChat } from "./sandbox-chat.js";
@@ -551,7 +552,9 @@ export class PluginRegistry {
       (portable
         ? portablePlugin(manifest)
         : endpoint
-          ? remotePlugin(manifest, endpoint)
+          ? remotePlugin(manifest, endpoint, (n) =>
+              measurePlugin(manifest.id, 0, 0, n),
+            )
           : undefined);
     let forms;
     try {
@@ -670,7 +673,9 @@ export class PluginRegistry {
       };
     }
     requireValue(row?.endpoint, 503, "插件版本不可用");
-    return remotePlugin(row.manifest, row.endpoint);
+    return remotePlugin(row.manifest, row.endpoint, (n) =>
+      measurePlugin(id, 0, 0, n),
+    );
   }
 
   async referenceImporter(db: Sql, id: string) {

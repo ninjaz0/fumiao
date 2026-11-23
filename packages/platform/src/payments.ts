@@ -1,3 +1,4 @@
+import { admitPluginWork } from "./plugin-quotas.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Platform, uuid, type Actor } from "./platform.js";
@@ -61,7 +62,7 @@ export class Payments {
       })
     ).find((m) => m.id === order.method);
     requireValue(method, 503, "支付插件版本不可用");
-    return paymentProvider(method, false);
+    return paymentProvider(method, false, this.p.db);
   }
   async configure(actor: Actor, method: string, value: unknown) {
     this.p.admin(actor);
@@ -161,6 +162,7 @@ export class Payments {
         503,
         "支付插件不可用",
       );
+      if (channel.plugin_id) await admitPluginWork(sql, channel.plugin_id);
       const config = this.p.vault.open(channel.config),
         id = randomUUID();
       const rate = Number(process.env.CREDITS_PER_YUAN || 10);
