@@ -1,3 +1,4 @@
+import { capabilityAccessQuery, scopeTables, capabilityPermission } from "./plugin-capability-access.js";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import {
@@ -24,18 +25,6 @@ const claims = z.tuple([
   positive,
   positive,
 ]);
-const scopeTables = `FROM studio_packages p JOIN studio_package_releases release USING(id,version)
- CROSS JOIN workspaces w CROSS JOIN users u`;
-const permission = (
-  lock = false,
-) => `p.installed AND p.enabled AND NOT p.removing AND u.active AND u.deleted_at IS NULL
- AND release.package->'contributes'->'hostCapabilities' ? 'assets'
- AND ((w.kind='personal' AND w.owner_id=u.id) OR (w.kind='team' AND (u.role='admin'
- OR EXISTS(SELECT 1 FROM members m WHERE m.workspace_id=w.id AND m.user_id=u.id ${lock ? "FOR SHARE" : ""}))))`;
-const accessQuery = (
-  lock = false,
-) => `SELECT p.revision,u.public_id AS actor,w.public_id AS workspace ${scopeTables}
-  WHERE p.id=$1 AND w.id=$2 AND u.id=$3 AND ${permission(lock)} ${lock ? "FOR SHARE OF p,w,u" : ""}`;
 async function metadata(
   sql: Sql,
   workspace: string,
@@ -82,7 +71,7 @@ export async function assetCall(
 ) {
   signal.throwIfAborted();
   const scope = [grant.pluginId, grant.workspace, actor];
-  const access = await one(sql, accessQuery(), scope);
+  const access = await one(sql, capabilityAccessQuery("assets"), scope);
   requireValue(access, 403, "插件未获准访问此工作区素材");
   if (fn === "assets.save") {
     const input = z.tuple([assetSaveInput]).safeParse(argv);
@@ -107,7 +96,7 @@ export async function assetCall(
       http,
       async (files) => {
         // Downloading and decoding may outlast a membership or release change.
-        const current = await one(sql, accessQuery(true), scope);
+        const current = await one(sql, capabilityAccessQuery("assets", true), scope);
         requireValue(
           current?.revision === access.revision,
           403,
@@ -215,7 +204,7 @@ export async function signedPluginAsset(
     sql,
     `SELECT a.object_key,a.mime,a.object_modified ${scopeTables}
     JOIN assets a ON a.workspace_id=w.id
-    WHERE a.public_id=$1 AND a.state='ready' AND p.id=$2 AND p.revision=$3 AND w.public_id=$4 AND u.public_id=$5 AND ${permission()}`,
+    WHERE a.public_id=$1 AND a.state='ready' AND p.id=$2 AND p.revision=$3 AND w.public_id=$4 AND u.public_id=$5 AND ${capabilityPermission("assets")}`,
     [id, plugin, revision, space, actor],
   );
   requireValue(row, 404, denied);

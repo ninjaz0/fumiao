@@ -8,6 +8,12 @@ import {
   assetLinkOptions,
   type AssetMetadata,
 } from "@fumiao/plugin-sdk/asset-capability.js";
+import {
+  jobPublicId,
+  jobSubmissionInput,
+  type PluginJobStatus,
+} from "@fumiao/plugin-sdk/job-capability.js";
+import { canonicalJson } from "@fumiao/plugin-sdk/package-signing.js";
 import { notificationInput } from "@fumiao/plugin-sdk/notifications.js";
 import { randomUUID } from "node:crypto";
 import { hostFunctions } from "@fumiao/plugin-sdk/contributions.js";
@@ -70,6 +76,11 @@ export function fixtureHost(
       { ...mediaAsset, kind: "image", name: "参考图", seconds: null },
     ],
   ]);
+  let jobs = new Map<
+    string,
+    { fingerprint: string; status: PluginJobStatus }
+  >();
+  const calls: string[] = [];
   let notices = new Map<
     string,
     {
@@ -80,12 +91,37 @@ export function fixtureHost(
       sent: number;
     }
   >();
-  const calls: string[] = [];
   const scopedCall =
     (allowGlobal: boolean): HostCall =>
     async (name, args) => {
       calls.push(name);
       const [first, second, third] = args as any[];
+      if (name === "jobs.submit") {
+        if (args.length !== 1) throw Error("生成任务参数无效");
+        const { key, kind, draft } = jobSubmissionInput.parse(first);
+        const fingerprint = canonicalJson([kind, draft]);
+        const prior = jobs.get(key);
+        if (prior && fingerprint !== prior.fingerprint)
+          throw Error("任务请求编号已用于其他内容");
+        if (prior) return { id: prior.status.id };
+        const status = {
+          id: jobs.size + 1,
+          model: draft.model,
+          kind,
+          state: "queued",
+        };
+        jobs.set(key, { fingerprint, status });
+        return { id: status.id };
+      }
+      if (name === "jobs.get") {
+        if (args.length !== 1) throw Error("任务编号无效");
+        const id = jobPublicId.parse(first);
+        const row = [...jobs.values()].find(
+          (record) => record.status.id === id,
+        );
+        if (!row) throw Error("无法访问这个任务");
+        return row.status;
+      }
       if (name === "notify.send") {
         if (args.length !== 1) throw Error("通知参数无效");
         const {
@@ -252,11 +288,12 @@ export function fixtureHost(
         };
       throw Error("没有此宿主函数的测试数据：" + name);
     };
-  const allowed = (mode: "read" | "write") =>
+  const allowed = (mode: "read" | "write" | "background") =>
     (Object.keys(hostFunctions) as HostFunction[]).filter(
       (n) =>
         grants.hostCapabilities.includes(hostFunctions[n].capability) &&
-        (mode === "write" || hostFunctions[n].access === "read"),
+        (mode !== "read" || hostFunctions[n].access === "read") &&
+        (mode !== "background" || n !== "jobs.submit"),
     );
   // Interactive requests share the fixture workspace. Publish successful writes
   // in call order and discard a failed hook's staged data and diagnostics.
@@ -265,7 +302,9 @@ export function fixtureHost(
     const work = pending.then(async () => {
       const previous = data,
         previousAssets = assets,
-        previousNotices = notices;
+        previousNotices = notices,
+        previousJobs = jobs;
+      jobs = new Map(previousJobs);
       notices = new Map(previousNotices);
       data = new Map(previous);
       assets = new Map(previousAssets);
@@ -276,6 +315,7 @@ export function fixtureHost(
         data = previous;
         assets = previousAssets;
         notices = previousNotices;
+        jobs = previousJobs;
         throw error;
       }
     });

@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "id": "example-narration-jobs",
+  "label": "任务旁白",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "extensionOnly": true,
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "jobs"
+    ],
+    "actions": [
+      {
+        "id": "narrate",
+        "title": "生成旁白（按模型计费）",
+        "target": "job",
+        "audience": "member",
+        "fields": [
+          {
+            "name": "text",
+            "label": "旁白文字",
+            "required": true
+          }
+        ],
+        "programFile": "narrate.js"
+      },
+      {
+        "id": "status",
+        "title": "查询旁白状态",
+        "target": "job",
+        "audience": "member",
+        "programFile": "status.js"
+      }
+    ]
+  }
+}

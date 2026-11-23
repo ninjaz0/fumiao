@@ -1,3 +1,4 @@
+import type { SubmitPluginGeneration } from "./plugin-jobs.js";
 import { admitPluginWork } from "./plugin-quotas.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -61,6 +62,7 @@ function hostFor(
   contributions: ResolvedContributions,
   session: PluginMedia,
   actor?: string,
+  submit?: SubmitPluginGeneration,
 ) {
   const grants = actor
     ? contributions
@@ -80,7 +82,7 @@ function hostFor(
       scopes: ["workspace"],
     },
     undefined,
-    actor ? { session, actor } : undefined,
+    actor ? { session, actor, submit } : undefined,
   );
 }
 async function audit(
@@ -116,6 +118,7 @@ export async function resourceAction(
     revision: number;
     resource?: Omit<CanvasActionResource, "requestId">;
   }>,
+  submit?: SubmitPluginGeneration,
 ) {
   const parsed = request.safeParse(body);
   requireValue(parsed.success, 400, "菜单操作请求无效");
@@ -199,7 +202,7 @@ export async function resourceAction(
     );
     requireValue(row, 404, "节点不存在或已删除");
   }
-  const host = hostFor(sql, plugin, workspace, grants, media, actor.id);
+  const host = hostFor(sql, plugin, workspace, grants, media, actor.id, submit);
   await sql.query("SAVEPOINT menu_handler");
   try {
     const result = output.parse(

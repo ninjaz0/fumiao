@@ -1,3 +1,4 @@
+import { memberJobSubmission } from "./plugin-jobs.js";
 import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
 import {
   canvasResultSchema,
@@ -104,7 +105,7 @@ export async function runCanvasPlugin(
           scopes: ["workspace"],
         },
         undefined,
-        { session: media, actor: actor.id },
+        { session: media, actor: actor.id, submit: memberJobSubmission(canvases.p) },
       );
       audit = (sql, outcome) =>
         sql.query(

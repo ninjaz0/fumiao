@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "id": "example-narration-jobs",
+  "label": "任务旁白",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "extensionOnly": true,
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "jobs"
+    ],
+    "actions": [
+      {
+        "id": "narrate",
+        "title": "生成旁白（按模型计费）",
+        "target": "job",
+        "audience": "member",
+        "fields": [
+          {
+            "name": "text",
+            "label": "旁白文字",
+            "required": true
+          }
+        ],
+        "program": "{\n  async run(source, values, host) {\n    const result = await host.jobs.submit({\n      key: source.requestId,\n      kind: \"audio\",\n      draft: { model: \"breeze-tts-2\", prompt: values.text },\n    });\n    return { notice: \"已提交旁白任务 #\" + result.id };\n  },\n}"
+      },
+      {
+        "id": "status",
+        "title": "查询旁白状态",
+        "target": "job",
+        "audience": "member",
+        "program": "{\n  async run(task, values, host) {\n    try {\n      const job = await host.jobs.get(task.id);\n      const states = {\n        queued: \"排队中\", dispatching: \"派发中\", running: \"生成中\", finalizing: \"正在保存\",\n        uncertain: \"等待确认\", completed: \"已完成\", failed: \"失败\", cancelled: \"已取消\",\n      };\n      return { notice: \"旁白任务 #\" + job.id + \" · \" + (states[job.state] || job.state) };\n    } catch {\n      return { notice: \"在当前工作区找不到你通过此插件提交的这条任务\" };\n    }\n  },\n}"
+      }
+    ]
+  }
+}

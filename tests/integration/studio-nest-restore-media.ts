@@ -197,8 +197,8 @@ export async function mediaProviderFixture() {
 
 type Job = {
   id: number;
-  path: string;
-  draft: { uid: string; model: string; prompt: string };
+  prompt: string;
+  replay: (session: StudioClient) => Promise<number>;
 };
 
 const jobRow = (p: Platform, job: Job) =>
@@ -293,7 +293,7 @@ export async function prepareStudioMediaRestore(
     const draft = { uid: randomUUID(), model, prompt };
     const { id } = await client.write(path, draft);
     assert.ok(Number.isSafeInteger(id) && id > 0);
-    return { id, path, draft };
+    return { id, prompt, replay: async (session) => (await session.write(path, draft)).id };
   }
   const expireGpuLease = (p: Platform, job: Job) =>
     p.db.query(
@@ -371,7 +371,18 @@ export async function prepareStudioMediaRestore(
   };
   const live = await gpuJob("GPU live lease");
   const liveTicket = await claim(liveNode.node, live, 1);
-  const expired = await gpuJob("GPU reassigned lease");
+  const narration = JSON.parse(await readFile("plugins/example-narration-jobs/example-narration-jobs.fmplugin.json", "utf8"));
+  await packages.install(admin, narration);
+  await packages.change(admin, narration.id, 1, "enable");
+  const prompt = "GPU reassigned lease";
+  const actionPath = "/api/plugins/" + narration.id + "/actions/";
+  const input = { requestId: randomUUID(), version: narration.version, target: live.id, values: { text: prompt } };
+  const replayNarration = async (session: StudioClient) => {
+    const { notice } = await session.write(actionPath + "narrate", input);
+    assert.match(notice, /^已提交旁白任务 #\d+$/);
+    return Number(notice.split("#")[1]);
+  };
+  const expired: Job = { id: await replayNarration(client), prompt, replay: replayNarration };
   const expiredTicket = await claim(expiredNode.node, expired, 1);
   const exhausted = await gpuJob("GPU exhausted lease");
   const exhaustedFirst = await claim(exhaustedNode.node, exhausted, 1);
@@ -510,7 +521,7 @@ export async function prepareStudioMediaRestore(
       assert.deepEqual(provider.calls(false), sourceCalls);
       for (const spec of jobs) {
         const row = await jobRow(source, spec.job);
-        assert.equal(row.state, spec.checkpoint, spec.job.draft.prompt);
+        assert.equal(row.state, spec.checkpoint, spec.job.prompt);
         assert.equal(row.plugin_id, spec.plugin.manifest.id);
         assert.equal(row.plugin_version, spec.plugin.manifest.version);
         assert.equal(row.attempts, spec.job === exhausted ? 2 : 1);
@@ -529,7 +540,7 @@ export async function prepareStudioMediaRestore(
                 artifacts: [
                   {
                     url:
-                      provider.config(spec.job.draft.prompt).baseUrl +
+                      provider.config(spec.job.prompt).baseUrl +
                       "/tmp/result.mp4",
                   },
                 ],
@@ -589,7 +600,7 @@ export async function prepareStudioMediaRestore(
 
       for (const spec of jobs) {
         await until(
-          spec.job.draft.prompt + " settled after restore",
+          spec.job.prompt + " settled after restore",
           async () => {
             const row = await jobRow(target, spec.job);
             return ["completed", "failed"].includes(row.state)
@@ -608,12 +619,12 @@ export async function prepareStudioMediaRestore(
         assert.equal(
           row.state,
           output ? "completed" : "failed",
-          job.draft.prompt,
+          job.prompt,
         );
         assert.equal(
           row.request_uncertain,
           Boolean(uncertain),
-          job.draft.prompt,
+          job.prompt,
         );
         assert.equal(row.error, note ?? null);
         assert.equal(row.attempts, runs.length);
@@ -640,7 +651,7 @@ export async function prepareStudioMediaRestore(
           )
         ).rows;
         const view = visible.find((v: { id: number }) => v.id === job.id);
-        assert.ok(view, job.draft.prompt);
+        assert.ok(view, job.prompt);
         assert.equal(view.status, output ? "done" : "failed");
         assert.equal(view.note, note ?? "");
         assert.equal(view.result, assets[0]?.public_id ?? null);
@@ -667,9 +678,11 @@ export async function prepareStudioMediaRestore(
     },
     async replay(recovered: StudioClient) {
       for (const { job } of jobs)
-        assert.deepEqual(await recovered.write(job.path, job.draft), {
-          id: job.id,
-        });
+        assert.equal(await job.replay(recovered), job.id);
+      const status = await recovered.write(actionPath + "status", {
+        requestId: randomUUID(), version: narration.version, target: expired.id,
+      });
+      assert.equal(status.notice, "旁白任务 #" + expired.id + " · 已完成");
       assert.deepEqual(provider.calls(false), sourceCalls);
       assert.deepEqual(provider.calls(true), targetCalls);
     },

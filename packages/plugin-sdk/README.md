@@ -17,7 +17,7 @@ viewSchema.parse(page);
 
 ```sh
 npm init -y
-pnpm add -D ./fumiao-plugin-sdk-0.6.0.tgz
+pnpm add -D ./fumiao-plugin-sdk-0.7.0.tgz
 pnpm exec fumiao-plugin create chatTools voice-length
 pnpm exec fumiao-plugin test voice-length
 pnpm exec fumiao-plugin dev voice-length
@@ -109,6 +109,27 @@ npx fumiao-plugin verify demo.signed.fmplugin.json
 私钥属于发布者，保存在项目和发行文件以外。签名命令输出公钥的 SHA-256 指纹。首次导入签名包时，请管理员从独立渠道核对发布者指纹。后续换钥时，管理员在更新确认页看到原指纹和新指纹，核对后确认更换。
 
 管理员首次导入无签名包时可以继续，预览页与安装详情会标明“未签名”。这个插件首次采用签名后，Studio 固定公钥。更新、回退和卸载后重装均核对该公钥，换回无签名包会被拒绝。
+
+## 成员提交生成任务
+
+在 `contributes.hostCapabilities` 申请 `jobs`。管理员导入时可以查看此权限会冻结工作区积分。成员可在任务、素材或画布节点菜单及画布节点运行操作中提交生成。管理员还可从声明了程序操作的插件页提交。
+
+```js
+async run(task, values, host) {
+  const { id } = await host.jobs.submit({
+    key: task.requestId,
+    kind: "audio",
+    draft: { model: "breeze-tts-2", prompt: values.text },
+  });
+  return { notice: "已提交旁白任务 #" + id };
+}
+```
+
+`kind` 支持 `image`、`video` 和 `audio`。`draft` 必填模型与提示词，其余字段遵循对应 Studio 生成表单。宿主生成任务 UID，并根据当前成员与工作区校验模型、引用素材及积分。需要锁定界面所示报价时传入 `draft.price_revision`，价格已变更的提交会失败。
+
+同一插件、工作区和成员重试同一逻辑操作时要复用 `key`。菜单使用 `resource.requestId`，页面程序使用 Studio 传入的 `input.requestId`，画布节点使用 `uid`。同键同输入返回原任务编号，即使原任务后来被删除也不会再次扣款。同键更改输入会被拒绝。一次操作提交多个不同任务时，每个任务使用各自稳定的键。
+
+`await host.jobs.get(id)` 返回 `{ id, kind, model, state }`。查询范围限于当前工作区内本插件为当前成员提交且仍可见的任务。页面读取、事件处理器和模型触发的对话工具均没有 `jobs.submit`。示例包位于 `plugins/example-narration-jobs`。
 
 ## 站内通知
 

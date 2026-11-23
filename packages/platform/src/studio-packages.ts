@@ -430,6 +430,8 @@ function permissionSummary(
       "宿主能力：" +
         added("节点管理", !prior?.hostCapabilities.includes("nodes")),
     );
+  if (next.hostCapabilities.includes("jobs"))
+    lines.push(added("成员操作可提交生成任务、按模型价格冻结工作区积分，并查询本插件为其提交的任务", !prior?.hostCapabilities.includes("jobs")));
   if (next.hostCapabilities.includes("notify"))
     lines.push(added("向当前工作区用户发送站内通知", !prior?.hostCapabilities.includes("notify")));
   if (next.hostCapabilities.includes("assets"))

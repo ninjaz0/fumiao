@@ -32,11 +32,11 @@ import {
 
 export class OriginalGeneration {
   constructor(readonly p: Platform) {}
-  async parse(kind: OriginalDraft["kind"], value: unknown) {
+  async parse(kind: OriginalDraft["kind"], value: unknown, sql: Sql = this.p.db) {
     return parseDraft(
       kind,
       value,
-      await new StudioCatalog(this.p.db).catalog(),
+      await new StudioCatalog(this.p.db).catalog(sql),
     );
   }
   private async task(

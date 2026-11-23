@@ -1,3 +1,4 @@
+export { jobSubmissionInput, type JobSubmissionInput, type PluginJobStatus } from "./job-capability.js";
 export { notificationInput, type NotificationInput } from "./notifications.js";
 export {
   importerSchema,

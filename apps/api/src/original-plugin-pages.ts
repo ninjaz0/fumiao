@@ -11,6 +11,7 @@ import type { Request } from "express";
 import { z } from "zod";
 import { readOriginalBody } from "@fumiao/original-api/canvas-http.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
+import { memberJobSubmission } from "@fumiao/original-api/plugin-jobs.js";
 import { PluginImports } from "@fumiao/original-api/plugin-importers.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
@@ -33,7 +34,7 @@ export class OriginalPluginPagesController {
   constructor(
     @Inject(OriginalIdentity) private readonly identity: OriginalIdentity,
   ) {
-    this.pages = new PluginPages(identity.p);
+    this.pages = new PluginPages(identity.p, undefined, memberJobSubmission(identity.p));
   }
 
   @Post("importers/:id")
@@ -102,6 +103,7 @@ export class OriginalPluginPagesController {
               space.id,
               target,
             ),
+          memberJobSubmission(identity.p),
         );
       });
       if (result instanceof DomainError) throw result;

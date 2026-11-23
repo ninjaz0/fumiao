@@ -1,3 +1,4 @@
+import { jobCall, type SubmitPluginGeneration } from "./plugin-jobs.js";
 import { sendPluginNotification } from "./plugin-notifications.js";
 import { measurePlugin } from "./usage-meter.js";
 import { Readable } from "node:stream";
@@ -290,7 +291,7 @@ export class PluginHost {
     private readonly sql: Sql,
     private readonly grant: HostGrant,
     private readonly http: HttpTransport = transport,
-    private readonly invocation?: { session: PluginMedia; actor: string },
+    private readonly invocation?: { session: PluginMedia; actor: string; submit?: SubmitPluginGeneration },
   ) {}
 
   /** Function names this invocation may call. */
@@ -304,13 +305,26 @@ export class PluginHost {
     return (Object.keys(hostFunctions) as HostFunction[]).filter(
       (name) =>
         caps.has(hostFunctions[name].capability) &&
+        (name !== "jobs.get" || !!this.invocation?.actor) &&
+        (name !== "jobs.submit" || !!this.invocation?.submit) &&
         (this.grant.mode === "write" || hostFunctions[name].access === "read"),
     );
   }
 
   /** The last limit a call ran into; the guest only sees that it failed. */
   limit?: DomainError;
-  readonly call: HostCall = async (name, args, signal) => {
+  private pending: Promise<unknown> = Promise.resolve();
+  readonly call: HostCall = (name, args, signal) => {
+    if (name.startsWith("http.") || !this.granted.includes("jobs.submit"))
+      return this.invoke(name, args, signal);
+    // A job submission owns a savepoint on the shared SQL connection. Finish
+    // each database call before starting another, including unrelated guest writes.
+    const call = this.pending.then(() => this.invoke(name, args, signal));
+    this.pending = call.catch(() => {});
+    return call;
+  };
+  private readonly invoke: HostCall = async (name, args, signal) => {
+    signal.throwIfAborted();
     try {
       return await this.dispatch(name, args, signal);
     } catch (error) {
@@ -324,6 +338,10 @@ export class PluginHost {
     requireValue(this.granted.includes(fn), 403, "插件未声明此宿主能力");
     this.used[fn] = (this.used[fn] ?? 0) + 1;
     switch (fn) {
+      case "jobs.submit":
+      case "jobs.get":
+        requireValue(this.invocation, 403, "无法访问工作区任务");
+        return jobCall(this.sql, this.grant, this.invocation.actor, fn, args, signal, this.invocation.submit);
       case "notify.send":
         return sendPluginNotification(this.sql, this.grant, this.invocation?.actor, args);
       case "assets.metadata":

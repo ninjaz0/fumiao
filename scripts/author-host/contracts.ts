@@ -179,7 +179,13 @@ export async function authorSuite(directory: string, release?: unknown) {
         };
         add(
           prefix + "." + action.id,
-          [action.id, payload, input],
+          [
+            action.id,
+            payload,
+            c.hostCapabilities.includes("jobs")
+              ? { ...input, requestId: job.requestId }
+              : input,
+          ],
           async (args) =>
             programActionOutputSchema.parse(
               await runProgram(
@@ -228,7 +234,13 @@ export async function authorSuite(directory: string, release?: unknown) {
       "events." + e.type,
       [{ type: e.type, id: job.requestId, workspace: 1, resource }],
       async (args) =>
-        runProgram(e.program, "handle", args, host.allowed("write"), host.call),
+        runProgram(
+          e.program,
+          "handle",
+          args,
+          host.allowed("background"),
+          host.call,
+        ),
     );
   }
   for (const a of c.actions ?? []) {
@@ -324,7 +336,7 @@ export async function authorSuite(directory: string, release?: unknown) {
           t.program,
           "run",
           values,
-          host.allowed("write"),
+          host.allowed("background"),
           host.call,
         );
         assert.ok(

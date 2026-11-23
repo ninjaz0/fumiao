@@ -1,3 +1,4 @@
+import type { SubmitPluginGeneration } from "./plugin-jobs.js";
 import { admitPluginWork } from "./plugin-quotas.js";
 import { canonicalJson } from "@fumiao/plugin-sdk/package-signing.js";
 import { viewLeaves } from "@fumiao/plugin-sdk/view-blocks.js";
@@ -57,6 +58,7 @@ type Context = {
   workspace: string;
 };
 type PageInput = {
+  requestId?: string;
   plugin?: {
     id: string;
     label: string;
@@ -179,6 +181,7 @@ export class PluginPages {
   constructor(
     private readonly p: Platform,
     private readonly http?: HttpTransport,
+    private readonly submit?: SubmitPluginGeneration,
   ) {}
 
   private pluginHost(
@@ -197,7 +200,7 @@ export class PluginPages {
         scopes: ctx.page.audience === "member" ? ["workspace"] : settingsScopes,
       },
       this.http,
-      { session, actor: ctx.actor.id },
+      { session, actor: ctx.actor.id, submit: this.submit },
     );
   }
 
@@ -422,7 +425,7 @@ export class PluginPages {
     plugin: string,
     page: string,
   ) {
-    let mediaAudit: Audit | undefined;
+    let readAudit: Audit | undefined;
     let result;
     try {
       result = await this.p.db.transaction(async (sql) => {
@@ -454,8 +457,8 @@ export class PluginPages {
             ctx,
           );
         } finally {
-          if (host.used["media.probe"] || host.used["assets.metadata"]) {
-            mediaAudit = {
+          if (host.used["media.probe"] || host.used["assets.metadata"] || host.used["jobs.get"]) {
+            readAudit = {
               plugin,
               page,
               action: "view",
@@ -470,12 +473,12 @@ export class PluginPages {
         }
       });
     } catch (error) {
-      if (mediaAudit)
-        await this.audit(this.p.db, mediaAudit, "failed", mediaAudit.calls!);
+      if (readAudit)
+        await this.audit(this.p.db, readAudit, "failed", readAudit.calls!);
       throw error;
     }
-    if (mediaAudit)
-      await this.audit(this.p.db, mediaAudit, "succeeded", mediaAudit.calls!);
+    if (readAudit)
+      await this.audit(this.p.db, readAudit, "succeeded", readAudit.calls!);
     return result;
   }
 
@@ -580,6 +583,8 @@ export class PluginPages {
         return { refresh: true };
       case "program": {
         const input = await this.input(sql, ctx);
+        if (request.requestId && ctx.contributions.hostCapabilities.includes("jobs"))
+          input.requestId = request.requestId;
         const host = this.pluginHost(sql, ctx, "write", media);
         let result;
         try {
