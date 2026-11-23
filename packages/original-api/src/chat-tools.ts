@@ -138,7 +138,7 @@ export async function executeChatTool(
   args: Record<string, unknown>,
   signal: AbortSignal,
 ) {
-  const media = new PluginMedia(store.p.storage);
+  const media = new PluginMedia(store.p.storage, store.p.vault);
   let audit: ((sql: Sql, outcome: string) => Promise<unknown>) | undefined;
   try {
     return await store.p.db.transaction(async (sql) => {
@@ -216,7 +216,7 @@ export async function executeChatTool(
       return result;
     });
   } catch (error) {
-    await media.rollback();
+    await media.rollback(store.p.db);
     if (audit) await audit(store.p.db, "failed");
     if (error instanceof ChatReplyError) throw error;
     throw new ChatReplyError(

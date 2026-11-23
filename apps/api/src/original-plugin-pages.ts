@@ -71,7 +71,7 @@ export class OriginalPluginPagesController {
   ) {
     const identity = this.identity,
       actor = await identity.actor(originalSessionToken(req));
-    const session = new PluginMedia(identity.p.storage);
+    const session = new PluginMedia(identity.p.storage, identity.p.vault);
     try {
       const result = await identity.p.db.transaction(async (sql) => {
         const {
@@ -107,7 +107,7 @@ export class OriginalPluginPagesController {
       if (result instanceof DomainError) throw result;
       return result;
     } catch (error) {
-      await session.rollback();
+      await session.rollback(identity.p.db);
       throw error;
     }
   }

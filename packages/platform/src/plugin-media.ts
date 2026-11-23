@@ -9,7 +9,9 @@ import { z } from "zod";
 import { capacity } from "./capacity.js";
 import { one, type Sql } from "./db.js";
 import { mediaCommand } from "@fumiao/media-runtime/references.js";
-import { DomainError, requireValue } from "./security.js";
+import { assetCall, type AssetFunction } from "./plugin-assets.js";
+import type { HostGrant, HttpTransport } from "./plugin-host.js";
+import { DomainError, requireValue, type Vault } from "./security.js";
 import type { Storage } from "./storage.js";
 
 const assetId = z.string().regex(/^[a-f0-9]{32}$/);
@@ -88,8 +90,41 @@ async function probe(path: string, signal: AbortSignal) {
 // One action owns the new objects until its database transaction commits.
 export class PluginMedia {
   private readonly staged = new Set<string>();
-  constructor(private readonly storage: Storage) {}
-  async rollback() {
+  constructor(
+    private readonly storage: Storage,
+    private readonly vault: Vault,
+  ) {}
+  assets(
+    sql: Sql,
+    grant: HostGrant,
+    actor: string,
+    fn: AssetFunction,
+    args: unknown[],
+    signal: AbortSignal,
+    http: HttpTransport,
+  ) {
+    return assetCall(
+      sql,
+      grant,
+      actor,
+      this.storage,
+      this.vault,
+      fn,
+      args,
+      signal,
+      (object) => this.staged.add(object),
+      http,
+    );
+  }
+  async rollback(sql: Sql) {
+    if (!this.staged.size) return;
+    // A disconnected client may have missed a successful COMMIT. Retain any
+    // objects that the database still references before removing staged files.
+    const { rows } = await sql.query(
+      "SELECT object_key FROM assets WHERE object_key=ANY($1::text[])",
+      [[...this.staged]],
+    );
+    for (const row of rows) this.staged.delete(row.object_key);
     await Promise.all(
       [...this.staged].map(async (key) => {
         await this.storage.remove(key);

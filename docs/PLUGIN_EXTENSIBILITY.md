@@ -165,6 +165,18 @@ QuickJS 沿用现有限制（16 MB 内存、100 ms、2 MB 输出），无网络�
 4. **事件订阅**：任务完成 / 失败、插件状态变化的只读事件，经 QuickJS 或远程端点处理，带重放保护。
 5. **更多宿主能力**：如 `storage.export`（受控导出到私有存储）、`chat.tools`。每项能力单独评审并在确认页展示。
 
+## 工作区素材能力
+
+在 `contributes.hostCapabilities` 中声明 `assets`。每次调用都使用当前工作区和实际调用者的素材权限；没有调用者的事件不能访问素材。
+
+| 方法 | 参数和返回值 |
+| --- | --- |
+| `host.assets.metadata(id)` | 在只读和可写入口均可调用。返回公开 ID、类型、MIME、字节数、宽高、时长和名称。缺少的尺寸或时长为 `null`。 |
+| `host.assets.signedUrl(id, { ttlSeconds })` | 可写入口可签发下载地址，返回 `{url, expiresAt}`。有效期 1–300 秒，默认 300 秒，过期时间使用 Unix 秒。持有链接即可下载，应将其作为临时凭证处理。 |
+| `host.assets.save({kind, name, url})` 或 `host.assets.save({kind, name, base64})` | 可写入口可保存图片、音频或视频，`name` 可省略。返回新素材的元数据。URL 来源需要额外声明 `http` 及获准的公网 HTTPS 源。内联数据传 Base64 正文，上限为 256 KiB 编码文本。 |
+
+下载使用宿主公开地址，支持完整文件、HEAD 和 Range。每次下载都会核对素材状态、工作区权限、插件安装状态及修订。停用或更新插件后，先前签发的链接失效。保存时，宿主按现有参考素材规则解码图片、转换音视频、检查容量并写入私有存储。页面程序可用可选的 UUID `requestId` 重试同一提交；工作区内写入、成功回执和审计一起提交。
+
 ## 工作区事件与资源菜单
 
 包可在 `contributes.events`、`contributes.actions` 声明事件处理函数和菜单操作。扩展在安装确认页列出，启用后对所有工作区生效。纯扩展包声明 `extensionOnly: true`，无需提供模型、服务连接或密钥。提供方包也能使用同一契约。

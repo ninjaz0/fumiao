@@ -49,6 +49,7 @@ const releases = [
   { id: "example-shot-prompt" },
   { id: "example-reading-time" },
   { id: "example-importers" },
+  { id: "example-asset-delivery" },
   { id: "example-review-notes" },
   { id: "example-node-pool", program: true, clientBuild: "client/pack.py" },
 ];

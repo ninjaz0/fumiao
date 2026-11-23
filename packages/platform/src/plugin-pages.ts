@@ -1,3 +1,4 @@
+import { canonicalJson } from "@fumiao/plugin-sdk/package-signing.js";
 import { viewLeaves } from "@fumiao/plugin-sdk/view-blocks.js";
 import { PluginMedia } from "./plugin-media.js";
 import { z } from "zod";
@@ -32,7 +33,7 @@ import { Platform } from "./platform.js";
 import { PluginHost, type HttpTransport } from "./plugin-host.js";
 import { loadProgram, runProgram } from "./plugin-program.js";
 import { PluginSettingsStore } from "./plugin-settings.js";
-import { DomainError, requireValue } from "./security.js";
+import { DomainError, hash, requireValue } from "./security.js";
 
 // Project just the contribution fields. A release can also contain large native modules and installers.
 const releaseQuery = `SELECT p.id,p.version,p.enabled,p.removing,r.package->>'label' AS label,
@@ -182,7 +183,7 @@ export class PluginPages {
     sql: Sql,
     ctx: Context,
     mode: "read" | "write",
-    session = new PluginMedia(this.p.storage),
+    session = new PluginMedia(this.p.storage, this.p.vault),
   ) {
     return new PluginHost(
       sql,
@@ -444,7 +445,7 @@ export class PluginPages {
             ctx,
           );
         } finally {
-          if (host.used["media.probe"]) {
+          if (host.used["media.probe"] || host.used["assets.metadata"]) {
             mediaAudit = {
               plugin,
               page,
@@ -621,7 +622,7 @@ export class PluginPages {
           ? String(parsed.data.target)
           : null,
     };
-    const media = new PluginMedia(this.p.storage);
+    const media = new PluginMedia(this.p.storage, this.p.vault);
     try {
       return await this.p.db.transaction(async (sql) => {
         const ctx = await this.context(
@@ -642,6 +643,41 @@ export class PluginPages {
         requireValue(declaration, 404, "插件未声明此操作");
         if (body instanceof DomainError) throw body;
         requireValue(parsed.success, 400, "插件操作请求无效");
+        const request = parsed.data;
+        // The installation lock serializes concurrent submissions. Only program
+        // actions return a replayable notice. Pairing credentials stay ephemeral.
+        const key =
+          declaration.kind === "program" && request.requestId
+            ? [plugin, ctx.workspace, ctx.actor.id, request.requestId]
+            : undefined;
+        const fingerprint =
+          key &&
+          hash(
+            canonicalJson([
+              "page",
+              ctx.release.version,
+              page,
+              action,
+              request.target ?? null,
+              request.revision ?? null,
+              request.payload,
+            ]),
+          );
+        if (key) {
+          const prior = await one(
+            sql,
+            "SELECT fingerprint,response FROM studio_action_receipts WHERE plugin_id=$1 AND workspace_id=$2 AND actor_id=$3 AND request_id=$4",
+            key,
+          );
+          if (prior) {
+            requireValue(
+              prior.fingerprint === fingerprint,
+              409,
+              "此请求编号已用于其他操作",
+            );
+            return prior.response as ActionResult;
+          }
+        }
         const result = await this.execute(
           sql,
           ctx,
@@ -650,11 +686,16 @@ export class PluginPages {
           audit,
           media,
         );
+        if (key)
+          await sql.query(
+            "INSERT INTO studio_action_receipts(plugin_id,workspace_id,actor_id,request_id,fingerprint,response) VALUES($1,$2,$3,$4,$5,$6)",
+            [...key, fingerprint, JSON.stringify(result)],
+          );
         await this.audit(sql, audit, "succeeded", audit.calls ?? null);
         return result;
       });
     } catch (error) {
-      await media.rollback();
+      await media.rollback(this.p.db);
       const failure =
         error instanceof DomainError
           ? error

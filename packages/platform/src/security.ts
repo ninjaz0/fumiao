@@ -2,6 +2,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes,
   scrypt,
   timingSafeEqual,
@@ -41,6 +42,11 @@ export class Vault {
     this.key = Buffer.from(encoded, "base64");
     if (this.key.length !== 32)
       throw new Error("ENCRYPTION_KEY 必须为 base64 编码的 32 字节密钥");
+  }
+  assetLinkSignature(asset: string, payload: string) {
+    return createHmac("sha256", this.key)
+      .update("fumiao.plugin-asset.v1\0" + asset + "." + payload)
+      .digest("base64url");
   }
   seal(value: unknown) {
     const iv = randomBytes(12);

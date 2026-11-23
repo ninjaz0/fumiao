@@ -315,6 +315,19 @@ export class PluginHost {
     requireValue(this.granted.includes(fn), 403, "插件未声明此宿主能力");
     this.used[fn] = (this.used[fn] ?? 0) + 1;
     switch (fn) {
+      case "assets.metadata":
+      case "assets.signedUrl":
+      case "assets.save":
+        requireValue(this.media, 403, "无法访问工作区素材");
+        return this.media.session.assets(
+          this.sql,
+          this.grant,
+          this.media.actor,
+          fn,
+          args,
+          signal,
+          this.http,
+        );
       case "media.probe":
       case "media.transcode":
       case "media.concat":

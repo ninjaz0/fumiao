@@ -15,6 +15,8 @@ import type { Storage } from "./storage.js";
 import { DomainError, requireValue } from "./security.js";
 import { importBody, type HttpTransport } from "./plugin-host.js";
 
+type MediaSource = ImportAsset | (Omit<ImportAsset, "url"> & { bytes: Buffer });
+
 type Prepared = {
   key: string;
   id: string;
@@ -33,7 +35,7 @@ let active = 0;
 // Decoding happens before the committing transaction. Only files that have
 // passed the regular upload decoders may acquire a workspace asset ID.
 export async function prepareImportFiles<T>(
-  assets: ImportAsset[],
+  assets: MediaSource[],
   origins: string[],
   signal: AbortSignal,
   http: HttpTransport | undefined,
@@ -56,7 +58,12 @@ export async function prepareImportFiles<T>(
         maxBytes - rawBytes,
         asset.kind === "image" ? 16 << 20 : maxBytes,
       );
-      const body = importBody(asset.url, origins, limit, signal, http);
+      if ("bytes" in asset)
+        requireValue(asset.bytes.length <= limit, 413, "素材文件超过上限");
+      const body =
+        "bytes" in asset
+          ? asset.bytes
+          : importBody(asset.url, origins, limit, signal, http);
       await writeFile(input, body, { flag: "wx", mode: 0o600, signal });
       const raw = (await stat(input)).size;
       requireValue(raw > 0, 422, "素材文件为空");
@@ -91,6 +98,7 @@ export async function prepareImportFiles<T>(
         metadata: {
           width: info.w,
           height: info.h,
+          ...(asset.name ? { name: asset.name } : {}),
           ...(!reference ? { originalImport: info } : {}),
         },
         reference,
@@ -122,7 +130,7 @@ export async function storeImportFiles(
   workspace: string,
   actor: string,
   files: Prepared[],
-  written: string[],
+  track: (object: string) => void,
   signal: AbortSignal,
 ) {
   if (files.length)
@@ -133,7 +141,7 @@ export async function storeImportFiles(
     );
   for (const f of files) {
     signal.throwIfAborted();
-    written.push(f.object);
+    track(f.object);
     if (storage.putFile)
       await storage.putFile(f.object, f.file, f.mime, signal);
     else await storage.put(f.object, await readFile(f.file), f.mime);

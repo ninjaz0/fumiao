@@ -2,6 +2,13 @@ import type {
   HostFunction,
   ResolvedContributions,
 } from "@fumiao/plugin-sdk/contributions.js";
+import {
+  assetSaveInput,
+  assetPublicId,
+  assetLinkOptions,
+  type AssetMetadata,
+} from "@fumiao/plugin-sdk/asset-capability.js";
+import { randomUUID } from "node:crypto";
 import { hostFunctions } from "@fumiao/plugin-sdk/contributions.js";
 import type { HostCall } from "@fumiao/platform/plugin-program.js";
 
@@ -56,6 +63,9 @@ export function fixtureHost(
   responses: Record<string, unknown> = {},
 ) {
   let data = new Map<string, unknown>();
+  let assets = new Map<string, AssetMetadata>([
+    [mediaAsset.id, { ...mediaAsset, kind: "image", name: "参考图", seconds: null }],
+  ]);
   const calls: string[] = [];
   const scopedCall =
     (allowGlobal: boolean): HostCall =>
@@ -90,6 +100,66 @@ export function fixtureHost(
           keys: matches.slice(0, 200).map((k) => k.slice(scope.length + 1)),
           more: matches.length > 200,
         };
+      }
+      if (name.startsWith("assets.")) {
+        if (
+          args.length !== 1 &&
+          !(name === "assets.signedUrl" && args.length === 2)
+        )
+          throw Error("素材调用参数无效");
+        if (name === "assets.save") {
+          const source = assetSaveInput.parse(first);
+          if ("url" in source) {
+            const url = new URL(source.url);
+            if (
+              !grants.hostCapabilities.includes("http") ||
+              url.protocol !== "https:" ||
+              url.username ||
+              url.password ||
+              !grants.http?.origins.includes(url.origin)
+            )
+              throw Error("素材地址不在插件声明的范围内");
+          }
+          const asset = {
+            ...mediaAsset,
+            id: randomUUID().replaceAll("-", ""),
+            kind: source.kind,
+            width: source.kind === "audio" ? null : mediaAsset.width,
+            height: source.kind === "audio" ? null : mediaAsset.height,
+            seconds: source.kind === "image" ? null : 2,
+            mime: {
+              image: "image/png",
+              video: "video/mp4",
+              audio: "audio/wav",
+            }[source.kind],
+            name: source.name ?? "",
+          };
+          const result = Object.hasOwn(responses, name)
+            ? (structuredClone(responses[name]) as AssetMetadata)
+            : asset;
+          assets.set(result.id, result);
+          return result;
+        }
+        const id = assetPublicId.parse(first),
+          asset = assets.get(id);
+        if (!asset) throw Error("无法访问这个素材");
+        if (name === "assets.signedUrl") {
+          const { ttlSeconds } = assetLinkOptions.parse(
+            args.length === 1 ? {} : second,
+          );
+          return Object.hasOwn(responses, name)
+            ? structuredClone(responses[name])
+            : {
+                url:
+                  "https://studio.example/api/plugin-assets/" +
+                  id +
+                  "/download?ticket=fixture",
+                expiresAt: Math.floor(Date.now() / 1000) + ttlSeconds,
+              };
+        }
+        return Object.hasOwn(responses, name)
+          ? structuredClone(responses[name])
+          : asset;
       }
       if (name.startsWith("http.")) {
         if (
@@ -153,13 +223,16 @@ export function fixtureHost(
   let pending: Promise<unknown> = Promise.resolve();
   function transaction(run: () => Promise<unknown>) {
     const work = pending.then(async () => {
-      const previous = data;
+      const previous = data,
+        previousAssets = assets;
       data = new Map(previous);
+      assets = new Map(previousAssets);
       calls.length = 0;
       try {
         return { result: await run(), calls: [...calls] };
       } catch (error) {
         data = previous;
+        assets = previousAssets;
         throw error;
       }
     });

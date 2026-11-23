@@ -8,6 +8,7 @@ import { requireValue } from "@fumiao/platform/security.js";
 import { originalUI } from "@fumiao/web-compat/ui.js";
 import { OriginalIdentity, avatars } from "./identity.js";
 import { modifiedSeconds } from "@fumiao/platform/storage.js";
+import { signedPluginAsset } from "@fumiao/platform/plugin-assets.js";
 import { sendFile } from "./files.js";
 const extension: Record<string, string> = {
   "audio/wav": ".wav",
@@ -95,6 +96,32 @@ export class OriginalMedia {
       open: async (start = 0, end = data.length - 1) =>
         Readable.from([data.subarray(start, end + 1)]),
     });
+  }
+  async pluginDownload(
+    id: string,
+    ticket: unknown,
+    req: Request,
+    res: Response,
+  ) {
+    res.set({
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    const asset = await signedPluginAsset(this.p.db, this.p.vault, id, ticket);
+    const stored = await this.p.storage.stat(asset.object_key);
+    await sendFile(
+      req,
+      res,
+      {
+        size: stored.size,
+        mime: asset.mime,
+        modified: asset.object_modified,
+        open: (start, end) =>
+          this.p.storage.stream(asset.object_key, start, end),
+      },
+      "弗淼-" + id.slice(0, 8) + (extension[asset.mime] ?? ""),
+    );
   }
   async avatar(filename: string, req: Request, res: Response) {
     requireValue(/^[0-9a-f]{32}\.webp$/.test(filename), 404, "头像不存在");

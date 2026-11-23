@@ -7,6 +7,12 @@ export {
   type ImporterEntry,
   type ImportResult,
 } from "./importers.js";
+export {
+  assetSaveInput,
+  type AssetSaveInput,
+  type AssetMetadata,
+  type AssetLink,
+} from "./asset-capability.js";
 /** Public authoring contract, independent of the Studio database and workers. */
 export {
   packageFile as packageSchema,

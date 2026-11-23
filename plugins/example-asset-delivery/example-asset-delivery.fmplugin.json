@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "id": "example-asset-delivery",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "label": "素材交付",
+  "extensionOnly": true,
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "assets",
+      "media",
+      "http",
+      "data"
+    ],
+    "http": {
+      "origins": [
+        "https://raw.githubusercontent.com"
+      ]
+    },
+    "pages": [
+      {
+        "id": "delivery",
+        "title": "素材交付",
+        "icon": "film",
+        "audience": "admin",
+        "actions": [
+          {
+            "id": "save",
+            "kind": "program"
+          },
+          {
+            "id": "share",
+            "kind": "program"
+          }
+        ],
+        "program": "{\n  async view(input, host) {\n    const blocks = [\n      {\n        type: \"form\",\n        id: \"source\",\n        presentation: \"inline\",\n        fields: [\n          {\n            name: \"source\",\n            label: \"公开图片地址或 PNG 数据地址\",\n            type: \"text\",\n            required: true,\n          },\n        ],\n        submit: { action: \"save\", label: \"保存参考图\" },\n      },\n    ];\n    const id = await host.data.get(\"latest\");\n    if (id) {\n      let asset;\n      try {\n        asset = await host.assets.metadata(id);\n      } catch {\n        blocks.push({ type: \"text\", text: \"上次保存的素材已不可用。\" });\n      }\n      if (asset) {\n        blocks.push(\n          {\n            type: \"media\",\n            kind: \"image\",\n            asset: asset.id,\n            label: \"已保存的参考图\",\n          },\n          {\n            type: \"list\",\n            empty: \"暂无素材\",\n            rows: [\n              {\n                id: asset.id,\n                title: asset.name || \"参考图\",\n                status:\n                  asset.width +\n                  \" × \" +\n                  asset.height +\n                  \" · \" +\n                  asset.size +\n                  \" 字节\",\n                actions: [\n                  {\n                    action: \"share\",\n                    label: \"生成五分钟下载链接\",\n                    payload: { asset: asset.id },\n                  },\n                ],\n              },\n            ],\n          },\n        );\n        const link = await host.data.get(\"link\");\n        if (link && link.asset === id)\n          blocks.push({\n            type: \"text\",\n            text:\n              link.expiresAt * 1000 > Date.now() ? link.url : \"下载链接已过期\",\n          });\n      }\n    }\n    return { schema: 2, title: \"素材交付\", blocks };\n  },\n  async action(action, payload, input, host) {\n    if (action === \"save\") {\n      const source = String(payload.source || \"\").trim(),\n        prefix = \"data:image/png;base64,\";\n      const asset = await host.assets.save({\n        kind: \"image\",\n        name: \"交付参考图\",\n        ...(source.startsWith(prefix)\n          ? { base64: source.slice(prefix.length) }\n          : { url: source }),\n      });\n      await host.data.put(\"latest\", asset.id);\n      await host.data.delete(\"link\");\n      return { notice: \"参考图已保存到工作区\" };\n    }\n    if (action === \"share\") {\n      const link = await host.assets.signedUrl(payload.asset, {\n        ttlSeconds: 300,\n      });\n      await host.data.put(\"link\", { asset: payload.asset, ...link });\n      return { notice: \"下载链接已生成，五分钟内有效\" };\n    }\n    throw Error(\"未知操作\");\n  },\n}"
+      }
+    ]
+  }
+}

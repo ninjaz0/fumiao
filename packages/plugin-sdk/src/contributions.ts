@@ -86,12 +86,14 @@ export const memberScopes: readonly PageScope[] = [
  * - secrets: inject the saved connection credential into an authorized HTTP request.
  * - data:  a key-value store owned by this plugin.
  * - media: inspect and transform private assets in the active workspace.
+ * - assets: read workspace asset metadata, save validated media, and issue temporary download URLs.
  */
 export const hostCapabilities = [
   "nodes",
   "http",
   "data",
   "media",
+  "assets",
   "secrets",
 ] as const;
 export type HostCapability = (typeof hostCapabilities)[number];
@@ -104,6 +106,9 @@ export type HostCapability = (typeof hostCapabilities)[number];
  *
  * | Function    | Arguments                                   | Result                                         |
  * |-------------|---------------------------------------------|------------------------------------------------|
+ * | assets.metadata | asset public ID | workspace asset metadata |
+ * | assets.signedUrl | asset public ID, optional { ttlSeconds } | { url, expiresAt } |
+ * | assets.save | { kind, name?, url } or { kind, name?, base64 } | new workspace asset metadata |
  * | media.probe | asset public ID | media metadata |
  * | media.transcode / media.concat | asset ID or ordered IDs, { format: "mp4" or "wav" } | new asset ID and metadata |
  * | media.extractFrame | asset ID, { seconds } | new PNG asset ID and metadata |
@@ -119,6 +124,9 @@ export type HostCapability = (typeof hostCapabilities)[number];
  * followed. A failed call rejects with an Error carrying a short message.
  */
 export const hostFunctions = {
+  "assets.metadata": { capability: "assets", access: "read" },
+  "assets.signedUrl": { capability: "assets", access: "write" },
+  "assets.save": { capability: "assets", access: "write" },
   "media.probe": { capability: "media", access: "read" },
   "media.transcode": { capability: "media", access: "write" },
   "media.concat": { capability: "media", access: "write" },
@@ -853,6 +861,7 @@ export const pageTabKey = (
 /** POST /api/plugins/:plugin/pages/:page/actions/:action */
 export const actionRequestSchema = z
   .object({
+    requestId: z.string().uuid().optional(),
     target: z.union([z.string().max(100), z.number().int()]).optional(),
     payload: jsonObject.default({}),
     /** Required by settings actions; 409 when stale. */

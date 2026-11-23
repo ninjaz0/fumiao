@@ -17,7 +17,7 @@ viewSchema.parse(page);
 
 ```sh
 npm init -y
-pnpm add -D ./fumiao-plugin-sdk-0.4.0.tgz
+pnpm add -D ./fumiao-plugin-sdk-0.5.0.tgz
 pnpm exec fumiao-plugin create chatTools voice-length
 pnpm exec fumiao-plugin test voice-length
 pnpm exec fumiao-plugin dev voice-length
@@ -83,6 +83,18 @@ npm pack ./packages/plugin-sdk/dist
 ```
 
 `pnpm test:plugin-authors` 检查仓库的全部 `plugins/example-*`、所有模板的 Studio 安装预览、独立 tarball 安装、类型、签名和浏览器热重载。维护者获得发布授权后可从同一构建目录运行 `npm publish ./packages/plugin-sdk/dist --access public`。公开入口为 `@fumiao/plugin-sdk` 与 `@fumiao/plugin-sdk/signing`，按语义化版本升级。
+
+## 在插件中使用工作区素材
+
+在发行包的 `contributes.hostCapabilities` 中申请 `assets`。页面可以读取当前工作区已就绪素材的信息，可写入口还可以保存经过宿主校验的媒体并签发下载地址。
+
+```js
+const asset = await host.assets.save({ kind: "image", name: "参考图", base64 });
+const metadata = await host.assets.metadata(asset.id);
+const { url, expiresAt } = await host.assets.signedUrl(asset.id, { ttlSeconds: 60 });
+```
+
+`expiresAt` 使用 Unix 秒。持有地址者在有效期内可读取该文件；只有需要交付该素材时才分享链接。使用 `url` 代替 `base64` 保存远程文件时还需申请 `http` 并声明来源。仓库示例 `plugins/example-asset-delivery` 包含页面源码与契约测试输入。
 
 ## 签名与验签
 

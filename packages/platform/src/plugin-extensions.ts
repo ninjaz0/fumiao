@@ -66,7 +66,7 @@ function hostFor(
     : {
         ...contributions,
         hostCapabilities: contributions.hostCapabilities.filter(
-          (c) => c !== "media",
+          (c) => c !== "media" && c !== "assets",
         ),
       };
   return new PluginHost(
@@ -228,7 +228,7 @@ export async function resourceAction(
     return result;
   } catch {
     await sql.query("ROLLBACK TO SAVEPOINT menu_handler");
-    await media.rollback();
+    await media.rollback(sql);
     await audit(
       sql,
       plugin,
@@ -248,7 +248,7 @@ export async function resourceAction(
 // Claim and acknowledge in one transaction. SKIP LOCKED allows several workers.
 // A savepoint rolls back guest writes before persisting a retry or dead letter.
 export async function deliverPluginEvent(p: Platform): Promise<boolean> {
-  const media = new PluginMedia(p.storage);
+  const media = new PluginMedia(p.storage, p.vault);
   try {
     return await p.db.transaction(async (sql) => {
       const d = await one(
@@ -313,7 +313,7 @@ export async function deliverPluginEvent(p: Platform): Promise<boolean> {
           );
         } catch {
           await sql.query("ROLLBACK TO SAVEPOINT handler");
-          await media.rollback();
+          await media.rollback(sql);
           await sql.query(
             `UPDATE studio_event_deliveries SET attempts=attempts+1,dead=attempts+1>=5,
             available_at=now()+interval '5 seconds'*(1<<attempts) WHERE id=$1`,
@@ -340,7 +340,7 @@ export async function deliverPluginEvent(p: Platform): Promise<boolean> {
       return true;
     });
   } catch (error) {
-    await media.rollback();
+    await media.rollback(p.db);
     throw error;
   }
 }

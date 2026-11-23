@@ -451,6 +451,13 @@ class OriginalApi {
   ) {
     return this.library.download(req.actor, secret, res);
   }
+  @Get("api/plugin-assets/:key/download") pluginAssetDownload(
+    @Req() req: Request,
+    @Param("key") key: string,
+    @Res() res: Response,
+  ) {
+    return this.media.pluginDownload(key, req.query.ticket, req, res);
+  }
   @Get("media/:key") mediaFile(
     @Req() req: AuthRequest,
     @Param("key") key: string,

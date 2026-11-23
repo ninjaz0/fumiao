@@ -26,7 +26,7 @@ export async function runCanvasPlugin(
   value: unknown,
 ) {
   const body = parseBody(value, canvasPluginRunFields, true);
-  const media = new PluginMedia(canvases.p.storage);
+  const media = new PluginMedia(canvases.p.storage, canvases.p.vault);
   let audit:
     | ((sql: Sql, outcome: "failed" | "succeeded") => Promise<unknown>)
     | undefined;
@@ -164,7 +164,7 @@ export async function runCanvasPlugin(
       );
     });
   } catch (error) {
-    await media.rollback();
+    await media.rollback(canvases.p.db);
     if (audit) await audit(canvases.p.db, "failed");
     throw error;
   }

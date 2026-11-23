@@ -363,3 +363,9 @@ GPU 2.0 声明 `originalSubmission.version = 4`。清单内的 SHA-256 固定 `s
 - 在「画布 → 导入画布」粘贴分镜清单，例如 `{"title":"海边清晨","shots":["海面日出","远处的渔船"]}`。也可输入同一获准来源的 JSON 地址。提交后会打开新画布，每条文案生成一个提示词节点和一个相连的视频节点，分镜保留清单顺序。
 
 作者可运行 `pnpm create:plugin importers my-importer` 生成示例，在 `my-importer/package` 修改入口程序与允许的服务源，用 `pnpm plugin:test my-importer` 执行契约测试。具体字段和重试行为见[工作区导入器](PLUGIN_EXTENSIBILITY.md#工作区导入器)。
+
+## 工作区素材交付
+
+管理员在「设置 → 插件」选择 `plugins/example-asset-delivery/example-asset-delivery.fmplugin.json`。预览列出读取工作区素材、签发临时下载链接和保存素材的权限。导入并启用后，在 Studio 侧栏打开「素材交付」。
+
+填写获准来源的图片地址或 PNG 数据地址，点击「保存参考图」。页面显示已保存图片的预览、尺寸和字节数，资产库会出现这份参考图。点击「生成五分钟下载链接」可复制临时地址交付文件。链接接受匿名下载；到期、停用插件或签发者失去该工作区的权限后，后续下载会失败。

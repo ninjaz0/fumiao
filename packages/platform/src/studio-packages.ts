@@ -426,6 +426,14 @@ function permissionSummary(
       "宿主能力：" +
         added("节点管理", !prior?.hostCapabilities.includes("nodes")),
     );
+  if (next.hostCapabilities.includes("assets"))
+    lines.push(
+      "宿主能力：" +
+        added(
+          "读取工作区素材信息、签发临时下载链接和保存新素材",
+          !prior?.hostCapabilities.includes("assets"),
+        ),
+    );
   if (next.hostCapabilities.includes("media"))
     lines.push(
       "宿主能力：" +

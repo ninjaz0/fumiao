@@ -180,7 +180,7 @@ export class PluginImports {
               space.id,
               actor.id,
               files,
-              written,
+              (object) => written.push(object),
               signal,
             );
             const output: ImportResult = { assets };

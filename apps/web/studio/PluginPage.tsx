@@ -469,6 +469,7 @@ export function PluginPage({
   const modal = useRef<HTMLDivElement>(null);
   const reading = useRef(0);
   const pending = useRef(false);
+  const retry = useRef<{ intent: string; requestId: string } | null>(null);
   const writable = page.audience === "admin";
 
   const load = useCallback(async () => {
@@ -528,7 +529,14 @@ export function PluginPage({
     pending.current = true;
     setBusy(true);
     try {
-      const reply = await client.action(id, body);
+      const intent = JSON.stringify([page.key, page.version, id, body]);
+      if (retry.current?.intent !== intent)
+        retry.current = { intent, requestId: crypto.randomUUID() };
+      const reply = await client.action(id, {
+        ...body,
+        requestId: retry.current.requestId,
+      });
+      retry.current = null;
       if (root.current) {
         if (reply.notice) notify(reply.notice);
         if (source.isConnected && (!dialog || dialog.open)) {
