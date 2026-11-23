@@ -17,7 +17,7 @@ viewSchema.parse(page);
 
 ```sh
 npm init -y
-pnpm add -D ./fumiao-plugin-sdk-0.7.1.tgz
+pnpm add -D ./fumiao-plugin-sdk-0.8.0.tgz
 pnpm exec fumiao-plugin create chatTools voice-length
 pnpm exec fumiao-plugin test voice-length
 pnpm exec fumiao-plugin dev voice-length
@@ -130,6 +130,12 @@ async run(task, values, host) {
 同一插件、工作区和成员重试同一逻辑操作时要复用 `key`。菜单使用 `resource.requestId`，页面程序使用 Studio 传入的 `input.requestId`，画布节点使用 `uid`。同键同输入返回原任务编号，即使原任务后来被删除也不会再次扣款。同键更改输入会被拒绝。一次操作提交多个不同任务时，每个任务使用各自稳定的键。
 
 `await host.jobs.get(id)` 返回 `{ id, kind, model, state }`。查询范围限于当前工作区内本插件为当前成员提交且仍可见的任务。页面读取、事件处理器和模型触发的对话工具均没有 `jobs.submit`。示例包位于 `plugins/example-narration-jobs`。
+
+## 定时触发
+
+在 `hostCapabilities` 申请 `schedule`，并在 `contributes.events` 声明 `schedule.tick` 处理器。在可写入口调用 `await host.schedule.register("review", 60)`，即可在当前工作区每 60 秒触发一次。相同键和间隔的重复注册保留原触发时间，更改间隔则从更改时重新计算。`await host.schedule.cancel("review")` 取消本工作区的注册。每个插件跨工作区最多注册 64 个任务，间隔可取 60 至 31,536,000 的整数秒。
+
+处理器收到 `event.id`、`event.workspace` 和 `event.resource`。其中 `resource.key` 是注册键，`scheduledAt` 是本轮最早一个待处理的触发时间，`intervalSeconds` 是间隔。停机跨过多个周期只补跑一次。发送通知时请指定当前工作区的接收者，并以事件编号作为去重键。付费生成由成员交互入口提交。可运行的示例在 `plugins/example-scheduled-check`。
 
 ## 站内通知
 

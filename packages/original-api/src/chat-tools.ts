@@ -24,7 +24,7 @@ export async function freezeChatTools(sql: Sql, turnId: string, role: string) {
      SELECT $1,p.id,p.version,t->>'id' FROM studio_packages p JOIN studio_package_releases r USING(id,version)
      CROSS JOIN LATERAL jsonb_array_elements(r.package->'contributes'->'chatTools') t
      WHERE p.installed AND p.enabled AND NOT p.removing
-       AND NOT EXISTS (SELECT 1 FROM studio_plugin_quota_windows q WHERE q.plugin_id=p.id AND q.paused_for IS NOT NULL AND q.resets_at>clock_timestamp()) AND ($2='admin' OR coalesce(t->>'audience','member')='member')
+       AND NOT EXISTS (SELECT 1 FROM studio_plugin_active_pauses q WHERE q.plugin_id=p.id) AND ($2='admin' OR coalesce(t->>'audience','member')='member')
      RETURNING tool_id`,
     [turnId, role],
   );

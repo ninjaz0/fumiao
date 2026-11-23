@@ -51,6 +51,7 @@ const releases = [
   { id: "example-importers" },
   { id: "example-asset-delivery" },
   { id: "example-workspace-notices" },
+  { id: "example-scheduled-check" },
   { id: "example-narration-jobs" },
   { id: "example-review-notes" },
   { id: "example-node-pool", program: true, clientBuild: "client/pack.py" },

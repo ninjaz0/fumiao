@@ -29,6 +29,7 @@ import {
   pluginFieldLabel as label,
   type PluginConfigField as Field,
 } from "./settings-plugins-helpers";
+import { PluginCapacity } from "./PluginCapacity";
 import "./settings-plugins.css";
 
 type Service = {
@@ -71,6 +72,7 @@ type Plugin = {
   adapterVersion: string;
   removing: boolean;
   enabled: boolean;
+  capacityPauses?: string[];
   quotaPause?: { reason: string; resetsAt: string; remainingMs: number } | null;
   quotaEvent?: { action: "paused" | "resumed"; time: string } | null;
   revision: number;
@@ -896,6 +898,9 @@ export function PluginSettings({
                         ? "已启用"
                         : "已停用"}
                   </span>
+                  {p.capacityPauses?.map((reason) => (
+                    <span key={reason}>新任务因{reason}超额暂停，清理后自动恢复</span>
+                  ))}
                   {p.quotaPause && (
                     <span>
                       新任务因{p.quotaPause.reason}超额暂停，将于
@@ -999,6 +1004,7 @@ export function PluginSettings({
                         </p>
                       </section>
 
+                      <PluginCapacity key={p.id} plugin={p.id} workspace={workspace} onClean={loadPlugins} />
                       {p.quotaEvent && (
                         <p>
                           最近配额记录 ·{" "}
@@ -1008,7 +1014,7 @@ export function PluginSettings({
                           ·{" "}
                           {p.quotaEvent.action === "paused"
                             ? "超过配额，暂停接收新任务"
-                            : "窗口已重置，配额暂停已解除"}
+                            : "此项配额暂停已解除"}
                         </p>
                       )}
                       {p.enabled && p.paymentMethods?.map(method=>(

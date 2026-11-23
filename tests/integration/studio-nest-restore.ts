@@ -159,6 +159,8 @@ export async function restoreSnapshot(
     "node_pairings",
     "studio_plugin_quota_policy",
     "studio_plugin_data",
+    "studio_plugin_schedules",
+    "studio_plugin_capacity_pauses",
     "studio_plugin_job_submissions",
     "studio_plugin_notifications",
     "studio_plugin_notification_senders",
@@ -532,6 +534,41 @@ export async function prepareStudioRestore(
   );
   pauseWorker();
   await inflight.checkpoint();
+  const timerPlugin = "example-scheduled-check";
+  const timerBase = "/api/admin/plugins/" + timerPlugin;
+  await client.json(
+    await client.request("/api/admin/plugins/import", "POST", {
+      file: JSON.parse(
+        await readFile(
+          "plugins/" + timerPlugin + "/" + timerPlugin + ".fmplugin.json",
+          "utf8",
+        ),
+      ),
+    }),
+    201,
+  );
+  await client.json(
+    await client.request(timerBase + "/state", "POST", {
+      action: "enable",
+      revision: 1,
+    }),
+    201,
+  );
+  await source.db.query(
+    `INSERT INTO studio_plugin_schedules(plugin_id,workspace_id,key,interval_seconds,next_at)
+    SELECT $1,w.id,'backup-'||n,3600,CASE WHEN n=1 THEN now()-interval '3 hours 5 minutes' ELSE now()+interval '1 hour' END
+    FROM workspaces w,generate_series(1,64)n WHERE w.public_id=$2`,
+    [timerPlugin, state.workspace],
+  );
+  await source.db.query(
+    "SELECT studio_plugin_pause_capacity($1,'schedules',64,64)",
+    [timerPlugin],
+  );
+  const cancelTimer = await one(
+    source.db,
+    "SELECT id FROM studio_plugin_schedules WHERE plugin_id=$1 AND key='backup-2'",
+    [timerPlugin],
+  );
   const quotaPlugin = "restore-quota-probe";
   await source.db.query(
     "SELECT studio_plugin_charge_quota($1,cpu_ms+1,0,0) FROM studio_plugin_quota_policy",
@@ -585,6 +622,33 @@ export async function prepareStudioRestore(
     });
     const recovered = studio(targetOrigin, client.cookie);
     const recoveredMember = studio(targetOrigin, member.cookie);
+    await assert.rejects(
+      admitPluginWork(target.db, timerPlugin),
+      /定时任务数量/,
+    );
+    await recovered.json(
+      await recovered.request(timerBase + "/capacity/clean", "POST", {
+        kind: "schedule",
+        id: cancelTimer.id,
+      }),
+      201,
+    );
+    await admitPluginWork(target.db, timerPlugin);
+    await until("restored schedule catches up once", async () => {
+      const records = await target.db.query(
+        "SELECT id FROM studio_plugin_audit WHERE plugin_id=$1 AND page_id='events' AND action_id='schedule.tick' AND outcome='succeeded'",
+        [timerPlugin],
+      );
+      if (!records.rows.length) return undefined;
+      assert.equal(records.rows.length, 1);
+      const due = await one(
+        target.db,
+        "SELECT next_at>now() AND next_at<now()+interval '1 hour' AS future FROM studio_plugin_schedules WHERE plugin_id=$1 AND key='backup-1'",
+        [timerPlugin],
+      );
+      assert.equal(due.future, true);
+      return true;
+    });
     const { outputs, spent } = await inflight.verify(target, recovered);
     assert.deepEqual(await idOf(recovered), state);
     assert.deepEqual(await idOf(recoveredMember), memberState);

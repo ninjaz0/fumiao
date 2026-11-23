@@ -16,7 +16,7 @@ import {
 import { canonicalJson } from "@fumiao/plugin-sdk/package-signing.js";
 import { notificationInput } from "@fumiao/plugin-sdk/notifications.js";
 import { randomUUID } from "node:crypto";
-import { dataLimits, hostFunctions } from "@fumiao/plugin-sdk/contributions.js";
+import { dataLimits, hostFunctions, scheduleKey, scheduleInterval, scheduleLimit } from "@fumiao/plugin-sdk/contributions.js";
 import type { HostCall } from "@fumiao/platform/plugin-program.js";
 
 export const mediaAsset = {
@@ -70,6 +70,7 @@ export function fixtureHost(
   responses: Record<string, unknown> = {},
 ) {
   let data = new Map<string, { value: unknown; bytes: number }>();
+  let schedules = new Map<string,number>();
   let dataBytes = 0;
   let assets = new Map<string, AssetMetadata>([
     [
@@ -122,6 +123,15 @@ export function fixtureHost(
         );
         if (!row) throw Error("无法访问这个任务");
         return row.status;
+      }
+      if (name === "schedule.cancel" || name === "schedule.register") {
+        const key = scheduleKey.parse(first);
+        if (name === "schedule.cancel") return schedules.delete(key);
+        const interval = scheduleInterval.parse(second);
+        if (!schedules.has(key) && schedules.size >= scheduleLimit)
+          throw Error("插件定时任务数量超过上限");
+        schedules.set(key, interval);
+        return true;
       }
       if (name === "notify.send") {
         if (args.length !== 1) throw Error("通知参数无效");
@@ -322,7 +332,8 @@ export function fixtureHost(
         previousBytes = dataBytes,
         previousAssets = assets,
         previousNotices = notices,
-        previousJobs = jobs;
+        previousJobs = jobs, previousSchedules=schedules;
+      schedules=new Map(previousSchedules);
       jobs = new Map(previousJobs);
       notices = new Map(previousNotices);
       data = new Map(previous);
@@ -336,6 +347,7 @@ export function fixtureHost(
         assets = previousAssets;
         notices = previousNotices;
         jobs = previousJobs;
+        schedules=previousSchedules;
         throw error;
       }
     });

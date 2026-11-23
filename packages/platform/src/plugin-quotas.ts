@@ -7,29 +7,34 @@ export const quotaLabels = {
   http: "HTTP 流量",
 } as const;
 
+export const capacityLabels: Record<string, string> = {
+  data_bytes: "数据容量",
+  data_keys: "数据键数量",
+  schedules: "定时任务数量",
+};
+
 export async function admitPluginWork(sql: Sql, plugin: string) {
-  if (
-    !(
-      await one(
-        sql,
-        "SELECT to_regclass('studio_plugin_quota_windows') AS available",
-      )
-    ).available
-  )
-    return;
-  const row = await one(
+  const tables = await one(
     sql,
-    "SELECT paused_for,resets_at<=clock_timestamp() AS expired FROM studio_plugin_quota_windows WHERE plugin_id=$1 AND paused_for IS NOT NULL",
-    [plugin],
+    `SELECT to_regclass('studio_plugin_active_pauses') AS combined,
+    to_regclass('studio_plugin_quota_windows') AS timed`,
   );
-  if (!row) return;
-  // The new request is eligible immediately. The worker or the next charge
-  // records recovery, without holding a quota row lock in the business transaction.
-  if (row.expired) return;
+  if (!tables.timed) return;
+  const query = tables.combined
+    ? "SELECT reason FROM studio_plugin_active_pauses WHERE plugin_id=$1 ORDER BY resets_at NULLS FIRST,reason LIMIT 1"
+    : "SELECT paused_for AS reason FROM studio_plugin_quota_windows WHERE plugin_id=$1 AND paused_for IS NOT NULL AND resets_at>clock_timestamp()";
+  const pause = await one(sql, query, [plugin]);
+  if (!pause) return;
+  const capacity = capacityLabels[pause.reason];
+  if (capacity)
+    throw new DomainError(
+      429,
+      "插件超过" + capacity + "配额，管理员清理后自动恢复新任务",
+    );
   throw new DomainError(
     429,
     "插件超过" +
-      quotaLabels[row.paused_for as keyof typeof quotaLabels] +
+      quotaLabels[pause.reason as keyof typeof quotaLabels] +
       "配额，新任务将在窗口重置后自动恢复",
   );
 }

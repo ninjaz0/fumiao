@@ -385,7 +385,8 @@ export async function prepareStudioMediaRestore(
     requestId: randomUUID(), version: notes.version, target, values,
   });
   const text = "恢复后可读的审片备注";
-  await client.write(notesPath + "note", noteAction(live.id, { note: text }));
+  const originalNote = noteAction(live.id, { note: text });
+  const originalNoteReceipt = await client.write(notesPath + "note", originalNote);
   const narration = JSON.parse(await readFile("plugins/example-narration-jobs/example-narration-jobs.fmplugin.json", "utf8"));
   await packages.install(admin, narration);
   await packages.change(admin, narration.id, 1, "enable");
@@ -689,6 +690,16 @@ export async function prepareStudioMediaRestore(
           assert.equal(row.result, null);
         }
       }
+      const note = await recovered.write(notesPath + "read-note", noteAction(live.id));
+      assert.equal(note.notice, text);
+      await recovered.json(
+        await recovered.request(notesPath + "note", "POST", noteAction(expired.id, { note: "新的键" })),
+        422,
+      );
+      await recovered.json(
+        await recovered.request(notesPath + "read-note", "POST", noteAction(live.id)),
+        429,
+      );
       return { spent, outputs };
     },
     async replay(recovered: StudioClient) {
@@ -698,12 +709,7 @@ export async function prepareStudioMediaRestore(
         requestId: randomUUID(), version: narration.version, target: expired.id,
       });
       assert.equal(status.notice, "旁白任务 #" + expired.id + " · 已完成");
-      const note = await recovered.write(notesPath + "read-note", noteAction(live.id));
-      assert.equal(note.notice, text);
-      await recovered.json(
-        await recovered.request(notesPath + "note", "POST", noteAction(expired.id, { note: "新的键" })),
-        422,
-      );
+      assert.deepEqual(await recovered.write(notesPath + "note", originalNote), originalNoteReceipt);
       assert.deepEqual(provider.calls(false), sourceCalls);
       assert.deepEqual(provider.calls(true), targetCalls);
     },

@@ -229,7 +229,7 @@ export async function authorSuite(directory: string, release?: unknown) {
       ? mediaAsset
       : e.type.startsWith("job.")
         ? job
-        : { id: 1 };
+        : e.type==="schedule.tick" ? {key:"review",intervalSeconds:60,scheduledAt:"2025-01-01T00:00:00Z"} : { id: 1 };
     add(
       "events." + e.type,
       [{ type: e.type, id: job.requestId, workspace: 1, resource }],
@@ -238,8 +238,16 @@ export async function authorSuite(directory: string, release?: unknown) {
           e.program,
           "handle",
           args,
-          host.allowed("background"),
-          host.call,
+          e.type === "schedule.tick"
+            ? host.allowed("background").filter((name) =>
+                !name.startsWith("media.") && !name.startsWith("assets.") && name !== "jobs.get")
+            : host.allowed("background"),
+          (name, args, signal) => {
+            if (e.type === "schedule.tick" && name === "notify.send" &&
+                !(args[0] as { recipient?: number } | null)?.recipient)
+              throw Error("请指定通知接收者");
+            return host.call(name, args, signal);
+          },
         ),
     );
   }

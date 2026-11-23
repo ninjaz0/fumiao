@@ -1,4 +1,7 @@
-import { deliverPluginEvent } from "@fumiao/platform/plugin-extensions.js";
+import {
+  enqueueScheduledTick,
+  deliverPluginEvent,
+} from "@fumiao/platform/plugin-extensions.js";
 import {StudioPackages} from "@fumiao/platform/studio-packages.js";
 import { StudioUpdates } from "@fumiao/platform/studio-updates.js";
 import { StoryboardQueue } from "@fumiao/original-api/storyboard-queue.js";
@@ -86,7 +89,8 @@ const eventTimer = setInterval(() => {
   if (stopping || eventBatch) return;
   eventBatch = (async () => {
     for (let i = 0; i < 16 && !stopping; i++) {
-      if (!(await deliverPluginEvent(p))) break;
+      const scheduled = await enqueueScheduledTick(p);
+      if (!(await deliverPluginEvent(p)) && !scheduled) break;
     }
   })()
     .catch(() => console.error("Plugin event delivery unavailable"))

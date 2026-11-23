@@ -1,5 +1,9 @@
 import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
 import { withQuotaAccounting } from "@fumiao/platform/usage-meter.js";
+import {
+  capacityEntries,
+  releaseCapacity,
+} from "@fumiao/platform/plugin-capacity.js";
 import { Payments } from "@fumiao/platform/payments.js";
 import { loadProgram } from "@fumiao/platform/plugin-program.js";
 import {
@@ -63,6 +67,27 @@ export class OriginalProviderController {
   packages(@Req() req: Request) {
     return this.admin(req, (actor) =>
       new StudioPackages(this.identity.p).list(actor),
+    );
+  }
+  @Get("plugins/:id/capacity")
+  entries(@Req() req: Request, @Param("id") id: string) {
+    return this.admin(req, () =>
+      capacityEntries(
+        this.identity.p.db,
+        id,
+        z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(2147483647)
+          .parse(req.query.offset ?? 0),
+      ),
+    );
+  }
+  @Post("plugins/:id/capacity/clean")
+  clean(@Req() req: Request, @Param("id") id: string, @Body() body: unknown) {
+    return this.admin(req, (actor) =>
+      releaseCapacity(this.identity.p.db, id, actor.id, body),
     );
   }
   @Post("plugins/import")

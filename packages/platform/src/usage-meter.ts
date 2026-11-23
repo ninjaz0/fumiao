@@ -25,6 +25,7 @@ async function writeUsage(sql: Sql, usage: Map<string, Usage>) {
 
 class QuotaMeter {
   private usage = new Map<string, Usage>();
+  readonly capacity = new Map<string, [string, string, number, number]>();
   private pending?: Promise<void>;
   private failure?: unknown;
   constructor(private readonly writer?: Sql) {}
@@ -63,7 +64,30 @@ class QuotaMeter {
     await this.pending;
     if (this.failure) throw this.failure;
     await this.drain(this.writer ?? fallback);
+    // The failed hook may roll back. Persist the pause after that transaction
+    // releases the capacity lock, then reconcile with committed usage.
+    for (const args of this.capacity.values())
+      await fallback.query(
+        "SELECT studio_plugin_pause_capacity($1,$2,$3,$4)",
+        args,
+      );
   }
+}
+
+export function recordCapacityLimit(
+  plugin: string,
+  reason: "data_keys" | "data_bytes" | "schedules",
+  used: number,
+  ceiling: number,
+) {
+  scopes
+    .getStore()
+    ?.capacity.set(JSON.stringify([plugin, reason]), [
+      plugin,
+      reason,
+      used,
+      ceiling,
+    ]);
 }
 
 export function measurePlugin(

@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "id": "example-scheduled-check",
+  "label": "定时巡检",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "extensionOnly": true,
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "data",
+      "schedule"
+    ],
+    "pages": [
+      {
+        "id": "checks",
+        "title": "定时巡检",
+        "icon": "film",
+        "audience": "admin",
+        "actions": [
+          {
+            "id": "start",
+            "kind": "program"
+          },
+          {
+            "id": "stop",
+            "kind": "program"
+          }
+        ],
+        "program": "{\n  async view(input, host) {\n    const last = await host.data.get(\"last\");\n    return {\n      schema: 2,\n      title: \"定时巡检\",\n      blocks: [\n        {\n          type: \"list\",\n          empty: \"暂无记录\",\n          rows: [\n            {\n              id: \"review\",\n              title: \"每分钟巡检\",\n              status: last || \"尚无巡检记录\",\n              actions: [\n                { action: \"start\", label: \"开始巡检\" },\n                { action: \"stop\", label: \"取消巡检\" },\n              ],\n            },\n          ],\n        },\n      ],\n    };\n  },\n  async action(id, payload, input, host) {\n    if (id === \"start\") {\n      await host.schedule.register(\"review\", 60);\n      return { notice: \"已登记每分钟巡检\" };\n    }\n    await host.schedule.cancel(\"review\");\n    return { notice: \"已取消巡检\" };\n  },\n}"
+      }
+    ],
+    "events": [
+      {
+        "type": "schedule.tick",
+        "program": "{\n  async handle(event, host) {\n    await host.data.put(\"last\", event.resource.scheduledAt);\n    return { key: event.resource.key };\n  },\n}"
+      }
+    ]
+  }
+}

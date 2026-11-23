@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "id": "example-scheduled-check",
+  "label": "定时巡检",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "extensionOnly": true,
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "data",
+      "schedule"
+    ],
+    "pages": [
+      {
+        "id": "checks",
+        "title": "定时巡检",
+        "icon": "film",
+        "audience": "admin",
+        "actions": [
+          {
+            "id": "start",
+            "kind": "program"
+          },
+          {
+            "id": "stop",
+            "kind": "program"
+          }
+        ],
+        "programFile": "page.js"
+      }
+    ],
+    "events": [
+      {
+        "type": "schedule.tick",
+        "programFile": "tick.js"
+      }
+    ]
+  }
+}

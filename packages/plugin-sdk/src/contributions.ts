@@ -97,12 +97,19 @@ export const hostCapabilities = [
   "media",
   "assets",
   "notify",
+  "schedule",
   "jobs",
   "secrets",
 ] as const;
 export type HostCapability = (typeof hostCapabilities)[number];
 
-/** Shared by Studio and the plugin author's local host. Sizes refer to UTF-8 JSON. */
+export const scheduleKey = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/);
+export const scheduleInterval = z.number().int().min(60).max(31536000);
+export const scheduleLimit = 64;
+
+/** Sizes refer to UTF-8 JSON, including quotes around strings. */
 export const dataLimits = {
   dataValueBytes: 256 * 1024,
   dataPluginBytes: 16 * 1024 * 1024,
@@ -120,6 +127,8 @@ export const dataLimits = {
  * |-------------|---------------------------------------------|------------------------------------------------|
  * | jobs.submit | { key, kind, draft } | { id } |
  * | jobs.get | job public ID | { id, kind, model, state } |
+ * | schedule.register | workspace key, interval in seconds | true |
+ * | schedule.cancel | workspace key | whether a registration was cancelled |
  * | notify.send | { key, title, message, recipient? } | { id } |
  * | assets.metadata | asset public ID | workspace asset metadata |
  * | assets.signedUrl | asset public ID, optional { ttlSeconds } | { url, expiresAt } |
@@ -139,6 +148,8 @@ export const dataLimits = {
  * followed. A failed call rejects with an Error carrying a short message.
  */
 export const hostFunctions = {
+  "schedule.register": { capability: "schedule", access: "write" },
+  "schedule.cancel": { capability: "schedule", access: "write" },
   "jobs.submit": { capability: "jobs", access: "write" },
   "jobs.get": { capability: "jobs", access: "read" },
   "notify.send": { capability: "notify", access: "write" },
@@ -275,6 +286,7 @@ export const eventTypes = [
   "asset.created",
   "member.added",
   "member.removed",
+  "schedule.tick",
 ] as const;
 const gatewayPath = z
   .string()
@@ -465,6 +477,10 @@ export function contributionProblems(
   if (caps.has("nodes") && !(context.mode === "pull" && context.hasProgram))
     problems.push("节点能力需要 pull 模式的节点程序");
   if (c.nodePools && !caps.has("nodes")) problems.push("节点池需要 nodes 能力");
+  if (
+    caps.has("schedule") !== !!c.events?.some((e) => e.type === "schedule.tick")
+  )
+    problems.push("定时能力与 schedule.tick 处理器必须同时声明");
   if (caps.has("secrets") && !caps.has("http"))
     problems.push("密钥注入需要 http 能力");
   if (caps.has("http") !== !!c.http)

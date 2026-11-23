@@ -12,7 +12,7 @@ import {
 } from "@fumiao/plugin-sdk/contributions.js";
 import { one, type Sql } from "./db.js";
 import type { Actor, Platform } from "./platform.js";
-import { PluginHost } from "./plugin-host.js";
+import { PluginHost, lockPluginData } from "./plugin-host.js";
 import { PluginMedia } from "./plugin-media.js";
 import { runProgram } from "./plugin-program.js";
 import { DomainError, requireValue } from "./security.js";
@@ -251,6 +251,30 @@ export async function resourceAction(
   }
 }
 
+/** Coalesce all elapsed periods to one delivery, anchored to the original cadence. */
+export async function enqueueScheduledTick(p: Platform) {
+  const { rows } = await p.db.query(`
+    WITH due AS (
+      SELECT s.*,sub.id AS subscription,sub.version,statement_timestamp() AS observed
+      FROM studio_plugin_schedules s JOIN studio_event_subscriptions sub
+        ON sub.plugin_id=s.plugin_id AND sub.topic='schedule.tick'
+      WHERE s.next_at<=statement_timestamp()
+        AND NOT EXISTS(SELECT 1 FROM studio_event_deliveries d WHERE d.schedule_id=s.id AND NOT d.dead)
+        AND NOT EXISTS(SELECT 1 FROM studio_plugin_active_pauses q WHERE q.plugin_id=s.plugin_id)
+      ORDER BY s.next_at,s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED
+    ), advanced AS (
+      UPDATE studio_plugin_schedules s SET next_at=due.next_at+
+        (floor(extract(epoch FROM due.observed-due.next_at)/due.interval_seconds)+1)
+        * due.interval_seconds * interval '1 second'
+      FROM due WHERE s.id=due.id RETURNING due.*
+    )
+    INSERT INTO studio_event_deliveries(subscription,plugin_id,version,topic,workspace_id,resource,schedule_id)
+    SELECT subscription,plugin_id,version,'schedule.tick',workspace_id,
+           jsonb_build_object('key',key,'scheduledAt',next_at,'intervalSeconds',interval_seconds),id FROM advanced
+    ON CONFLICT (schedule_id) WHERE schedule_id IS NOT NULL AND NOT dead DO NOTHING RETURNING id`);
+  return rows.length > 0;
+}
+
 // Claim and acknowledge in one transaction. SKIP LOCKED allows several workers.
 // A savepoint rolls back guest writes before persisting a retry or dead letter.
 export async function deliverPluginEvent(p: Platform): Promise<boolean> {
@@ -260,7 +284,7 @@ export async function deliverPluginEvent(p: Platform): Promise<boolean> {
       const d = await one(
         sql,
         `SELECT d.*,w.public_id AS space_number FROM studio_event_deliveries d JOIN workspaces w ON w.id=d.workspace_id
-        WHERE NOT dead AND available_at<=now() AND NOT EXISTS (SELECT 1 FROM studio_plugin_quota_windows q WHERE q.plugin_id=d.plugin_id AND q.paused_at<=d.created_at AND q.resets_at>clock_timestamp()) ORDER BY available_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`,
+        WHERE NOT dead AND available_at<=now() AND NOT EXISTS (SELECT 1 FROM studio_plugin_active_pauses q WHERE q.plugin_id=d.plugin_id AND q.paused_at<=d.created_at) ORDER BY available_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED`,
       );
       if (!d) return false;
       const pkg = await one(
@@ -268,7 +292,18 @@ export async function deliverPluginEvent(p: Platform): Promise<boolean> {
         active + " AND p.id=$1 AND p.version=$2 FOR UPDATE OF p",
         [d.plugin_id, d.version],
       );
-      const grants = pkg && packageContributions(pkg);
+      // A queued tick belongs to one registration. Cancel/re-register gets a new identity.
+      if (d.schedule_id) await lockPluginData(sql, d.plugin_id);
+      const registration =
+        !d.schedule_id ||
+        (await one(
+          sql,
+          `UPDATE studio_plugin_schedules SET next_at=CASE WHEN next_at<=statement_timestamp()
+          THEN next_at+(floor(extract(epoch FROM statement_timestamp()-next_at)/interval_seconds)+1)*interval_seconds*interval '1 second'
+          ELSE next_at END WHERE id=$1 RETURNING id`,
+          [d.schedule_id],
+        ));
+      const grants = registration && pkg && packageContributions(pkg);
       const hook = grants?.events?.find((e) => e.type === d.topic);
       if (
         hook &&

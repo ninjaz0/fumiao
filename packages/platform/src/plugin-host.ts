@@ -1,6 +1,6 @@
 import { jobCall, type SubmitPluginGeneration } from "./plugin-jobs.js";
 import { sendPluginNotification } from "./plugin-notifications.js";
-import { measurePlugin } from "./usage-meter.js";
+import { measurePlugin, recordCapacityLimit } from "./usage-meter.js";
 import { Readable } from "node:stream";
 import type { PluginMedia } from "./plugin-media.js";
 import { lookup as resolve } from "node:dns";
@@ -8,6 +8,7 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { z } from "zod";
 import {
+  scheduleKey, scheduleInterval, scheduleLimit,
   dataLimits,
   hostFunctions,
   type HostCapability,
@@ -317,7 +318,7 @@ export class PluginHost {
     // owns a savepoint, so serialize its other database calls on that connection.
     if (
       name.startsWith("http.") ||
-      (!name.startsWith("data.") && !this.granted.includes("jobs.submit"))
+      (!name.startsWith("schedule.") && !name.startsWith("data.") && !this.granted.includes("jobs.submit"))
     ) return this.invoke(name, args, signal);
     const call = this.pending.then(() => this.invoke(name, args, signal));
     this.pending = call.catch(() => {});
@@ -338,6 +339,9 @@ export class PluginHost {
     requireValue(this.granted.includes(fn), 403, "插件未声明此宿主能力");
     this.used[fn] = (this.used[fn] ?? 0) + 1;
     switch (fn) {
+      case "schedule.register":
+      case "schedule.cancel":
+        return this.schedule(fn, args);
       case "jobs.submit":
       case "jobs.get":
         requireValue(this.invocation, 403, "无法访问工作区任务");
@@ -513,6 +517,52 @@ export class PluginHost {
     };
   }
 
+  private async schedule(fn: HostFunction, args: unknown[]) {
+    const { pluginId, workspace } = this.grant;
+    const name = scheduleKey.safeParse(args[0]);
+    requireValue(name.success, 400, "定时任务名称无效");
+    const params = [pluginId, workspace, name.data];
+    await lockPluginData(this.sql, pluginId);
+    if (fn === "schedule.cancel") {
+      requireValue(args.length === 1, 400, "取消定时任务参数无效");
+      return !!(await one(
+        this.sql,
+        "DELETE FROM studio_plugin_schedules WHERE plugin_id=$1 AND workspace_id=$2 AND key=$3 RETURNING id",
+        params,
+      ));
+    }
+    const interval = scheduleInterval.safeParse(args[1]);
+    requireValue(
+      args.length === 2 && interval.success,
+      400,
+      "定时间隔须为 60 秒至一年",
+    );
+    const current = await one(
+      this.sql,
+      "SELECT interval_seconds FROM studio_plugin_schedules WHERE plugin_id=$1 AND workspace_id=$2 AND key=$3",
+      params,
+    );
+    if (!current) {
+      const { count } = await one(
+        this.sql,
+        "SELECT count(*)::int AS count FROM studio_plugin_schedules WHERE plugin_id=$1",
+        [pluginId],
+      );
+      if (count >= scheduleLimit) {
+        recordCapacityLimit(pluginId, "schedules", count, scheduleLimit);
+        throw new DomainError(429, "插件定时任务数量超过上限");
+      }
+    }
+    if (current?.interval_seconds !== interval.data)
+      await this.sql.query(
+        `INSERT INTO studio_plugin_schedules(plugin_id,workspace_id,key,interval_seconds,next_at)
+        VALUES($1,$2,$3,$4,clock_timestamp()+make_interval(secs=>$4::int))
+        ON CONFLICT(plugin_id,workspace_id,key) DO UPDATE SET interval_seconds=excluded.interval_seconds,next_at=excluded.next_at`,
+        [...params, interval.data],
+      );
+    return true;
+  }
+
   private async data(fn: HostFunction, args: unknown[]) {
     const { pluginId, workspace } = this.grant;
     const options = scope.safeParse(args[fn === "data.put" ? 2 : 1]);
@@ -581,19 +631,20 @@ export class PluginHost {
       target === "global"
         ? "(plugin_id,key) WHERE scope='global'"
         : "(plugin_id,workspace_id,key) WHERE scope='workspace'";
-    const stored = await one(
+    const usage = await one(
       this.sql,
       `WITH usage AS (
-         SELECT coalesce(sum(bytes),0) AS bytes,count(*) AS keys,
+         SELECT coalesce(sum(bytes),0)::float8 AS bytes,count(*)::int AS keys,
            max(bytes) FILTER (WHERE ${where.clause} AND key=$${n + 1}) AS previous
          FROM studio_plugin_data WHERE plugin_id=$1
-       )
+       ), stored AS (
        INSERT INTO studio_plugin_data(plugin_id,scope,workspace_id,key,value,bytes)
        SELECT $1,'${target}',${target === "global" ? "NULL" : "$2::uuid"},$${n + 1},$${n + 2}::jsonb,$${n + 3}::int FROM usage
        WHERE bytes-coalesce(previous,0)+$${n + 3}::int <= $${n + 4}
          AND keys+(previous IS NULL)::int <= $${n + 5}
        ON CONFLICT ${conflict} DO UPDATE SET value=excluded.value,bytes=excluded.bytes,updated_at=now()
-       RETURNING 1`,
+       RETURNING 1)
+       SELECT usage.*,EXISTS(SELECT 1 FROM stored) AS saved FROM usage`,
       [
         ...where.params,
         name.data,
@@ -603,7 +654,13 @@ export class PluginHost {
         hostLimits.dataPluginKeys,
       ],
     );
-    requireValue(stored, 413, "插件数据超过容量上限");
+    if (!usage.saved) {
+      if (usage.keys + Number(usage.previous === null) > hostLimits.dataPluginKeys)
+        recordCapacityLimit(pluginId, "data_keys", usage.keys, hostLimits.dataPluginKeys);
+      if (usage.bytes - (usage.previous ?? 0) + bytes > hostLimits.dataPluginBytes)
+        recordCapacityLimit(pluginId, "data_bytes", usage.bytes, hostLimits.dataPluginBytes);
+      throw new DomainError(413, "插件数据超过容量上限");
+    }
     return true;
   }
 
@@ -621,7 +678,7 @@ const lower = (headers: Record<string, string>) =>
 
 // Menu actions, canvas nodes and chat tools can run on different connections.
 // Global keys and all workspace keys share the same capacity for a plugin.
-async function lockPluginData(sql: Sql, plugin: string) {
+export async function lockPluginData(sql: Sql, plugin: string) {
   await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
     "studio-plugin-data:" + plugin,
   ]);
@@ -630,6 +687,17 @@ async function lockPluginData(sql: Sql, plugin: string) {
 /** Removal completed: plugin data does not survive a later reinstall. */
 export async function purgePluginData(sql: Sql, pluginId: string) {
   await lockPluginData(sql, pluginId);
+  if (
+    (
+      await one(
+        sql,
+        "SELECT to_regclass('studio_plugin_schedules') IS NOT NULL AS ok",
+      )
+    ).ok
+  )
+    await sql.query("DELETE FROM studio_plugin_schedules WHERE plugin_id=$1", [
+      pluginId,
+    ]);
   await sql.query("DELETE FROM studio_plugin_data WHERE plugin_id=$1", [
     pluginId,
   ]);

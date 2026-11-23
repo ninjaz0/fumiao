@@ -1,5 +1,5 @@
 import { measurePlugin } from "./usage-meter.js";
-import { quotaLabels } from "./plugin-quotas.js";
+import { capacityLabels, quotaLabels } from "./plugin-quotas.js";
 import {
   addressPause,
   connectionBase,
@@ -432,6 +432,8 @@ function permissionSummary(
     );
   if (next.hostCapabilities.includes("jobs"))
     lines.push(added("成员操作可提交生成任务、按模型价格冻结工作区积分，并查询本插件为其提交的任务", !prior?.hostCapabilities.includes("jobs")));
+  if (next.hostCapabilities.includes("schedule"))
+    lines.push(added("在工作区注册定时任务，由 Worker 自动触发", !prior?.hostCapabilities.includes("schedule")));
   if (next.hostCapabilities.includes("notify"))
     lines.push(added("向当前工作区用户发送站内通知", !prior?.hostCapabilities.includes("notify")));
   if (next.hostCapabilities.includes("assets"))
@@ -1168,12 +1170,28 @@ export class StudioPackages {
          FROM studio_plugin_quota_windows WHERE plugin_id=ANY($1::text[]) AND paused_for IS NOT NULL AND resets_at>clock_timestamp()`,
         [rows.map((r) => r.id)],
       );
+      const capacity = (
+        await one(
+          this.p.db,
+          "SELECT to_regclass('studio_plugin_capacity_pauses') AS ok",
+        )
+      ).ok
+        ? (
+            await this.p.db.query(
+              "SELECT plugin_id,reason FROM studio_plugin_capacity_pauses WHERE plugin_id=ANY($1::text[]) ORDER BY reason",
+              [rows.map((r) => r.id)],
+            )
+          ).rows
+        : [];
       const recent = await this.p.db.query(
         `SELECT DISTINCT ON (plugin_id) plugin_id,action_id,created_at FROM studio_plugin_audit
          WHERE page_id='quota' AND action_id IN ('paused','resumed') AND kind IS NULL AND plugin_id=ANY($1::text[]) ORDER BY plugin_id,id DESC`,
         [rows.map((r) => r.id)],
       );
       for (const row of rows) {
+        row.capacityPauses = capacity
+          .filter((p) => p.plugin_id === row.id)
+          .map((p) => capacityLabels[p.reason]);
         const quota = quotas.rows.find((q) => q.plugin_id === row.id);
         row.quotaPause = quota
           ? {
