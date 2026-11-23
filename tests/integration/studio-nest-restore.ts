@@ -11,6 +11,7 @@ import {
 } from "@aws-sdk/client-s3";
 import sharp from "sharp";
 import { one } from "@fumiao/platform/db.js";
+import { admitPluginWork } from "@fumiao/platform/plugin-quotas.js";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import type { chatProviderFixture } from "../helpers/chat-provider.js";
 import type { studioPayment } from "./studio-nest-payment.js";
@@ -132,7 +133,7 @@ export async function restoreStudioObjects(target: Bucket, directory: string) {
 
 export async function restoreSnapshot(
   platform: Platform,
-  includeQueueHealth = true,
+  includeWorkerState = true,
 ) {
   const tables = [
     "users",
@@ -154,8 +155,12 @@ export async function restoreSnapshot(
     "job_assets",
     "job_events",
     "outbox",
-    "gpu_nodes",
-    "gpu_pairings",
+    "nodes",
+    "node_pairings",
+    "studio_plugin_quota_policy",
+    ...(includeWorkerState
+      ? ["studio_plugin_quota_windows", "studio_plugin_audit"]
+      : []),
     "documents",
     "document_assets",
     "canvas_documents",
@@ -176,7 +181,7 @@ export async function restoreSnapshot(
       tables.map(async (table) => {
         // The live worker refreshes provider health independently of replay.
         const record =
-          table === "connections" && !includeQueueHealth
+          table === "connections" && !includeWorkerState
             ? "(to_jsonb(t) - '{queue_health,queue_health_revision,queue_refresh_token,queue_refresh_until}'::text[])"
             : "row_to_json(t)";
         const { rows } = await platform.db.query(
@@ -523,6 +528,17 @@ export async function prepareStudioRestore(
   );
   pauseWorker();
   await inflight.checkpoint();
+  const quotaPlugin = "restore-quota-probe";
+  await source.db.query(
+    "SELECT studio_plugin_charge_quota($1,cpu_ms+1,0,0) FROM studio_plugin_quota_policy",
+    [quotaPlugin],
+  );
+  // Keep the synthetic pause active even when the drill starts near a window boundary.
+  await source.db.query(
+    "UPDATE studio_plugin_quota_windows SET resets_at=clock_timestamp()+interval '1 hour' WHERE plugin_id=$1",
+    [quotaPlugin],
+  );
+  await assert.rejects(admitPluginWork(source.db, quotaPlugin), /窗口重置/);
   const queued = await chat("停机时尚未提交上游");
   const runningRow = await durableTurn(interrupted.draft.uid);
   assert.equal(runningRow.state, "held");
@@ -545,6 +561,24 @@ export async function prepareStudioRestore(
   );
 
   return async (target: Platform, targetOrigin: string, targetS3: Bucket) => {
+    await assert.rejects(admitPluginWork(target.db, quotaPlugin), /窗口重置/);
+    await target.db.query(
+      "UPDATE studio_plugin_quota_windows SET started_at=clock_timestamp()-interval '2 hours',resets_at=clock_timestamp()-interval '1 hour' WHERE plugin_id=$1",
+      [quotaPlugin],
+    );
+    await admitPluginWork(target.db, quotaPlugin);
+    await until("restored worker records quota recovery", async () => {
+      const { rows } = await target.db.query(
+        "SELECT action_id FROM studio_plugin_audit WHERE plugin_id=$1 AND page_id='quota' ORDER BY id",
+        [quotaPlugin],
+      );
+      if (rows.length < 2) return undefined;
+      assert.deepEqual(
+        rows.map((row) => row.action_id),
+        ["paused", "resumed"],
+      );
+      return true;
+    });
     const recovered = studio(targetOrigin, client.cookie);
     const recoveredMember = studio(targetOrigin, member.cookie);
     const { outputs, spent } = await inflight.verify(target, recovered);

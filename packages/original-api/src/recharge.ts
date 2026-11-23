@@ -247,7 +247,7 @@ export class OriginalRecharge {
       );
       const old = await one(
         sql,
-        "SELECT *,$2::bigint AS workspace FROM original_recharge_orders WHERE uid=$1",
+        `SELECT r.*,$2::bigint AS workspace,${methodLabel} FROM original_recharge_orders r WHERE r.uid=$1`,
         [input.uid, workspace.public_id],
       );
       if (old) {
@@ -319,16 +319,16 @@ export class OriginalRecharge {
     } catch {
       const row = await one(
         this.p.db,
-        `UPDATE original_recharge_orders SET state=CASE WHEN state='paid' THEN state ELSE 'unconfirmed' END
-         WHERE id=$1 RETURNING *,$2::bigint AS workspace`,
+        `UPDATE original_recharge_orders r SET state=CASE WHEN state='paid' THEN state ELSE 'unconfirmed' END
+         WHERE id=$1 RETURNING r.*,$2::bigint AS workspace,${methodLabel}`,
         [order.id, order.workspace],
       );
       return publicOrder(readOrder(row));
     }
     const row = await one(
       this.p.db,
-      `UPDATE original_recharge_orders SET checkout=$2,trade_id=COALESCE(trade_id,$3),expires=$4
-       WHERE id=$1 RETURNING *,$5::bigint AS workspace`,
+      `UPDATE original_recharge_orders r SET checkout=$2,trade_id=COALESCE(trade_id,$3),expires=$4
+       WHERE id=$1 RETURNING r.*,$5::bigint AS workspace,${methodLabel}`,
       [
         order.id,
         receipt.checkout,
