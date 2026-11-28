@@ -3,6 +3,7 @@ import { Download, Film, Music, Package, Sparkles } from "lucide-react";
 import { mediaDownloadFilename } from "@fumiao/plugin-sdk/media-filename";
 import { directorExportAssetBusy, directorLocalScriptDraft, directorScriptConflict } from "@fumiao/web-compat/director.js";
 import { api, ApiError } from "./api";
+import { OptionSelect } from "./OptionSelect";
 import type { CanvasBgm } from "./types";
 
 type Exporter = {
@@ -135,15 +136,13 @@ export function Composition({
     [pollError, setPollError] = useState(""),
     [preview, setPreview] = useState<string | null>(null);
   const [bgmPrompt, setBgmPrompt] = useState(defaultBgmPrompt);
-  const [bgmModel, setBgmModel] = useState(bgmModels[0]?.id ?? "");
+  const [selectedBgmModel, setBgmModel] = useState("");
+  const bgmModel = bgmModels.find(({ id }) => id === selectedBgmModel)?.id ?? bgmModels[0]?.id;
   const [bgmBusy, setBgmBusy] = useState(false);
   const [bgmNotice, setBgmNotice] = useState("");
   useEffect(() => {
     if (!bgmPrompt && defaultBgmPrompt) setBgmPrompt(defaultBgmPrompt);
   }, [defaultBgmPrompt]);
-  useEffect(() => {
-    if (!bgmModel && bgmModels.length) setBgmModel(bgmModels[0].id);
-  }, [bgmModels]);
   const [exporters, setExporters] = useState<Exporter[] | undefined>(),
     [selected, select] = useState("");
   const reload = useRef<(() => Promise<void>) | null>(null);
@@ -292,34 +291,65 @@ export function Composition({
     }
   };
   const episodeTitle = scope === "episode";
+  const description = episodeTitle
+    ? "按本集片单使用已采用视频合成 MP4，最多 30 镜、5 分钟。"
+    : isProjectExporter
+      ? "按精准素材时长打包 NLE 工程文件与相对路径媒体，解压后可直接拖入剪映专业版、Final Cut Pro 或达芬奇继续精剪。"
+      : "旁白替换对应镜头的原音轨，较长的旁白会延长尾帧停留。字幕按句分配时间，可下载调整。";
+  const bgmChoices = [
+    { value: "", label: "不使用背景音乐" },
+    ...(audioAssets ?? []).map((a) => ({ value: a.id, label: a.label })),
+    ...(bgm?.asset_id && !audioAssets?.some((a) => a.id === bgm.asset_id)
+      ? [{ value: bgm.asset_id, label: "已挂载的背景音乐" }]
+      : []),
+  ];
   return (
     <section className="shot-composition" aria-label={episodeTitle ? "本集成片预览与导出" : "全画布成片预览与导出"}>
+      <div className="composition-heading">
+        <div className="composition-title">
+          <h3>{episodeTitle ? "本集成片" : "全画布成片"}</h3>
+          <p>{description}</p>
+        </div>
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || (!recoverEpisode && (pending || !ready || exporters?.length === 0))}
+          onClick={() => episodeTitle ? void submitEpisode(showConfirmedScript, recoverEpisode) : void submitCanvas()}
+        >
+          {isProjectExporter ? <Package size={16} /> : <Film size={16} />}
+          {busy ? "提交中…" : recoverEpisode ? "恢复本集合成提交" : pending
+            ? isProjectExporter
+              ? "打包中…"
+              : "合成中…"
+            : isProjectExporter
+                ? "打包导出"
+                : episodeTitle ? (showConfirmedScript ? `合成已确认剧本版本 ${episode?.scriptRevision}` : "合成本集") : "合成预览"}
+        </button>
+      </div>
       {exporters && exporters.length > 1 && (
-        <label className="composition-exporter-select">
-          导出格式{" "}
-          <select
-            aria-label="导出器"
-            value={chosen?.key}
-            onChange={(e) => select(e.target.value)}
-          >
-            {exporters.map((x) => (
-              <option key={x.key} value={x.key}>
-                {x.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="composition-exporter-select">
+          <span>导出格式</span>
+          <OptionSelect
+            ariaLabel="导出器"
+            value={chosen?.key ?? ""}
+            options={exporters.map((x) => ({ value: x.key, label: x.title }))}
+            onChange={select}
+          />
+        </div>
       )}
       {onMixChange && (
-        <div className="composition-mix-box">
-          <label>
-            <Music size={14} />
-            背景音乐 (BGM)
-            <select
-              aria-label="背景音乐"
+        <div className="composition-mix-box" role="group" aria-label="混音与配乐">
+          <div className="composition-mix-row">
+            <span className="composition-mix-label">
+              <Music size={14} aria-hidden="true" />
+              背景音乐 (BGM)
+            </span>
+            <OptionSelect
+              ariaLabel="背景音乐"
               value={bgm?.asset_id || ""}
-              onChange={(e) => {
-                const asset_id = e.target.value || null;
+              options={bgmChoices}
+              onChange={(value) => {
+                const asset_id = value || null;
                 onMixChange({
                   bgm: asset_id
                     ? {
@@ -331,16 +361,41 @@ export function Composition({
                     : null,
                 });
               }}
-            >
-              <option value="">不使用背景音乐</option>
-              {(audioAssets ?? []).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {onGenerateBgm && (
+            />
+          </div>
+          {bgm?.asset_id && (
+            <>
+              <label className="composition-mix-row composition-mix-volume">
+                <span className="composition-mix-label">BGM 音量</span>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={bgm.volume ?? 0.35}
+                  onChange={(e) =>
+                    onMixChange({
+                      bgm: { ...bgm, volume: Number(e.target.value) },
+                    })
+                  }
+                />
+                <span className="fm-number">{Math.round((bgm.volume ?? 0.35) * 100)}%</span>
+              </label>
+              <label className="composition-mix-check">
+                <input
+                  type="checkbox"
+                  checked={bgm.ducking !== false}
+                  onChange={(e) =>
+                    onMixChange({
+                      bgm: { ...bgm, ducking: e.target.checked },
+                    })
+                  }
+                />
+                旁白/对白自动闪避 BGM（Auto-Ducking）
+              </label>
+            </>
+          )}
+          {onGenerateBgm && (bgmModels.length ? (
             <div className="composition-bgm-gen" aria-label="AI 视频驱动配乐生成">
               <input
                 type="text"
@@ -351,19 +406,13 @@ export function Composition({
                 placeholder="输入配乐风格、乐器与情绪（默认结合当前分镜生成）"
                 onChange={(e) => setBgmPrompt(e.target.value)}
               />
-              {bgmModels.length > 0 && (
-                <select
-                  className="fm-bgm-select"
-                  aria-label="AI 配乐引擎"
-                  value={bgmModel}
-                  onChange={(e) => setBgmModel(e.target.value)}
-                >
-                  {bgmModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+              {bgmModels.length > 1 && (
+                <OptionSelect
+                  ariaLabel="AI 配乐引擎"
+                  value={bgmModel ?? ""}
+                  options={bgmModels.map((m) => ({ value: m.id, label: m.label }))}
+                  onChange={setBgmModel}
+                />
               )}
               <button
                 type="button"
@@ -389,43 +438,14 @@ export function Composition({
                 <Sparkles size={14} />
                 {bgmBusy || bgmGenerating ? "配乐生成中…" : "AI 生成配乐并挂载"}
               </button>
-              {!bgmModels.length && (
-                <small>请管理员在「设置 → 插件」启用 BGM 配乐插件（如 bgm-generator）后使用。</small>
-              )}
               {bgmNotice && <small role="status">{bgmNotice}</small>}
             </div>
-          )}
-          {bgm?.asset_id && (
-            <>
-              <label>
-                BGM 音量 {Math.round((bgm.volume ?? 0.35) * 100)}%
-                <input
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  value={bgm.volume ?? 0.35}
-                  onChange={(e) =>
-                    onMixChange({
-                      bgm: { ...bgm, volume: Number(e.target.value) },
-                    })
-                  }
-                />
-              </label>
-              <label className="composition-mix-check">
-                <input
-                  type="checkbox"
-                  checked={bgm.ducking !== false}
-                  onChange={(e) =>
-                    onMixChange({
-                      bgm: { ...bgm, ducking: e.target.checked },
-                    })
-                  }
-                />
-                旁白/对白自动闪避 BGM（Auto-Ducking）
-              </label>
-            </>
-          )}
+          ) : (
+            <p className="composition-bgm-hint">
+              <Sparkles size={13} aria-hidden="true" />
+              <span>AI 配乐暂不可用：请管理员在「设置 → 插件」启用 BGM 配乐插件（如 bgm-generator）后使用。</span>
+            </p>
+          ))}
           <label className="composition-mix-check">
             <input
               type="checkbox"
@@ -436,29 +456,6 @@ export function Composition({
           </label>
         </div>
       )}
-      <div className="composition-heading">
-        <h3>{episodeTitle ? "本集成片" : "全画布成片"}</h3>
-        <button
-          type="button"
-          className="primary"
-          disabled={busy || (!recoverEpisode && (pending || !ready || exporters?.length === 0))}
-          onClick={() => episodeTitle ? void submitEpisode(showConfirmedScript, recoverEpisode) : void submitCanvas()}
-        >
-          {isProjectExporter ? <Package size={16} /> : <Film size={16} />}
-          {busy ? "提交中…" : recoverEpisode ? "恢复本集合成提交" : pending
-            ? isProjectExporter
-              ? "打包中…"
-              : "合成中…"
-            : isProjectExporter
-                ? "打包导出"
-                : episodeTitle ? (showConfirmedScript ? `合成已确认剧本版本 ${episode?.scriptRevision}` : "合成本集") : "合成预览"}
-        </button>
-      </div>
-      <p>
-        {episodeTitle ? "按本集片单使用已采用视频合成 MP4，最多 30 镜、5 分钟。" : isProjectExporter
-          ? "按精准素材时长打包 NLE 工程文件与相对路径媒体，解压后可直接拖入剪映专业版、Final Cut Pro 或达芬奇继续精剪。"
-          : "旁白替换对应镜头的原音轨，较长的旁白会延长尾帧停留。字幕按句分配时间，可下载调整。"}
-      </p>
       {exporters?.length === 0 && (
         <p role="status">请管理员在设置中安装并启用画布导出器。</p>
       )}

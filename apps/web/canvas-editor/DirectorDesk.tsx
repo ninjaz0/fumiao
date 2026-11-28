@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, BookOpen, Crosshair, ListVideo, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpen, Check, Clapperboard, Crosshair, ImageOff, ListVideo, Package, Plus, X } from "lucide-react";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { canvasTailSourceId, directorAdoptionBasis, directorAudioEvidenceMismatch, directorAudioTargets, directorBasis, directorMissingApproval, directorShotIds, directorTargetKey, directorVideoSelection, episodeMaxSeconds, episodeMaxShots, type DirectorAudioInputs, type DirectorShotInputs, type DirectorTarget, type DirectorVideoSelection } from "@fumiao/web-compat/director.js";
 import { Composition } from "./Composition";
+import { OptionSelect } from "./OptionSelect";
 import { VideoVersions } from "./VideoVersions";
 import { directorGenerationTargets } from "./director-batch";
 import { scriptApi, type ScriptDocumentDetail } from "./script-api";
@@ -337,6 +338,7 @@ export function DirectorDesk({
     if (!targets.length) throw new Error("所选音频已就绪或正在生成。");
     await onPrecheck(targets, only ? "对白单句预检" : "音频生成预检");
   };
+  const joinable = videoNodes.filter((item) => !order.includes(item.id));
   const tailSource = node?.tail_inherited && videoNodes.find((item) => item.id === canvasTailSourceId(document, node.id));
   const imageRefs = document.edges.flatMap((edge) => {
     if (edge.target !== nodeId) return [];
@@ -356,12 +358,57 @@ export function DirectorDesk({
     return { binding, pack, affected, text };
   });
 
+  const shotProgress = (shot: CanvasNode) => {
+    const saved = production?.shots?.find((item) => item.node_id === shot.id);
+    const inspection = checked?.get(shot.id);
+    const live = inspection?.value;
+    const selectedVideo = adoptedVideo(shot, runs).media;
+    return {
+      story: Boolean(saved?.story_basis && (!inspection || live?.story_basis === saved.story_basis)),
+      material: Boolean(saved?.material_basis && (!inspection || live?.material_basis === saved.material_basis)),
+      video: Boolean(selectedVideo && live && !directorMissingApproval(live, saved) &&
+        inspection?.adoption && inspection.adoption === saved?.adoption_basis),
+      videoPending: Boolean(selectedVideo && !live),
+    };
+  };
+  const selectedVideoCount = videoNodes.filter((shot) => order.includes(shot.id) && adoptedVideo(shot, runs).media).length;
+  const step = !storyConfirmed ? "story" : !materialConfirmed ? "material" : adoptionConfirmed ? "done"
+    : candidates.length || adopted?.media ? "versions" : "generate";
+  const stepState = (key: "story" | "material" | "generate" | "versions", done: boolean) =>
+    done ? "done" : step === key ? "current" : "todo";
+  const storyState = stepState("story", storyConfirmed);
+  const materialState = stepState("material", materialConfirmed);
+  const generateState = stepState("generate", Boolean(candidates.length || adopted?.media));
+  const versionsState = stepState("versions", adoptionConfirmed);
+  const steps = [
+    { label: "分镜", state: storyState },
+    { label: "素材", state: materialState },
+    { label: "生成", state: generateState },
+    { label: "选版", state: versionsState },
+  ];
+  const actionClass = (key: typeof step) => step === key ? "primary" : "secondary";
+  const stepHead = (index: number, title: string, state: string, pill: string) => (
+    <header className="fm-director-card-head">
+      <span className="fm-director-step-no fm-number" data-state={state} aria-hidden="true">
+        {state === "done" ? <Check size={13} strokeWidth={2.4} /> : index}
+      </span>
+      <h3>{title}</h3>
+      <span className={"fm-director-pill is-" + state}>{pill}</span>
+    </header>
+  );
+
   return (
     <section className="fm-director-desk" aria-label="导演台" hidden={!active}>
       <header className="fm-director-header">
         <div>
           <h1>导演台</h1>
-          {production && <p>{order.length} 镜 · 剧本同步版本 {production.script_revision}</p>}
+          {production && (
+            <p className="fm-director-summary fm-number">
+              <span>{order.length} 镜</span>
+              <span>已选视频 {selectedVideoCount}/{order.length}</span>
+              <span>剧本同步版本 {production.script_revision}</span>
+            </p>
+          )}
           {production && excerptScript?.id === production.script_id && excerptScript.revision > production.script_revision && (
             <p className="fm-director-note">主剧本有新的已保存版本，可更新本集分镜。</p>
           )}
@@ -377,17 +424,23 @@ export function DirectorDesk({
       </header>
       {!production ? (
         <div className="fm-director-empty">
+          <Clapperboard size={26} strokeWidth={1.5} aria-hidden="true" />
           <p>从分集剧本选择镜头，建立本集片单。</p>
           <button type="button" className="primary" onClick={onChooseScript}>选择本集剧本</button>
         </div>
       ) : (
         <div className="fm-director-content">
           <aside className="fm-director-list" aria-label="本集片单">
-            <h2><ListVideo size={16} /> 本集片单</h2>
+            <h2>
+              <ListVideo size={16} /> 本集片单
+              <span className="fm-director-count fm-number">{order.length}</span>
+            </h2>
             <ol>
-              {order.map((id) => {
+              {order.map((id, index) => {
                 const shot = videoNodes.find((item) => item.id === id);
-                return shot && <li key={id}>
+                if (!shot) return null;
+                const progress = shotProgress(shot);
+                return <li key={id}>
                   <input
                     type="checkbox"
                     aria-label={`选择${shot.title}参与批量生成`}
@@ -398,55 +451,89 @@ export function DirectorDesk({
                     }}
                   />
                   <button type="button" aria-pressed={shot.id === node?.id} onClick={() => onSelectShot(id)}>
-                    <span>{shot.title}</span>
-                    <small>{shot.extra_params?.script_doc_id === production.script_id ? "主剧本" : "手动纳入"}</small>
+                    <span className="fm-director-list-no fm-number" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="fm-director-list-text">
+                      <span>{shot.title}</span>
+                      <small>{shot.extra_params?.script_doc_id === production.script_id ? "主剧本" : "手动纳入"}</small>
+                    </span>
+                    <span
+                      className="fm-director-progress"
+                      role="img"
+                      aria-label={`进度：分镜${progress.story ? "完成" : "待办"}，素材${progress.material ? "完成" : "待办"}，选版${progress.video ? "完成" : progress.videoPending ? "待核对" : "待办"}`}
+                    >
+                      <span data-done={progress.story} />
+                      <span data-done={progress.material} />
+                      <span data-done={progress.video} />
+                    </span>
                   </button>
                 </li>;
               })}
             </ol>
-            <div className="fm-director-actions">
-              <button type="button" className="secondary" disabled={pending || activeIndex <= 0} onClick={() => changeOrder(-1)}><ArrowUp size={14} /> 上移</button>
-              <button type="button" className="secondary" disabled={pending || activeIndex < 0 || activeIndex === order.length - 1} onClick={() => changeOrder(1)}><ArrowDown size={14} /> 下移</button>
+            <div className="fm-director-order">
+              <button type="button" className="secondary fm-director-icon" aria-label="上移" title="上移当前镜头" disabled={pending || activeIndex <= 0} onClick={() => changeOrder(-1)}><ArrowUp size={15} /></button>
+              <button type="button" className="secondary fm-director-icon" aria-label="下移" title="下移当前镜头" disabled={pending || activeIndex < 0 || activeIndex === order.length - 1} onClick={() => changeOrder(1)}><ArrowDown size={15} /></button>
               <button type="button" className="primary" disabled={!order.length || pending || orderConfirmed} onClick={() => void apply(onConfirmOrder)}>
+                {orderConfirmed && <Check size={15} />}
                 {pending ? "正在保存" : orderConfirmed ? "顺序已确认" : "保存并确认顺序"}
               </button>
             </div>
-            <div className="fm-director-actions fm-director-join">
-              <select aria-label="选择画布镜头" value={manualId} onChange={(event) => setManualId(event.target.value)}>
-                <option value="">选择画布镜头</option>
-                {videoNodes.filter((item) => !order.includes(item.id)).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-              </select>
+            <div className="fm-director-join">
+              <OptionSelect
+                ariaLabel="选择画布镜头"
+                value={manualId}
+                disabled={!joinable.length}
+                options={[
+                  { value: "", label: joinable.length ? "选择画布镜头" : "画布中没有可纳入的镜头" },
+                  ...joinable.map((item) => ({ value: item.id, label: item.title || "未命名镜头" })),
+                ]}
+                onChange={setManualId}
+              />
               <button type="button" className="secondary" disabled={!manualId || pending} onClick={() => changeMembership(manualId, true)}><Plus size={14} /> 纳入本集</button>
             </div>
             {error && <p role="alert" className="fm-sync-error">{error}</p>}
           </aside>
           <main className="fm-director-detail">
-            <h2>确认分镜</h2>
             {node ? (
               <>
                 <div className="fm-director-shot-head">
-                  <h3>{node.title}</h3>
+                  <div className="fm-director-shot-title">
+                    <span className="fm-director-eyebrow fm-number">镜头 {String(activeIndex + 1).padStart(2, "0")} / {order.length}</span>
+                    <h2>{node.title}</h2>
+                  </div>
                   <div className="fm-director-actions">
                     <button type="button" className="secondary" onClick={() => onFocusCanvas(node.id)}><Crosshair size={14} /> 定位画布</button>
                     <button type="button" className="secondary" disabled={pending} onClick={() => changeMembership(node.id, false)}><X size={14} /> 移出本集</button>
                   </div>
                 </div>
-                <section className="fm-director-card">
-                  <h4>镜头说明</h4>
-                  <p>{(inputs?.description ?? directorShotDescription(document, node)) || "尚未填写镜头说明。"}</p>
+                <ol className="fm-director-steps" aria-label="本镜进度">
+                  {steps.map(({ label, state }, index) => (
+                    <li key={label} data-state={state}>
+                      <span className="fm-director-step-no fm-number" data-state={state} aria-hidden="true">
+                        {state === "done" ? <Check size={12} strokeWidth={2.4} /> : index + 1}
+                      </span>
+                      {label}
+                    </li>
+                  ))}
+                </ol>
+                <section className="fm-director-card fm-director-step" data-state={storyState}>
+                  {stepHead(1, "确认分镜", storyState, storyConfirmed ? "已确认" : savedState?.story_basis && inputs ? "需重新确认" : "待确认")}
+                  <p className="fm-director-label">镜头说明</p>
+                  <p className="fm-director-description">{(inputs?.description ?? directorShotDescription(document, node)) || "尚未填写镜头说明。"}</p>
                   {shotDiff?.changes.preserve.length ? <p className="fm-director-note">本镜保留了画布修改。</p> : null}
                   {shotDiff && (shotDiff.changes.conflicts.length > 0 || shotDiff.changes.takeScript.length > 0) &&
                     <p className="fm-director-note">剧本与画布有新的差异，可在更新预览中选择采用的内容。</p>}
-                  <button type="button" className="secondary" disabled={!inputs?.story_basis || pending || storyConfirmed}
-                    onClick={() => inputs?.story_basis && void apply(() => onConfirmShot(node.id, "story_basis", inputs.story_basis!))}>
-                    {storyConfirmed ? "分镜已确认" : savedState?.story_basis && inputs ? "分镜已更新，重新确认" : "确认分镜"}
-                  </button>
+                  <div className="fm-director-card-foot">
+                    <button type="button" className={actionClass("story")} disabled={!inputs?.story_basis || pending || storyConfirmed}
+                      onClick={() => inputs?.story_basis && void apply(() => onConfirmShot(node.id, "story_basis", inputs.story_basis!))}>
+                      {storyConfirmed ? "分镜已确认" : savedState?.story_basis && inputs ? "分镜已更新，重新确认" : "确认分镜"}
+                    </button>
+                  </div>
                 </section>
-                <section className="fm-director-card">
-                  <h4>确认素材</h4>
-                  {inspected?.error && <p role="alert">{inspected.error}</p>}
+                <section className="fm-director-card fm-director-step" data-state={materialState}>
+                  {stepHead(2, "确认素材", materialState, materialConfirmed ? "已确认" : savedState?.material_basis && inputs ? "需重新确认" : "待确认")}
+                  {inspected?.error && <p role="alert" className="fm-sync-error">{inspected.error}</p>}
                   {!inspected && <p className="fm-director-note">{canvasSaved ? "正在检查生成素材…" : "画布保存后检查生成素材。"}</p>}
-                  {node.tail_inherited && <div>
+                  {node.tail_inherited && <div className="fm-director-callout">
                     <p>自动尾帧来源：{tailSource ? tailSource.title : "没有可用的上一镜"}。关闭自动继承后可确认素材。</p>
                     <div className="fm-director-actions">
                       {tailSource && <button type="button" className="secondary" disabled={pending} onClick={() => void apply(() => onFixTailFrame(tailSource.id, node.id))}>固定尾帧为首帧</button>}
@@ -458,10 +545,15 @@ export function DirectorDesk({
                   </div>}
                   {imageRefs.length > 0 && <ul className="fm-director-materials">
                     {imageRefs.map(({ edge, source, media, fixed, affected }) => <li key={edge.id}>
-                      {media && <img src={`/media/${media}?variant=thumb`} alt="" loading="lazy" />}
+                      <span className="fm-director-thumb" aria-hidden="true">
+                        {media ? <img src={`/media/${media}?variant=thumb`} alt="" loading="lazy" /> : <ImageOff size={18} />}
+                      </span>
                       <div>
-                        <strong>{source.title}</strong>
-                        <small>{media ? fixed ? "已固定" : "待选定" : "缺图"}{affected.length > 1 && ` · 关联镜头 ${affected.map((shot) => shot.title).join("、")}`}</small>
+                        <div className="fm-director-material-head">
+                          <strong>{source.title}</strong>
+                          <span className={"fm-director-pill is-" + (media ? fixed ? "done" : "current" : "missing")}>{media ? fixed ? "已固定" : "待选定" : "缺图"}</span>
+                        </div>
+                        {affected.length > 1 && <small>关联镜头 {affected.map((shot) => shot.title).join("、")}</small>}
                         <div className="fm-director-actions">
                           {media && !fixed && <button type="button" className="secondary" onClick={() => void apply(() => onPinImage(edge, media))}>固定此图</button>}
                           {!source.extension && <button type="button" className="secondary" onClick={() => onChooseImage(source.id, null)}>{media ? "替换图片" : "选择或上传图片"}</button>}
@@ -473,15 +565,21 @@ export function DirectorDesk({
                   </ul>}
                   {selectedPacks.length > 0 && <ul className="fm-director-materials">
                     {selectedPacks.map(({ binding, pack, affected, text }) => <li key={binding.id}>
+                      <span className="fm-director-thumb" aria-hidden="true"><Package size={18} /></span>
                       <div>
-                        <strong>{pack?.name || `素材包 ${binding.id.slice(0, 6)}`}</strong>
-                        <small>{!pack ? "缺失" : binding.revision !== pack.revision ? `待更新至版本 ${pack.revision}` : `已绑定版本 ${binding.revision}`}{affected.length > 1 && ` · 关联镜头 ${affected.map((shot) => shot.title).join("、")}`}</small>
+                        <div className="fm-director-material-head">
+                          <strong>{pack?.name || `素材包 ${binding.id.slice(0, 6)}`}</strong>
+                          <span className={"fm-director-pill is-" + (!pack ? "missing" : binding.revision !== pack.revision ? "current" : "done")}>
+                            {!pack ? "缺失" : binding.revision !== pack.revision ? `待更新至版本 ${pack.revision}` : `已绑定版本 ${binding.revision}`}
+                          </span>
+                        </div>
+                        {affected.length > 1 && <small>关联镜头 {affected.map((shot) => shot.title).join("、")}</small>}
                         {text && <p>{text}</p>}
                       </div>
                     </li>)}
                   </ul>}
                   {inputs && inputs.references.length > 0 && <div className="fm-director-effective">
-                    <p>生成使用的参考素材顺序</p>
+                    <p className="fm-director-label">生成使用的参考素材顺序</p>
                     <ol>
                       {inputs.references.map(({ id, mime, role }) => <li key={`${id}:${role ?? "ref"}`}>
                         {mime.startsWith("image/") ? <img src={`/media/${id}?variant=thumb`} alt="参考图" loading="lazy" /> : <a href={`/media/${id}`} target="_blank" rel="noreferrer">{role === "continuation" ? "续写来源视频" : mime.startsWith("video/") ? "参考视频" : "参考音频"}</a>}
@@ -490,7 +588,7 @@ export function DirectorDesk({
                   </div>}
                   {inputs && !inputs.references.length && !imageRefs.length && !selectedPacks.length && <p className="fm-director-note">本镜未绑定参考图。</p>}
                   {inputs?.voices.map(({ speaker, model, voice, pack_id, rate, pitch, instruction }, index) => (
-                    <p key={index}>{[
+                    <p key={index} className="fm-director-voice">{[
                       speaker, packs.find((pack) => pack.id === pack_id)?.name, model, voice,
                       rate && `语速 ${rate}`, pitch && `音高 ${pitch}`, instruction,
                     ].filter(Boolean).join(" · ")}</p>
@@ -498,22 +596,24 @@ export function DirectorDesk({
                   {inputs && <ul className="fm-director-issues">
                     {[...new Set([...inputs.visual_issues, ...inputs.material_issues])].map((issue) => <li key={issue}>{issue}</li>)}
                   </ul>}
-                  <div className="fm-director-actions">
-                    <button type="button" className="secondary" disabled={pending} onClick={() => onChooseImage(null, node.id)}>添加参考图</button>
-                    <button type="button" className="secondary" disabled={pending} onClick={() => void apply(() => onAddImage(node.id))}>新建生图节点</button>
-                    <button type="button" className="secondary" disabled={pending} onClick={() => onChoosePack(node.id)}>素材包</button>
-                    <button type="button" className="primary" disabled={!inputs?.material_basis || pending || materialConfirmed}
+                  <div className="fm-director-card-foot">
+                    <div className="fm-director-actions">
+                      <button type="button" className="secondary" disabled={pending} onClick={() => onChooseImage(null, node.id)}>添加参考图</button>
+                      <button type="button" className="secondary" disabled={pending} onClick={() => void apply(() => onAddImage(node.id))}>新建生图节点</button>
+                      <button type="button" className="secondary" disabled={pending} onClick={() => onChoosePack(node.id)}>素材包</button>
+                    </div>
+                    <button type="button" className={actionClass("material")} disabled={!inputs?.material_basis || pending || materialConfirmed}
                       onClick={() => inputs?.material_basis && void apply(() => onConfirmShot(node.id, "material_basis", inputs.material_basis!))}>
                       {materialConfirmed ? "素材已确认" : savedState?.material_basis && inputs ? "素材已变更，重新确认" : "确认素材"}
                     </button>
                   </div>
                 </section>
-                <section className="fm-director-card">
-                  <h4>预检与生成</h4>
-                  {!orderConfirmed && <p>保存并确认本集片单顺序后可预检。</p>}
-                  {orderConfirmed && selected.length !== eligible.length && <p>所选镜头中有 {selected.length - eligible.length} 镜待确认分镜或素材。</p>}
+                <section className="fm-director-card fm-director-step" data-state={generateState}>
+                  {stepHead(3, "预检与生成", generateState, candidates.length ? `${candidates.length} 个候选` : adopted?.media ? "已有视频" : !orderConfirmed ? "待确认片单" : "待生成")}
+                  {!orderConfirmed && <p className="fm-director-note">保存并确认本集片单顺序后可预检。</p>}
+                  {orderConfirmed && selected.length !== eligible.length && <p className="fm-director-note">所选镜头中有 {selected.length - eligible.length} 镜待确认分镜或素材。</p>}
                   <div className="fm-director-actions">
-                    <button type="button" className="primary" disabled={pending || !orderConfirmed || !videoTargets.length}
+                    <button type="button" className={actionClass("generate")} disabled={pending || !orderConfirmed || !videoTargets.length}
                       onClick={() => void apply(() => onPrecheck(videoTargets, "视频生成预检"))}>
                       预检视频{videoTargets.length ? `（${videoTargets.length} 镜）` : ""}
                     </button>
@@ -541,23 +641,23 @@ export function DirectorDesk({
                     </ul>
                   )}
                 </section>
-                <section className="fm-director-card fm-director-versions" aria-label="逐镜选版">
-                  <h4>逐镜选版</h4>
+                <section className="fm-director-card fm-director-step fm-director-versions" data-state={versionsState} aria-label="逐镜选版">
+                  {stepHead(4, "逐镜选版", versionsState, adoptionConfirmed ? "已采用" : adopted?.media ? "待确认" : candidates.length ? "待采用" : "暂无候选")}
                   {adopted?.media && <div className="fm-director-approved-video">
                     <p>{adoptionConfirmed ? "本镜视频已采用"
                       : savedState?.adoption_basis && inspected ? "本镜分镜或素材已变更，视频待确认"
                       : inspected ? "正在使用画布选定的视频，请确认用于本集" : "正在核对已采用的视频"}
                       {adopted.job && ` · #${adopted.job.id}`}</p>
                     <video src={`/media/${adopted.media}`} controls playsInline preload="metadata" />
-                    {!adoptionConfirmed && adopted.pin && <button type="button" className="secondary"
+                    {!adoptionConfirmed && adopted.pin && <button type="button" className={actionClass("versions")}
                       disabled={pending || !inputs?.adoption_input_basis || Boolean(missingApproval)}
                       onClick={() => adopt(adopted.pin!, true)}>确认沿用已采用视频</button>}
                     {missingApproval && <p className="fm-director-note">先确认{missingApproval}，再选择是否沿用。</p>}
                   </div>}
-                  {!adopted?.media && !candidates.length && <p>完成的视频候选会显示在这里。</p>}
+                  {!adopted?.media && !candidates.length && <p className="fm-director-note">完成的视频候选会显示在这里。</p>}
                   {candidates.length === 1 && candidates[0].id !== adopted?.job?.id && <div className="fm-director-approved-video">
                     <video src={`/media/${candidates[0].result}`} controls playsInline preload="metadata" />
-                    <button type="button" className="primary"
+                    <button type="button" className={actionClass("versions")}
                       disabled={pending || !storyConfirmed || !materialConfirmed}
                       onClick={() => adopt({ job_id: candidates[0].id })}>采用此视频</button>
                   </div>}
@@ -572,20 +672,23 @@ export function DirectorDesk({
                     <p className="fm-director-note">确认当前分镜和素材后可采用候选视频。</p>}
                 </section>
                 <section className="fm-director-card">
-                  <h4>剧本原文</h4>
+                  <header className="fm-director-card-head">
+                    <span className="fm-director-step-no" aria-hidden="true"><BookOpen size={13} /></span>
+                    <h3>剧本原文</h3>
+                  </header>
                   {source ? (
                     <>
                       <p className="fm-director-note">{excerptScript?.path ?? "关联剧本"}{source.anchor && " · " + source.anchor}</p>
                       {excerpt ? <blockquote>
                         {excerpt.action && <p>{excerpt.action}</p>}
                         {excerpt.dialogues.map((line, index) => <p key={index}>{line.speaker}：{line.text}</p>)}
-                      </blockquote> : <p>{sourceErrorId === source.docId ? "无法读取关联剧本。" : excerptScript ? "当前剧本中找不到这段原文。" : "正在读取关联剧本…"}</p>}
+                      </blockquote> : <p className="fm-director-note">{sourceErrorId === source.docId ? "无法读取关联剧本。" : excerptScript ? "当前剧本中找不到这段原文。" : "正在读取关联剧本…"}</p>}
                       <button type="button" className="secondary" onClick={() => onEditSource(source)}><BookOpen size={14} /> 在文档中编辑</button>
                     </>
-                  ) : <p>此镜头由画布纳入，尚无原文关联。</p>}
+                  ) : <p className="fm-director-note">此镜头由画布纳入，尚无原文关联。</p>}
                 </section>
               </>
-            ) : <p>本集尚无镜头。可更新剧本分镜，或从画布纳入已有镜头。</p>}
+            ) : <div className="fm-director-empty"><p>本集尚无镜头。可更新剧本分镜，或从画布纳入已有镜头。</p></div>}
             <div className="fm-director-card">
               <Composition
                 active={active}

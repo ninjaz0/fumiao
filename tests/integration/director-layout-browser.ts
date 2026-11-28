@@ -5,6 +5,7 @@ import test from "node:test";
 import { chromium, expect } from "@playwright/test";
 import { build } from "esbuild";
 import { OriginalCanvases, canvasConflict } from "@fumiao/original-api/canvases.js";
+import { newNode } from "../../apps/web/canvas-editor/types.js";
 import { chatsFixture } from "../helpers/chats.js";
 
 test("导演台三标签切换器在窄屏选中节点与中宽屏下均不与 AI 助手球或主工作区重叠，且非版本冲突 409 可重试保存", async (t) => {
@@ -33,6 +34,7 @@ test("导演台三标签切换器在窄屏选中节点与中宽屏下均不与 A
       document: {
         schemaVersion: 1,
         nodes: [
+          { ...newNode("text", -640, 160, 1), id: "scene", title: "场记", text: "雨后的街灯" },
           {
             id: "shot_1",
             type: "video",
@@ -48,7 +50,7 @@ test("导演台三标签切换器在窄屏选中节点与中宽屏下均不与 A
             params: {},
           } as any,
         ],
-        edges: [],
+        edges: [{ id: "scene-shot", source: "scene", target: "shot_1" }],
         shots: ["shot_1"],
       },
     },
@@ -122,7 +124,8 @@ test("导演台三标签切换器在窄屏选中节点与中宽屏下均不与 A
   await expect(page.locator(".fm-surface-switcher")).toBeVisible();
 
   // Select the video node so data-composer-open="true" activates on mobile!
-  await page.locator('.react-flow__node[data-id="shot_1"]').click();
+  const shotNode = page.locator('.react-flow__node[data-id="shot_1"]');
+  await shotNode.click();
   await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
 
   // 1) Check 375x812 and 320x568: .fm-surface-switcher and .fm-agent-orb must NOT overlap, and 导演台 tab must be directly clickable!
@@ -148,6 +151,7 @@ test("导演台三标签切换器在窄屏选中节点与中宽屏下均不与 A
 
     await page.getByRole("tab", { name: "导演台" }).click({ timeout: 2000 });
     await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-surface", "director");
+    await expect(shotNode).toBeHidden();
     const deskBox = await page.locator(".fm-director-desk").boundingBox();
     const switcherOnDesk = await page.locator(".fm-surface-switcher").boundingBox();
     assert.ok(deskBox && switcherOnDesk);
@@ -158,7 +162,36 @@ test("导演台三标签切换器在窄屏选中节点与中宽屏下均不与 A
 
     await page.getByRole("tab", { name: "画布" }).click({ timeout: 2000 });
     await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-surface", "canvas");
+    await expect(shotNode).toBeVisible();
   }
+
+  const views = page.getByRole("group", { name: "画布与分镜表视图切换" });
+  for (const mode of ["镜头列表", "分屏"]) {
+    await views.getByRole("button", { name: mode }).click();
+    await expect(shotNode).toBeHidden();
+    const remove = await page.getByRole("button", { name: "移除镜头 1" }).boundingBox();
+    assert.ok(remove && remove.x >= 0 && remove.x + remove.width <= 320, "镜头操作应在窄屏内完整显示");
+    await page.getByRole("tab", { name: "文档" }).click();
+    await expect(shotNode).toBeHidden();
+    await page.getByRole("tab", { name: "画布" }).click();
+    await page.getByRole("button", { name: "定位镜头 1" }).click();
+    await expect(shotNode).toBeVisible();
+    await expect(page.locator(".fm-docked-storyboard")).toBeHidden();
+  }
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await views.getByRole("button", { name: "镜头列表" }).click();
+  await page.getByRole("button", { name: "定位关联文本 场记" }).click();
+  const scene = page.locator('.react-flow__node[data-id="scene"]');
+  const dock = page.locator(".fm-docked-storyboard");
+  await expect(scene).toHaveClass(/selected/);
+  await expect(views.getByRole("button", { name: "分屏" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => {
+    const target = await scene.boundingBox();
+    const panel = await dock.boundingBox();
+    return Boolean(target && panel && target.x >= 0 && target.x + target.width <= panel.x);
+  }).toBe(true);
+  await dock.getByRole("button", { name: "返回纯画布" }).click();
 
   // 2) Check 1250x800 (undocked) and 1560x900 (docked AI assistant): 3-tab switcher stacks below header and .fm-director-desk clears switcher!
   await page.setViewportSize({ width: 1250, height: 800 });

@@ -52,20 +52,6 @@
   color: var(--cv-on-button);
 }
 
-/* Keep ReactFlow canvas mounted in background when viewing Document Workspace */
-.canvas-workspace[data-surface="document"] .react-flow,
-.canvas-workspace[data-surface="document"] .insert-toolbar,
-.canvas-workspace[data-surface="document"] .viewport-dock,
-.canvas-workspace[data-surface="document"] .selection-toolbar,
-.canvas-workspace[data-surface="document"] .multi-toolbar,
-.canvas-workspace[data-surface="document"] .fm-multi-bar,
-.canvas-workspace[data-surface="document"] .node-composer,
-.canvas-workspace[data-surface="document"] .canvas-empty,
-.canvas-workspace[data-surface="document"] .fm-docked-storyboard {
-  visibility: hidden;
-  pointer-events: none;
-}
-
 .canvas-workspace .fm-docked-storyboard {
   right: var(--fm-agent-width, 0px);
 }

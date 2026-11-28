@@ -82,6 +82,7 @@ import {
   LayoutGrid,
   ListVideo,
   Columns2,
+  Maximize2,
   Palette,
   LoaderCircle,
   Play,
@@ -133,6 +134,7 @@ import {
   resolveCanvasSpeechModels,
   quoteCanvasSpeechPlan,
   linkedValue,
+  indexLinkedPromptTexts,
   type CanvasEdge,
   type CanvasClipboard,
   type CanvasNode,
@@ -1053,8 +1055,14 @@ export function CanvasWorkspace({
     setDirectorMounted(true);
     setSurface("director");
   };
-  const openCanvasNode = (nodeId: string) => {
+  const showGraphForNavigation = () => {
     setSurface("canvas");
+    if (viewModeRef.current !== "canvas") {
+      setViewMode(windowSize.w <= 760 ? "canvas" : "split");
+    }
+  };
+  const openCanvasNode = (nodeId: string) => {
+    showGraphForNavigation();
     selectOne(nodeId);
     requestAnimationFrame(() => focusNodes([nodeId]));
   };
@@ -1197,6 +1205,8 @@ export function CanvasWorkspace({
     [assetType, setAssetType] = useState<"all" | "image" | "video">("all"),
     [assetSelection, setAssetSelection] = useState<Set<string>>(new Set()),
     [windowSize, setWindowSize] = useState({ w: innerWidth, h: innerHeight });
+  const graphVisible = surface === "canvas" &&
+    (viewMode === "canvas" || (viewMode === "split" && windowSize.w > 760));
   const flow = useReactFlow<RFNode>(),
     theme = useTheme(),
     workspaceRef = useRef<HTMLDivElement | null>(null),
@@ -1245,6 +1255,10 @@ export function CanvasWorkspace({
   const nodeById = useMemo(
     () => new Map(doc.value.document.nodes.map((node) => [node.id, node])),
     [doc.value.document.nodes],
+  );
+  const linkedTexts = useMemo(
+    () => indexLinkedPromptTexts(nodeById, doc.value.document.edges),
+    [nodeById, doc.value.document.edges],
   );
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedNodes = useMemo(
@@ -1326,6 +1340,12 @@ export function CanvasWorkspace({
             media,
             adopted: node.active_job,
             prompt: node.prompt,
+            linked: linkedTexts.get(id),
+            voice: Boolean(
+              node.narration_text?.trim() ||
+                node.dialogue_lines?.some((line) => line.text?.trim()),
+            ),
+            state: run?.status,
             generation_mode: node.generation_mode,
             cinematography: node.cinematography ?? null,
             tailContinuation: media
@@ -1342,6 +1362,7 @@ export function CanvasWorkspace({
     [
       shotIds,
       nodeById,
+      linkedTexts,
       runsByNode,
       runById,
       studioJobByResult,
@@ -2028,16 +2049,29 @@ export function CanvasWorkspace({
     },
     [doc.change, notify],
   );
-  const revealText = (n:CanvasNode,force=false) => {
-    if(windowSize.w<=760)return;
-    const vp=flow.getViewport();
-    const top=n.y*vp.zoom+vp.y;
-    if(!force&&top>=150&&top+n.height*vp.zoom+20+textPanelHeight<=windowSize.h-80)return;
-    const zoom=Math.max(0.15,Math.min(vp.zoom,1,(windowSize.w-112)/n.width,Math.max(32,windowSize.h-250-textPanelHeight)/n.height));
-    const center=force?windowSize.w*0.55:(n.x+n.width/2)*vp.zoom+vp.x;
-    const centerX=Math.max(76+n.width*zoom/2,Math.min(center,windowSize.w-24-n.width*zoom/2));
-    const nextTop=Math.max(150,Math.min(top,windowSize.h-100-textPanelHeight-n.height*zoom));
-    void flow.setViewport({zoom,x:centerX-(n.x+n.width/2)*zoom,y:nextTop-n.y*zoom},cameraMotion());
+  const measureRightObstruction = useCallback(() => {
+    const root = workspaceRef.current;
+    if (!root || root.clientWidth <= 760) return 0;
+    const { right, width } = root.getBoundingClientRect();
+    const agent = root.querySelector(".fm-floating-agent.is-docked");
+    const storyboard = root.querySelector('.fm-docked-storyboard:not(.fm-full-list)');
+    const inset = Math.max(0, Math.ceil(Math.max(
+      agent ? right - agent.getBoundingClientRect().left : agentDockedWidth,
+      storyboard && root.dataset.surface === "canvas" ? right - storyboard.getBoundingClientRect().left : 0,
+    )));
+    return width - inset >= 260 ? inset : 0;
+  }, [agentDockedWidth]);
+  const revealText = (n: CanvasNode, force = false) => {
+    if (windowSize.w <= 760) return;
+    const vp = flow.getViewport();
+    const top = n.y * vp.zoom + vp.y;
+    if (!force && top >= 150 && top + n.height * vp.zoom + 20 + textPanelHeight <= windowSize.h - 80) return;
+    const width = windowSize.w - measureRightObstruction();
+    const zoom = Math.max(0.15, Math.min(vp.zoom, 1, (width - 112) / n.width, Math.max(32, windowSize.h - 250 - textPanelHeight) / n.height));
+    const center = force ? width * 0.55 : (n.x + n.width / 2) * vp.zoom + vp.x;
+    const centerX = Math.max(76 + n.width * zoom / 2, Math.min(center, width - 24 - n.width * zoom / 2));
+    const nextTop = Math.max(150, Math.min(top, windowSize.h - 100 - textPanelHeight - n.height * zoom));
+    void flow.setViewport({ zoom, x: centerX - (n.x + n.width / 2) * zoom, y: nextTop - n.y * zoom }, cameraMotion());
   };
   useEffect(()=>{
     if(single?.type!=='text'||editing||!textPanelRef.current)return;
@@ -2090,9 +2124,10 @@ export function CanvasWorkspace({
       revealText(node, true);
       return;
     }
+    const inset = measureRightObstruction();
     void flow.fitView({
       nodes: targets.map((id) => ({ id })),
-      padding: 0.5,
+      padding: inset ? { left: "76px", right: `${inset + 24}px`, y: 0.5 } : 0.5,
       maxZoom: 1,
       ...cameraMotion(),
     });
@@ -2506,8 +2541,8 @@ export function CanvasWorkspace({
       )
         return;
       if (
-        surface !== "canvas" ||
-        targetEl?.closest?.(".fm-doc-workspace,.fm-floating-agent")
+        !graphVisible ||
+        targetEl?.closest?.(".fm-docked-storyboard,.fm-floating-agent")
       ) {
         if (e.key === "Escape") {
           setMenu(null);
@@ -2572,7 +2607,7 @@ export function CanvasWorkspace({
     windowSize.w,
     menu,
     closeProjectMenu,
-    surface,
+    graphVisible,
   ]);
   useEffect(() => {
     const click = (e: PointerEvent) => {
@@ -3112,35 +3147,8 @@ export function CanvasWorkspace({
     setWorkspaceTop((prev) =>
       prev === resolved.workspaceTop ? prev : resolved.workspaceTop,
     );
-    let nextRightObstruction = 0;
-    if (rootRect.width > 760) {
-      const agentEl = root.querySelector<HTMLElement>(
-        ".fm-floating-agent.is-docked",
-      );
-      const sbEl = root.querySelector<HTMLElement>(
-        ".fm-docked-storyboard:not(.fm-full-list)",
-      );
-      const agentInset = agentEl
-        ? Math.max(
-            0,
-            Math.ceil(rootRect.right - agentEl.getBoundingClientRect().left),
-          )
-        : agentDockedWidth;
-      const sbInset = sbEl
-        ? Math.max(
-            0,
-            Math.ceil(rootRect.right - sbEl.getBoundingClientRect().left),
-          )
-        : 0;
-      const rawInset = Math.max(agentInset, sbInset);
-      if (rootRect.width - rawInset >= 260) {
-        nextRightObstruction = rawInset;
-      }
-    }
-    setRightObstruction((prev) =>
-      prev === nextRightObstruction ? prev : nextRightObstruction,
-    );
-  }, [agentDockedWidth]);
+    setRightObstruction(measureRightObstruction());
+  }, [measureRightObstruction]);
   useLayoutEffect(() => {
     measureTopChrome();
   }, [
@@ -3589,9 +3597,7 @@ export function CanvasWorkspace({
         ? `已抽取尾帧并用 ${continuation.label} 创建续接镜头`
         : "已抽取尾帧并创建续接镜头",
     );
-    if (viewMode === "list") setViewMode("split");
-    selectOne(vidNode.id);
-    focusNodes([vidNode.id]);
+    openCanvasNode(vidNode.id);
   };
   const fixDirectorTailFrame = async (sourceId: string, nodeId: string) => {
     await doc.flush();
@@ -3699,6 +3705,7 @@ export function CanvasWorkspace({
       className="canvas-workspace"
       data-surface={surface}
       data-view-mode={viewMode}
+      data-graph-hidden={!graphVisible || undefined}
       data-composer-open={composerOpen ? "true" : "false"}
       data-selection-toolbar={selectionToolbarOpen ? "true" : "false"}
       style={
@@ -3748,6 +3755,7 @@ export function CanvasWorkspace({
       />
       <NodeContext.Provider value={contextValue}>
         <ReactFlow<RFNode>
+          inert={!graphVisible}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
@@ -3936,6 +3944,7 @@ export function CanvasWorkspace({
               <button
                 type="button"
                 className={viewMode === "canvas" ? "active" : ""}
+                aria-pressed={viewMode === "canvas"}
                 onClick={() => setViewMode("canvas")}
                 title="纯画布视图"
               >
@@ -3945,6 +3954,7 @@ export function CanvasWorkspace({
               <button
                 type="button"
                 className={viewMode === "split" ? "active" : ""}
+                aria-pressed={viewMode === "split"}
                 onClick={() => setViewMode("split")}
                 title="画布 + 分镜表双轨分屏"
               >
@@ -3954,6 +3964,7 @@ export function CanvasWorkspace({
               <button
                 type="button"
                 className={viewMode === "list" ? "active" : ""}
+                aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
                 title="纯分镜表视图"
               >
@@ -5787,18 +5798,35 @@ export function CanvasWorkspace({
           aria-label="分镜表双向同步视图"
         >
           <div className="fm-docked-head">
-            <strong>分镜表 · 实时双向同步 ({shots.length} 镜)</strong>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => setViewMode("canvas")}
-            >
-              返回纯画布
-            </button>
+            <div className="fm-docked-title">
+              <ListVideo size={16} aria-hidden="true" />
+              <h2>分镜表</h2>
+              <span className="fm-docked-count fm-number">{shots.length} 镜</span>
+              <span
+                className="fm-docked-sync"
+                title="标题、提示词与镜头参数的修改会实时写回画布节点"
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                与画布实时同步
+              </span>
+            </div>
+            <div className="fm-docked-head-actions">
+              <IconButton
+                icon={viewMode === "list" ? Columns2 : Maximize2}
+                label={viewMode === "list" ? "与画布并排显示" : "展开为完整列表"}
+                onClick={() => setViewMode(viewMode === "list" ? "split" : "list")}
+              />
+              <IconButton
+                icon={X}
+                label="返回纯画布"
+                onClick={() => setViewMode("canvas")}
+              />
+            </div>
           </div>
           <ShotList
             docked
             shots={shots}
+            activeId={single?.id ?? null}
             onMove={moveShot}
             onExport={exportShots}
             onEditShot={(id, patch) => edit(id, patch, false)}
@@ -5818,11 +5846,7 @@ export function CanvasWorkspace({
             onRemove={(id) =>
               updateShots((ids) => ids.filter((item) => item !== id))
             }
-            onSelect={(id) => {
-              if (viewMode === "list") setViewMode("split");
-              selectOne(id);
-              focusNodes([id]);
-            }}
+            onSelect={openCanvasNode}
             composition={
               <Composition
                 project={project.id}
@@ -6039,10 +6063,7 @@ export function CanvasWorkspace({
           hasLocalScriptEdits={hasLocalScriptEdits}
           onEditSource={openScript}
           onUpdateScript={(docId) => openScript({ docId, directorPreview: true })}
-          onFocusCanvas={(nodeId) => {
-            if (viewMode === "list") setViewMode("split");
-            openCanvasNode(nodeId);
-          }}
+          onFocusCanvas={openCanvasNode}
           onChangeDocument={changeDirectorDocument}
           onConfirmOrder={confirmDirectorOrder}
           onReadInputs={readDirectorInputs}
@@ -6051,7 +6072,6 @@ export function CanvasWorkspace({
           onPinImage={pinDirectorImage}
           onAddImage={(nodeId) => {
             const image = addDirectorImage(nodeId);
-            if (viewMode === "list") setViewMode("split");
             openCanvasNode(image.id);
           }}
           onPrecheckImage={precheckDirectorImage}
@@ -6096,11 +6116,11 @@ export function CanvasWorkspace({
           }
           onFocusCanvasNode={openCanvasNode}
           onSwitchToCanvas={(focusIds) => {
-            setSurface("canvas");
             if (focusIds?.length) {
+              showGraphForNavigation();
               setSelected(focusIds);
               requestAnimationFrame(() => focusNodes(focusIds));
-            }
+            } else setSurface("canvas");
           }}
           onSwitchCanvasProject={(targetCanvasId) => {
             void closeAndLeave("/canvas/" + targetCanvasId);

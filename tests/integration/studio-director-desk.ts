@@ -526,7 +526,11 @@ export async function verifyDirectorDesk(
 
     await page.setViewportSize({ width: 375, height: 812 });
     await expect(selectShot("S01-03")).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("tab", { name: "画布", exact: true }).click();
+    await page.getByRole("button", { name: "镜头列表", exact: true }).click();
+    await directorTab.click();
     await desk.getByRole("button", { name: "定位素材节点" }).click();
+    await expect(page.locator(".fm-docked-storyboard")).toBeHidden();
     await page.getByRole("button", { name: "替换内容", exact: true }).click();
     const library = page.getByRole("dialog", { name: "资产库" });
     const [chooser] = await Promise.all([
@@ -542,6 +546,7 @@ export async function verifyDirectorDesk(
     await expect(desk.getByText(/本镜分镜或素材已变更，视频待确认/)).toBeVisible();
     assert.notEqual((await request<Project>(path)).document.nodes.find(({ id }) => id === reference.id)?.media_id, image);
     // The changed reference is shared by the first and third shots.
+    await expect(selectShot("S01-01").getByRole("img")).toHaveAccessibleName(/素材待办，选版待办/);
     await selectShot("S01-02").click();
     await expect(desk.getByText(/本镜视频已采用/)).toBeVisible();
     await selectShot("S01-03").click();

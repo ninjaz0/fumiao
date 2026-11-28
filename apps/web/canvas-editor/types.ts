@@ -1,5 +1,6 @@
 import type { CanvasExtension, CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import {acceptsCanvasEdge,canvasSourceKind} from "@fumiao/plugin-sdk/canvas-ports";
+import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   mediaDownloadFilename,
   normalizeMediaMime,
@@ -282,6 +283,25 @@ export function linkedValue(node: CanvasNode, edge: CanvasEdge, runs: Job[]) {
       ? node.text
       : resolveNode(node, runs).media;
   return { kind, value };
+}
+export type ShotLinkedText = { edgeId: string; nodeId: string; title: string; text: string };
+
+export function indexLinkedPromptTexts(
+  nodes: ReadonlyMap<string, CanvasNode>,
+  edges: readonly CanvasEdge[],
+) {
+  const byTarget = new Map<string, ShotLinkedText[]>();
+  for (const edge of edges) {
+    const source = nodes.get(edge.source);
+    if (!source || canvasSourceKind(source, edge.sourcePort) !== "text") continue;
+    const text = pythonStrip(linkedValue(source, edge, []).value ?? "");
+    if (!text) continue;
+    const entry = { edgeId: edge.id, nodeId: source.id, title: source.title, text };
+    const list = byTarget.get(edge.target);
+    if (list) list.push(entry);
+    else byTarget.set(edge.target, [entry]);
+  }
+  return byTarget;
 }
 export function connectionError(
   doc: Doc,
