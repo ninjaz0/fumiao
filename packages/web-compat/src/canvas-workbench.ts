@@ -157,7 +157,32 @@ export type StageTake = {
   name: string;
 };
 export type SubtitleCue = {id:string;start:number;end:number;text:string};
+export type FusionMark = {
+  id: string;
+  kind: "pen" | "arrow" | "text";
+  points: [number, number][];
+  color: string;
+  width: number;
+  text?: string;
+};
+export type FusionBoard = {
+  width: number;
+  height: number;
+  prompt?: string;
+  marks?: FusionMark[];
+};
+export const fusionLimits = {
+  minSize: 16,
+  maxSize: 8192,
+  pixels: 16_777_216,
+  marks: 128,
+  pointsPerMark: 512,
+  points: 8192,
+  text: 200,
+  prompt: 12_000,
+} as const;
 export type Workbench = {
+  fusion?: FusionBoard;
   subtitles?: SubtitleCue[];
   takes?: StageTake[];
   kind: WorkbenchKind;
@@ -207,6 +232,52 @@ const name = (v: unknown) => typeof v === "string" && v.length <= 80;
 const color = (v: unknown) =>
   typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 const id = (v: unknown) => typeof v === "string" && /^[\w-]{1,80}$/.test(v);
+function validFusionMark(mark: unknown): mark is FusionMark {
+  if (
+    !isRecord(mark) ||
+    !id(mark.id) ||
+    !color(mark.color) ||
+    !bounded(mark.width, 0.001, 0.2) ||
+    !Array.isArray(mark.points) ||
+    !mark.points.length ||
+    mark.points.length > fusionLimits.pointsPerMark ||
+    !mark.points.every(
+      (p) =>
+        Array.isArray(p) && p.length === 2 && p.every((v) => bounded(v, 0, 1)),
+    )
+  )
+    return false;
+  if (mark.kind === "text") {
+    return (
+      typeof mark.text === "string" && mark.text.length <= fusionLimits.text
+    );
+  }
+  return mark.kind === "arrow" || mark.kind === "pen";
+}
+function validFusionBoard(value: unknown) {
+  if (
+    !isRecord(value) ||
+    !Number.isInteger(value.width) ||
+    !Number.isInteger(value.height) ||
+    !bounded(value.width, fusionLimits.minSize, fusionLimits.maxSize) ||
+    !bounded(value.height, fusionLimits.minSize, fusionLimits.maxSize) ||
+    Number(value.width) * Number(value.height) > fusionLimits.pixels ||
+    (value.prompt !== undefined &&
+      (typeof value.prompt !== "string" ||
+        value.prompt.length > fusionLimits.prompt))
+  )
+    return false;
+  const marks = value.marks;
+  return (
+    marks === undefined ||
+    (Array.isArray(marks) &&
+      marks.length <= fusionLimits.marks &&
+      marks.every(validFusionMark) &&
+      new Set(marks.map((m) => m.id)).size === marks.length &&
+      marks.reduce((points, m) => points + m.points.length, 0) <=
+        fusionLimits.points)
+  );
+}
 const validJoints = (v: unknown) =>
   v === undefined ||
   (isRecord(v) &&
@@ -236,6 +307,7 @@ export function validWorkbench(
     outputKinds[value.kind as WorkbenchKind] !== nodeType
   )
     return false;
+  if (value.fusion !== undefined && (value.kind !== "layers" || !validFusionBoard(value.fusion))) return false;
   if (value.subtitles !== undefined) {
     const cues = value.subtitles;
     if (value.kind!=="timeline" || !Array.isArray(cues) || cues.length>256 ||

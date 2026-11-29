@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { verifyColorGrade } from "./canvas-color-grade-path.js";
+import { verifyFusionBoard, verifyFusionDragConflict, verifyQuotedFusion } from "./canvas-fusion-board-path.js";
 import { verifyPortraitTools } from "./canvas-portrait-path.js";
 import { verifyLocalSizes, verifyQuotedSizes } from "./canvas-multi-size-path.js";
 import { expect, type Page } from "@playwright/test";
@@ -130,6 +131,7 @@ export async function verifyGuidedImage(
     "表情调节",
   ]);
   await verifyColorGrade(page, source, toolbar, read);
+  const fusion = await verifyFusionBoard(page, source, read);
   await verifyLocalSizes(page, source, read);
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Shift+1");
@@ -587,6 +589,7 @@ export async function verifyGuidedImage(
     assert.equal(smart.postDataJSON().max_charge, "2.5");
     assert.equal(smart.postDataJSON().expected_revision, postedGraph!.revision);
     await verifyPortraitTools(routed, source, () => postedGraph!);
+    await verifyQuotedFusion(routed, fusion, () => postedGraph!);
     await verifyQuotedSizes(routed, source, () => postedGraph!);
     console.log(
       "PASS free 2× image upscale, requested detail and exact provider resolution, priced and revision-bound smart generation",
@@ -604,4 +607,5 @@ export async function verifyGuidedImage(
     await routed.unrouteAll({ behavior: "wait" });
     await routed.close();
   }
+  await verifyFusionDragConflict(page, source, origin, workspace);
 }
