@@ -112,6 +112,28 @@ function editableNodeFields(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function mergeCanvasFields<T extends Record<string, unknown>>(
+  base: T,
+  patch: Record<string, unknown>,
+): T {
+  const changes = Object.fromEntries(
+    Object.entries(patch).map(([key, value]) => {
+      const before = Object.hasOwn(base, key) ? base[key] : undefined;
+      return [
+        key,
+        isRecord(before) && isRecord(value)
+          ? mergeCanvasFields(before, value)
+          : value,
+      ];
+    }),
+  );
+  return { ...base, ...changes };
+}
+
 function parseProposalOp(raw: unknown): CanvasProposalOp {
   requireValue(
     raw && typeof raw === "object" && !Array.isArray(raw),
@@ -351,14 +373,7 @@ export function applyCanvasProposalOps(
       const patch = { ...op.patch };
       if (typeof patch.parent_id === "string")
         patch.parent_id = resolveId(patch.parent_id);
-      if (
-        patch.params &&
-        typeof patch.params === "object" &&
-        !Array.isArray(patch.params)
-      ) {
-        patch.params = { ...node.params, ...patch.params };
-      }
-      nodes[idx] = { ...node, ...patch };
+      nodes[idx] = mergeCanvasFields(node, patch);
       if (nodes[idx].type === "image" || nodes[idx].type === "video") {
         affectedGenNodeSet.add(targetId);
       }
@@ -388,7 +403,9 @@ export function applyCanvasProposalOps(
       });
     } else if (op.op === "set_canvas") {
       if (op.title !== undefined) title = op.title;
-      if (op.bgm !== undefined) settings.bgm = op.bgm;
+      if (op.bgm !== undefined) {
+        settings.bgm = settings.bgm && op.bgm ? mergeCanvasFields(settings.bgm, op.bgm) : op.bgm;
+      }
       if (op.loudnorm !== undefined) settings.loudnorm = op.loudnorm;
     } else if (op.op === "update_edge") {
       const edge = edges.find((e) => e.id === op.id);

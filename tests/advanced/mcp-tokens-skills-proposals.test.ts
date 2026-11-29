@@ -12,11 +12,53 @@ import {
   parseSkillMarkdown,
 } from "@fumiao/original-api/skills.js";
 import {
+  applyCanvasProposalOps,
   OriginalAgentPolicies,
   OriginalCanvasProposals,
 } from "@fumiao/original-api/proposals.js";
+import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { canvasRunsFixture } from "../helpers/canvas-runs.js";
+
+test("partial assistant edits retain script bindings, shot settings and the current soundtrack", () => {
+  const source = parseCanvasDocument({
+    nodes: [
+      {
+        id: "shot",
+        type: "video",
+        x: 0,
+        y: 0,
+        cinematography: { shot_size: "中景", lighting: "日光" },
+        extra_params: {
+          script_doc_id: "script1",
+          effects: { bloom: 2, grain: 10 },
+        },
+      },
+    ],
+    edges: [],
+    bgm: { asset_id: "a".repeat(32), volume: 0.7, ducking: false, loop: true },
+  });
+  const { document } = applyCanvasProposalOps(source, [
+    {
+      op: "update_node",
+      id: "shot",
+      patch: {
+        cinematography: { lighting: "月光" },
+        extra_params: { effects: { grain: 2 } },
+      },
+    },
+    { op: "set_canvas", bgm: { volume: 0.25 } },
+  ]);
+  assert.deepEqual(document.nodes[0].cinematography, {
+    shot_size: "中景",
+    lighting: "月光",
+  });
+  assert.deepEqual(document.nodes[0].extra_params, {
+    script_doc_id: "script1",
+    effects: { bloom: 2, grain: 2 },
+  });
+  assert.deepEqual(document.bgm, { ...source.bgm, volume: 0.25 });
+});
 
 /** Builds a minimal valid single-file ZIP archive in memory (supports stored or deflated). */
 function makeZip(entries: { name: string; content: Buffer; deflate?: boolean }[]): Buffer {

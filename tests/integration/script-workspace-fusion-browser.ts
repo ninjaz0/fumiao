@@ -1064,6 +1064,11 @@ try {
         agentPanel.getByText(/新灯塔镜头 · (已提交视频任务|视频已生成) #/),
       ).toBeVisible();
       await expect(preview).toHaveAttribute("src", "/media/" + video.result);
+      await preview.evaluate(async (video: HTMLVideoElement) => {
+        video.muted = true;
+        await video.play();
+      });
+      await expect.poll(() => preview.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
       await expect(
         agentPanel.getByRole("button", { name: /^生成视频 · / }),
       ).toHaveCount(0);

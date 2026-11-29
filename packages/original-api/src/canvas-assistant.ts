@@ -73,7 +73,7 @@ export function canvasChatTools(
     tool(
       "edit_canvas",
       "编辑画布",
-      "立即按顺序原子修改当前画布。operations_json 是操作数组。add_node 用 temp_id,type,title,x,y,text/prompt，其他属性放 fields。update_node 用 id 和 patch（支持尺寸、分组、素材、模型 params 等）。remove_node/remove_edge 用 id。add_edge 用 source,target 和可选端口。update_edge 用 id,patch。set_shots 用 shots 数组。set_canvas 可改 title,bgm,loudnorm。本批可引用 temp_id，返回的 nodes 映射给出实际 ID。版本冲突时告知用户。",
+      "立即按顺序原子修改当前画布。operations_json 是操作数组。add_node 用 temp_id,type,title,x,y,text/prompt，其他属性放 fields。update_node 用 id 和 patch（支持尺寸、分组、素材、模型 params 等），对象只更新指定字段，数组整体替换。remove_node/remove_edge 用 id。add_edge 用 source,target 和可选端口。update_edge 用 id,patch。set_shots 用 shots 数组。set_canvas 可改 title,bgm,loudnorm。本批可引用 temp_id，返回的 nodes 映射给出实际 ID。版本冲突时告知用户。",
       {
         base_revision: { type: "integer" },
         operations_json: { type: "string" },
