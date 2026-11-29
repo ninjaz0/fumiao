@@ -35,6 +35,63 @@ export async function verifyGuidedImage(
   );
   await asset.click();
   await expect(page.locator(".wb-asset-peek")).toHaveCount(0);
+  const divider = manager.getByRole("separator");
+  await divider.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(divider).toHaveAttribute("aria-valuenow", "332");
+  const drawer = await manager.boundingBox();
+  assert.ok(
+    drawer && drawer.x === 0 && drawer.y === 0 && drawer.height === 900,
+  );
+  for (const selector of [".insert-toolbar", ".viewport-dock"]) {
+    const bounds = await page.locator(selector).boundingBox();
+    assert.ok(bounds && bounds.x >= drawer.x + drawer.width, selector);
+  }
+  const tools = page.getByRole("toolbar", { name: "节点操作", exact: true });
+  await tools.getByRole("button", { name: "多角度", exact: true }).click();
+  const angle = page.getByRole("dialog", { name: "多角度编辑" });
+  const yaw = angle.getByRole("slider", { name: "水平" }),
+    pitch = angle.getByRole("slider", { name: "垂直" });
+  await expect(yaw).toHaveValue("315");
+  await expect(pitch).toHaveValue("30");
+  const editingBounds = await angle.boundingBox();
+  assert.ok(editingBounds && editingBounds.x >= drawer.width);
+  await angle.getByRole("button", { name: "重置参数" }).click();
+  await expect(yaw).toHaveValue("0");
+  await expect(
+    angle.getByRole("button", { name: /^(生成|创建生成节点)$/ }),
+  ).toBeDisabled();
+  await angle.getByRole("button", { name: "左侧", exact: true }).click();
+  await expect(yaw).toHaveValue("270");
+  await angle.getByRole("button", { name: "上方", exact: true }).click();
+  await expect(pitch).toHaveValue("60");
+  await angle.getByRole("button", { name: "右下", exact: true }).click();
+  await angle.getByRole("button", { name: "向右旋转 5°" }).click();
+  await expect(yaw).toHaveValue("50");
+  await expect(pitch).toHaveValue("-30");
+  await angle.getByRole("button", { name: "远", exact: true }).click();
+  await expect(angle.getByRole("slider", { name: "景别缩放" })).toHaveValue(
+    "1",
+  );
+  const sphere = angle.getByRole("img", { name: "多角度编辑的参考图与摄像机" });
+  await sphere.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(yaw).toHaveValue("45");
+  const sphereBounds = (await sphere.boundingBox())!;
+  await page.mouse.move(
+    sphereBounds.x + sphereBounds.width / 2,
+    sphereBounds.y + sphereBounds.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    sphereBounds.x + sphereBounds.width * 0.62,
+    sphereBounds.y + sphereBounds.height * 0.42,
+    { steps: 5 },
+  );
+  await page.mouse.up();
+  await expect(yaw).not.toHaveValue("45");
+  await page.keyboard.press("Escape");
+  await expect(angle).toHaveCount(0);
   await manager.getByRole("button", { name: "关闭资产管理" }).click();
   const toolbar = page.getByRole("toolbar", { name: "节点操作", exact: true });
   const labels = await toolbar
@@ -70,6 +127,33 @@ export async function verifyGuidedImage(
     "表情调节",
   ]);
   await more.click();
+  await toolbar.getByRole("button", { name: "全景", exact: true }).click();
+  const panorama = page.getByRole("dialog", { name: "全景取景" });
+  await expect(
+    panorama.getByRole("img", { name: "全景生成参考图" }),
+  ).toBeVisible();
+  const panoramaModel = panorama.getByLabel("全景模型");
+  if (await panoramaModel.count()) await panoramaModel.selectOption("");
+  await panorama.getByRole("button", { name: "创建全景节点" }).click();
+  await expect
+    .poll(async () =>
+      (await read()).document.nodes.some(
+        (n) => n.panoramic && n.title.endsWith("720°全景图"),
+      ),
+    )
+    .toBeTruthy();
+  const savedPanorama = (await read()).document;
+  assert.ok(
+    savedPanorama.edges.some(
+      (e) =>
+        e.source === source.id &&
+        savedPanorama.nodes.some((n) => n.panoramic && n.id === e.target),
+    ),
+  );
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+1");
+  await picture.click({ position: { x: 20, y: 20 } });
   await toolbar.getByRole("button", { name: "智能改图", exact: true }).click();
   const smart = page.getByRole("dialog", { name: "智能改图", exact: true });
   await expect(smart.getByLabel("描述你想如何调整图片")).toBeVisible();
@@ -244,7 +328,17 @@ export async function verifyGuidedImage(
         ) ?? "";
       assert.ok(model);
       state.images.configured = true;
-      state.model_forms[model] = { ...state.model_forms[model], canvas: true };
+      const form = state.model_forms[model];
+      state.model_forms[model] = {
+        ...form,
+        canvas: true,
+        nativeResolution: false,
+        fields: {
+          ...form.fields,
+          resolution: { type: "string", enum: ["1K", "2K"], default: "1K" },
+        },
+      };
+      state.images.default_model = model;
       state.model_access = { ...state.model_access, [model]: true };
       state.pricing.published = [
         ...(state.pricing.published || []).filter(
@@ -267,7 +361,11 @@ export async function verifyGuidedImage(
             {
               allowed: true,
               priced: true,
-              exact_credits: "2.5",
+              exact_credits:
+                route.request().postDataJSON().items[0].params.resolution ===
+                "2K"
+                  ? "2.5"
+                  : "1",
               route_revision: "sample-route",
               price_revision_id: "sample-price",
             },
@@ -281,7 +379,10 @@ export async function verifyGuidedImage(
     await routed.route("**/canvases/*/document*", async (route) => {
       if (route.request().method() !== "PUT") return route.continue();
       const draft = route.request().postDataJSON();
-      assert.equal(draft.expected_revision, initial.revision);
+      assert.equal(
+        draft.expected_revision,
+        postedGraph?.revision ?? initial.revision,
+      );
       postedGraph = {
         ...initial,
         title: draft.title,
@@ -303,6 +404,8 @@ export async function verifyGuidedImage(
       exact: true,
     });
     await editing.getByLabel("编辑模型").selectOption(model);
+    await expect(editing.getByText("✦ 1", { exact: true })).toBeVisible();
+    await editing.getByLabel("分辨率", { exact: true }).selectOption("2K");
     await editing.getByLabel("描述你想如何调整图片").fill("整幅画面变成傍晚");
     await expect(editing.getByText("✦ 2.5")).toBeVisible();
     const posted = routed.waitForRequest(
@@ -322,11 +425,14 @@ export async function verifyGuidedImage(
         (n) => n.id === new URL(req.url()).pathname.split("/").at(-2),
       );
     assert.ok(
-      node?.prompt.includes("整幅画面") &&
+      node &&
+        node.prompt.includes("整幅画面") &&
         doc.document.edges.some(
           (e) => e.source === source.id && e.target === node.id,
         ),
     );
+    assert.equal(node.params.resolution, "2K");
+    assert.equal(node.extra_params?.resolution, "2K");
     assert.deepEqual(
       [
         body.count,
@@ -337,6 +443,75 @@ export async function verifyGuidedImage(
         body.price_revision_id,
       ],
       [1, doc.revision, 77, "2.5", "sample-route", "sample-price"],
+    );
+    await routed.locator(".canvas-workspace").focus();
+    await routed.keyboard.press("Escape");
+    await routed.keyboard.press("Shift+1");
+    await routed
+      .locator('.react-flow__node[data-id="' + source.id + '"]')
+      .click({ position: { x: 20, y: 20 } });
+    await routed.getByRole("button", { name: "多角度", exact: true }).click();
+    const orbit = routed.getByRole("dialog", { name: "多角度编辑" });
+    await orbit.getByRole("button", { name: "右下", exact: true }).click();
+    await orbit.getByRole("button", { name: "远", exact: true }).click();
+    const job = routed.waitForRequest(
+      (r) =>
+        new URL(r.url()).pathname.endsWith("/candidates") &&
+        r.method() === "POST",
+    );
+    await orbit.getByRole("button", { name: "生成", exact: true }).click();
+    const sent = await job,
+      generated = postedGraph!.document.nodes.find(
+        (n) => n.id === new URL(sent.url()).pathname.split("/").at(-2),
+      );
+    assert.ok(
+      generated &&
+        generated.prompt.includes("右侧 45 度") &&
+        generated.prompt.includes("仰拍 30 度") &&
+        generated.prompt.includes("远景"),
+    );
+    assert.ok(
+      postedGraph!.document.edges.some(
+        (e) => e.source === source.id && e.target === generated.id,
+      ),
+    );
+    assert.equal(sent.postDataJSON().max_charge, "1");
+    assert.equal(sent.postDataJSON().expected_revision, postedGraph!.revision);
+    await routed.locator(".canvas-workspace").focus();
+    await routed.keyboard.press("Escape");
+    await routed.keyboard.press("Shift+1");
+    await routed
+      .locator('.react-flow__node[data-id="' + source.id + '"]')
+      .click({ position: { x: 20, y: 20 } });
+    await routed.getByRole("button", { name: "全景", exact: true }).click();
+    const pano = routed.getByRole("dialog", { name: "全景取景" });
+    await expect(
+      pano.getByRole("button", { name: "生成全景图", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    const panoJob = routed.waitForRequest(
+      (r) =>
+        new URL(r.url()).pathname.endsWith("/candidates") &&
+        r.method() === "POST",
+    );
+    await pano
+      .getByRole("button", { name: "生成720°全景图", exact: true })
+      .click();
+    const panoRequest = await panoJob,
+      panoNode = postedGraph!.document.nodes.find(
+        (n) => n.id === new URL(panoRequest.url()).pathname.split("/").at(-2),
+      );
+    assert.ok(
+      panoNode?.panoramic &&
+        panoNode.prompt.includes("equirectangular") &&
+        postedGraph!.document.edges.some(
+          (e) => e.source === source.id && e.target === panoNode.id,
+        ),
+    );
+    console.log(
+      "PASS flat image converted into a referenced, quoted 720-degree panorama job",
+    );
+    console.log(
+      "PASS multi-angle sphere, pointer and keyboard controls, camera prompts, signed generation and docked asset manager",
     );
     console.log(
       "PASS prompt-only full-image edit, direct one-click generation request and price/revision enforcement",
