@@ -2,10 +2,11 @@ import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
-import { mediaCommand } from "@fumiao/media-runtime/references.js";
+import { canvasFrameRate, mediaCommand } from "@fumiao/media-runtime/references.js";
 import { DomainError, requireValue } from "./security.js";
 import type { Storage } from "./storage.js";
 
@@ -20,6 +21,9 @@ const editSchema = z
       .union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)])
       .default(0),
     reverse: z.boolean().default(false),
+    upscale: z.union([z.literal(2),z.literal(3)]).optional(),
+    interpolate: z.union([z.literal(30),z.literal(48),z.literal(60)]).optional(),
+    audioStem: z.enum(["voice","background"]).optional(),
     lighting: z
       .object({
         brightness: z.number().finite().min(-0.5).max(0.5),
@@ -60,6 +64,7 @@ async function metadata(path: string, signal: AbortSignal) {
       codec_type: string;
       width?: number;
       height?: number;
+      avg_frame_rate?: string;
       disposition?: { attached_pic?: number };
     }[];
     format?: { duration: string };
@@ -71,7 +76,7 @@ async function metadata(path: string, signal: AbortSignal) {
         "error",
         ...inputFlags,
         "-show_entries",
-        "format=duration:stream=codec_type,width,height:stream_disposition=attached_pic",
+        "format=duration:stream=codec_type,width,height,avg_frame_rate:stream_disposition=attached_pic",
         "-of",
         "json",
         path,
@@ -87,6 +92,7 @@ async function metadata(path: string, signal: AbortSignal) {
     duration: Number(result.format?.duration),
     width: video?.width ?? 0,
     height: video?.height ?? 0,
+    fps: canvasFrameRate(video?.avg_frame_rate),
     audio: result.streams?.some((s) => s.codec_type === "audio"),
   };
 }
@@ -189,9 +195,11 @@ export async function renderCanvasMedia(
       );
     if (edit.sharpness) filters.push(`unsharp=5:5:${edit.sharpness}:5:5:0`);
     filters.push(
-      "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+      edit.upscale
+        ? `scale=w='min(3840,iw*${edit.upscale})':h='min(3840,ih*${edit.upscale})':flags=lanczos:force_original_aspect_ratio=decrease:force_divisible_by=2`
+        : "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
       "setsar=1",
-      "fps=24",
+      "fps="+meta.fps,
     );
     const output = join(directory, video ? "edit.mp4" : "edit.wav");
     const makeInput = (start: number, seconds: number) => [
@@ -205,12 +213,18 @@ export async function renderCanvasMedia(
       "-i",
       input,
     ];
+    const audioFilters=tempo(edit.speed);
+    if(edit.audioStem){
+      requireValue(!video && meta.audio,400,"请选择包含声音的视频或音频");
+      audioFilters.unshift("aresample=48000", "arnndn=m=rnnoise-voice.rnnn:mix="+(edit.audioStem==="voice"?1:-1));
+      audioFilters.push("apad","atrim=duration="+span/edit.speed);
+    }
     const audioArgs = meta.audio
       ? [
           "-map",
           "0:a:0",
           "-af",
-          tempo(edit.speed).join(","),
+          audioFilters.join(","),
           "-c:a",
           video ? "aac" : "pcm_s16le",
           "-ac",
@@ -293,7 +307,7 @@ export async function renderCanvasMedia(
         [
           ...(edit.reverse ? [] : filters),
           "setpts=(PTS-STARTPTS)/" + edit.speed,
-          "fps=24",
+          ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${span/edit.speed}`]:["fps="+meta.fps]),
         ].join(","),
         "-c:v",
         "libx264",
@@ -318,7 +332,8 @@ export async function renderCanvasMedia(
       String(maxBytes),
       output,
     );
-    await mediaCommand("ffmpeg", [...common, ...args], 120000, signal);
+    const modelDirectory = edit.audioStem ? fileURLToPath(new URL("../models/",import.meta.url)) : undefined;
+    await mediaCommand("ffmpeg", [...common, ...args], 120000, signal, false, modelDirectory);
     const size = (await stat(output)).size;
     const finished = await metadata(output, signal);
     requireValue(

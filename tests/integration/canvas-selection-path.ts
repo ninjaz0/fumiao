@@ -157,12 +157,13 @@ export async function verifyCanvasSelection(
   await expect(gallery.getByText(input.text, { exact: true })).toBeVisible();
   await gallery.getByRole("button", { name: "展开堆叠到画布" }).click();
   await picture.click();
-  await page.getByRole("button", { name: "图片编辑", exact: true }).click();
+  await page.getByRole("button", { name: "更多工具", exact: true }).click();
   await page
     .locator(".wb-image-menu")
-    .getByRole("button", { name: "旋转" })
+    .getByRole("button", { name: "裁剪与旋转" })
     .click();
   const editor = page.getByRole("dialog", { name: "编辑图片" });
+  await editor.getByRole("button", { name: "旋转", exact: true }).click();
   await editor.getByRole("button", { name: "向右旋转 90°" }).click();
   const preview = editor.locator("canvas");
   await expect
@@ -254,12 +255,12 @@ export async function verifyCanvasSelection(
   await page.keyboard.press("Escape");
   await page.keyboard.press("Shift+1");
   await picture.click({ position: { x: 22, y: 20 } });
-  await page.getByRole("button", { name: "角色设定", exact: true }).click();
-  await page.getByRole("button", { name: "角色三视图", exact: true }).click();
+  await page.getByRole("button", { name: "预设", exact: true }).click();
+  await page.getByRole("button", { name: "人物三视图", exact: true }).click();
   await expect
     .poll(
       async () =>
-        (await read()).document.nodes.find((n) => n.title === "角色三视图")
+        (await read()).document.nodes.find((n) => n.title === "人物三视图")
           ?.prompt,
     )
     .toMatch(/正面、侧面和背面/);
@@ -268,14 +269,14 @@ export async function verifyCanvasSelection(
     variation.edges.some(
       (e) =>
         e.source === image.id &&
-        e.target === variation.nodes.find((n) => n.title === "角色三视图")!.id,
+        e.target === variation.nodes.find((n) => n.title === "人物三视图")!.id,
     ),
   );
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Shift+1");
   await picture.click({ position: { x: 22, y: 20 } });
-  await page.getByRole("button", { name: "图片编辑", exact: true }).click();
+  await page.getByRole("button", { name: "更多工具", exact: true }).click();
   await page.getByRole("button", { name: "宫格切分", exact: true }).click();
   const grid = page.getByRole("dialog", { name: "宫格切分" });
   await grid.getByLabel("行数").selectOption("2");
@@ -337,8 +338,7 @@ export async function verifyCanvasSelection(
   await expect.poll(async () => (await cellsOf()).length).toBe(0);
   await page.keyboard.press("Shift+1");
   await picture.click({ position: { x: 22, y: 20 } });
-  await page.getByRole("button", { name: "图片编辑", exact: true }).click();
-  await page.getByRole("button", { name: "全景取景", exact: true }).click();
+  await page.getByRole("button", { name: "全景", exact: true }).click();
   const pano = page.getByRole("dialog", { name: "全景取景" });
   const visor = pano.getByLabel("全景取景器");
   await expect(pano.getByRole("button", { name: "保存取景" })).toBeEnabled();

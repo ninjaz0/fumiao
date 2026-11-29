@@ -34,6 +34,7 @@ function fitWindow(rect?: WindowRect): WindowRect {
 
 export function FloatingCanvasAgent({
   portalHost,
+  draftSuggestion,
   visible,
   onClose,
   workspace,
@@ -53,6 +54,7 @@ export function FloatingCanvasAgent({
   onApplyChatToCanvas,
   onNotify,
 }: {
+  draftSuggestion?:{id:string;text:string};
   portalHost?:HTMLElement|null;
   visible: boolean;
   onClose: () => void;
@@ -338,6 +340,7 @@ export function FloatingCanvasAgent({
         <div className="fm-agent-chat-host">
           <ChatWorkspace
             compact
+            draftSuggestion={draftSuggestion}
             stage={Boolean(portalHost)}
             stageHeader={portalHost ? stageHeader : null}
             onConversationTitle={portalHost ? setConversationTitle : undefined}

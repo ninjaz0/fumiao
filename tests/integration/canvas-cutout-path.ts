@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {verifyGuidedImage} from "./canvas-finished-image-path.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
@@ -85,7 +86,6 @@ export async function verifyCanvasCutout(
   await page
     .locator('.react-flow__node[data-id="' + source.id + '"]')
     .click({ position: { x: 25, y: 25 } });
-  await page.getByRole("button", { name: "图片编辑", exact: true }).click();
   await page.getByRole("button", { name: "图层分离", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "图层分离" }),
     mask = edit.getByLabel("主体选区"),
@@ -140,4 +140,5 @@ export async function verifyCanvasCutout(
   console.log(
     "PASS local point segmentation, foreground transparency, complementary background, layer editor and persisted reference graph",
   );
+  await verifyGuidedImage(page, origin, workspace, p.id, source);
 }

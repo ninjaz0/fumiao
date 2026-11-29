@@ -117,6 +117,7 @@ export const canvasNodeFields: Fields = {
   tail_inherited: { kind: "boolean", strict: false, optional: true },
   dialogue_lines: { ...list(object(dialogueLineFields), 20), optional: true },
   parent_id: { ...identifier, nullable: true, optional: true },
+  edit_template: { kind: "boolean", strict: true, optional: true },
   stack_collapsed: { kind: "boolean", strict: true, optional: true },
   generation_mode: {
     ...literal(["first_frame", "first_last_frame", "omni_ref", "grid_preview"]),
@@ -424,6 +425,7 @@ export type CanvasNode = {
   dialogue_lines?: DialogueLine[];
   parent_id?: string | null;
   stack_collapsed?: boolean;
+  edit_template?: boolean;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;

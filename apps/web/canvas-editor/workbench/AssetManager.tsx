@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AudioLines,
   Check,
@@ -61,6 +62,25 @@ export function AssetManager({
     [label, setLabel] = useState(""),
     [folded, setFolded] = useState<string[]>([]);
   const [width, setWidth] = useState(320);
+  const [hover,setHover] = useState<{id:string;x:number;y:number;host:HTMLElement}|null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  function dismissPreview() {
+    clearTimeout(hoverTimer.current);
+    setHover(null);
+  }
+  function previewCard(button:HTMLButtonElement,id:string) {
+    dismissPreview();
+    const panel = button.closest("aside");
+    const host = button.closest<HTMLElement>(".canvas-workspace");
+    if (!panel || !host || !window.matchMedia("(hover:hover)").matches) return;
+    const panelBounds = panel.getBoundingClientRect(), card = button.getBoundingClientRect();
+    if (window.innerWidth-panelBounds.right<224) return;
+    hoverTimer.current = setTimeout(()=>setHover({id,x:panelBounds.right+8,y:Math.max(8,Math.min(card.top,window.innerHeight-180)),host}),180);
+  }
+  useEffect(()=>{
+    window.addEventListener("resize",dismissPreview);
+    return ()=>{clearTimeout(hoverTimer.current);window.removeEventListener("resize",dismissPreview)};
+  },[]);
   const items = useMemo(
     () =>
       tab === "all"
@@ -99,7 +119,9 @@ export function AssetManager({
       (!color || i.tags.includes(color)) &&
       (!i.parent || !folded.includes(i.parent)),
   );
+  const preview = hover && filtered.find(i=>i.id===hover.id && i.media);
   function switchTab(next: typeof tab) {
+    dismissPreview();
     setTab(next);
     setPicked([]);
     setKinds([]);
@@ -109,6 +131,7 @@ export function AssetManager({
     setRenameId("");
   }
   function toggle(id: string) {
+    dismissPreview();
     if (multi) {
       setPicked((old) =>
         old.includes(id) ? old.filter((x) => x !== id) : [...old, id],
@@ -290,7 +313,7 @@ export function AssetManager({
           )}
         </div>
       )}
-      <div className={"wb-manager-items " + (list ? "is-list" : "")}>
+      <div className={"wb-manager-items " + (list ? "is-list" : "")} onScroll={dismissPreview}>
         {filtered.map((i) => (
           <article key={i.id} data-selected={picked.includes(i.id)}>
             <button
@@ -298,6 +321,10 @@ export function AssetManager({
               title={i.title}
               aria-label={i.title}
               aria-pressed={picked.includes(i.id)}
+              onPointerEnter={e=>{if(e.pointerType==="mouse" && i.media && (i.type==="image"||i.type==="video"))previewCard(e.currentTarget,i.id)}}
+              onPointerLeave={dismissPreview}
+              onFocus={e=>{if(e.currentTarget.matches(":focus-visible") && i.media && (i.type==="image"||i.type==="video"))previewCard(e.currentTarget,i.id)}}
+              onBlur={dismissPreview}
               onClick={() => toggle(i.id)}
               onDoubleClick={() => {
                 if (tab === "all") insert([i.id]);
@@ -439,6 +466,10 @@ export function AssetManager({
         min={240}
         max={Math.min(640, window.innerWidth - 20)}
       />
+      {hover && preview && createPortal(<figure className="wb-asset-peek" aria-label="素材预览" style={{left:hover.x,top:hover.y}}>
+        {preview.type==="video" ? <video src={"/media/"+preview.media} muted autoPlay loop playsInline/> : <img src={"/media/"+preview.media} alt=""/>}
+        <figcaption>{preview.title}</figcaption>
+      </figure>,hover.host)}
     </aside>
   );
 }

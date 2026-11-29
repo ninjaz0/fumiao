@@ -26,6 +26,7 @@ export function acceptsCanvasEdge(
         (p) => p.id === to && p.kind === kind,
       ) === true
     );
+  if (to === "motion" && target.workbench?.kind === "director") return kind === "video";
   if (!to && target.workbench?.kind === "timeline") return ["image","video","audio"].includes(kind);
   if (!to && ["layers", "director", "subject"].includes(target.workbench?.kind ?? "")) return kind === "image";
   if (!to && target.type === "audio") return kind === "text";

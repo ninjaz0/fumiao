@@ -1,0 +1,4 @@
+rnnoise-voice.rnnn is the leavened-quisling model from GregorR/rnnoise-models.
+Source: https://github.com/GregorR/rnnoise-models/tree/3eee541a283fd3b8f81b85b1748e3b9ccbefa04d/leavened-quisling-2018-08-31
+Upstream states that its generated model weights are not subject to copyright.
+SHA-256: 1957528b752799fddf06270bc5469af7cf54c3badc358544ae2abed730943ff9

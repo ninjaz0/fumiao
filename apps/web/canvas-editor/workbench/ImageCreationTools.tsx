@@ -1,17 +1,7 @@
-import {
-  ChevronDown,
-  Focus,
-  Grid3X3,
-  ScanFace,
-  UserRound,
-  WandSparkles,
-} from "lucide-react";
-
 export type ImageRecipe = { title: string; prompt: string };
 const groups = [
   {
     title: "角色设定",
-    icon: UserRound,
     recipes: [
       [
         "角色三视图",
@@ -25,7 +15,6 @@ const groups = [
   },
   {
     title: "表情与面部",
-    icon: ScanFace,
     recipes: [
       [
         "人像质感",
@@ -40,7 +29,6 @@ const groups = [
   },
   {
     title: "视角与构图",
-    icon: Focus,
     recipes: [
       [
         "镜头",
@@ -58,7 +46,6 @@ const groups = [
   },
   {
     title: "九宫格",
-    icon: Grid3X3,
     recipes: [
       [
         "表情九宫格",
@@ -108,59 +95,4 @@ const groups = [
   },
 ] as const;
 
-export type ImageToolGroup = (typeof groups)[number]["title"] | "创作工具";
-export function ImageCreationTools({
-  menu,
-  toggle,
-  apply,
-}: {
-  menu: string | null;
-  toggle: (group: ImageToolGroup | null) => void;
-  apply: (recipe: ImageRecipe) => void;
-}) {
-  const triggers = [
-    ...groups,
-    { title: "创作工具", icon: WandSparkles },
-  ] as const;
-  return (
-    <>
-      {triggers.map(({ title, icon: Icon }) => (
-        <span
-          key={title}
-          className={
-            "menu-trigger wb-image-trigger " +
-            (title === "创作工具" ? "wb-recipe-compact" : "wb-recipe-wide")
-          }
-        >
-          <button
-            aria-expanded={menu === title}
-            onClick={() => toggle(menu === title ? null : title)}
-          >
-            <Icon size={15} />
-            {title}
-            <ChevronDown size={12} />
-          </button>
-          {menu === title && (
-            <div className="cv-menu wb-image-menu wb-recipe-menu">
-              {groups
-                .filter((g) => title === "创作工具" || g.title === title)
-                .map((g) => (
-                  <div key={g.title}>
-                    {title === "创作工具" && <strong>{g.title}</strong>}
-                    {g.recipes.map(([name, prompt]) => (
-                      <button
-                        key={name}
-                        onClick={() => apply({ title: name, prompt })}
-                      >
-                        {name}
-                      </button>
-                    ))}
-                  </div>
-                ))}
-            </div>
-          )}
-        </span>
-      ))}
-    </>
-  );
-}
+export const legacyImageRecipes:Record<string,string>=Object.fromEntries(groups.flatMap(g=>g.recipes.map(([label,prompt])=>[label,prompt])));

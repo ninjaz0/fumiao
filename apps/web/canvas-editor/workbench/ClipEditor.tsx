@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { workspaceURL } from "../api";
 type Tool =
-  "截取" | "裁剪" | "旋转" | "倒放" | "倍速" | "音频分离" | "光效" | "清晰度";
+  "截取" | "裁剪" | "旋转" | "倒放" | "倍速" | "音频分离" | "光效" | "清晰度" | "超清" | "补帧" | "提取人声" | "提取背景音";
 export const videoTools: Tool[] = [
   "截取",
   "裁剪",
@@ -18,7 +18,7 @@ export type ClipEdit = {
   media: string;
   title: string;
   kind: "video" | "audio";
-  tool: Tool | "片段重拍";
+  tool: Tool | "片段重拍" | "视频编辑" | "字幕擦除" | "视频抠像";
 };
 export function ClipEditor({
   clip,
@@ -32,8 +32,8 @@ export function ClipEditor({
   ) => Promise<void>;
 }) {
   const sharpeningId = useId();
-  const [instruction, setInstruction] = useState("");
-  const reshooting = clip.tool === "片段重拍";
+  const [instruction, setInstruction] = useState(clip.tool==="字幕擦除"?"移除原视频上叠加的字幕并补全背景，保持动作与镜头。":clip.tool==="视频抠像"?"从视频中分离前景主体，将背景改为均匀的纯绿幕，保留人物的运动和边缘。":"");
+  const reshooting = ["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clip.tool);
   const [tool, setTool] = useState(clip.tool),
     [duration, setDuration] = useState(0);
   const [from, setFrom] = useState(0),
@@ -42,7 +42,7 @@ export function ClipEditor({
   const [rotation, setRotation] = useState(0),
     [reverse, setReverse] = useState(clip.tool === "倒放");
   const [crop, setCrop] = useState({ x: 0, y: 0, width: 1, height: 1 });
-  const [audioOnly, setAudioOnly] = useState(clip.tool === "音频分离");
+  const [audioOnly, setAudioOnly] = useState(["音频分离","提取人声","提取背景音"].includes(clip.tool));
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const media = useRef<HTMLMediaElement | null>(null);
@@ -52,6 +52,7 @@ export function ClipEditor({
     saturation: 1,
   });
   const [sharpness, setSharpness] = useState(clip.tool === "清晰度" ? 0.8 : 0);
+  const [scale,setScale]=useState(2),[fps,setFps]=useState(48);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const video = clip.kind === "video";
@@ -89,6 +90,9 @@ export function ClipEditor({
             end: to,
             speed,
             lighting: video ? light : undefined,
+            upscale: tool==="超清"?scale:undefined,
+            interpolate: tool==="补帧"?fps:undefined,
+            audioStem: tool==="提取人声"?"voice":tool==="提取背景音"?"background":undefined,
             sharpness: video ? sharpness : undefined,
             rotation,
             reverse,
@@ -247,7 +251,7 @@ export function ClipEditor({
         )}
         {reshooting && (
           <label>
-            重拍要求
+            {clip.tool==="片段重拍"?"重拍要求":"编辑要求"}
             <textarea
               rows={3}
               value={instruction}
@@ -304,6 +308,9 @@ export function ClipEditor({
               <output>{light[key].toFixed(2)}</output>
             </label>
           ))}
+        {tool==="超清" && <label>放大倍率<select value={scale} onChange={e=>setScale(+e.target.value)}><option value={2}>2x</option><option value={3}>3x</option></select></label>}
+        {tool==="补帧" && <label>目标帧率<select value={fps} onChange={e=>setFps(+e.target.value)}>{[30,48,60].map(n=><option key={n} value={n}>{n} FPS</option>)}</select></label>}
+        {(tool==="提取人声" || tool==="提取背景音") && <p>从所选时段分离人声和环境音，支持单声道和立体声。</p>}
         {tool === "清晰度" && (
           <label>
             锐化强度
@@ -388,7 +395,7 @@ export function ClipEditor({
           }
           onClick={() => void save()}
         >
-          {busy ? "正在处理…" : reshooting ? "创建重拍节点" : "保存到画布"}
+          {busy ? "正在处理…" : reshooting ? (clip.tool==="片段重拍"?"创建重拍节点":"创建视频编辑节点") : "保存到画布"}
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
