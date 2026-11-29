@@ -10,7 +10,6 @@ import {
 import type { StudioState } from "./state";
 
 // The tab bar has room for five short labels only.
-const tabDestinations = primaryDestinations.filter(([id]) => id !== "tools");
 const tabLabels: Partial<Record<Destination, string>> = { queue: "队列" };
 
 /** Phone header (≤760px): drawer button, brand, workspace and account. */
@@ -79,7 +78,7 @@ export function MobileTabBar({
 }) {
   return (
     <nav className="mobile-tabbar" aria-label="主要页面" hidden={hidden} inert={inert}>
-      {tabDestinations.map(([id, label, icon]) => (
+      {primaryDestinations.map(([id, label, icon]) => (
         <button
           key={id}
           data-tab={id}
