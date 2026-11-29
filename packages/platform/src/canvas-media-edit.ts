@@ -1,11 +1,12 @@
 import { createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
+import { maxPosterSeconds } from "@fumiao/plugin-sdk/canvas-poster.js";
 import { canvasFrameRate, mediaCommand } from "@fumiao/media-runtime/references.js";
 import { DomainError, requireValue } from "./security.js";
 import type { Storage } from "./storage.js";
@@ -44,6 +45,11 @@ const editSchema = z
       .optional(),
   })
   .strict();
+const posterSchema = editSchema.pick({ start: true, end: true }).extend({
+  output: z.literal("gif"),
+  posterRatio: z.number().finite().positive().optional(),
+}).strict();
+const clipSchema = z.union([editSchema, posterSchema]);
 const inputFlags = [
   "-protocol_whitelist",
   "file",
@@ -51,6 +57,9 @@ const inputFlags = [
   "mov,matroska,webm,wav,mp3,flac,ogg,aac",
 ];
 const maxBytes = 64 << 20;
+const posterFps = 10;
+const posterSide = 1920;
+const posterPixels = 1920 * 1080;
 let processing = 0;
 
 function tempo(speed: number) {
@@ -62,6 +71,7 @@ async function metadata(path: string, signal: AbortSignal) {
   const result: {
     streams?: {
       codec_type: string;
+      duration?: string;
       width?: number;
       height?: number;
       avg_frame_rate?: string;
@@ -76,7 +86,7 @@ async function metadata(path: string, signal: AbortSignal) {
         "error",
         ...inputFlags,
         "-show_entries",
-        "format=duration:stream=codec_type,width,height,avg_frame_rate:stream_disposition=attached_pic",
+        "format=duration:stream=codec_type,width,height,duration,avg_frame_rate:stream_disposition=attached_pic",
         "-of",
         "json",
         path,
@@ -90,11 +100,50 @@ async function metadata(path: string, signal: AbortSignal) {
   );
   return {
     duration: Number(result.format?.duration),
+    videoDuration: Number(video?.duration) || Number(result.format?.duration),
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     fps: canvasFrameRate(video?.avg_frame_rate),
     audio: result.streams?.some((s) => s.codec_type === "audio"),
   };
+}
+
+async function renderPosterGif(input: string, output: string, edit: z.infer<typeof posterSchema>, duration: number, signal: AbortSignal) {
+  requireValue(duration >= 2 / posterFps && duration <= maxPosterSeconds, 400, "动态海报 GIF 时长需在 0.2 到 15 秒之间");
+  const expectedFrames = Math.round(duration * posterFps);
+  const ratio = edit.posterRatio;
+  requireValue(ratio === undefined || (ratio >= 1 / posterSide && ratio <= posterSide), 400, "原图比例无法在 GIF 尺寸范围内呈现");
+  // crop centers by default. Account for sample aspect ratio before rendering square GIF pixels.
+  const crop = ratio === undefined ? "" :
+    `crop=w='max(1,min(iw,round(ih*${ratio}/sar)))':h='max(1,min(ih,round(iw*sar/${ratio})))':exact=1,`;
+  const factor = `min(1,min(${posterSide}/max(iw*sar,ih),sqrt(${posterPixels}/(iw*sar*ih))))`;
+  const scale = `scale=w='max(1,floor(iw*sar*${factor}))':h='max(1,floor(ih*${factor}))':flags=lanczos`;
+  const palette = `[0:V:0]fps=${posterFps},tpad=stop_mode=clone:stop_duration=${1 / posterFps},${crop}${scale},setsar=1,split[frames][colors];` +
+    "[colors]palettegen=stats_mode=single[palette];[frames][palette]paletteuse=new=1:dither=bayer[gif]";
+  await mediaCommand("ffmpeg", [
+    "-v", "error", "-xerror", "-nostdin", "-filter_complex_threads", "1",
+    ...inputFlags, "-threads", "2", "-ss", String(edit.start), "-t", String(duration), "-i", input,
+    "-filter_complex", palette, "-map", "[gif]", "-an", "-map_metadata", "-1",
+    "-loop", "0", "-threads", "1", "-frames:v", String(expectedFrames), "-fs", String(maxBytes), output,
+  ], 90000, signal);
+  const file = await open(output, "r");
+  let size: number;
+  try {
+    size = (await file.stat()).size;
+    requireValue(size > 0 && size < maxBytes, 413, "动态海报 GIF 超过容量限制");
+    const trailer = await file.read({ buffer: Buffer.alloc(1), position: size - 1 });
+    requireValue(trailer.buffer[0] === 0x3b, 413, "动态海报 GIF 不完整");
+  } finally {
+    await file.close();
+  }
+  const probe = JSON.parse(await mediaCommand("ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "gif", "-ignore_loop", "1", "-count_frames",
+    "-show_entries", "stream=nb_read_frames:format=duration", "-of", "json", output,
+  ], 30000, signal, true));
+  const frames = Number(probe.streams?.[0]?.nb_read_frames);
+  requireValue(frames === expectedFrames && Math.abs(Number(probe.format?.duration) - frames / posterFps) < 0.011,
+    413, "动态海报 GIF 帧数或时长不完整");
+  return size;
 }
 
 /** A clip edit produces a private download. The caller can import it through the usual workspace asset flow. */
@@ -105,10 +154,10 @@ export async function renderCanvasMedia(
   signal: AbortSignal,
   deliver: (path: string, mime: string, size: number) => Promise<void>,
 ) {
-  const parsed = editSchema.safeParse(request);
+  const parsed = clipSchema.safeParse(request);
   requireValue(parsed.success, 400, "剪辑参数无效");
   const edit = parsed.data;
-  const r = edit.crop;
+  const r = edit.output === "gif" ? undefined : edit.crop;
   requireValue(
     !r || (r.x + r.width <= 1.000001 && r.y + r.height <= 1.000001),
     400,
@@ -146,9 +195,10 @@ export async function renderCanvasMedia(
         throw new DomainError(400, "素材格式不受支持或媒体文件已损坏");
       throw error;
     });
-    const video = edit.output === "video";
+    const video = edit.output !== "audio";
+    const duration = edit.output === "gif" ? meta.videoDuration : meta.duration;
     requireValue(
-      Number.isFinite(meta.duration) && meta.duration > 0,
+      Number.isFinite(duration) && duration > 0,
       400,
       "无法读取素材时长",
     );
@@ -162,8 +212,14 @@ export async function renderCanvasMedia(
       413,
       "视频尺寸超过画布上限",
     );
-    const end = Math.min(edit.end ?? meta.duration, meta.duration);
-    const span = end - edit.start;
+    const span = Math.min(edit.end ?? duration, duration) - edit.start;
+    if (edit.output === "gif") {
+      requireValue(Math.max(meta.width, meta.height) <= 8192, 413, "视频尺寸超过动态海报上限");
+      const output = join(directory, "poster.gif");
+      const size = await renderPosterGif(input, output, edit, span, signal);
+      await deliver(output, "image/gif", size);
+      return;
+    }
     requireValue(
       span >= 0.08 && span <= 300.05 && span / edit.speed <= 300.05,
       400,

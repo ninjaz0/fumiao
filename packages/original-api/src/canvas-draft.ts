@@ -120,6 +120,8 @@ export const canvasNodeFields: Fields = {
   parent_id: { ...identifier, nullable: true, optional: true },
   edit_template: { kind: "boolean", strict: true, optional: true },
   panoramic: { kind: "boolean", strict: true, optional: true },
+  animated_poster: { kind: "boolean", strict: true, optional: true },
+  poster_ratio: { kind: "float", strict: true, min: Number.MIN_VALUE, optional: true },
   output_size: { kind: "dictionary", optional: true },
   stack_collapsed: { kind: "boolean", strict: true, optional: true },
   generation_mode: {
@@ -431,6 +433,8 @@ export type CanvasNode = {
   stack_collapsed?: boolean;
   edit_template?: boolean;
   panoramic?: boolean;
+  animated_poster?: boolean;
+  poster_ratio?: number;
   output_size?: CanvasImageSize;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
@@ -478,6 +482,8 @@ export function canvasDocumentValue(
 ): CanvasDocument {
   const result = { ...value };
   for (const node of result.nodes) {
+    requireValue(node.animated_poster === undefined || node.type === "video", 422, "动态海报须保存在视频节点上");
+    requireValue(node.poster_ratio === undefined || node.animated_poster === true, 422, "原图比例须保存在动态海报上");
     if (node.output_size !== undefined) {
       requireValue(
         node.type === "image" && validCanvasImageSize(node.output_size),

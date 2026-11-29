@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { verifyImageTextEdit } from "./canvas-image-text-path.js";
+import { verifyMarketingTools } from "./canvas-marketing-path.js";
 import { verifyColorGrade } from "./canvas-color-grade-path.js";
 import { verifyFusionBoard, verifyFusionDragConflict, verifyQuotedFusion } from "./canvas-fusion-board-path.js";
 import { verifyPortraitTools } from "./canvas-portrait-path.js";
@@ -367,9 +368,17 @@ export async function verifyGuidedImage(
       const state = await response.json();
       model =
         Object.keys(state.images.models).find(
-          (id) => state.model_forms[id]?.references?.max > 0,
+          (id) => {
+            const refs = state.model_forms[id]?.references;
+            return refs && refs.max >= 2 && (refs.counts?.image ?? refs.max) >= 2;
+          },
         ) ?? "";
       assert.ok(model);
+      const poster = Object.keys(state.video_models).find(id => {
+        const form = state.model_forms[id];
+        return form?.canvas && form.fields.quality?.enum?.length && (form.references.counts?.image ?? form.references.max) >= 1;
+      });
+      assert.ok(poster);
       state.images.configured = true;
       const form = state.model_forms[model];
       state.model_forms[model] = {
@@ -383,12 +392,13 @@ export async function verifyGuidedImage(
       };
       state.images.default_model = model;
       state.pricing.revision = 77;
-      state.model_access = { ...state.model_access, [model]: true };
+      state.model_access = { ...state.model_access, [model]: true, [poster]: true };
       state.pricing.published = [
         ...(state.pricing.published || []).filter(
-          (p: { model: string }) => p.model !== model,
+          (p: { model: string }) => p.model !== model && p.model !== poster,
         ),
         { model, price: { kind: "image" } },
+        { model: poster, price: { kind: "video" } },
       ];
       state.credits = {
         ...state.credits,
@@ -592,6 +602,7 @@ export async function verifyGuidedImage(
     await verifyPortraitTools(routed, source, () => postedGraph!);
     await verifyQuotedFusion(routed, fusion, () => postedGraph!);
     await verifyImageTextEdit(routed, () => postedGraph!);
+    await verifyMarketingTools(routed, source, () => postedGraph!);
     await verifyQuotedSizes(routed, source, () => postedGraph!);
     console.log(
       "PASS free 2× image upscale, requested detail and exact provider resolution, priced and revision-bound smart generation",

@@ -5,6 +5,7 @@ import {
   matches,
   normalizeForm,
   type FormValues,
+  type Value,
 } from "@fumiao/plugin-sdk/model-form";
 import type { MediaQuote } from "../../studio/state";
 import { defaults, type Studio } from "../types";
@@ -22,39 +23,80 @@ export type PreparedImage = {
   authorization?: MediaQuote | Pick<MediaQuote, "price_revision">;
 };
 
+function closestGeometry(
+  values: readonly Value[] | undefined,
+  units: "ratio" | "pixels",
+  width: number,
+  height: number,
+) {
+  const dimensions = units === "ratio"
+    ? /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/
+    : /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i;
+  let best: { value: string; width: number; height: number } | undefined;
+  let bestAspect = Infinity;
+  let bestScale = Infinity;
+  for (const value of values ?? []) {
+    if (typeof value !== "string") continue;
+    const pair = dimensions.exec(value);
+    if (!pair) continue;
+    const w = Number(pair[1]);
+    const h = Number(pair[2]);
+    if (!(w > 0 && Number.isFinite(w) && h > 0 && Number.isFinite(h))) continue;
+    const aspect = Math.abs(Math.log((w / h) / (width / height)));
+    const scale = units === "pixels" ? Math.abs(Math.log((w * h) / (width * height))) : 0;
+    if (aspect < bestAspect || (aspect === bestAspect && scale < bestScale)) {
+      best = { value, width: w, height: h };
+      bestAspect = aspect;
+      bestScale = scale;
+    }
+  }
+  return best;
+}
+
 export function imageEditSettings(
   studio: Studio,
   model: string,
-  media: string,
+  media: string | string[],
   width: number,
   height: number,
   size = "",
   preferredSizes?: readonly string[],
   fallbackModel = model,
+  kind: "image" | "video" = "image",
+  overrides?: FormValues,
 ) {
+  const inputs = Array.isArray(media) ? media : [media];
   const form = studio.model_forms[model || fallbackModel];
-  const ratios = (form?.fields.ratio?.enum ?? studio.ratios)
-    .map(String)
-    .filter((r) => /^\d+:\d+$/.test(r));
-  const distance = (r: string) => {
-    const [w, h] = r.split(":").map(Number);
-    return Math.abs(Math.log((w * height) / (h * width)));
-  };
-  const ratio = ratios.reduce(
-    (best, r) => (distance(r) < distance(best) ? r : best),
-    ratios[0] || "1:1",
-  );
   const field = form?.fields.resolution;
   const effectiveSize =
     size ||
     (!form?.nativeResolution &&
       preferredSizes?.find((option) => field?.enum?.includes(option))) ||
     "";
+  const nativeRatio = closestGeometry(form?.fields.aspect_ratio?.enum, "ratio", width, height);
+  const resolutionExcludesSize = form?.mutuallyExclusive?.field === "size" &&
+    form.mutuallyExclusive.alternatives.includes("resolution") && field?.enum?.includes(effectiveSize);
+  const pixelSize = !nativeRatio && !form?.fields.ratio && !resolutionExcludesSize
+    ? closestGeometry(form?.fields.size?.enum, "pixels", width, height)
+    : undefined;
+  const composition = nativeRatio ?? pixelSize;
+  const ratio = closestGeometry(
+    form?.fields.ratio?.enum ?? studio.ratios,
+    "ratio",
+    composition?.width ?? width,
+    composition?.height ?? height,
+  )?.value ?? "1:1";
   const params = form
     ? normalizeForm(
         form,
-        effectiveSize ? { ratio, resolution: effectiveSize } : { ratio },
-        effectiveSize ? "resolution" : undefined,
+        {
+          ratio,
+          ...(nativeRatio && { aspect_ratio: nativeRatio.value }),
+          ...(pixelSize && { size: pixelSize.value }),
+          ...(effectiveSize && { resolution: effectiveSize }),
+          ...overrides,
+        },
+        overrides?.quality !== undefined ? "quality" : effectiveSize ? "resolution" : undefined,
       )
     : { ratio };
   const rules = form && evaluateFormConstraints(form, params);
@@ -70,14 +112,15 @@ export function imageEditSettings(
         }))
       : [];
   const refs = rules?.references;
-  const incompatible =
-    refs && (refs.min > 1 || refs.max < 1 || (refs.counts?.image ?? 1) < 1);
+  const incompatible = refs && (
+    refs.min > inputs.length || refs.max < inputs.length || (refs.counts?.image ?? refs.max) < inputs.length
+  );
   const published = studio.pricing.published?.some(
-    (entry) => entry.model === model && entry.price.kind === "image",
+    (entry) => entry.model === model && entry.price.kind === kind,
   );
   const quoteItem =
     model && form && published && !incompatible
-      ? { model, kind: "image", params, refs: [media], count: 1 }
+      ? { model, kind, params, refs: inputs, count: 1 }
       : null;
   const tiers = form?.tiers.filter((tier) =>
     matches(tier.when, {
@@ -103,7 +146,7 @@ export function imageEditSettings(
     quoteItem,
     price,
     reason: incompatible
-      ? refs.reason || "当前模型不支持单张参考图"
+      ? refs.reason || "当前模型不支持所选参考图数量"
       : undefined,
   };
 }

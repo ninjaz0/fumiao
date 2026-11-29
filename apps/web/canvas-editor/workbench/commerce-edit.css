@@ -1,0 +1,343 @@
+.cv-dialog.wb-oncanvas:has(.wb-commerce) {
+  overflow: visible;
+  max-height: calc(100dvh - 20px);
+  padding: 0;
+}
+.wb-oncanvas:has(.wb-commerce) > .dialog-head:not(:focus-within) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.wb-commerce {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--cv-text);
+}
+.wb-commerce-source {
+  flex: none;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+}
+.wb-commerce-source img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(49dvh, calc(100dvh - 390px));
+  border-radius: 5px;
+  outline: 1.5px solid var(--cv-focus, #4096e4);
+  outline-offset: 2px;
+}
+.wb-commerce-suite .wb-commerce-source img { max-height: min(57dvh, calc(100dvh - 230px)); }
+.wb-commerce-panel, .wb-commerce-popover {
+  box-sizing: border-box;
+  position: relative;
+  max-width: 100%;
+  background: var(--cv-surface, white);
+  border: 1px solid var(--cv-line, #e8e8e8);
+  border-radius: 16px;
+  color: inherit;
+  box-shadow: 0 5px 24px #17171710;
+}
+.wb-commerce-panel {
+  display: flex;
+  flex-direction: column;
+  width: 408px;
+  margin: 0;
+  padding: 16px;
+  gap: 16px;
+}
+.wb-commerce-hero .wb-commerce-panel { min-height: 344px; justify-content: space-between; border-radius: 22px; }
+.wb-commerce-suite .wb-commerce-panel { width: 680px; min-height: 160px; gap: 8px; }
+.wb-commerce-panel :is(button, select, textarea, input) {
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+}
+.wb-commerce-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.wb-commerce-panel button:disabled {
+  cursor: default;
+  opacity: .4;
+}
+.wb-commerce-field {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.wb-commerce-field legend, .wb-commerce-specs > div > span, .wb-commerce-notes {
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wb-commerce-field legend { margin-bottom: 8px; }
+.wb-commerce-field legend small {
+  margin-inline-start: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--cv-muted);
+}
+.wb-commerce-thumbs, .wb-commerce-options, .wb-commerce-specs, .wb-commerce-submit,
+.wb-commerce-suite-top, .wb-commerce-suite-bar, .wb-commerce-actions, .wb-commerce-dimensions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.wb-commerce-thumbs { flex-wrap: wrap; gap: 6px; }
+.wb-commerce-thumbs img, .wb-commerce-thumbs .wb-commerce-add {
+  display: block;
+  box-sizing: border-box;
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 9px;
+}
+.wb-commerce-thumbs .wb-commerce-add {
+  display: grid;
+  place-items: center;
+  color: var(--cv-muted);
+  background: var(--cv-soft, #f5f5f5);
+  border: 1px dashed var(--cv-line, #ddd);
+}
+.wb-commerce-thumb { position: relative; }
+.wb-commerce-thumb > button {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  width: 16px;
+  height: 16px;
+  color: white;
+  border-radius: 50%;
+  background: #1b1b1bc9;
+}
+.wb-commerce-options { align-items: stretch; }
+.wb-commerce-options > button, .wb-commerce-specs > div > button, .wb-commerce-dimensions label {
+  min-width: 0;
+  min-height: 34px;
+  background: var(--cv-soft, #f5f5f5);
+}
+.wb-commerce-options > button { flex: 1; }
+.wb-commerce-options > button[aria-pressed="true"] {
+  background: var(--cv-surface, white);
+  box-shadow: inset 0 0 0 1.4px var(--cv-text, #232323);
+  font-weight: 600;
+}
+.wb-commerce-perspectives {
+  gap: 0;
+  padding: 3px;
+  background: var(--cv-soft, #f5f5f5);
+  border-radius: 9px;
+}
+.wb-commerce-perspectives > button {
+  min-height: 29px;
+  background: transparent;
+  border-radius: 7px;
+}
+.wb-commerce-perspectives > button[aria-pressed="true"] {
+  background: var(--cv-surface, white);
+  box-shadow: 0 1px 3px #0002;
+}
+.wb-commerce-specs { gap: 12px; }
+.wb-commerce-specs > div { flex: 1; min-width: 0; }
+.wb-commerce-specs > div > button {
+  width: 100%;
+  margin-top: 7px;
+  justify-content: flex-start;
+  padding: 0 9px;
+}
+.wb-commerce-specs small { color: var(--cv-muted); font-size: 10px; }
+.wb-commerce-specs > div > button > svg { margin-left: auto; flex: none; }
+.wb-commerce-submit { justify-content: space-between; }
+.wb-commerce-actions { justify-content: flex-end; gap: 8px; }
+.wb-commerce-actions button, .wb-commerce-submit > button, .wb-commerce-expand { min-height: 32px; white-space: nowrap; }
+.wb-commerce-submit .wb-commerce-cancel, .wb-commerce-actions .wb-commerce-draft {
+  padding: 0 6px;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-commerce-actions .wb-commerce-generate {
+  min-width: 80px;
+  padding: 0 12px;
+  background: var(--cv-text, #181818);
+  color: var(--cv-surface, white);
+  font-weight: 600;
+}
+.wb-commerce-cost {
+  min-width: 0;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-commerce-suite-top { gap: 8px; }
+.wb-commerce-suite-top button, .wb-commerce-suite-bar .wb-commerce-chip, .wb-commerce-select {
+  position: relative;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--cv-soft, #f4f4f4);
+  white-space: nowrap;
+}
+.wb-commerce-suite-top button:first-child { padding-left: 3px; }
+.wb-commerce-suite-top button img { width: 26px; height: 26px; object-fit: cover; border-radius: 5px; }
+.wb-commerce-count { color: var(--cv-muted); }
+.wb-commerce-panel textarea {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 3px 1px;
+  border: 0;
+  resize: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.wb-commerce-panel textarea::placeholder { color: var(--cv-muted, #777); }
+.wb-commerce-notes textarea {
+  min-height: 68px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--cv-soft, #f5f5f5);
+}
+.wb-commerce-suite-bar { margin-top: auto; gap: 5px; }
+.wb-commerce-select { display: inline-flex; align-items: center; padding: 0; }
+.wb-commerce-select select {
+  appearance: none;
+  max-width: 96px;
+  padding: 5px 20px 5px 8px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.wb-commerce-select select option { background: var(--cv-surface, white); }
+.wb-commerce-select > svg { position: absolute; right: 5px; pointer-events: none; }
+.wb-commerce-expand { padding-inline: 4px; }
+.wb-commerce-suite-bar .wb-commerce-actions { margin-left: auto; }
+.wb-commerce-suite-bar .wb-commerce-generate { min-width: 64px; }
+.wb-commerce-error {
+  margin: 0;
+  color: var(--cv-danger, #b62929);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.wb-commerce-popover {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 344px;
+  padding: 14px;
+  max-height: min(350px, 48dvh);
+  overflow: auto;
+  box-shadow: 0 6px 28px #17171724;
+}
+.wb-commerce-popover.is-templates { left: min(130px, calc(100% - 344px)); }
+.wb-commerce-popover.is-size { left: min(100px, calc(100% - 250px)); width: 250px; }
+.wb-commerce-popover:is(.is-ratio, .is-quality) { width: 228px; bottom: 104px; }
+.wb-commerce-popover.is-ratio { left: 16px; }
+.wb-commerce-popover.is-quality { left: auto; right: 16px; width: 182px; }
+.wb-commerce-popover .wb-commerce-field + .wb-commerce-field { margin-top: 14px; }
+.wb-commerce-popover .wb-commerce-options { display: grid; gap: 3px; }
+.wb-commerce-popover .wb-commerce-options > button {
+  justify-content: space-between;
+  min-height: 29px;
+  padding: 0 8px;
+  background: transparent;
+}
+.wb-commerce-popover .wb-commerce-options > button[aria-pressed="true"] {
+  background: var(--cv-soft, #f5f5f5);
+  box-shadow: none;
+}
+.wb-commerce-options small { color: var(--cv-muted); font-size: 11px; font-weight: 400; }
+.wb-commerce-dimensions { gap: 4px; margin-top: 6px; }
+.wb-commerce-dimensions label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding: 2px 4px;
+  gap: 2px;
+  border-radius: 6px;
+}
+.wb-commerce-dimensions label span { font-size: 10px; color: var(--cv-muted); }
+.wb-commerce-dimensions input { appearance: textfield; width: 100%; min-width: 0; border: 0; padding: 0; background: transparent; text-align: center; }
+.wb-commerce-dimensions input::-webkit-inner-spin-button { appearance: none; }
+.wb-commerce-dimensions button { flex: none; width: 20px; height: 28px; }
+.wb-commerce-checks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.wb-commerce-checks label { display: flex; align-items: center; gap: 5px; min-height: 30px; cursor: pointer; }
+.wb-commerce-checks input { accent-color: var(--cv-text, #181818); }
+.wb-commerce-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-commerce-picker-head button { padding: 4px 6px; }
+.wb-commerce-chosen { margin-top: 8px; }
+.wb-commerce-popover .wb-commerce-upload {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px;
+  background: var(--cv-soft, #f5f5f5);
+}
+.wb-commerce-library { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.wb-commerce-library:not(:empty) { margin-top: 8px; }
+.wb-commerce-library button { position: relative; display: block; padding: 4px; overflow: hidden; }
+.wb-commerce-library button[aria-pressed="true"] { background: var(--cv-soft); box-shadow: inset 0 0 0 1.5px currentColor; }
+.wb-commerce-library img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 5px; }
+.wb-commerce-library small { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.wb-commerce-library button > span { position: absolute; right: 3px; top: 3px; display: grid; place-items: center; background: var(--cv-text); color: var(--cv-surface); border-radius: 10px; padding: 2px; }
+.wb-commerce-panel button:enabled:focus-visible, .wb-commerce-panel select:focus-visible, .wb-commerce-panel textarea:focus-visible {
+  outline: 2px solid var(--cv-focus, #428dd3);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .wb-commerce-panel button:enabled:hover:not(.wb-commerce-generate) { background: var(--cv-hover, #efefef); }
+}
+@media (min-width: 761px) and (min-height: 561px) {
+  .cv-dialog.wb-oncanvas:has(.wb-commerce-hero) {
+    inset-block: auto 16px;
+    margin-block: 0;
+  }
+  .wb-commerce-hero .wb-commerce-source img { max-height: min(43dvh, calc(100dvh - 390px)); }
+}
+@media (max-width: 650px) {
+  .wb-commerce { gap: 12px; }
+  .wb-commerce-source img { max-height: min(39dvh, calc(100dvh - 385px)); }
+  .wb-commerce-suite .wb-commerce-source img { max-height: min(48dvh, calc(100dvh - 252px)); }
+  .wb-commerce-panel { padding: 14px; }
+  .wb-commerce-thumbs { gap: 5px; }
+  .wb-commerce-thumbs img, .wb-commerce-thumbs .wb-commerce-add { width: 48px; height: 48px; }
+  .wb-commerce-suite .wb-commerce-panel { min-height: 176px; }
+  .wb-commerce-suite-bar { flex-wrap: wrap; }
+  .wb-commerce-suite-bar .wb-commerce-actions { flex: 1 0 100%; }
+  .wb-commerce-popover.is-templates, .wb-commerce-popover.is-size { left: 0; }
+  .wb-commerce-popover.is-refs, .wb-commerce-popover.is-templates { width: min(344px, 100%); }
+  .wb-commerce-specs { gap: 8px; }
+}
+@media (max-height: 560px) {
+  .wb-commerce { gap: 8px; }
+  .wb-commerce-source img, .wb-commerce-suite .wb-commerce-source img { max-height: clamp(18px, calc(100dvh - 325px), 120px); }
+  .wb-commerce-hero .wb-commerce-panel { min-height: 0; gap: 9px; }
+  .wb-commerce-popover { bottom: 0; max-height: min(320px, calc(100dvh - 40px)); }
+  .wb-commerce-popover:is(.is-ratio, .is-quality) { bottom: 0; }
+}

@@ -37,12 +37,13 @@ export type SizeBatch = {
   local: boolean;
   image: HTMLImageElement;
 };
-export async function submitSizedJobs(
+export async function submitImageBatch(
   project: string,
   workspace: number,
   revision: number,
   ids: string[],
-  batch: SizeBatch,
+  batch: Pick<SizeBatch, "model" | "total" | "revision"> & { outputs: Pick<SizeDelivery, "charge" | "quote">[] },
+  verifyCurrent: () => void,
 ) {
   const path = "/api/canvases/" + project,
     payload = { expected_revision: revision, node_ids: ids, stages: ["image"] };
@@ -79,6 +80,7 @@ export async function submitSizedJobs(
     ) !== creditUnits(batch.total)
   )
     throw new Error("可用模型、积分或画布版本已变更，请核对最新报价");
+  verifyCurrent();
   const key = canvasBatchKey(workspace, project, ids, payload.stages);
   const result = await api<{
     submitted: { node: string }[];

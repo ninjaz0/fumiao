@@ -5,6 +5,9 @@ import ToolSettings, {directorTools,toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
 import type {WorkAsset} from "./workbench/CompositionEditor";
+import type { CommerceRequest, CommerceTool } from "./workbench/commerce";
+import type { PosterRequest } from "./workbench/AnimatedPoster";
+import { defaultPosterSeconds } from "@fumiao/plugin-sdk/canvas-poster";
 import {Music2, Info, Share2, Minus, ZoomIn, Ellipsis} from "lucide-react";
 import { acceptsCanvasEdge,tailParentNode } from "@fumiao/plugin-sdk/canvas-ports";
 import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
@@ -32,7 +35,7 @@ import React, {
   useState,
 } from "react";
 import {H3Prompt} from './H3Prompt';
-import {portableReferences,remapH3Prompt} from './h3References';
+import {initialVideoReferenceMode,portableReferences,remapH3Prompt} from './h3References';
 import {H3Inputs,mediaType} from './H3Inputs';
 import * as FlowPicker from './flowPicker';
 import {
@@ -191,7 +194,7 @@ import { loadRaster, copyRaster, png } from "./workbench/raster-edit";
 import { SaveSelection } from "./SaveSelection";
 import { captureFrame, captureEndpoint } from "./videoFrame";
 import { AssetManager, type AssetAction } from "./workbench/AssetManager";
-import { VideoThumb } from "./VideoThumb";
+import { PosterLoop, VideoThumb } from "./VideoThumb";
 import { canvasVideoThumbnails } from "./videoThumbnails";
 import {
   buildNodeHandles,
@@ -204,7 +207,7 @@ import {
   studioFingerprint,
 } from "./performance";
 
-type ImageEditTool = GuidedTool | PortraitTool | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字";
+type ImageEditTool = GuidedTool | PortraitTool | CommerceTool | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字";
 const sourcePreviews: Partial<Record<ImageEditTool, string>> = {
   图片调色: ".wb-color-preview canvas",
   超清: ".wb-upscale-source",
@@ -212,8 +215,14 @@ const sourcePreviews: Partial<Record<ImageEditTool, string>> = {
   表情调节: ".wb-portrait-source",
   智能多尺寸: ".wb-size-source",
   编辑文字: ".wb-image-text-source",
+  电商主图: ".wb-commerce-source",
+  商品套图: ".wb-commerce-source",
+  商品替换: ".wb-commerce-source",
+  动态海报: ".wb-poster-source",
 };
 const ImageTextEdit=dynamic(()=>import("./workbench/ImageTextEdit").then(m=>m.ImageTextEdit),{ssr:false});
+const CommerceEdit=dynamic(()=>import("./workbench/CommerceEdit").then(m=>m.CommerceEdit),{ssr:false});
+const AnimatedPoster=dynamic(()=>import("./workbench/AnimatedPoster").then(m=>m.AnimatedPoster),{ssr:false});
 const MultiSizeEdit=dynamic(()=>import("./workbench/MultiSizeEdit").then(m=>m.MultiSizeEdit),{ssr:false});
 const PortraitEdit=dynamic(()=>import("./workbench/PortraitEdit").then(m=>m.PortraitEdit),{ssr:false});
 const UpscaleEdit=dynamic(()=>import("./workbench/UpscaleEdit").then(m=>m.UpscaleEdit),{ssr:false});
@@ -835,8 +844,8 @@ const ContentNode = memo(function ContentNode({
               decoding="async"
             />
           ) : (
-            <div className="node-video">
-              <VideoThumb mediaId={media} alt={n.title} />
+            <div className="node-video" data-poster={n.animated_poster || undefined} style={n.animated_poster && n.poster_ratio ? { aspectRatio: n.poster_ratio } : undefined}>
+              {n.animated_poster ? <PosterLoop mediaId={media} title={n.title}/> : <VideoThumb mediaId={media} alt={n.title} />}
               <button
                 className="node-play nodrag"
                 aria-label={"播放 " + n.title}
@@ -1247,6 +1256,12 @@ export function CanvasWorkspace({
     return availableModel(id) && refs && refs.max > 0 && (refs.counts?.image ?? 1) > 0;
   }).sort(([left], [right]) => Number(right === defaultImageModel) - Number(left === defaultImageModel));
   const imageReferenceModel = imageReferenceChoices[0]?.[0];
+  const posterModels = Object.entries(studio.video_models || {}).filter(([id]) => {
+    const form = studio.model_forms[id];
+    const refs = form?.references;
+    return availableModel(id) && refs && refs.min <= 1 && refs.max >= 1 && (refs.counts?.image ?? refs.max) >= 1 &&
+      defaultPosterSeconds(form.fields.seconds, studio.model_catalog?.[id]?.seconds) !== undefined;
+  });
   const imagesEnabled = Object.keys(studio.images.models || {}).some(availableModel);
   const rawModelChoices = Object.entries(single?.type==='image' ? studio.images.models || {} : studio.video_models || {}).filter(([model])=>availableModel(model));
   const requestedModel = single?.params.model || (single?.type === 'image' ? (defaultImageModel || 'gpt-image-2.6-sunburst') : defaultVideoModel);
@@ -2582,7 +2597,7 @@ export function CanvasWorkspace({
         layerEdit ? "图层智能改图" : "融合图片",
       );
       target.prompt = generation.prompt ?? "";
-      setImageModelParams(
+      setVisualModelParams(
         target,
         generation.model || imageReferenceModel || "",
         generation.params,
@@ -2639,7 +2654,7 @@ export function CanvasWorkspace({
       if (aliveRef.current) setSubmitting(null);
     }
   }
-  function setImageModelParams(
+  function setVisualModelParams(
     target: CanvasNode,
     model: string,
     fields?: FormValues,
@@ -2684,7 +2699,7 @@ export function CanvasWorkspace({
       return graph;
     };
     validate();
-    const { cropAttention, renderSizedImage, submitSizedJobs } =
+    const { cropAttention, renderSizedImage, submitImageBatch } =
       await import("./workbench/multi-size");
     const assets = new Map<string, WorkAsset>();
     if (batch.local) {
@@ -2730,7 +2745,7 @@ export function CanvasWorkspace({
         target.use_media = true;
         target.media_id = asset.id;
       } else {
-        setImageModelParams(target, batch.model, params);
+        setVisualModelParams(target, batch.model, params);
         target.output_size = { width: preset.width, height: preset.height };
         target.prompt =
           "将参考图重新排版为「" +
@@ -2759,6 +2774,7 @@ export function CanvasWorkspace({
       },
     }));
     const ids = created.map((n) => n.id);
+    const confirmedEdit = doc.editVersion.current;
     setGuided(null);
     setSelected(ids);
     setSelectedEdges([]);
@@ -2777,12 +2793,13 @@ export function CanvasWorkspace({
       return;
     }
     try {
-      const jobs = await submitSizedJobs(
+      const jobs = await submitImageBatch(
         project.id,
         studio.workspace_id,
         revision,
         ids,
         batch,
+        () => verifyBatchEdit(confirmedEdit),
       );
       if (!aliveRef.current) return;
       const message = `已提交 ${jobs.submitted.length} 个尺寸`;
@@ -2801,6 +2818,196 @@ export function CanvasWorkspace({
       return;
     }
     await fetchRuns();
+  }
+  function verifyBatchEdit(version: number) {
+    if (!aliveRef.current || doc.editVersion.current !== version)
+      throw new Error("画布已更新，请重新核对节点和报价");
+  }
+  function fixedMarketingInputs(
+    source: CanvasNode,
+    media: string,
+    assets: string[],
+    label: string,
+  ) {
+    const graph = ensureDerivedRoom(source.id, 0, 0);
+    const currentSource = graph.nodes.find((n) => n.id === source.id)!;
+    if (resolveNode(currentSource, runsRef.current).media !== media)
+      throw new Error("来源图片已更换，请重新打开编辑器");
+    const added: CanvasNode[] = [];
+    const edges: Doc["edges"] = [];
+    const connect = (from: string, to: string) =>
+      edges.push({ id: crypto.randomUUID(), source: from, target: to });
+    function place(node: CanvasNode, x: number, y: number) {
+      Object.assign(
+        node,
+        freePosition([...graph.nodes, ...added], x, y, node.width, node.height),
+      );
+      added.push(node);
+      return node;
+    }
+    const refs = assets.map((id, i) => {
+      // Tool nodes can add their own prompts. Only a plain pinned image provides the selected bytes alone.
+      const matchesAsset = (n: CanvasNode) =>
+        n.type === "image" &&
+        !n.workbench &&
+        !n.extension &&
+        n.use_media &&
+        n.media_id === id;
+      const existing =
+        id === media
+          ? matchesAsset(currentSource)
+            ? currentSource
+            : undefined
+          : graph.nodes.find(matchesAsset);
+      if (existing) return existing;
+      const n = newNode("image", 0, 0, 1);
+      n.media_id = id;
+      n.use_media = true;
+      n.title =
+        (
+          workAssets.find((a) => a.id === id)?.title ?? "参考图 " + (i + 1)
+        ).slice(0, 66) +
+        " · " +
+        label;
+      if (id === media) connect(source.id, n.id);
+      return place(n, source.x + source.width + 80, source.y + 250 * i);
+    });
+    return { refs, added, edges, connect, place };
+  }
+  async function saveCommerce(order: CommerceRequest) {
+    if (
+      !guided ||
+      activeGuide.current !== guided ||
+      !order.outputs.length ||
+      !order.refs.length
+    )
+      return;
+    const { source, media, tool } = guided;
+    if (
+      order.generate &&
+      (!order.model || order.unit === undefined || order.total === undefined)
+    )
+      throw new Error("请先获取当前模型报价");
+    const { refs, added, edges, connect, place } = fixedMarketingInputs(
+      source,
+      media,
+      order.refs,
+      "商品参考",
+    );
+    const x =
+      Math.max(source.x + source.width, ...refs.map((n) => n.x + n.width)) +
+      100;
+    const targets = order.outputs.map(({ title, prompt }) => {
+      const node = newNode("image", 0, 0, 1);
+      Object.assign(node, mediaNodeSize(order.width, order.height, 360), {
+        title: title.slice(0, 80),
+        prompt,
+        output_size: { width: order.width, height: order.height },
+      });
+      setVisualModelParams(node, order.model, order.params);
+      for (const ref of refs) connect(ref.id, node.id);
+      return place(node, x, source.y);
+    });
+    ensureDerivedRoom(source.id, added.length, edges.length);
+    changeCanvasDocument((d) => ({
+      ...d,
+      nodes: [...d.nodes, ...added],
+      edges: [...d.edges, ...edges],
+    }));
+    const version = doc.editVersion.current;
+    activeGuide.current = null;
+    setGuided(null);
+    const ids = targets.map((n) => n.id);
+    setSelected(ids);
+    setSelectedEdges([]);
+    requestAnimationFrame(() => focusNodes([source.id, ...ids]));
+    try {
+      const revision = await doc.flush();
+      if (!aliveRef.current || !order.generate) return;
+      verifyBatchEdit(version);
+      const { submitImageBatch } = await import("./workbench/multi-size");
+      const jobs = await submitImageBatch(
+        project.id,
+        studio.workspace_id,
+        revision,
+        ids,
+        {
+          outputs: targets.map(() => ({
+            charge: order.unit,
+            quote: order.quote,
+          })),
+          revision: order.quote?.price_revision ?? studio.pricing.revision,
+          model: order.model,
+          total: order.total!,
+        },
+        () => verifyBatchEdit(version),
+      );
+      if (aliveRef.current) {
+        notify(
+          "已提交 " +
+            jobs.submitted.length +
+            " 张" +
+            tool +
+            (jobs.skipped.length ? "。" + jobs.skipped[0].reason : ""),
+        );
+        await fetchRuns();
+      }
+    } catch (error) {
+      if (aliveRef.current)
+        notify(tool + "节点已保留。" + (error as Error).message);
+    }
+  }
+  async function savePoster(order: PosterRequest) {
+    if (!guided || activeGuide.current !== guided) return;
+    const { source, media } = guided;
+    const {
+      refs: [reference],
+      added,
+      edges,
+      connect,
+      place,
+    } = fixedMarketingInputs(source, media, [media], "海报原图");
+    const node = newNode("video", 0, 0, 1);
+    node.title = source.title.slice(0, 67) + " · 动态海报";
+    node.prompt = order.prompt;
+    node.animated_poster = true;
+    node.poster_ratio = order.sourceRatio;
+    Object.assign(node, mediaNodeSize(360, 360 / order.sourceRatio, 360));
+    setVisualModelParams(node, order.model, order.params);
+    node.params.flow_source_job = null;
+    if (studio.model_forms[order.model]?.referenceModes)
+      node.params.h3 = initialVideoReferenceMode([media]);
+    node.params.seconds = Number(order.params.seconds ?? node.params.seconds);
+    const quality = Number(order.params.quality);
+    if (quality === 768 || quality === 480) node.params.quality = quality;
+    place(node, reference.x + reference.width + 100, reference.y);
+    connect(reference.id, node.id);
+    ensureDerivedRoom(source.id, added.length, edges.length);
+    changeCanvasDocument((d) => ({
+      ...d,
+      nodes: [...d.nodes, ...added],
+      edges: [...d.edges, ...edges],
+    }));
+    activeGuide.current = null;
+    setGuided(null);
+    selectOne(node.id);
+    requestAnimationFrame(() => reveal(node));
+    try {
+      if (order.authorization) {
+        await requestCandidates(
+          node.id,
+          1,
+          order.authorization,
+          true,
+          undefined,
+          [media],
+        );
+        if (aliveRef.current) notify("动态海报已加入生成队列");
+      } else await doc.flush();
+    } catch (error) {
+      if (aliveRef.current)
+        notify("动态海报节点已保留。" + (error as Error).message);
+    }
   }
   async function saveGuided(prepared: PreparedImage) {
     if (!guided || activeGuide.current !== guided) return;
@@ -2856,7 +3063,7 @@ export function CanvasWorkspace({
     target.title = source.title.slice(0, 60) + " · " + (prepared.label ?? tool);
     if (prepared.panoramic) { target.panoramic = true; target.height = h; }
     target.prompt = prepared.prompt;
-    setImageModelParams(target,model,prepared.params);
+    setVisualModelParams(target,model,prepared.params);
     doc.change((d) => ({
       ...d,
       document: {
@@ -2881,8 +3088,7 @@ export function CanvasWorkspace({
     if(prepared.authorization){
       setSubmitting(target.id);
       try {
-        await requestCandidates(target.id, 1, prepared.authorization, true, undefined,
-          tool === "编辑文字" ? [guided.media] : undefined);
+        await requestCandidates(target.id, 1, prepared.authorization, true, undefined, [guide?.media_id ?? guided.media]);
         notify("已加入生成队列");
       } catch(e) {
         notify("已保存生成节点。"+(e as Error).message);
@@ -2941,8 +3147,6 @@ export function CanvasWorkspace({
     )
       return "当前工作区没有可用于续接的视频模型";
     if (label === "下载" && !canDownloadSelected) return "没有可下载的素材";
-    if (label === "动态海报" && !defaultVideoModel)
-      return "当前工作区没有可用的视频模型";
     return undefined;
   }
   async function finishedAction(label: string) {
@@ -3129,11 +3333,7 @@ export function CanvasWorkspace({
     }
     const prompt = imageRecipes[label] ?? legacyImageRecipes[label];
     if (prompt) {
-      if (label === "动态海报") {
-        const node = add("video", source.id);
-        if (node) edit(node.id, { title: label, prompt });
-      } else
-        add(
+      add(
           "image",
           source.id,
           undefined,
@@ -3194,6 +3394,8 @@ export function CanvasWorkspace({
     if (source) setTransfer(cloneSelection(source, runs, {x: 0, y: 0}, true));
     setContext(null);
   }
+  const gifDownload = useRef<AbortController | null>(null);
+  useEffect(() => () => gifDownload.current?.abort(), [project.id]);
   const downloadNodes = async () => {
     setContext(null);
     const chosen = doc.ref.current.document.nodes.filter((n) =>
@@ -3214,14 +3416,32 @@ export function CanvasWorkspace({
           (n) => resolveNode(n, runs).media === keys[0],
         );
         const a = document.createElement("a");
-        a.href = mediaURL(keys[0]) + "?download=true";
-        a.download =
-          canvasMediaDownloadFilename(keys[0], {
-            runs,
-            studio,
-            node: mediaNode,
-          }) ?? "";
-        a.click();
+        if (mediaNode?.type === "video" && mediaNode.animated_poster) {
+          if (gifDownload.current) return;
+          const controller = new AbortController();
+          gifDownload.current = controller;
+          try {
+            notify("正在导出 GIF…");
+            const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(keys[0]) + "/clip"), {
+              method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ output: "gif", posterRatio: mediaNode.poster_ratio }), signal: controller.signal,
+            });
+            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "无法导出动态海报");
+            const file = await response.blob();
+            controller.signal.throwIfAborted();
+            const url = URL.createObjectURL(file);
+            a.href = url;
+            a.download = mediaNode.title + ".gif";
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          } finally {
+            gifDownload.current = null;
+          }
+        } else {
+          a.href = mediaURL(keys[0]) + "?download=true";
+          a.download = canvasMediaDownloadFilename(keys[0], { runs, studio, node: mediaNode }) ?? "";
+          a.click();
+        }
       } else if (keys.length) {
         const canonical = keys.map((key) => {
           const j = studio.jobs.find((j) => j.result === key);
@@ -4080,7 +4300,7 @@ export function CanvasWorkspace({
   }, [single?.id, h3Native, single?.params.model, studio.assets]);
   useEffect(()=>{
     if(h3Native && single && !single.params.h3) {
-      patchParams({h3:h3Ids.length===1&&!single.asset_packs?.length?{mode:'frames',first_frame:h3Ids[0],last_frame:null,video_audio:[]}:{mode:'reference',video_audio:[]}});
+      patchParams({h3:initialVideoReferenceMode(h3Ids, !!single.asset_packs?.length)});
     }
   },[single?.id,h3Native]);
   const referenceCandidates =
@@ -5612,6 +5832,8 @@ export function CanvasWorkspace({
       {gradePicker && <div className="wb-grade-picking" role="status">选择画布上的参考图<button onClick={()=>endGradePick()}>取消</button></div>}
       {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={dismissGuided}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          guided.tool === "电商主图" || guided.tool === "商品套图" || guided.tool === "商品替换" ? <CommerceEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} assets={workAssets} upload={importWorkbenchFile} models={imageReferenceChoices} save={saveCommerce} close={dismissGuided}/> :
+          guided.tool === "动态海报" ? <AnimatedPoster key={guided.media} media={guided.media} studio={studio} models={posterModels} save={savePoster}/> :
           guided.tool === "编辑文字" ? <ImageTextEdit key={guided.media} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided} close={dismissGuided}/> :
           guided.tool === "智能多尺寸" ? <MultiSizeEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveSizeBatch}/> :
           guided.tool === "人像质感" || guided.tool === "表情调节" ? <PortraitEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
@@ -6160,6 +6382,7 @@ export function CanvasWorkspace({
                 src={mediaURL(preview.media)}
                 controls
                 autoPlay={!preview.tail}
+                loop={preview.node.animated_poster && !preview.tail}
                 onLoadedMetadata={e=>{const v=e.currentTarget;if(preview.tail&&Number.isFinite(v.duration)){v.pause();v.currentTime=Math.max(0,v.duration-.05)}}}
                 playsInline
               />
