@@ -1,4 +1,5 @@
 import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits.js";
+import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
 import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import { mediaQuoteFields } from "./drafts.js";
@@ -346,8 +347,8 @@ export const canvasGridCropFields: Fields = {
 };
 export const canvasGridSplitFields: Fields = {
   media_id: media,
-  rows: { ...integer(), min: 1, max: 5 },
-  cols: { ...integer(), min: 1, max: 5 },
+  rows: { ...integer(), min: 1, max: maxCanvasGridAxis },
+  cols: { ...integer(), min: 1, max: maxCanvasGridAxis },
 };
 export const batchQuoteItemFields: Fields = {
   refs: { kind: "list", item: media, max: 12, optional: true },

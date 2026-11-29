@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { verifyImageTextEdit } from "./canvas-image-text-path.js";
+import { verifyRelight } from "./canvas-relight-path.js";
 import { verifyMarketingTools } from "./canvas-marketing-path.js";
 import { verifyColorGrade } from "./canvas-color-grade-path.js";
 import { verifyFusionBoard, verifyFusionDragConflict, verifyQuotedFusion } from "./canvas-fusion-board-path.js";
@@ -387,7 +388,7 @@ export async function verifyGuidedImage(
         nativeResolution: false,
         fields: {
           ...form.fields,
-          resolution: { type: "string", enum: ["1K", "2K"], default: "1K" },
+          resolution: { type: "string", enum: ["1K", "2K", "4K"], default: "1K" },
         },
       };
       state.images.default_model = model;
@@ -602,6 +603,7 @@ export async function verifyGuidedImage(
     await verifyPortraitTools(routed, source, () => postedGraph!);
     await verifyQuotedFusion(routed, fusion, () => postedGraph!);
     await verifyImageTextEdit(routed, () => postedGraph!);
+    await verifyRelight(routed, source, () => postedGraph!);
     await verifyMarketingTools(routed, source, () => postedGraph!);
     await verifyQuotedSizes(routed, source, () => postedGraph!);
     console.log(

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { verifyCanvasGridSplit, verifyLegacyGridCrop } from "./canvas-grid-split-path.js";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyCanvasSelection(
@@ -33,6 +34,12 @@ export async function verifyCanvasSelection(
     draw.fillRect(0, 80, 160, 80);
     draw.fillStyle = "#962abe";
     draw.fillRect(160, 80, 160, 80);
+    // The first scanline distinguishes every column when strips are reconstructed.
+    const scanline = draw.createImageData(c.width, 1);
+    for (let x = 0; x < c.width; x++) {
+      scanline.data.set([x % 256, Math.floor(x / 256) * 120, x * 17 % 256, 255], x * 4);
+    }
+    draw.putImageData(scanline, 0, 0);
     return c.toDataURL("image/png").split(",")[1];
   });
   const upload = await api.post("/api/assets", {
@@ -272,72 +279,11 @@ export async function verifyCanvasSelection(
         e.target === variation.nodes.find((n) => n.title === "人物三视图")!.id,
     ),
   );
-  await page.locator(".canvas-workspace").focus();
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Shift+1");
-  await picture.click({ position: { x: 22, y: 20 } });
-  await page.getByRole("button", { name: "更多工具", exact: true }).click();
-  await page.getByRole("button", { name: "宫格切分", exact: true }).click();
-  const grid = page.getByRole("dialog", { name: "宫格切分" });
-  await grid.getByLabel("行数").selectOption("2");
-  await grid.getByLabel("列数").selectOption("2");
-  await grid.getByRole("button", { name: "切分到画布" }).click();
-  await expect(grid).toHaveCount(0);
-  const cellsOf = async () =>
-    (await read()).document.nodes
-      .filter((n) => n.title.startsWith("双色参考 · 格#"))
-      .sort((a, b) => a.title.localeCompare(b.title));
-  await expect.poll(async () => (await cellsOf()).length).toBe(4);
-  const cells = await cellsOf();
-  assert.deepEqual(
-    cells.map((c) => [c.x === cells[0].x, c.y === cells[0].y]),
-    [
-      [true, true],
-      [false, true],
-      [true, false],
-      [false, false],
-    ],
-  );
-  const pixels = await page.evaluate(
-    async (ids) =>
-      Promise.all(
-        ids.map(async (id) => {
-          const im = new Image();
-          im.src = "/media/" + id;
-          await im.decode();
-          const cv = document.createElement("canvas");
-          cv.width = im.width;
-          cv.height = im.height;
-          const ctx = cv.getContext("2d")!;
-          ctx.drawImage(im, 0, 0);
-          return [
-            im.width,
-            im.height,
-            ...ctx.getImageData(4, 4, 1, 1).data.slice(0, 3),
-          ];
-        }),
-      ),
-    cells.map((c) => c.media_id),
-  );
-  assert.deepEqual(pixels, [
-    [160, 80, 37, 128, 211],
-    [160, 80, 250, 194, 51],
-    [160, 80, 24, 200, 106],
-    [160, 80, 150, 42, 190],
-  ]);
-  const savedCells = (await read()).document;
-  assert.ok(
-    cells.every((cell) =>
-      savedCells.edges.some(
-        (e) => e.source === image.id && e.target === cell.id,
-      ),
-    ),
-  );
-  await page.locator(".canvas-workspace").focus();
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect.poll(async () => (await cellsOf()).length).toBe(0);
-  await page.keyboard.press("Shift+1");
-  await picture.click({ position: { x: 22, y: 20 } });
+  await verifyCanvasGridSplit(page, () => read(), image.id);
+  await page.getByRole("button", { name: "资产管理", exact: true }).click();
+  const assets = page.getByRole("complementary", { name: "资产管理" });
+  await assets.getByRole("button", { name: image.title, exact: true }).click();
+  await assets.getByRole("button", { name: "关闭资产管理" }).click();
   await page.getByRole("button", { name: "全景", exact: true }).click();
   const pano = page.getByRole("dialog", { name: "全景取景" });
   const visor = pano.getByLabel("全景取景器");
@@ -414,6 +360,7 @@ export async function verifyCanvasSelection(
   await expect(
     page.locator('.react-flow__node[data-id="' + edited.id + '"]'),
   ).toBeVisible();
+  await verifyLegacyGridCrop(page, await create("旧宫格分镜 " + stamp), headers, image);
   console.log(
     "PASS selection layout, stack drag and persistence, guarded cross-canvas copy, and rotated, cropped, annotated image pixels",
   );

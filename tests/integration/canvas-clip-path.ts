@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { verifyVideoTrim } from "./canvas-video-trim-path.js";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyCanvasClip(
@@ -163,6 +164,8 @@ export async function verifyCanvasClip(
       await page.keyboard.press("Shift+1");
       await film.click({ position: { x: 20, y: 20 } });
     }
+    await verifyVideoTrim(page, node, read, pickFilm, temp);
+    await pickFilm();
     await film.click({button:"right",position:{x:20,y:20}});
     await page.locator(".wb-context-media summary").click();
     await page.getByRole("button", { name: "光效", exact: true }).click();

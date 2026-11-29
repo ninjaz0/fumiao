@@ -1,10 +1,14 @@
+import { useLayoutEffect, useRef } from "react";
 import {
   Aperture,
   AudioLines,
   Box,
   ChevronDown,
   Clapperboard,
+  Blend,
+  Crop,
   Download,
+  Eraser,
   Expand,
   Focus,
   Frame,
@@ -13,12 +17,27 @@ import {
   Maximize,
   MessageSquare,
   MoreHorizontal,
+  Lightbulb,
+  PencilLine,
   Package,
+  ScanFace,
+  Scaling,
+  SlidersHorizontal,
+  Shirt,
+  LayoutGrid,
+  Replace,
+  ImagePlay,
+  Type,
+  CircleUserRound,
+  PanelsTopLeft,
+  Scan,
+  Smile,
   PersonStanding,
   Scissors,
   WandSparkles,
   type LucideIcon,
 } from "lucide-react";
+import { GridSplitMenu } from "./GridSplitMenu";
 
 export type FinishedMenu =
   "预设" | "营销" | "更多工具" | "AI 助手" | "截取帧" | "声音分离";
@@ -112,19 +131,64 @@ const videos: Control[] = [
   },
   ...common,
 ];
+const menuIcons: Record<string, LucideIcon> = {
+  场景俯视图: Scan, 连续分镜图: PanelsTopLeft, 多机位九宫格: Grid2X2,
+  人物三视图: PersonStanding, 面部三视图: CircleUserRound, 产品三视图: Box,
+  电商主图: Shirt, 商品套图: LayoutGrid, 商品替换: Replace, 动态海报: ImagePlay,
+  智能多尺寸: Scaling, 图层分离: Layers, 编辑文字: Type,
+  电影级镜头设计: WandSparkles, 提示词反推: MessageSquare, 视频反解: Clapperboard, 来点灵感: MessageSquare,
+  消除笔: Eraser, 裁剪与旋转: Crop, 标注: PencilLine, 多图融合: Blend,
+  智能打光: Lightbulb, 图片调色: SlidersHorizontal, 人像质感: ScanFace, 表情调节: Smile,
+};
+const marketingDetails: Record<string, string> = {
+  电商主图: "为商品生成符合平台规格的白底主图",
+  商品套图: "为同一商品生成一组营销图",
+  商品替换: "把商品放入已有画面，并匹配场景光影",
+  动态海报: "给静态海报添加动态效果",
+  智能多尺寸: "为广告和电商平台生成多个尺寸",
+  图层分离: "将商品图或海报拆分为独立图层",
+  编辑文字: "识别并编辑海报中的文字",
+};
 export function FinishedMediaTools({
   kind,
   menu,
   toggle,
   act,
   unavailable,
+  splitGrid,
 }: {
   kind: "image" | "video";
   menu: string | null;
   toggle: (v: FinishedMenu | null) => void;
   act: (label: string) => void;
   unavailable: (label: string) => string | undefined;
+  splitGrid: (rows: number, cols: number) => void;
 }) {
+  const popup = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const panel = popup.current;
+    if (!panel) return;
+    const anchor = panel.parentElement!;
+    const toolbar = anchor.closest<HTMLElement>(".selection-toolbar");
+    if (!toolbar) return;
+    const place = () => {
+      const button = anchor.getBoundingClientRect(), bar = toolbar.getBoundingClientRect();
+      const gutter = 6, gap = 5;
+      const x = menu === "AI 助手" ? button.left : button.left + (button.width - panel.offsetWidth) / 2;
+      const bottomSpace = innerHeight - bar.bottom - gap - gutter;
+      const topSpace = bar.top - gap - gutter;
+      const up = bottomSpace < panel.scrollHeight && topSpace > bottomSpace;
+      panel.style.maxHeight = Math.max(48, up ? topSpace : bottomSpace) + "px";
+      panel.style.left = Math.max(gutter, Math.min(x, innerWidth - panel.offsetWidth - gutter)) - button.left + "px";
+      panel.style.top = (up ? bar.top - gap - panel.offsetHeight : bar.bottom + gap) - button.top + "px";
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(toolbar);
+    observer.observe(panel);
+    window.addEventListener("resize", place);
+    return () => { observer.disconnect(); window.removeEventListener("resize", place); };
+  }, [menu]);
   return (
     <>
       {(kind === "image" ? images : videos).map(
@@ -156,19 +220,45 @@ export function FinishedMediaTools({
               </button>
               {items && expanded && (
                 <div
+                  ref={popup}
                   className="cv-menu wb-image-menu wb-finished-menu"
+                  data-tools={name}
+                  data-edit={
+                    (kind === "image" && name === "更多工具") || undefined
+                  }
                   aria-label={name}
                 >
-                  {items.map((item) => (
-                    <button
-                      key={item}
-                      disabled={!!unavailable(item)}
-                      title={unavailable(item)}
-                      onClick={() => choose(item)}
-                    >
-                      {item}
-                    </button>
-                  ))}
+                  {kind === "image" && name === "更多工具" && (
+                    <small>编辑</small>
+                  )}
+                  {name === "营销" && <small>营销</small>}
+                  {items.map((item) => {
+                    if (item === "宫格切分")
+                      return (
+                        <GridSplitMenu
+                          key={item}
+                          disabled={unavailable(item)}
+                          choose={(rows, cols) => {
+                            toggle(null);
+                            splitGrid(rows, cols);
+                          }}
+                        />
+                      );
+                    const Icon = menuIcons[item];
+                    const detail = name === "营销" ? marketingDetails[item] : undefined;
+                    return (
+                      <button
+                        key={item}
+                        aria-label={item}
+                        disabled={!!unavailable(item)}
+                        title={unavailable(item)}
+                        onClick={() => choose(item)}
+                      >
+                        {Icon && <Icon size={15} />}
+                        {detail ? <span className="wb-marketing-item"><span>{item}<i aria-hidden="true">✦</i></span><small>{detail}</small></span> : item}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </span>
@@ -192,7 +282,6 @@ export const imageRecipes: Record<string, string> = {
     "绘制人物正面、四分之三侧面和侧面的头部视图，保持五官、发型与光线一致。",
   产品三视图:
     "绘制同一产品正面、侧面和背面三种视图，保留产品比例、结构、标识与材质。",
-  智能打光: "调整主光与环境光的方位、强度和色温，保留主体和镜头构图。",
   人像质感: "保持身份与肤色，细化皮肤质感、头发层次与自然眼神光。",
   表情调节: "保持人物身份、脸型、光线和背景，只改变面部表情。",
 };

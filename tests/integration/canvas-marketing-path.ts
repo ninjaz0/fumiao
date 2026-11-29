@@ -28,15 +28,15 @@ async function captureMarketingRequests(page: Page, read: () => Project) {
   const videoCharge = "3.75";
   const priceRevision = 77;
   const quotes: QuoteItem[][] = [];
-  const tickets: { request: BatchRequest; project: Project; token: string }[] = [];
+  const tickets: { request: BatchRequest; project: Project; token: string; total: string }[] = [];
   const batches: BatchRequest[] = [];
   const candidates: { nodeId: string; project: Project; body: Record<string, unknown> }[] = [];
   const quotePath = "**/api/quotes/batch*";
   const checkPath = "**/batch-precheck";
   const batchPath = "**/batch-runs";
   const candidatePath = "**/nodes/*/candidates*";
-  const offer = (kind: string) => ({
-    exact_credits: kind === "image" ? imageCharge : videoCharge,
+  const offer = (kind: string, resolution?: unknown) => ({
+    exact_credits: kind === "video" ? videoCharge : resolution === "4K" ? "4.75" : imageCharge,
     route_revision: "marketing-" + kind + "-route",
     price_revision_id: "marketing-" + kind + "-price",
   });
@@ -49,7 +49,7 @@ async function captureMarketingRequests(page: Page, read: () => Project) {
         items: items.map((item) =>
           item.kind === "video" && !videoPriced
             ? { allowed: false, priced: false, reason: "海报测试线路暂无报价" }
-            : { allowed: true, priced: true, ...offer(item.kind) },
+            : { allowed: true, priced: true, ...offer(item.kind, item.params?.resolution) },
         ),
       },
     });
@@ -58,16 +58,16 @@ async function captureMarketingRequests(page: Page, read: () => Project) {
     const request: BatchRequest = route.request().postDataJSON();
     const project = read();
     const token = "marketing-ticket-" + (tickets.length + 1);
-    tickets.push({ request, project, token });
     const ids = request.node_ids;
-    const items = ids.map((id) => ({
-      node_id: id,
-      stage: "image",
-      status: "ready",
-      model: project.document.nodes.find((node) => node.id === id)?.params.model,
-      issues: [],
-      ...offer("image"),
-    }));
+    const items = ids.map((id) => {
+      const node = project.document.nodes.find(n => n.id === id)!;
+      return {
+        node_id: id, stage: "image", status: "ready", model: node.params.model, issues: [],
+        ...offer("image", node.extra_params?.resolution),
+      };
+    });
+    const total = String(items.reduce((sum, item) => sum + Number(item.exact_credits), 0));
+    tickets.push({ request, project, token, total });
     return route.fulfill({
       json: {
         revision: project.revision,
@@ -76,7 +76,7 @@ async function captureMarketingRequests(page: Page, read: () => Project) {
         executable_keys: ids.map((id) => id + ":image"),
         items,
         summary: {
-          exact_total_credits: String(Number(imageCharge) * ids.length),
+          exact_total_credits: total,
           runnable: ids.length,
           sufficient: true,
           budget_blocked: false,
@@ -126,7 +126,7 @@ async function captureMarketingRequests(page: Page, read: () => Project) {
       assert.deepEqual(body.stages, request.stages);
       assert.equal(body.expected_revision, project.revision);
       assert.equal(body.price_revision, priceRevision);
-      assert.equal(body.expected_total_credits, String(Number(imageCharge) * count));
+      assert.equal(body.expected_total_credits, ticket.total);
       assert.deepEqual(
         body.executable_keys,
         request.node_ids.map((id) => id + ":image"),
@@ -265,54 +265,126 @@ async function verifyProductSet(page: Page, source: CanvasNode, capture: Marketi
   }
 }
 
+async function uploadReplacementReference(page: Page, label: string, name: string, width: number, height: number, color: string) {
+  const buffer = await sharp({ create: { width, height, channels: 3, background: color } }).png().toBuffer();
+  const uploading = page.waitForResponse(r =>
+    new URL(r.url()).pathname === "/api/assets" && r.request().method() === "POST");
+  await page.getByLabel(label, { exact: true }).setInputFiles({ name, mimeType: "image/png", buffer });
+  const response = await uploading;
+  assert.ok(response.ok(), await response.text());
+  const { id } = await response.json();
+  assert.equal(typeof id, "string");
+  return id as string;
+}
+
 async function verifyReplacement(page: Page, source: CanvasNode, capture: MarketingCapture) {
   const start = capture.quotes.length;
   const panel = await openMarketing(page, source, "商品替换");
   const submit = button(panel, "生成商品替换图");
+  const quality = panel.getByRole("combobox", { name: "替换图清晰度" });
+  await expect(quality).toHaveValue("2K");
+  await expect(quality.getByRole("option")).toHaveText(["高清（2K）", "超清（4K）"]);
   await expect(submit).toBeDisabled();
-  const draft = button(panel, "仅创建节点");
-  if (await draft.count()) await expect(draft).toBeDisabled();
-  await button(panel, "添加商品参考图").click();
+  await expect(button(panel, "仅创建节点")).toBeDisabled();
+  const scenePreview = panel.getByRole("img", { name: "场景原图", exact: true });
+  const scenePath = () => scenePreview.evaluate((img: HTMLImageElement) => new URL(img.src).pathname);
+  await expect.poll(scenePath).toBe("/media/" + source.media_id);
+  await button(panel, "添加商品图").click();
   const gallery = page.getByRole("group", { name: "私有图片素材" });
   await expect(gallery).toBeAttached();
-  const listedSource = await gallery
-    .locator("img")
-    .evaluateAll(
-      (images, sourcePath) =>
-        images.some((image) => new URL((image as HTMLImageElement).src).pathname === sourcePath),
-      "/media/" + source.media_id,
-    );
-  assert.equal(listedSource, false, "the scene cannot also be selected as its replacement product");
-  const bytes = await sharp({ create: { width: 112, height: 96, channels: 3, background: "#d78451" } })
-    .png()
-    .toBuffer();
-  const upload = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/assets" && response.request().method() === "POST",
-  );
-  await page.getByLabel("上传商品参考图", { exact: true }).setInputFiles({
-    name: "替换测试商品.png",
-    mimeType: "image/png",
-    buffer: bytes,
-  });
-  const uploaded = await upload;
-  assert.ok(uploaded.ok());
-  const { id } = await uploaded.json();
-  assert.ok(id && source.media_id !== id);
-  await expect(panel.getByText("✦ 2.5", { exact: true })).toBeVisible();
-  const {
-    project,
-    nodes: [output],
-  } = await capture.submitImages(submit, 1);
+  await expect(gallery.locator('img[src^="/media/' + source.media_id + '"]')).toHaveCount(0);
+  const product = await uploadReplacementReference(page, "上传商品参考图", "替换测试商品.png", 112, 96, "#d78451");
+  assert.notEqual(product, source.media_id);
+  await expect(panel.getByRole("status")).toHaveText("✦ 2.5");
+  const twoKQuote = (scene: string) => capture.quotes.slice(start).flat().some(item =>
+    item.kind === "image" && item.params?.resolution === "2K" &&
+    item.refs?.length === 2 && item.refs[0] === scene && item.refs[1] === product);
+  await expect.poll(() => twoKQuote(source.media_id!)).toBe(true);
+
+  await button(panel, "更换场景原图").click();
+  await expect(gallery).toBeAttached();
+  await expect(gallery.locator('img[src^="/media/' + product + '"]')).toHaveCount(0);
+  const scene = await uploadReplacementReference(page, "上传场景原图", "暖色竖版场景.png", 160, 240, "#327557");
+  assert.equal(new Set([scene, product, source.media_id]).size, 3);
+  await expect.poll(scenePath).toBe("/media/" + scene);
+  await expect.poll(() => twoKQuote(scene)).toBe(true);
+  const note = "保留场景左侧的文字，并让瓶身投影与窗光一致。";
+  await panel.getByRole("textbox", { name: "补充要求" }).fill(note);
+  await quality.selectOption("4K");
+  await expect(panel.getByRole("status")).toHaveText("✦ 4.75");
+  const { project, nodes: [output] } = await capture.submitImages(submit, 1);
   const refs = linkedInputs(project, output);
-  assert.deepEqual(
-    refs.map((n) => n.media_id),
-    [source.media_id, id],
-  );
-  assert.equal(refs[0].id, source.id);
-  assert.match(output.prompt, /替换/);
-  expectReferenceQuote(capture.quotes.slice(start), output, [source.media_id!, id]);
-  return id as string;
+  assert.deepEqual(refs.map(n => n.media_id), [scene, product]);
+  assert.ok(refs.every(n => n.use_media && n.id !== source.id));
+  assert.ok(output.prompt.includes(note));
+  assert.equal(output.params.resolution, "4K");
+  assert.equal(output.extra_params?.resolution, "4K");
+  assert.equal(Object.hasOwn(output, "output_size"), false);
+  expectReferenceQuote(capture.quotes.slice(start).map(batch => batch.filter(item =>
+    item.params?.resolution === "4K")), output, [scene, product]);
+  return { product, model: output.params.model };
+}
+
+async function verifyUnavailableReplacement4K(page: Page, source: CanvasNode, model: string) {
+  const studio: Studio = await page.evaluate(async () => {
+    const response = await fetch("/api/state" + location.search);
+    if (!response.ok) throw new Error("无法读取测试工作区");
+    return response.json();
+  });
+  // A single priced model accepts two references and can return only 1K or 2K.
+  const form = studio.model_forms[model];
+  assert.ok(form?.fields.resolution?.enum?.includes("4K"));
+  const limited = {
+    ...form, fields: { ...form.fields,
+      resolution: { ...form.fields.resolution, enum: ["1K", "2K"], default: "1K" },
+      ...(form.fields.size && { size: { ...form.fields.size, enum: ["1024x1024", "2048x2048"], default: "1024x1024" } }),
+    },
+  };
+  const editor = await page.context().newPage();
+  const imageQuotes: QuoteItem[] = [];
+  let submissions = 0;
+  try {
+    await editor.route("**/api/state*", route => route.fulfill({ json: {
+      ...studio, images: { ...studio.images, default_model: model, models: { [model]: studio.images.models[model] } },
+      model_forms: { ...studio.model_forms, [model]: limited },
+    } }));
+    await editor.route("**/api/quotes/batch*", route => {
+      const { items }: { items: QuoteItem[] } = route.request().postDataJSON();
+      imageQuotes.push(...items.filter(item => item.kind === "image" && item.refs?.length === 2));
+      return route.fulfill({ json: {
+        price_revision: studio.pricing.revision,
+        items: items.map(() => ({ allowed: true, priced: true, exact_credits: "2.5", route_revision: "image-route", price_revision_id: "image-price" })),
+      } });
+    });
+    await editor.route(url => /\/(batch-precheck|batch-runs|candidates)$/.test(url.pathname), route => {
+      submissions++;
+      return route.fulfill({ json: {} });
+    });
+    await editor.setViewportSize({ width: 1494, height: 900 });
+    await editor.goto(page.url());
+    const panel = await openMarketing(editor, source, "商品替换");
+    await button(panel, "添加商品图").click();
+    const product = await uploadReplacementReference(editor, "上传商品参考图", "2K线路测试商品.png", 96, 96, "#e5bd91");
+    const quality = panel.getByRole("combobox", { name: "替换图清晰度" });
+    const pay = button(panel, "生成商品替换图");
+    await expect(quality).toHaveValue("2K");
+    await expect(pay).toBeEnabled();
+    assert.ok(imageQuotes.some(item => item.model === model && item.params.resolution === "2K" &&
+      item.refs[0] === source.media_id && item.refs[1] === product));
+    await quality.selectOption("4K");
+    await expect(quality).toHaveValue("4K");
+    await expect(panel.getByRole("status")).toContainText("不支持超清（4K）");
+    await expect(pay).toBeDisabled();
+    await expect(button(panel, "仅创建节点")).toBeDisabled();
+    await quality.selectOption("2K");
+    await expect(pay).toBeEnabled();
+    await expect(button(panel, "仅创建节点")).toBeEnabled();
+    await button(panel, "取消").click();
+    await expect(panel).toHaveCount(0);
+    assert.equal(submissions, 0);
+  } finally {
+    await editor.close();
+  }
 }
 
 async function verifyPoster(
@@ -460,14 +532,15 @@ export async function verifyMarketingTools(page: Page, source: CanvasNode, read:
     await verifyMainImage(page, source, capture);
     await verifyProductSet(page, source, capture);
     const replacement = await verifyReplacement(page, source, capture);
+    await verifyUnavailableReplacement4K(page, source, replacement.model);
     const model = await verifyPoster(page, source, capture, read);
-    await verifyPosterInput(page, source.media_id, replacement, model, openMarketing);
+    await verifyPosterInput(page, source.media_id, replacement.product, model, openMarketing);
     assert.deepEqual(
       read().document.nodes.find((node) => node.id === source.id),
       original,
     );
     console.log(
-      "PASS marketing image geometry, priced template set, two private replacement references, and quoted video poster generation",
+      "PASS marketing image geometry, template pricing, native 4K replacement with ordered private inputs, 2K-only charge blocking, and quoted video posters",
     );
   } finally {
     await capture.remove();

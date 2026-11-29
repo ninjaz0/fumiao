@@ -207,9 +207,11 @@ import {
   studioFingerprint,
 } from "./performance";
 
-type ImageEditTool = GuidedTool | PortraitTool | CommerceTool | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字";
-const sourcePreviews: Partial<Record<ImageEditTool, string>> = {
+type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪";
+const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
   图片调色: ".wb-color-preview canvas",
+  智能打光: ".wb-relight-source",
+  视频修剪: ".wb-trim-source",
   超清: ".wb-upscale-source",
   人像质感: ".wb-portrait-source",
   表情调节: ".wb-portrait-source",
@@ -220,6 +222,8 @@ const sourcePreviews: Partial<Record<ImageEditTool, string>> = {
   商品替换: ".wb-commerce-source",
   动态海报: ".wb-poster-source",
 };
+const VideoTrim=dynamic(()=>import("./workbench/VideoTrim").then(m=>m.VideoTrim),{ssr:false});
+const RelightEdit=dynamic(()=>import("./workbench/RelightEdit").then(m=>m.RelightEdit),{ssr:false});
 const ImageTextEdit=dynamic(()=>import("./workbench/ImageTextEdit").then(m=>m.ImageTextEdit),{ssr:false});
 const CommerceEdit=dynamic(()=>import("./workbench/CommerceEdit").then(m=>m.CommerceEdit),{ssr:false});
 const AnimatedPoster=dynamic(()=>import("./workbench/AnimatedPoster").then(m=>m.AnimatedPoster),{ssr:false});
@@ -1033,7 +1037,6 @@ export function CanvasWorkspace({
     nodeId: string;
     mediaId: string;
     layout: "2x2" | "3x3";
-    independent?: boolean;
   } | null>(null);
   const splittingGrid = useRef(false);
   const [showCinePanel, setShowCinePanel] = useState(false);
@@ -2286,7 +2289,7 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
-  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:ImageEditTool;viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:CanvasMediaTool;viewport:{x:number;y:number;zoom:number}}|null>(null);
   const colorSessions=useRef(new Map<string,ColorGradeSession>());
   const [gradePicker,setGradePicker]=useState<{accept:(media:string)=>void;viewport:{x:number;y:number;zoom:number}}|null>(null);
   function beginGradePick(accept:(media:string)=>void) {
@@ -2368,6 +2371,24 @@ export function CanvasWorkspace({
     placeDerived(source,asset,size,source.title.slice(0,73)+" · 编辑");
     setImageEdit(current => current?.node.id===source.id ? null : current);
     setClipEdit(current => current?.nodeId===source.id ? null : current);
+  }
+  async function publishTrim(file: File, size: { width: number; height: number }) {
+    if (!guided || activeGuide.current !== guided) return;
+    const { source, media } = guided;
+    function checkSource() {
+      const graph = ensureDerivedRoom(source.id, 1, 1);
+      const latest = graph.nodes.find(node => node.id === source.id)!;
+      if (resolveNode(latest, runsRef.current).media !== media)
+        throw new Error("来源视频已更换，请重新打开视频修剪");
+      return latest;
+    }
+    checkSource();
+    const asset = await importWorkbenchFile(file);
+    if (!aliveRef.current || activeGuide.current !== guided) return;
+    placeDerived(checkSource(), asset, size, source.title.slice(0, 68) + " · 修剪");
+    activeGuide.current = null;
+    setGuided(null);
+    await doc.flush().catch((error: Error) => notify("修剪片段已保留在画布草稿中。" + error.message));
   }
   function placeDerived(source: CanvasNode, asset: Pick<WorkAsset,"id"|"kind">, size: {width:number; height:number}, title:string) {
     const graph = doc.ref.current.document;
@@ -2823,7 +2844,7 @@ export function CanvasWorkspace({
     if (!aliveRef.current || doc.editVersion.current !== version)
       throw new Error("画布已更新，请重新核对节点和报价");
   }
-  function fixedMarketingInputs(
+  function fixedImageInputs(
     source: CanvasNode,
     media: string,
     assets: string[],
@@ -2888,7 +2909,7 @@ export function CanvasWorkspace({
       (!order.model || order.unit === undefined || order.total === undefined)
     )
       throw new Error("请先获取当前模型报价");
-    const { refs, added, edges, connect, place } = fixedMarketingInputs(
+    const { refs, added, edges, connect, place } = fixedImageInputs(
       source,
       media,
       order.refs,
@@ -2902,9 +2923,11 @@ export function CanvasWorkspace({
       Object.assign(node, mediaNodeSize(order.width, order.height, 360), {
         title: title.slice(0, 80),
         prompt,
-        output_size: { width: order.width, height: order.height },
+        // Keep the provider's native 4K output, including its original composition.
+        ...(!order.native4K && { output_size: { width: order.width, height: order.height } }),
       });
       setVisualModelParams(node, order.model, order.params);
+      if (order.native4K) node.params.resolution = "4K";
       for (const ref of refs) connect(ref.id, node.id);
       return place(node, x, source.y);
     });
@@ -2966,7 +2989,7 @@ export function CanvasWorkspace({
       edges,
       connect,
       place,
-    } = fixedMarketingInputs(source, media, [media], "海报原图");
+    } = fixedImageInputs(source, media, [media], "海报原图");
     const node = newNode("video", 0, 0, 1);
     node.title = source.title.slice(0, 67) + " · 动态海报";
     node.prompt = order.prompt;
@@ -3041,10 +3064,15 @@ export function CanvasWorkspace({
       80,
       Math.min(300, Math.round((320 * prepared.height) / prepared.width)),
     );
+    const pinned = tool === "智能打光" && !asset
+      ? fixedImageInputs(source, guided.media, [guided.media], "打光原图")
+      : undefined;
+    const input = pinned?.refs[0] ?? source;
+    ensureDerivedRoom(source.id, (pinned?.added.length ?? 0) + count, (pinned?.edges.length ?? 0) + count);
     const spot = freePosition(
-      g.nodes,
-      source.x + source.width + 110,
-      source.y,
+      [...g.nodes, ...(pinned?.added ?? [])],
+      input.x + input.width + 110,
+      input.y,
       770,
       Math.max(320, h),
     );
@@ -3068,15 +3096,16 @@ export function CanvasWorkspace({
       ...d,
       document: {
         ...d.document,
-        nodes: [...d.document.nodes, ...(guide ? [guide] : []), target],
+        nodes: [...d.document.nodes, ...(pinned?.added ?? []), ...(guide ? [guide] : []), target],
         edges: [
           ...d.document.edges,
+          ...(pinned?.edges ?? []),
           ...(guide
             ? [{ id: crypto.randomUUID(), source: source.id, target: guide.id }]
             : []),
           {
             id: crypto.randomUUID(),
-            source: guide?.id ?? source.id,
+            source: guide?.id ?? input.id,
             target: target.id,
           },
         ],
@@ -3147,6 +3176,7 @@ export function CanvasWorkspace({
     )
       return "当前工作区没有可用于续接的视频模型";
     if (label === "下载" && !canDownloadSelected) return "没有可下载的素材";
+    if (label === "宫格切分" && splittingGrid.current) return "正在切分…";
     return undefined;
   }
   async function finishedAction(label: string) {
@@ -3183,15 +3213,6 @@ export function CanvasWorkspace({
     }
     if (label === "裁剪与旋转" || label === "标注") {
       openImageEdit(label === "标注" ? "draw" : "crop");
-      return;
-    }
-    if (label === "宫格切分") {
-      setGridCropTarget({
-        nodeId: source.id,
-        mediaId: media,
-        layout: "3x3",
-        independent: true,
-      });
       return;
     }
     if (label === "多图融合") {
@@ -3292,9 +3313,12 @@ export function CanvasWorkspace({
       return;
     }
     if (source.type === "video") {
+      if (label === "视频修剪") {
+        setGuided({ source, media, tool: label, viewport: flow.getViewport() });
+        return;
+      }
       const mapped: Record<string, ClipEdit["tool"]> = {
         局部重拍: "片段重拍",
-        视频修剪: "截取",
         分离音频: "音频分离",
       };
       setClipEdit({
@@ -3312,7 +3336,7 @@ export function CanvasWorkspace({
       setGuided({
         source,
         media,
-        tool: label as ImageEditTool,
+        tool: label as CanvasMediaTool,
         viewport: flow.getViewport(),
       });
       if (Object.hasOwn(sourcePreviews,label) || label==="多角度" || label==="全景") return;
@@ -3346,17 +3370,18 @@ export function CanvasWorkspace({
     }
   }
   async function splitImageGrid(rows: number, cols: number) {
-    if (!gridCropTarget || splittingGrid.current) return;
+    if (!single || !current?.media || splittingGrid.current) return;
     splittingGrid.current = true;
-    const {nodeId, mediaId} = gridCropTarget;
+    const nodeId = single.id, mediaId = current.media;
     const count = rows * cols;
     const checkRoom = () => {
       const graph = doc.ref.current.document;
-      if (graph.nodes.length + count > canvasNodeLimit || graph.edges.length + count > canvasEdgeLimit)
-        throw new Error("这次切分会超出画布的节点或连线数量上限");
+      if (graph.nodes.length + count > canvasNodeLimit)
+        throw new Error("这次切分会超出画布的节点数量上限");
     };
     try {
       checkRoom();
+      notify("正在切分…");
       await doc.flush();
       type Cell = {asset_id:string; row:number; col:number; width:number; height:number};
       const {cells} = await api<{cells:Cell[]}>(
@@ -3371,7 +3396,7 @@ export function CanvasWorkspace({
         throw new Error("源节点已变更，切分结果已保存到资产库");
       const {width,height} = cells[0];
       const scale = Math.min(300 / width, 240 / height);
-      const w = Math.max(80,Math.round(width * scale)), h = Math.max(80,Math.round(height * scale));
+      const w = Math.max(160,Math.round(width * scale)), h = Math.max(100,Math.round(height * scale));
       const gap = 48;
       const origin = freePosition(graph.nodes,source.x+source.width+100,source.y,cols*(w+gap)-gap,rows*(h+gap)-gap);
       const added = cells.map(cell=>({
@@ -3379,11 +3404,14 @@ export function CanvasWorkspace({
         title:source.title.slice(0,70)+" · 格#"+(cell.row*cols+cell.col+1),
         media_id:cell.asset_id,use_media:true,width:w,height:h,
       }));
-      doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,...added],
-        edges:[...d.document.edges,...added.map(n=>({id:crypto.randomUUID(),source:nodeId,target:n.id}))]}}));
+      changeCanvasDocument(d => ({...d, nodes:[...d.nodes,...added]}));
       const ids=added.map(n=>n.id);
       setSelected(ids);setSelectedEdges([]);
       requestAnimationFrame(()=>focusNodes(ids));
+      await doc.flush();
+      if (aliveRef.current) notify("已切分为 " + ids.length + " 张图片");
+    } catch (error) {
+      if (aliveRef.current) notify((error as Error).message);
     } finally {
       splittingGrid.current = false;
     }
@@ -4885,7 +4913,7 @@ export function CanvasWorkspace({
       )}
       {single && !editing && !guided && !fusionNode && (
         <div className="selection-toolbar" ref={measureToolbar} role="toolbar" aria-label="节点操作" data-finished={finishedKind||undefined} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
-          {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu}
+          {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu} splitGrid={(rows,cols)=>{void splitImageGrid(rows,cols)}}
             unavailable={unavailableFinished} act={label=>{void finishedAction(label).catch(e=>notify((e as Error).message))}}/>}
           {single.type==="audio"&&current?.media&&<ClipTools menu={menu} toggle={setMenu} action={a=>{
             setMenu(null);if(a==="在多轨编辑器中打开"){addTool("timeline",undefined,[single]);return}
@@ -5834,6 +5862,8 @@ export function CanvasWorkspace({
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "电商主图" || guided.tool === "商品套图" || guided.tool === "商品替换" ? <CommerceEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} assets={workAssets} upload={importWorkbenchFile} models={imageReferenceChoices} save={saveCommerce} close={dismissGuided}/> :
           guided.tool === "动态海报" ? <AnimatedPoster key={guided.media} media={guided.media} studio={studio} models={posterModels} save={savePoster}/> :
+          guided.tool === "视频修剪" ? <VideoTrim key={guided.media} media={guided.media} title={guided.source.title} publish={publishTrim}/> :
+          guided.tool === "智能打光" ? <RelightEdit key={guided.media} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "编辑文字" ? <ImageTextEdit key={guided.media} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided} close={dismissGuided}/> :
           guided.tool === "智能多尺寸" ? <MultiSizeEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveSizeBatch}/> :
           guided.tool === "人像质感" || guided.tool === "表情调节" ? <PortraitEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
@@ -6513,14 +6543,13 @@ export function CanvasWorkspace({
       )}
       {gridCropTarget && (
         <Modal
-          title={gridCropTarget.independent ? "宫格切分" : "宫格构图单格裁切"}
+          title="宫格构图单格裁切"
           wide
-          onClose={() => {if(!splittingGrid.current)setGridCropTarget(null)}}
+          onClose={() => setGridCropTarget(null)}
         >
           <GridCropModal
             mediaId={gridCropTarget.mediaId}
             defaultLayout={gridCropTarget.layout}
-            onSplit={gridCropTarget.independent ? splitImageGrid : undefined}
             onCrop={async (opts) => {
               await doc.flush();
               const res = await api<{
@@ -6534,12 +6563,6 @@ export function CanvasWorkspace({
               const src = doc.ref.current.document.nodes.find(
                 (n) => n.id === gridCropTarget.nodeId,
               );
-              if (gridCropTarget.independent) {
-                if (!aliveRef.current) return;
-                if (!src) throw new Error("源节点已删除，裁切结果已保存到资产库");
-                placeDerived(src,{id:res.asset_id,kind:"image"},res,src.title.slice(0,70)+" · 格#"+(opts.row*opts.cols+opts.col+1));
-                return;
-              }
               const downstreamVideos = doc.ref.current.document.edges
                 .filter((e) => e.source === gridCropTarget.nodeId)
                 .map((e) =>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
-  Check, ChevronDown, LayoutGrid, Link, Link2Off, Pencil,
+  Check, ChevronDown, ImagePlus, LayoutGrid, Link, Link2Off, Pencil,
   Plus, Sparkles, Upload, X,
 } from "lucide-react";
 import { canvasSizeMax, canvasSizeMin, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
@@ -42,7 +42,7 @@ const templates = [
 ] as const;
 type Template = (typeof templates)[number]["name"];
 const groups = [{ label: "主图", items: templates.slice(0, 3) }, { label: "卖点图", items: templates.slice(3) }];
-type Menu = "refs" | "templates" | "size" | "ratio" | "quality";
+type Menu = "refs" | "scene" | "templates" | "size" | "ratio" | "quality";
 const descriptionLimit = 3000;
 const mediaUrl = (id: string) => "/media/" + encodeURIComponent(id);
 const thumbUrl = (id: string) => mediaUrl(id) + "?variant=thumb";
@@ -128,9 +128,11 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
   const suite = tool === "商品套图";
   const replace = tool === "商品替换";
   const [extraRefs, setExtraRefs] = useState<WorkAsset[]>([]);
+  const [scene, setScene] = useState<WorkAsset>();
   const [view, setView] = useState<(typeof views)[number]>("默认");
   const [ratio, setRatio] = useState<Ratio>("1:1");
   const [quality, setQuality] = useState<Quality>("2K");
+  const [replacementQuality, setReplacementQuality] = useState<"2K" | "4K">("2K");
   const [customSize, setCustomSize] = useState<CanvasImageSize>({ width: 2048, height: 2048 });
   const [original, setOriginal] = useState<CanvasImageSize>();
   const [selected, setSelected] = useState<Template[]>(["白底图"]);
@@ -147,13 +149,20 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
   const [error, setError] = useState("");
   const locked = useRef(false);
   const maxRefs = replace ? 2 : 6;
-  const refs = [media, ...extraRefs.map(asset => asset.id)];
-  const sourceTitle = assets.find(a => a.id === media)?.title || (replace ? "原场景" : "原商品图");
-  const library = assets.filter(a => a.kind === "image" && a.id !== media);
-  const size = replace && original ? fitCustomSize(original.width, original.height)
+  const sceneId = replace && scene ? scene.id : media;
+  const refs = [sceneId, ...extraRefs.map(asset => asset.id)];
+  const sourceTitle = scene?.title || assets.find(a => a.id === media)?.title || (replace ? "原场景" : "原商品图");
+  const excluded = menu === "scene" ? extraRefs[0]?.id : sceneId;
+  const library = assets.filter(a => a.kind === "image" && a.id !== excluded);
+  const native4K = replace && replacementQuality === "4K";
+  const ratioScale = original ? (native4K ? 4096 : 2048) / Math.max(original.width, original.height) : 1;
+  const size = replace && original ? (native4K ?
+    { width: Math.max(1, Math.round(original.width * ratioScale)), height: Math.max(1, Math.round(original.height * ratioScale)) } :
+    fitCustomSize(original.width * ratioScale, original.height * ratioScale))
     : ratio === "自定义" ? customSize : presetSize(ratio, quality);
   const chosen = templates.filter(t => selected.includes(t.name));
-  const quote = useCommerceQuote(studio, models, { refs, ...size, resolution: quality, count: suite ? chosen.length : replace && !extraRefs.length ? 0 : 1 });
+  const quote = useCommerceQuote(studio, models, { refs, ...size, resolution: replace ? replacementQuality : quality, native4K,
+    count: suite ? chosen.length : replace && !extraRefs.length ? 0 : 1 });
   const ready = !!original && (!replace || extraRefs.length === 1) && (!suite || (chosen.length > 0 && !!description.trim()));
   const busy = saving || loading;
   const generateLabel = suite ? "生成商品套图" : replace ? "生成商品替换图" : "生成商品主图";
@@ -191,7 +200,13 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
     trigger.current?.focus();
   }
   function chooseAsset(asset: WorkAsset) {
-    if (asset.id === media || asset.kind !== "image") return;
+    if (asset.id === excluded || asset.kind !== "image") return;
+    if (menu === "scene") {
+      if (asset.id !== sceneId) { setOriginal(undefined); setScene(asset); }
+      setError("");
+      finishMenu();
+      return;
+    }
     setExtraRefs(current => {
       if (replace) return [asset];
       if (current.some(a => a.id === asset.id)) return current.filter(a => a.id !== asset.id);
@@ -212,8 +227,12 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
         if (!file.type.startsWith("image/") && !/\.(jpe?g|png|webp|heic|heif|avif|tiff?|bmp|gif)$/i.test(file.name))
           throw new Error("请选择图片文件");
         const asset = await upload(file);
-        if (asset.kind !== "image" || asset.id === media) throw new Error("请选择与原图不同的商品参考图");
-        setExtraRefs(current => replace ? [asset] : current.some(a => a.id === asset.id) ? current : [...current, asset]);
+        if (asset.kind !== "image" || asset.id === excluded) throw new Error("场景原图和商品图需使用不同的图片");
+        if (menu === "scene") {
+          if (asset.id !== sceneId) { setOriginal(undefined); setScene(asset); }
+        } else {
+          setExtraRefs(current => replace ? [asset] : current.some(a => a.id === asset.id) ? current : [...current, asset]);
+        }
       }
       setMenu(null);
     } catch (cause) {
@@ -233,7 +252,7 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
     setDescription(base + expansion.current);
   }
   async function submit(generate: boolean) {
-    if (!ready || locked.current || (generate && !quote.authorized)) return;
+    if (!ready || locked.current || !quote.canSaveDraft || (generate && !quote.authorized)) return;
     locked.current = true;
     setSaving(true);
     setError("");
@@ -253,7 +272,7 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
     }];
     try {
       await save({ refs, ...size, model: quote.model, params: quote.params, outputs,
-        unit: quote.unit, total: quote.total, quote: quote.quote, generate });
+        unit: quote.unit, total: quote.total, quote: quote.quote, native4K, generate });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "保存商品图节点失败");
     } finally {
@@ -281,18 +300,17 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
   </div>;
   const actions = <div className="wb-commerce-actions">
     <span className="wb-commerce-cost" role="status" title={quote.cost}>{quote.cost}</span>
-    <button type="button" className="wb-commerce-draft" disabled={!ready || busy} onClick={() => { void submit(false); }}>仅创建节点</button>
+    <button type="button" className="wb-commerce-draft" disabled={!ready || !quote.canSaveDraft || busy} onClick={() => { void submit(false); }}>仅创建节点</button>
     <button type="submit" className="wb-commerce-generate" aria-label={generateLabel} disabled={!ready || !quote.authorized || busy}>
       {saving ? "保存中…" : suite && chosen.length > 1 ? "生成 " + chosen.length + " 张" : "生成"}
     </button>
   </div>;
-  return <div className={"wb-commerce " + (suite ? "wb-commerce-suite" : replace ? "wb-commerce-replace" : "wb-commerce-hero")}>
-    <figure className="wb-commerce-source">
-      <img src={mediaUrl(media)} alt={replace ? "原场景" : sourceTitle} onLoad={e => {
+  const preview = <img key={sceneId} src={mediaUrl(sceneId)} alt={replace ? "场景原图" : sourceTitle} onLoad={e => {
         const image = e.currentTarget;
         setOriginal({ width: image.naturalWidth, height: image.naturalHeight });
-      }} onError={() => { setOriginal(undefined); setError("原图加载失败，请重新打开"); }} />
-    </figure>
+      }} onError={() => { setOriginal(undefined); setError("原图加载失败，请重新打开"); }} />;
+  return <div className={"wb-commerce " + (suite ? "wb-commerce-suite" : replace ? "wb-commerce-replace" : "wb-commerce-hero")}>
+    {!replace && <figure className="wb-commerce-source">{preview}</figure>}
     <form className="wb-commerce-panel" onSubmit={e => { e.preventDefault(); void submit(true); }}>
       {suite ? <>
         <div className="wb-commerce-suite-top">
@@ -316,12 +334,30 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
           {actions}
         </footer>
       </> : <>
-        <fieldset className="wb-commerce-field"><legend>{replace ? "商品参考图" : "参考图"}
-          {!replace && <small>{refs.length}/6</small>}</legend>{refStrip}</fieldset>
-        {replace ? <label className="wb-commerce-notes">替换说明
-          <textarea aria-label="替换说明" placeholder="描述要替换的商品或需要保留的细节（选填）" maxLength={descriptionLimit}
-            value={description} onChange={e => setDescription(e.target.value)} />
-        </label> : <>
+        {replace ? <>
+          <fieldset className="wb-commerce-field wb-replacement-images"><legend>商品替换</legend>
+            <button type="button" className="wb-commerce-source wb-replacement-slot" aria-label="更换场景原图"
+              aria-expanded={menu === "scene"} disabled={busy} onClick={e => toggle("scene", e)}>
+              {preview}<span>场景原图</span>
+            </button>
+            <button type="button" className="wb-replacement-slot" aria-label="添加商品图" aria-expanded={menu === "refs"}
+              disabled={busy} onClick={e => toggle("refs", e)}>
+              {extraRefs[0] ? <><img src={thumbUrl(extraRefs[0].id)} alt={extraRefs[0].title}/><span>商品图</span></> : <>
+                <i><ImagePlus size={19}/></i><b>添加商品图</b><small>选择需要替换进去的商品图片</small>
+              </>}
+            </button>
+          </fieldset>
+          <label className="wb-commerce-notes">补充要求
+            <textarea aria-label="补充要求" placeholder="描述希望调整的内容（选填）" maxLength={descriptionLimit}
+              value={description} onChange={e => setDescription(e.target.value)} />
+          </label>
+          <label className="wb-commerce-select wb-replacement-quality">
+            <select aria-label="替换图清晰度" value={replacementQuality} onChange={e => setReplacementQuality(e.target.value as "2K" | "4K")}>
+              <option value="2K">高清（2K）</option><option value="4K">超清（4K）</option>
+            </select><ChevronDown size={12} aria-hidden="true"/>
+          </label>
+        </> : <>
+          <fieldset className="wb-commerce-field"><legend>参考图<small>{refs.length}/6</small></legend>{refStrip}</fieldset>
           <fieldset className="wb-commerce-field"><legend>视角</legend><div className="wb-commerce-options wb-commerce-perspectives">
             {views.map(v => <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}
           </div></fieldset>
@@ -347,14 +383,14 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
                   }} />
                   {t.name}</label>)}</div>
             </fieldset>)}
-        </> : menu !== "refs" ? controls : <>
-          <div className="wb-commerce-picker-head"><strong>商品参考图</strong>
+        </> : menu !== "refs" && menu !== "scene" ? controls : <>
+          <div className="wb-commerce-picker-head"><strong>{menu === "scene" ? "场景原图" : "商品参考图"}</strong>
             <button type="button" aria-label="完成选择" onClick={finishMenu}><Check size={16} />完成</button>
           </div>
           {suite && <div className="wb-commerce-chosen">{refStrip}</div>}
           <button type="button" className="wb-commerce-upload" disabled={busy || (!replace && refs.length >= maxRefs)}
-            onClick={() => fileInput.current?.click()}><Upload size={16} />{loading ? "上传中…" : "上传商品参考图"}</button>
-          <input type="file" aria-label="上传商品参考图" accept="image/*,.heic,.heif,.tif,.tiff" multiple={!replace}
+            onClick={() => fileInput.current?.click()}><Upload size={16} />{loading ? "上传中…" : menu === "scene" ? "上传场景原图" : "上传商品参考图"}</button>
+          <input type="file" aria-label={menu === "scene" ? "上传场景原图" : "上传商品参考图"} accept="image/*,.heic,.heif,.tif,.tiff" multiple={!replace}
             ref={fileInput} hidden disabled={busy} onChange={e => {
               const files = Array.from(e.currentTarget.files ?? []);
               e.currentTarget.value = "";
@@ -362,7 +398,7 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
             }} />
           <div className="wb-commerce-library" role="group" aria-label="私有图片素材">
             {library.map(asset => {
-              const active = extraRefs.some(a => a.id === asset.id);
+              const active = menu === "scene" ? sceneId === asset.id : extraRefs.some(a => a.id === asset.id);
               return <button type="button" key={asset.id} aria-label={asset.title} aria-pressed={active}
                 disabled={busy || (!replace && !active && refs.length >= maxRefs)} onClick={() => chooseAsset(asset)}>
                 <img src={thumbUrl(asset.id)} alt="" loading="lazy" />

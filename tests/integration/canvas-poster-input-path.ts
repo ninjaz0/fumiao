@@ -118,13 +118,13 @@ export async function verifyPosterInput(
 
     // A gallery image can also appear on a subject card. A file-only reference must not inherit that subject's prompt.
     const replace = await openMarketing(editor, source, "商品替换");
-    await replace.getByRole("button", { name: "添加商品参考图" }).click();
+    await replace.getByRole("button", { name: "添加商品图" }).click();
     await replace
       .getByRole("group", { name: "私有图片素材" })
       .getByRole("button", { name: subject.title, exact: true })
       .click();
     const note = "替换杯身并保留原图光线。";
-    await replace.getByLabel("替换说明").fill(note);
+    await replace.getByLabel("补充要求").fill(note);
     await replace.getByRole("button", { name: "仅创建节点", exact: true }).click();
     await expect
       .poll(async () => (await read()).document.nodes.some((n) => n.prompt.includes(note)))
