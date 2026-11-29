@@ -67,6 +67,7 @@ type Run = {
   route_revision?: string;
   price_revision_id?: string;
   max_charge?: string;
+  expected_refs?: string[];
   uid: string;
   expected_revision: number | bigint;
   price_revision: number | bigint | null;
@@ -298,6 +299,7 @@ export class OriginalCanvasRuns {
       }, catalog);
       const result = await this.generation.submitOn(sql,user,draft,String(p.workspace_number),body.price_revision,{
         projectId:String(p.id),nodeId:nid,executionKey:`canvas-run:${p.id}:${nid}:${body.uid}`,
+        expectedRefs: body.expected_refs,
       });
       await this.link(sql,p,user,nid,body.uid,result.id,{revision:p.revision,prompt,model:node.params.model,instruction:node.narration_instruction});
       return result;
@@ -362,6 +364,7 @@ export class OriginalCanvasRuns {
         executionKey: `canvas-run:${p.id}:${nid}:${body.uid}`,
         tailParentJobId: pendingTailParentJobId,
         canvasImageSize: node.output_size,
+        expectedRefs: body.expected_refs,
       },
     ).catch((error: unknown) => {
       if (builtin && error instanceof DomainError && error.status === 400)

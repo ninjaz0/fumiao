@@ -41,6 +41,18 @@ export type DirectorGenerationQuote = {
   priceRevisionId?: string;
 };
 
+type SubmissionMeta = AcceptTaskMeta & { expectedRefs?: readonly string[] };
+
+function verifyConfirmedRefs(meta: SubmissionMeta | undefined, refs: readonly string[]) {
+  const expected = meta?.expectedRefs;
+  if (expected === undefined) return;
+  requireValue(
+    !meta?.tailParentJobId && expected.length === refs.length && expected.every((ref, index) => ref === refs[index]),
+    409,
+    "参考素材已变更，请重新核对后生成",
+  );
+}
+
 export class OriginalGeneration {
   constructor(readonly p: Platform) {}
   async parse(kind: OriginalDraft["kind"], value: unknown) {
@@ -99,7 +111,7 @@ export class OriginalGeneration {
     value: OriginalDraft,
     selected?: string,
     priceRevision: number | bigint | null = value.price_revision,
-    meta?: AcceptTaskMeta,
+    meta?: SubmissionMeta,
     director?: { checked?: CheckedDirectorVisual; quote: DirectorGenerationQuote },
   ) {
     const result = await this.evaluateSubmission(sql, user, value, selected, priceRevision, meta,
@@ -114,7 +126,7 @@ export class OriginalGeneration {
     value: OriginalDraft,
     selected: string | undefined,
     priceRevision: number | bigint | null,
-    meta: AcceptTaskMeta | undefined,
+    meta: SubmissionMeta | undefined,
     director?: { mode: "quote" | "submit"; checked?: CheckedDirectorVisual; quote?: DirectorGenerationQuote },
   ): Promise<{ id: number } | DirectorGenerationQuote> {
     const quoting = director?.mode === "quote";
@@ -234,6 +246,7 @@ export class OriginalGeneration {
         adapter?.validate(draft, "before-retry");
       }
       if (native) {
+        verifyConfirmedRefs(meta, draft.refs);
         const route = await resolvePublishedRoute(sql, draft.model);
         requireValue(route, 409, "模型线路已更新");
         if (draft.parent)
@@ -499,6 +512,8 @@ export class OriginalGeneration {
         500,
         "插件原提交冻结结果无效",
       );
+      const publicRefs = prepared.references.map(id => references.find(ref => ref.id === id)!.publicId);
+      verifyConfirmedRefs(meta, publicRefs);
       // Mandatory core checks also prevent an adapter from bypassing admission/capacity.
       await admit();
       if (!quoting) await capacity(sql, this.p.storage, JOB_RESERVE);
@@ -564,9 +579,7 @@ export class OriginalGeneration {
           draft.parent,
           JSON.stringify({
             ...prepared.view,
-            refs: prepared.references.map(
-              (id) => references.find((a) => a.id === id)!.publicId,
-            ),
+            refs: publicRefs,
           }),
         ],
       );

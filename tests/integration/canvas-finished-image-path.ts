@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyImageTextEdit } from "./canvas-image-text-path.js";
 import { verifyColorGrade } from "./canvas-color-grade-path.js";
 import { verifyFusionBoard, verifyFusionDragConflict, verifyQuotedFusion } from "./canvas-fusion-board-path.js";
 import { verifyPortraitTools } from "./canvas-portrait-path.js";
@@ -590,6 +591,7 @@ export async function verifyGuidedImage(
     assert.equal(smart.postDataJSON().expected_revision, postedGraph!.revision);
     await verifyPortraitTools(routed, source, () => postedGraph!);
     await verifyQuotedFusion(routed, fusion, () => postedGraph!);
+    await verifyImageTextEdit(routed, () => postedGraph!);
     await verifyQuotedSizes(routed, source, () => postedGraph!);
     console.log(
       "PASS free 2× image upscale, requested detail and exact provider resolution, priced and revision-bound smart generation",

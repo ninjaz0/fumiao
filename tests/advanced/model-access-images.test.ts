@@ -1902,7 +1902,10 @@ test("融合画板继续编辑时，在途生成仍使用已报价的私有合�
     max_charge: current.exact_credits,
   };
   const path = "/api/canvases/" + project.id + "/nodes/result/candidates";
-  const accepted = await f.request(path, candidate);
+  const stale = await f.request(path, { ...candidate, expected_refs: [photo.id] });
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  assert.equal((await one(f.db, "SELECT count(*)::int AS n FROM jobs WHERE catalog_id=$1", [f.model])).n, 0);
+  const accepted = await f.request(path, { ...candidate, expected_refs: [snapshot.id] });
   assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   const job = await one(f.db, "SELECT id FROM jobs WHERE catalog_id=$1", [
     f.model,
