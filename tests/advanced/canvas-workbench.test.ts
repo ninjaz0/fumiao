@@ -223,3 +223,46 @@ test("retiming an actor key leaves the camera and other tracks at their authored
   assert.equal(sampleStage(edited, 3).lens, 60);
   assert.equal(sampleStage(edited, 6).lens, 85);
 });
+
+test("融合画板保存精确像素与批注，为旧图层和时间线保留原有格式", () => {
+  const layers = { kind: "layers", ratio: "16:9", items: [] };
+  const mark = {
+    id: "mark",
+    kind: "pen",
+    color: "#00aaff",
+    width: 0.01,
+    points: [
+      [0, 0],
+      [1, 1],
+    ],
+  };
+  const fusion = {
+    width: 420,
+    height: 320,
+    prompt: "匹配两种光源",
+    marks: [mark],
+  };
+  assert.ok(validWorkbench(layers, "image"));
+  assert.ok(validWorkbench({ ...layers, fusion }, "image"));
+  for (const invalid of [
+    { ...fusion, width: 2 },
+    { ...fusion, height: 18.1 },
+    { ...fusion, width: 8192, height: 8192 },
+    { ...fusion, marks: [mark, mark] },
+    { ...fusion, marks: [{ ...mark, points: [[0, -1]] }] },
+    {
+      ...fusion,
+      marks: [
+        { ...mark, kind: "text", points: [[0, 0]], text: "字".repeat(201) },
+      ],
+    },
+  ])
+    assert.equal(
+      validWorkbench({ ...layers, fusion: invalid }, "image"),
+      false,
+    );
+  assert.equal(
+    validWorkbench({ ...layers, kind: "timeline", fusion }, "video"),
+    false,
+  );
+});

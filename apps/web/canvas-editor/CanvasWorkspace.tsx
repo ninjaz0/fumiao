@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,stageRatios,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
+import {emptyStage,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {directorTools,toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -186,6 +186,7 @@ import type { PortraitTool } from "./workbench/PortraitEdit";
 import type {SizeBatch} from "./workbench/multi-size";
 import type { ColorGradeSession } from "./workbench/ColorGradeEdit";
 import type { PreparedImage } from "./workbench/useImageEditGeneration";
+import { confirmFusionQuote, fusionDimensions, fusionPixels, fusionRatio } from "./workbench/fusion-snapshot";
 import { loadRaster, copyRaster, png } from "./workbench/raster-edit";
 import { SaveSelection } from "./SaveSelection";
 import { captureFrame, captureEndpoint } from "./videoFrame";
@@ -223,6 +224,7 @@ const Filmstrip = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.Filmstr
 const PanoramaEdit = dynamic(()=>import("./workbench/PanoramaEdit").then(m=>m.PanoramaEdit),{ssr:false});
 const DirectorEditor = dynamic(() => import("./workbench/DirectorEditor"), {ssr:false});
 const CompositionEditor = dynamic(() => import("./workbench/CompositionEditor"), {ssr:false});
+const FusionEditor = dynamic(() => import("./workbench/FusionEditor"), {ssr:false});
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence,image/avif,image/tiff,image/bmp,image/gif,.jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.tif,.tiff,.bmp,.gif";
 const imageFile = (file: File) => /\.(jpe?g|png|webp|heic|heif|avif|tiff?|bmp|gif)$/i.test(file.name) || ["image/jpeg","image/png","image/webp","image/heic","image/heif","image/heic-sequence","image/heif-sequence","image/avif","image/tiff","image/bmp","image/x-ms-bmp","image/gif"].includes(file.type);
 const icons: Record<Kind, LucideIcon> = {
@@ -269,6 +271,33 @@ const labels: Record<string, string> = {
   failed: "生成失败",
   cancelled: "已取消",
 };
+function mediaNodeSize(width: number, height: number, max = 440) {
+  const scale = Math.min(1, max / Math.max(width, height));
+  return {
+    width: Math.max(160, Math.round(width * scale)),
+    height: Math.max(100, Math.round(height * scale)),
+  };
+}
+function mediaBeside(
+  source: CanvasNode,
+  nodes: CanvasNode[],
+  size: { width: number; height: number },
+  title: string,
+  kind: WorkAsset["kind"] = "image",
+) {
+  const node = Object.assign(
+    newNode(kind, 0, 0, nodes.length + 1),
+    mediaNodeSize(size.width, size.height),
+  );
+  const point = freePosition(
+    nodes,
+    source.x + source.width + 100,
+    source.y,
+    node.width,
+    node.height,
+  );
+  return Object.assign(node, point, { title });
+}
 const BGM_ACTIVE_STATUSES = new Set([
   "queued",
   "dispatching",
@@ -1138,6 +1167,7 @@ export function CanvasWorkspace({
     single = selected.length === 1 && active ? active : null;
   const activeColors=single?.tags ?? (single && single.color!=="none" ? [single.color] : []);
   const toolNode=workbenchId?nodeById.get(workbenchId):undefined;
+  const fusionNode = graphVisible && toolNode?.workbench?.fusion ? toolNode : undefined;
   const hasLegacyReferences = surface === "canvas" && Boolean(single?.asset_packs?.length);
   const [legacyRead, setLegacyRead] = useState<Map<string, Pack> | "failed" | null>(null);
   const [legacyReadAttempt, setLegacyReadAttempt] = useState(0);
@@ -1830,9 +1860,25 @@ export function CanvasWorkspace({
               return d;
             }
             if (!items.some(item => item.media === value)) {
-              const seconds = studioRef.current.assets.find(a => a.id === value)?.seconds ?? resolveNode(source, runsRef.current).run?.seconds;
-              const clip = assetClip({id:value, kind, title:source.title, seconds});
-              updated = {...target, workbench:{...tool, items:[...items,clip]}};
+              const asset = studioRef.current.assets.find(a => a.id === value);
+              const run = resolveNode(source, runsRef.current).run;
+              const clip = assetClip({id:value, kind, title:source.title, seconds:asset?.seconds ?? run?.seconds});
+              if (tool.fusion && items.length) clip.scale = 0.8;
+              const result = run?.result === value ? run : undefined;
+              const w = asset?.w || result?.actual?.width || result?.width;
+              const h = asset?.h || result?.actual?.height || result?.height;
+              const size = tool.fusion && !items.length && !tool.fusion.marks?.length && w && h
+                ? fusionDimensions(w, h) : undefined;
+              updated = {
+                ...target,
+                ...(tool.fusion && {media_id:size ? value : null, use_media:!!size, active_job:null}),
+                ...(size && mediaNodeSize(size.width, size.height, Math.max(target.width, target.height))),
+                workbench: {
+                  ...tool,
+                  ...(size && {fusion:{...tool.fusion, ...size}, ratio:fusionRatio(size.width, size.height)}),
+                  items:[...items, clip],
+                },
+              };
             }
           } else if (kind === "image" && tool.kind === "director" && tool.scene) {
             updated = {...target, workbench:{...tool, scene:{...tool.scene, panorama:value}}};
@@ -1986,7 +2032,9 @@ export function CanvasWorkspace({
     }
     if (tool) {
       node.title=workbenchNames[tool]+" "+(doc.ref.current.document.nodes.filter(n=>n.workbench?.kind===tool).length+1);
-      node.workbench=tool==="director"?{kind:tool,scene:emptyStage()}:tool==="layers"||tool==="timeline"?{kind:tool,items:[],ratio:"16:9"}:{kind:tool};
+      if (tool === "layers") node.workbench = {kind:tool, items:[], ratio:"1:1", fusion:{width:1024,height:1024}};
+      else if (tool === "timeline") node.workbench = {kind:tool, items:[], ratio:"16:9"};
+      else node.workbench = tool === "director" ? {kind:tool,scene:emptyStage()} : {kind:tool};
     }
     if(type==="audio") node.params.model=canvasAudioModels(studio)[0]?.[0]??"";
     const trial = {...doc.ref.current.document, nodes:[...doc.ref.current.document.nodes,node], edges:[...doc.ref.current.document.edges]};
@@ -2009,6 +2057,14 @@ export function CanvasWorkspace({
   };
   const dragTool=(event:React.DragEvent,kind:string)=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-fumiao-tool",kind)};
   const addTool=(kind:WorkbenchKind,point?:{x:number;y:number},selection?:CanvasNode[])=>{
+    if (kind === "layers" && selection?.length === 1 && selection[0].type === "image") {
+      const source = selection[0], { media } = resolveNode(source, runsRef.current);
+      if (media) {
+        setMenu(null);
+        void openFusion(source, media).catch(e => notify((e as Error).message));
+        return;
+      }
+    }
     const node=add(outputKinds[kind],undefined,point,undefined,kind);
     if(node && selection && (kind==="timeline"||kind==="layers")) {
       const used=selection.flatMap(n=>{const {media,run}=resolveNode(n,runs);
@@ -2234,28 +2290,31 @@ export function CanvasWorkspace({
   }
   const activeGuide=useRef(guided);
   activeGuide.current=guided;
+  const editorAnchor = guided?.source ?? fusionNode;
+  const editorTitle = guided?.tool === "多角度" ? "多角度编辑" : guided?.tool ?? (fusionNode && "多图融合");
+  const editorPreview = guided ? sourcePreviews[guided.tool] : fusionNode ? ".wb-fusion-inline > .wb-fusion-preview" : undefined;
+  const { x: anchorX, y: anchorY, width: anchorW, height: anchorH } = editorAnchor ?? {};
   useEffect(() => {
-    if (!guided || gradePicker) return;
-    const orbit=guided.tool==="多角度";
-    const selector=sourcePreviews[guided.tool];
+    if (!editorTitle || gradePicker || anchorX === undefined || anchorY === undefined || !anchorW || !anchorH) return;
+    const orbit=editorTitle==="多角度编辑";
+    const selector=editorPreview;
     if (!orbit && !selector) return;
     if (orbit && windowSize.w<=760) return;
     const root=workspaceRef.current;
-    const dialog=root?.querySelector<HTMLDialogElement>('dialog[aria-label="'+(orbit?"多角度编辑":guided.tool)+'"]');
+    const dialog=root?.querySelector<HTMLDialogElement>('dialog[aria-label="'+editorTitle+'"]');
     if (!root || !dialog) return;
-    const {source}=guided;
     let preview:Element|null=null;
     const align=()=>{
-      if(!dialog.open || activeGuide.current!==guided)return;
+      if(!dialog.open)return;
       const screen=root.getBoundingClientRect();
       const box=(orbit?dialog:preview)?.getBoundingClientRect();
       if(!box || box.width<1 || box.height<(orbit?200:1))return;
-      const zoom=orbit?Math.max(.15,Math.min(1,120/source.height,(screen.width-managerInset-96)/source.width)):
-        Math.max(.15,Math.min(4,box.width/source.width,box.height/source.height));
-      const centerY=orbit?box.top-16-source.height*zoom/2:box.top+box.height/2;
+      const zoom=orbit?Math.max(.15,Math.min(1,120/anchorH,(screen.width-managerInset-96)/anchorW)):
+        Math.max(.15,Math.min(4,box.width/anchorW,box.height/anchorH));
+      const centerY=orbit?box.top-16-anchorH*zoom/2:box.top+box.height/2;
       void flow.setViewport({zoom,
-        x:box.left-screen.left+box.width/2-(source.x+source.width/2)*zoom,
-        y:centerY-screen.top-(source.y+source.height/2)*zoom,
+        x:box.left-screen.left+box.width/2-(anchorX+anchorW/2)*zoom,
+        y:centerY-screen.top-(anchorY+anchorH/2)*zoom,
       },cameraMotion());
     };
     const observer=new ResizeObserver(align);
@@ -2267,7 +2326,7 @@ export function CanvasWorkspace({
     const children=new MutationObserver(findPreview);
     if(!orbit){findPreview();children.observe(dialog,{childList:true,subtree:true})}
     return ()=>{observer.disconnect();children.disconnect()};
-  }, [guided, gradePicker, flow, managerInset, windowSize.w, windowSize.h]);
+  }, [editorTitle, editorAnchor?.id, editorPreview, anchorX, anchorY, anchorW, anchorH, gradePicker, flow, managerInset, windowSize.w, windowSize.h]);
   const [poseInput,setPoseInput]=useState<{source:CanvasNode;media:string}|null>(null);
   const [suggestion,setSuggestion]=useState<{id:string;text:string}>();
   const visualReading=useRef<AbortController|null>(null);
@@ -2290,13 +2349,7 @@ export function CanvasWorkspace({
   function placeDerived(source: CanvasNode, asset: Pick<WorkAsset,"id"|"kind">, size: {width:number; height:number}, title:string) {
     const graph = doc.ref.current.document;
     if (graph.nodes.length >= canvasNodeLimit) throw new Error("画布已满，编辑结果已保存到资产库");
-    const node = newNode(asset.kind, 0, 0, graph.nodes.length + 1);
-    const scale = Math.min(1, 440 / Math.max(size.width,size.height));
-    node.width = Math.max(160, Math.round(size.width * scale));
-    node.height = Math.max(100, Math.round(size.height * scale));
-    Object.assign(node, freePosition(graph.nodes,source.x+source.width+100,source.y,node.width,node.height), {
-      title, media_id: asset.id, use_media:true,
-    });
+    const node = Object.assign(mediaBeside(source, graph.nodes, size, title, asset.kind), { media_id: asset.id, use_media: true });
     if(node.type==="video" && source.type==="video") node.generation_mode="omni_ref";
     const liveSource=graph.nodes.find(n=>n.id===source.id);
     const edge = liveSource && acceptsCanvasEdge(liveSource,node) ? [{id:crypto.randomUUID(),source:source.id,target:node.id}] : [];
@@ -2327,10 +2380,7 @@ export function CanvasWorkspace({
         title:source.title.slice(0,70)+(i===0?" · 背景":" · 主体"),media_id:a.id,use_media:true,width:w,height:h}));
       const tool=newNode("image",origin.x+w+120,origin.y,1);
       tool.title=source.title.slice(0,70)+" · 图层";
-      tool.workbench={kind:"layers",ratio:stageRatios.reduce((best,r)=>{
-        const delta=(v:string)=>{const [rw,rh]=v.split(":").map(Number);return Math.abs(Math.log((rw/rh)/(size.width/size.height)))};
-        return delta(r)<delta(best)?r:best;
-      }),items:[assetClip({...bg,title:"背景"}),assetClip({...fg,title:"主体"})]};
+      tool.workbench={kind:"layers",ratio:fusionRatio(size.width,size.height),items:[assetClip({...bg,title:"背景"}),assetClip({...fg,title:"主体"})]};
       const edges=images.flatMap(n=>[
         ...(graph.nodes.some(s=>s.id===source.id)?[{id:crypto.randomUUID(),source:source.id,target:n.id}]:[]),
         {id:crypto.randomUUID(),source:n.id,target:tool.id},
@@ -2375,6 +2425,211 @@ export function CanvasWorkspace({
     )
       throw new Error("画布容量不足，请先整理节点或连线");
     return graph;
+  }
+  async function openFusion(source: CanvasNode, media: string) {
+    mediaActionBusy.current = true;
+    try {
+      const original = await loadRaster(media);
+      if (!aliveRef.current) return;
+      const graph = ensureDerivedRoom(source.id, 1, 1);
+      const live = graph.nodes.find((n) => n.id === source.id)!;
+      if (resolveNode(live, runsRef.current).media !== media)
+        throw new Error("来源图片已更换，请重新打开编辑器");
+      const board = fusionDimensions(
+        original.naturalWidth,
+        original.naturalHeight,
+      );
+      const node = mediaBeside(live, graph.nodes, board, "多图融合");
+      node.workbench = {
+        kind: "layers",
+        ratio: fusionRatio(board.width, board.height),
+        fusion: board,
+        items: [assetClip({ id: media, kind: "image", title: source.title })],
+      };
+      node.media_id = media;
+      node.use_media = true;
+      const edge = {
+        id: crypto.randomUUID(),
+        source: live.id,
+        target: node.id,
+      };
+      changeCanvasDocument((d) => ({
+        ...d,
+        nodes: [...d.nodes, node],
+        edges: [...d.edges, edge],
+      }));
+      selectOne(node.id);
+      setWorkbenchId(node.id);
+    } finally {
+      mediaActionBusy.current = false;
+    }
+  }
+  function changeFusionBoard(id: string, next: Workbench) {
+    changeCanvasDocument((d) => ({
+      ...d,
+      nodes: d.nodes.map((n) => {
+        if (n.id !== id || !next.fusion) return n;
+        const previous = n.workbench?.fusion;
+        const resized =
+          next.fusion.width !== previous?.width ||
+          next.fusion.height !== previous?.height;
+        return {
+          ...n,
+          workbench: next,
+          ...(resized &&
+            mediaNodeSize(
+              next.fusion.width,
+              next.fusion.height,
+              Math.max(n.width, n.height),
+            )),
+          ...(fusionPixels(n.workbench) !== fusionPixels(next) && {
+            media_id: null,
+            use_media: false,
+            active_job: null,
+          }),
+        };
+      }),
+    }));
+  }
+  async function closeFusion(id: string) {
+    setWorkbenchId((current) => (current === id ? null : current));
+    const current = () =>
+      doc.ref.current.document.nodes.find((n) => n.id === id);
+    const node = current();
+    if (
+      !node?.workbench?.fusion ||
+      node.media_id ||
+      !(node.workbench.items?.length || node.workbench.fusion.marks?.length)
+    )
+      return;
+    const signature = fusionPixels(node.workbench);
+    const isCurrent = () =>
+      aliveRef.current && fusionPixels(current()?.workbench) === signature;
+    try {
+      const { renderFusionFile } = await import("./workbench/fusion-render");
+      const file = await renderFusionFile(node.workbench);
+      if (!isCurrent()) return;
+      const asset = await importWorkbenchFile(file, true);
+      if (!isCurrent()) return;
+      edit(
+        id,
+        { media_id: asset.id, use_media: true, active_job: null },
+        false,
+      );
+      await doc.flush();
+    } catch (error) {
+      if (isCurrent()) notify("画板预览尚未保存。" + (error as Error).message);
+    }
+  }
+  async function outputFusion(
+    source: CanvasNode,
+    file: File,
+    stillOpen: () => boolean,
+    generation?: PreparedImage,
+  ) {
+    const board = source.workbench?.fusion;
+    if (!board) throw new Error("请重新打开融合画板");
+    const signature = fusionPixels(source.workbench),
+      count = generation ? 2 : 1;
+    const check = () => {
+      const graph = ensureDerivedRoom(source.id, count, count);
+      const live = graph.nodes.find((n) => n.id === source.id)!;
+      if (fusionPixels(live.workbench) !== signature)
+        throw new Error("图层已变更，请重新导出");
+      return { graph, live };
+    };
+    check();
+    const layerEdit = generation?.label === "智能改图";
+    const asset = await importWorkbenchFile(file, true);
+    if (!stillOpen() || !aliveRef.current) return;
+    let cover = asset.id;
+    if (layerEdit) {
+      if (source.media_id) cover = source.media_id;
+      else {
+        const { renderFusionFile } = await import("./workbench/fusion-render");
+        cover = (
+          await importWorkbenchFile(await renderFusionFile(source.workbench!), true)
+        ).id;
+      }
+    }
+    if (!stillOpen() || !aliveRef.current) return;
+    const { graph, live } = check();
+    const size = layerEdit ? generation : board;
+    const result = mediaBeside(
+      live,
+      graph.nodes,
+      size,
+      layerEdit ? "图层编辑参考图" : generation ? "融合参考图" : "合并图层",
+    );
+    Object.assign(result, { media_id: asset.id, use_media: true });
+    const added = [result];
+    const edges = [
+      { id: crypto.randomUUID(), source: live.id, target: result.id },
+    ];
+    if (generation) {
+      const target = mediaBeside(
+        result,
+        [...graph.nodes, result],
+        size,
+        layerEdit ? "图层智能改图" : "融合图片",
+      );
+      target.prompt = generation.prompt ?? "";
+      setImageModelParams(
+        target,
+        generation.model || imageReferenceModel || "",
+        generation.params,
+      );
+      added.push(target);
+      edges.push({
+        id: crypto.randomUUID(),
+        source: result.id,
+        target: target.id,
+      });
+    }
+    changeCanvasDocument((d) => ({
+      ...d,
+      nodes: [
+        ...d.nodes.map((n) =>
+          n.id === source.id
+            ? { ...n, media_id: cover, use_media: true, active_job: null }
+            : n,
+        ),
+        ...added,
+      ],
+      edges: [...d.edges, ...edges],
+    }));
+    const confirmedEdit = doc.editVersion.current;
+    const target = added[added.length - 1];
+    setWorkbenchId(null);
+    selectOne(target.id);
+    requestAnimationFrame(() => reveal(target));
+    let revision: number;
+    try {
+      revision = await doc.flush();
+    } catch (error) {
+      if (aliveRef.current)
+        notify("融合结果尚未保存。" + (error as Error).message);
+      return;
+    }
+    if (!aliveRef.current || !generation?.authorization) return;
+    setSubmitting(target.id);
+    try {
+      if (doc.editVersion.current !== confirmedEdit)
+        throw new Error("画布已更新，请重新核对节点和报价");
+      const authorization = await confirmFusionQuote(
+        studio,
+        generation,
+        asset.id,
+      );
+      if (!aliveRef.current) return;
+      await requestCandidates(target.id, 1, authorization, true, revision);
+      notify("融合图片已加入生成队列");
+    } catch (error) {
+      if (aliveRef.current)
+        notify("融合节点已保存。" + (error as Error).message);
+    } finally {
+      if (aliveRef.current) setSubmitting(null);
+    }
   }
   function setImageModelParams(
     target: CanvasNode,
@@ -2724,6 +2979,10 @@ export function CanvasWorkspace({
         layout: "3x3",
         independent: true,
       });
+      return;
+    }
+    if (label === "多图融合") {
+      await openFusion(source, media);
       return;
     }
     if (label === "拉片") {
@@ -3190,10 +3449,10 @@ export function CanvasWorkspace({
       setSelected([...related]); setSelectedEdges([]); focusNodes([...related]);
     }
   }
-  async function importWorkbenchFile(file:File):Promise<WorkAsset> {
+  async function importWorkbenchFile(file:File, fusionOutput=false):Promise<WorkAsset> {
     const kind=file.type.startsWith("audio/")?"audio":file.type.startsWith("video/")?"video":imageFile(file)?"image":null;
     if(!kind)throw new Error("不支持该素材格式");
-    const asset=await uploadH3(file,true);
+    const asset=await uploadH3(file,true,fusionOutput);
     setStudio(s=>({...s,assets:[{...asset,name:file.name,owner:s.me.id},...s.assets.filter(a=>a.id!==asset.id)]}));
     return {id:asset.id,kind,title:file.name,seconds:asset.seconds};
   }
@@ -3297,8 +3556,11 @@ export function CanvasWorkspace({
     count: number,
     authorization?: MediaQuote | Pick<MediaQuote, "price_revision">,
     requiresQuote = false,
+    confirmedRevision?: number,
   ) {
     const rev = await doc.flush();
+    if (confirmedRevision !== undefined && rev !== confirmedRevision)
+      throw new Error("画布已更新，请重新核对节点和报价");
     const storageKey = `fm-canvas-candidates-${studio.me.id}-${project.id}-${nid}`;
     let pending;
     try {
@@ -3880,7 +4142,7 @@ export function CanvasWorkspace({
       className="canvas-workspace"
       data-surface={surface}
       data-manager-open={managerInset > 0 || undefined}
-      data-image-editing={guided && !gradePicker && guided.tool!=="多角度" && guided.tool!=="全景" ? "" : undefined}
+      data-image-editing={fusionNode || (guided && !gradePicker && guided.tool!=="多角度" && guided.tool!=="全景") ? "" : undefined}
       data-grade-picking={gradePicker ? "" : undefined}
       data-arranging={arranging || undefined}
       data-graph-hidden={!graphVisible || undefined}
@@ -4389,7 +4651,7 @@ export function CanvasWorkspace({
           </div>
         </div>
       )}
-      {single && !editing && !guided && (
+      {single && !editing && !guided && !fusionNode && (
         <div className="selection-toolbar" ref={measureToolbar} role="toolbar" aria-label="节点操作" data-finished={finishedKind||undefined} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
           {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu}
             unavailable={unavailableFinished} act={label=>{void finishedAction(label).catch(e=>notify((e as Error).message))}}/>}
@@ -5397,6 +5659,48 @@ export function CanvasWorkspace({
       {graphVisible&&toolNode?.workbench&&(()=>{
         const data=toolNode.workbench, close=()=>setWorkbenchId(null);
         const change=(workbench:Workbench)=>edit(toolNode.id,{workbench});
+        if (data.kind === "layers" && data.fusion) {
+          const board = data.fusion;
+          const scale = Math.min(
+            1,
+            Math.max(64, Math.min(440, windowSize.w - managerInset - 48)) /
+              board.width,
+            Math.max(48, Math.min(294, windowSize.h - 240)) / board.height,
+          );
+          const dismiss = () => {
+            void closeFusion(toolNode.id);
+          };
+          return (
+            <Modal
+              key={toolNode.id}
+              title="多图融合"
+              wide
+              onCanvas
+              onClose={dismiss}
+            >
+              <FusionEditor
+                data={data}
+                assets={workAssets}
+                studio={studio}
+                models={imageReferenceChoices}
+                compact={{
+                  width: Math.round(board.width * scale),
+                  height: Math.round(board.height * scale),
+                }}
+                change={(next) => changeFusionBoard(toolNode.id, next)}
+                upload={importWorkbenchFile}
+                deferRemoteRefresh={doc.deferRemoteRefresh}
+                close={dismiss}
+                onMerge={(file, stillOpen) => outputFusion(toolNode, file, stillOpen)}
+                onGenerate={(prepared, stillOpen) => {
+                  if (!prepared.file)
+                    return Promise.reject(new Error("未能取得融合参考图"));
+                  return outputFusion(toolNode, prepared.file, stillOpen, prepared);
+                }}
+              />
+            </Modal>
+          );
+        }
         if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={f=>archiveStageTake(toolNode,f)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={f=>publishWorkbenchFile(toolNode,f)} onClose={close}/>;
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={f=>publishWorkbenchFile(toolNode,f)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;

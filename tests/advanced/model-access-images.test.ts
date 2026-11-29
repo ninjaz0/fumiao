@@ -1791,3 +1791,141 @@ for (const scenario of [
     );
   });
 }
+
+test("融合画板继续编辑时，在途生成仍使用已报价的私有合成快照", async (t) => {
+  const f = await fixture(t);
+  const { OriginalCanvases } = await import("@fumiao/original-api/canvases.js");
+  const canvases = new OriginalCanvases(f.p);
+  const project = await canvases.create(f.member, { title: "融合样张" });
+  async function image(color: string) {
+    const bytes = await sharp({
+      create: { width: 96, height: 64, channels: 4, background: color },
+    })
+      .png()
+      .toBuffer();
+    const saved = await f.p.upload(
+      f.member,
+      f.memberSpace.id,
+      bytes,
+      "image/png",
+    );
+    const { public_id } = await one(
+      f.db,
+      "SELECT public_id FROM assets WHERE id=$1",
+      [saved.id],
+    );
+    return { bytes, id: public_id as string };
+  }
+  const photo = await image("#f09011");
+  const snapshot = await image("#51bb92");
+  const layer = {
+    id: "layer",
+    media: photo.id,
+    name: "原图",
+    kind: "image",
+    x: 0,
+    y: 0,
+    start: 0,
+    duration: 3,
+    volume: 1,
+    scale: 1,
+    opacity: 1,
+    hidden: false,
+  };
+  const result = {
+    id: "result",
+    type: "image",
+    x: 800,
+    y: 0,
+    prompt: "统一场景光影",
+    params: { model: f.model },
+  };
+  async function save(revision: number, preview: string) {
+    return canvases.save(f.member, project.id, {
+      expected_revision: revision,
+      title: "融合样张",
+      document: {
+        nodes: [
+          {
+            id: "board",
+            type: "image",
+            x: 0,
+            y: 0,
+            use_media: true,
+            media_id: preview,
+            workbench: {
+              kind: "layers",
+              fusion: { width: 96, height: 64, prompt: result.prompt },
+              ratio: "3:4",
+              items: [layer],
+            },
+          },
+          {
+            id: "snapshot",
+            type: "image",
+            x: 400,
+            y: 0,
+            use_media: true,
+            media_id: snapshot.id,
+          },
+          result,
+        ],
+        edges: [
+          { id: "e1", source: "board", target: "snapshot" },
+          { id: "e2", source: "snapshot", target: "result" },
+        ],
+      },
+    });
+  }
+  await save(1, snapshot.id);
+  const quote = await f.request("/api/quotes/batch", {
+    items: [
+      {
+        kind: "image",
+        model: f.model,
+        params: {},
+        count: 1,
+        refs: [snapshot.id],
+      },
+    ],
+  });
+  assert.equal(quote.status, 200);
+  const current = quote.body.items[0];
+  assert.ok(current.priced && current.allowed);
+  const candidate = {
+    uid: randomUUID(),
+    count: 1,
+    expected_revision: 2,
+    price_revision: quote.body.price_revision,
+    route_revision: current.route_revision,
+    price_revision_id: current.price_revision_id,
+    max_charge: current.exact_credits,
+  };
+  const path = "/api/canvases/" + project.id + "/nodes/result/candidates";
+  const accepted = await f.request(path, candidate);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const job = await one(f.db, "SELECT id FROM jobs WHERE catalog_id=$1", [
+    f.model,
+  ]);
+  layer.x = 0.22;
+  await save(2, photo.id);
+  let calls = 0;
+  await new Executor(f.p, async (url, init) => {
+    calls++;
+    assert.equal(url.pathname, "/v1/images/edits");
+    const form = await new Response(Buffer.from(init.body!), {
+      headers: init.headers,
+    }).formData();
+    const file = form.get("image") as File;
+    assert.ok(snapshot.bytes.equals(Buffer.from(await file.arrayBuffer())));
+    return imageResponse(snapshot.bytes);
+  }).execute(job.id);
+  assert.equal(calls, 1);
+  assert.deepEqual((await f.request(path, candidate)).body, accepted.body);
+  const debit = await one(
+    f.db,
+    "SELECT count(*)::int AS n FROM ledger WHERE job_id=$1 AND action='spend'",
+    [job.id],
+  );
+  assert.equal(debit.n, 1);
+});

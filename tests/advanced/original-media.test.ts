@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID, createHash } from "node:crypto";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import sharp from "sharp";
 import express from "express";
 import { Readable } from "node:stream";
@@ -20,6 +20,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
 import { gpuReferences } from "@fumiao/plugin-gpu/references.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
+import { forward } from "@fumiao/web-compat/proxy.js";
 import type { ProviderPlugin } from "@fumiao/plugin-sdk/index.js";
 const password = "media-fixture-password";
 function deferred() {
@@ -644,6 +645,51 @@ test("private file streams stop reading when a client disconnects", async () => 
   } finally {
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("fusion exports accept large private PNGs through the gateway and preserve normal upload limits", async () => {
+  const f = await fixture();
+  const app = await createOriginalApp(f.p);
+  try {
+    await app.listen(0, "127.0.0.1");
+    const origin = await app.getUrl();
+    const workspace = await one(f.db, "SELECT public_id FROM workspaces WHERE kind='personal' AND owner_id=$1", [f.admin.id]);
+    const memberToken = await f.identity.login({ name: "member", password }, "fixture");
+    const send = (path: string, bytes: Buffer, token = f.token) => forward(
+      new Request("http://studio.test" + path, {
+        method: "POST",
+        headers: { cookie: "fm_session=" + token, "X-Workspace-Id": String(workspace.public_id), "Content-Type": "image/png" },
+        body: new Uint8Array(bytes),
+      }),
+      origin,
+    );
+    const width = 2500, height = 1800;
+    const raw = randomBytes(width * height * 4);
+    const bytes = await sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    assert.ok(bytes.length > 16 << 20);
+    const path = "/api/assets?kind=fusion-png";
+    const response = await send(path, bytes);
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.deepEqual([result.w, result.h, result.size, result.mime, result.converted], [width, height, bytes.length, "image/png", false]);
+    const image = await fetch(origin + "/media/" + result.id, { headers: { cookie: "fm_session=" + f.token } });
+    assert.equal(image.status, 200);
+    assert.ok(bytes.equals(Buffer.from(await image.arrayBuffer())));
+    const denied = await fetch(origin + "/media/" + result.id, { headers: { cookie: "fm_session=" + memberToken } });
+    assert.equal(denied.status, 404);
+    assert.equal((await send("/api/assets", bytes)).status, 413);
+    assert.equal((await send(path, raw)).status, 400);
+    assert.equal((await send(path, Buffer.concat([f.bytes, Buffer.from("trailing bytes")]))).status, 400);
+    const oversized = await sharp({ create: { width: 8193, height: 16, channels: 3, background: "white" } }).png().toBuffer();
+    assert.equal((await send(path, oversized)).status, 400);
+    assert.equal((await send(path, f.bytes, memberToken)).status, 403);
+    await f.db.query("UPDATE storage_capacity SET quota=used");
+    assert.equal((await send(path, f.bytes)).status, 507);
+    assert.equal((await f.db.query("SELECT * FROM assets")).rows.length, 1);
+  } finally {
+    await app.close();
+    await f.cleanup();
   }
 });
 

@@ -105,8 +105,25 @@ export function downloadJSON(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function uploadH3(file:File, canvasMedia=false):Promise<any> {
-  const kind=file.type.startsWith('video/')?'video':file.type.startsWith('audio/')?'audio':'image';
-  const response=await fetch(kind==='image'?'/api/assets':(canvasMedia?'/api/assets?kind=':'/api/h3/references?kind=')+kind,{method:'POST',credentials:'same-origin',headers:{...(workspaceId?{'X-Workspace-Id':workspaceId}:{}),'X-File-Name':encodeURIComponent(file.name)},body:file});
-  const result=await response.json();if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'上传失败，请重试');return result;
+export async function uploadH3(file: File, canvasMedia = false, fusionPng = false): Promise<any> {
+  const kind = file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : "image";
+  let path = "/api/assets";
+  if (fusionPng) {
+    if (file.type !== "image/png") throw new Error("融合画板需要 PNG 图片");
+    path += "?kind=fusion-png";
+  } else if (kind !== "image") {
+    path = (canvasMedia ? "/api/assets?kind=" : "/api/h3/references?kind=") + kind;
+  }
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      ...(workspaceId ? { "X-Workspace-Id": workspaceId } : {}),
+      "X-File-Name": encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "上传失败，请重试");
+  return result;
 }

@@ -58,6 +58,12 @@ export function useDocument(project: Project, userId: number) {
     serial = useRef(initial.current.dirty ? 1 : 0),
     ack = useRef(0);
   const hasUnsavedChanges = useCallback(() => serial.current !== ack.current, []);
+  // A pointer drag or inline text edit may hold unsaved input outside the document.
+  const localInteractions = useRef(0);
+  const deferRemoteRefresh = useCallback(() => {
+    localInteractions.current++;
+    return () => { localInteractions.current--; };
+  }, []);
   const [status, setStatus] = useState(
     initial.current.conflict
       ? "conflict"
@@ -236,7 +242,7 @@ export function useDocument(project: Project, userId: number) {
     let disposed = false, fetching = false;
     function canReceive() {
       return !disposed && !document.hidden && !blocked.current && !busy.current &&
-        !gesture.current && serial.current === ack.current;
+        !gesture.current && !localInteractions.current && serial.current === ack.current;
     }
     async function refresh() {
       if (fetching || !canReceive()) return;
@@ -344,6 +350,7 @@ export function useDocument(project: Project, userId: number) {
     value,
     ref,
     revision,
+    editVersion: serial,
     change,
     begin,
     end,
@@ -360,5 +367,6 @@ export function useDocument(project: Project, userId: number) {
     canRedo: redo.current.length > 0,
     dirty: hasUnsavedChanges(),
     hasUnsavedChanges,
+    deferRemoteRefresh,
   };
 }
