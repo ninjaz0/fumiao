@@ -236,26 +236,6 @@ test("asset-packs.css replaces emerald green .fm-pack-notice colors with Fumiao 
   );
 });
 
-test("CinematographyPanel and canvas-overrides.css support right, left, and top viewport-bounded floating placement", () => {
-  const cineTsx = readRepoFile("apps/web/canvas-editor/CinematographyPanel.tsx");
-  const overridesCss = readRepoFile("apps/web/canvas-editor/canvas-overrides.css");
-  const workspaceTsx = readRepoFile("apps/web/canvas-editor/CanvasWorkspace.tsx");
-
-  assert.match(
-    cineTsx,
-    /side\?:\s*"right"\s*\|\s*"left"\s*\|\s*"top"/,
-  );
-  assert.match(
-    overridesCss,
-    /\.fm-cine-popover\.fm-cine-side-top\s*\{[\s\S]*?left:\s*auto;[\s\S]*?right:\s*0;[\s\S]*?bottom:\s*calc\(100%\s*\+\s*10px\);[\s\S]*?max-height:\s*min\(360px,\s*calc\(100dvh\s*-\s*220px\)\);/,
-  );
-  assert.match(workspaceTsx, /resolveCinePopover(?:Side|Placement)\(/);
-  assert.doesNotMatch(
-    workspaceTsx,
-    /\(agentDock\s*\?\s*400\s*:\s*0\)\)\s*>=\s*1180/,
-  );
-});
-
 test("ProjectList, dialog.css, and CanvasList retire SeriesTree while preserving heading, error styles, and retry button", () => {
   const projectListTsx = readRepoFile("apps/web/canvas/ProjectList.tsx");
   const dialogCss = readRepoFile("apps/web/canvas/dialog.css");
@@ -276,7 +256,7 @@ test("ProjectList, dialog.css, and CanvasList retire SeriesTree while preserving
   );
 });
 
-test("Canvas editor floats CinematographyPanel, strips neon hexes and raw policy enums, and polishes ShotList, Narration, Composition, and H3Inputs controls", () => {
+test("Canvas editor shares the director preview dialog, strips neon hexes and raw policy enums, and polishes ShotList, Narration, Composition, and H3Inputs controls", () => {
   const workspaceTsx = readRepoFile("apps/web/canvas-editor/CanvasWorkspace.tsx");
   const cineTsx = readRepoFile("apps/web/canvas-editor/CinematographyPanel.tsx");
   const proposalTsx = readRepoFile("apps/web/canvas-editor/ProposalDiffPreview.tsx");
@@ -298,20 +278,17 @@ test("Canvas editor floats CinematographyPanel, strips neon hexes and raw policy
     /\(plan_only\)|\(propose_and_confirm\)|\(auto_within_budget\)/,
   );
 
-  // CinematographyPanel supports floating popover with close button
-  assert.match(cineTsx, /fm-cine-popover/);
+  assert.match(cineTsx, /showModal\(\)/);
   assert.match(cineTsx, /aria-label="关闭导演参数"/);
-  assert.match(workspaceTsx, /<CinematographyPanel[\s\S]*?floating/);
+  assert.match(workspaceTsx, /<CinematographyPanel/);
+  assert.match(shotListTsx, /<CinematographyPanel/);
 
-  // canvas-overrides.css drops .fm-multi-bar, removes Tailwind neon hexes, floats .fm-cine-popover, offsets .fm-docked-storyboard, and styles <select> & BGM controls
   assert.doesNotMatch(overridesCss, /\.fm-multi-bar\b/);
   assert.doesNotMatch(
     overridesCss,
     /#4f7cff|#22c55e|#eab308|#ef4444|#38bdf8|#16a34a/i,
   );
   assert.match(overridesCss, /#3686ad|#68a8db/i);
-  assert.match(overridesCss, /\.fm-cine-popover[\s\S]*?position:\s*absolute/);
-  assert.match(overridesCss, /\.fm-cine-popover[\s\S]*?max-width:\s*340px/);
   assert.match(
     overridesCss,
     /\.fm-docked-storyboard\.fm-with-agent-dock[\s\S]*?right:\s*var\(--fm-agent-width,\s*400px\)/,
