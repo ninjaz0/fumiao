@@ -5,8 +5,10 @@ import test from "node:test";
 import { chromium, expect } from "@playwright/test";
 import { build } from "esbuild";
 import { OriginalCanvases, canvasConflict } from "@fumiao/original-api/canvases.js";
+import sharp from "sharp";
+import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
-import { newNode } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
 import { chatsFixture } from "../helpers/chats.js";
 
 test("旧画布直接进入画布，双标签可往返文档，保存保留历史镜头与导演台数据", async (t) => {
@@ -27,6 +29,13 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     String(f.workspace.public_id),
   );
   const script = await new OriginalScriptDocuments(f.p).create(f.admin, { path: "开场.md", body_md: "雨后的街灯" }, String(f.workspace.public_id));
+  const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: "#456" } }).png().toBuffer();
+  const uploaded = await f.p.upload(f.admin, f.workspace.id, image, "image/png");
+  const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [uploaded.id]);
+  const oldPack = await new OriginalPacks(f.p).save(f.admin, {
+    name: "旧场景参考", purpose: "scene", media: [asset.public_id],
+  }, String(f.workspace.public_id));
+  const selection = { id: oldPack.id, revision: oldPack.revision };
   const saved = await canvases.save(
     f.admin,
     created.id,
@@ -47,6 +56,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
             height: 240,
             text: "",
             prompt: "雨夜街道",
+            asset_packs: [selection],
             narration_text: "",
             color: "none",
             params: {},
@@ -145,6 +155,8 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await shot.click();
     await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
     await expect(page.getByRole("button", { name: /镜头列表|在导演台查看/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "移除历史参考 旧场景参考" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "素材包", exact: true })).toHaveCount(0);
     const switcher = await nav.boundingBox();
     const orb = await page.locator(".fm-agent-orb").boundingBox();
     assert.ok(switcher && orb);
@@ -171,6 +183,17 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   assert.deepEqual(reopened.document.director, saved.document.director);
   assert.deepEqual(reopened.document.shots, saved.document.shots);
 
+  assert.deepEqual(reopened.document.nodes.find((n: CanvasNode) => n.id === "shot_1")?.asset_packs, [selection]);
+  const detach = page.getByRole("button", { name: "移除历史参考 旧场景参考" });
+  if (!(await detach.isVisible())) await shot.click();
+  await detach.click();
+  await expect(detach).toHaveCount(0);
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+  const detached = await canvases.get(f.admin, created.id);
+  assert.deepEqual(detached.document.nodes.find((n: CanvasNode) => n.id === "shot_1")?.asset_packs, []);
+  assert.deepEqual(detached.document.edges, saved.document.edges);
+  assert.deepEqual(detached.document.director, saved.document.director);
+
   nextSaveOverride = { status: 409, detail: canvasConflict };
   await titleInput.fill("旧画布双标签验收 · 真并发冲突");
   await titleInput.blur();
@@ -186,10 +209,12 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     sessionStorage.setItem("fm-canvas-editor", "legacy");
     localStorage.setItem(`fm-canvas-${userId}-${project.id}-legacy`, JSON.stringify({
       revision: project.revision,
-      draft: { title: "未保存的画布草稿", document: project.document },
+      draft: { title: "未保存的画布草稿", document: { ...project.document,
+        nodes: project.document.nodes.map((node: CanvasNode) => node.id === "shot_1" ? { ...node, params: { ...node.params, resolution: "原生" } } : node),
+      } },
       scriptGuard: { script_id: scriptId, script_revision: scriptRevision },
     }));
-  }, { userId: state.body.me.id, project: reopened, scriptId: script.id, scriptRevision: script.revision });
+  }, { userId: state.body.me.id, project: detached, scriptId: script.id, scriptRevision: script.revision });
   await page.reload();
   await expect(titleInput).toHaveValue("未保存的画布草稿");
   const conflict = page.locator(".save-banner");
@@ -198,6 +223,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await conflict.getByRole("button", { name: "下载本地副本" }).click();
   const backup = JSON.parse(await readFile((await (await download).path())!, "utf8"));
   assert.equal(backup.title, "未保存的画布草稿");
+  assert.equal(backup.document.nodes.find((node: CanvasNode) => node.id === "shot_1").params.resolution, "1K");
   assert.deepEqual(backup.document.director, saved.document.director);
   await conflict.getByRole("button", { name: "重新载入" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "重新载入" }).click();

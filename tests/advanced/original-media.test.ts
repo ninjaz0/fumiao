@@ -91,7 +91,7 @@ test("original and Advanced deletion enforce ownership, live references and stor
     });
     await assert.rejects(f.media.remove(f.admin, a.public_id, "1"), {
       status: 409,
-      message: "素材正在素材包中使用，请先从素材包移除",
+      message: "历史素材包仍在引用这份素材，无法删除原文件",
     });
     assert.deepEqual(
       Buffer.from(await f.p.storage.read(a.object_key)),

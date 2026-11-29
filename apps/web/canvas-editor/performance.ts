@@ -254,12 +254,14 @@ export function computeOverlayPositions(params: {
       }
     : null;
   const toolbarBelow = Boolean(nodeRect && nodeRect.y < 150);
+  // Keep the footer above the viewport controls and the assistant button.
+  const bottomInset = node?.type === "text" ? 80 : 60;
   const composerTop = nodeRect
     ? Math.max(
         100,
         Math.min(
           nodeRect.y + nodeRect.h + (toolbarBelow ? 70 : 20),
-          windowSize.h - panelHeight - (node?.type === "text" ? 80 : 20),
+          windowSize.h - panelHeight - bottomInset,
         ),
       )
     : 100;

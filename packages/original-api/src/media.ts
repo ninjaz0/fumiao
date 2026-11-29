@@ -222,7 +222,7 @@ export class OriginalMedia {
     requireValue(
       !kinds.includes("pack"),
       409,
-      "素材正在素材包中使用，请先从素材包移除",
+      "历史素材包仍在引用这份素材，无法删除原文件",
     );
     requireValue(
       !kinds.includes("canvas") &&

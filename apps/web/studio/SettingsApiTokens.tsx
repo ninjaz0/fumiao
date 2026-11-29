@@ -25,7 +25,7 @@ const SCOPE_LABELS: Record<string, string> = {
   "job:read": "查询任务状态",
   "asset:read": "读取资产",
   "asset:write": "上传资产",
-  "pack:read": "读取素材包",
+  "pack:read": "读取历史素材包",
   "skill:read": "读取工作区技能",
   "skill:write": "编辑工作区技能",
   "mcp:use": "连接 MCP Server",

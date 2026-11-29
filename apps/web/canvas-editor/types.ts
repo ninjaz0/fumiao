@@ -231,6 +231,10 @@ export const defaults: Params = {
   resolution: "1K",
   image_quality: "medium",
 };
+// Providers may display "原生". The saved canvas format uses a size preset.
+export function canvasResolution(value: unknown): Params["resolution"] {
+  return value === "2K" || value === "4K" ? value : "1K";
+}
 export const names: Record<Kind, string> = {
   text: "文本",
   image: "图片",

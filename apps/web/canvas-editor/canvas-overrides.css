@@ -290,23 +290,6 @@
 .plugin-node-outputs :is(img,video,audio) { max-width: 100%; }
 .plugin-node-form form, .plugin-node-form label { display: grid; gap: 8px; }
 .plugin-node-form form { max-height: 40vh; overflow: auto; }
-.fm-pack-voice {
-  display: grid;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--cv-line);
-  border-radius: 8px;
-}
-.fm-pack-voice select {
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--cv-line);
-  background: var(--cv-surface);
-  color: var(--cv-text);
-  font: inherit;
-}
-
 /* Wave 3: LOD performance (F038), workflow groups (F007), Precheck (F010),
    @mention autocomplete (F011), Grid Crop (F019), Cinematography (F030), Dual-view (F036) */
 [data-lod="low"] .content-node {
@@ -454,8 +437,64 @@
   outline: 2px solid var(--cv-focus);
   outline-offset: 1px;
 }
-.fm-composer-wave3-bar .canvas-pack-entry {
-  padding: 0;
+.node-composer .composer-bottom {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.composer-options {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: inherit;
+}
+.composer-model,
+.composer-model > .parameter {
+  min-width: 0;
+  max-width: 100%;
+}
+.composer-model > .parameter > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-model > .parameter > svg {
+  flex-shrink: 0;
+}
+.node-composer .composer-options .fm-choice-trigger {
+  min-width: 0;
+}
+.composer-options .cv-menu.fm-choice-menu[role] {
+  min-width: max-content;
+}
+.node-composer .canvas-credit {
+  flex: none;
+  min-height: 34px;
+  margin-left: auto;
+}
+.node-composer .generate-button {
+  margin-left: 0;
+}
+@media (max-width: 480px) {
+  .node-composer .composer-bottom {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 2px 4px;
+  }
+  .composer-options {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .composer-model {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .node-composer .canvas-credit,
+  .node-composer .generate-button {
+    grid-row: 2;
+  }
 }
 .fm-option-wrap {
   position: relative;
@@ -794,13 +833,6 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   display: grid;
   font-size: 12px;
 }
-.fm-mention-label small {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--cv-muted);
-  font-size: 11px;
-}
 .fm-precheck {
   display: grid;
   gap: 12px;
@@ -933,13 +965,6 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   align-items: center;
   gap: 6px;
 }
-.fm-pack-governance-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
 .fm-pack-notice {
   padding: 8px 10px;
   border-radius: 8px;
@@ -947,38 +972,6 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   color: var(--cv-accent);
   font-size: 13px;
 }
-.fm-badge-lock,
-.fm-badge-global {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  background: var(--cv-hover);
-}
-.fm-pack-turnaround {
-  margin-bottom: 10px;
-}
-.fm-turnaround-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 6px;
-}
-.fm-turnaround-strip figure {
-  margin: 0;
-  text-align: center;
-  font-size: 11px;
-}
-.fm-turnaround-strip img {
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
-  border-radius: 6px;
-}
-
 /* Wave 4: Proposal-based Canvas Agent Dock (F018/F031) & Skills Modal (F017) */
 .fm-agent-dock {
   position: fixed;

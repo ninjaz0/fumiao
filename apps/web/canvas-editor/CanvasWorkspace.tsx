@@ -103,6 +103,7 @@ import {
 import { useDocument } from "./useDocument";
 import {
   newNode,
+  canvasResolution,
   names,
   resolveNode,
   connectionError,
@@ -140,7 +141,7 @@ import { chatSettingsPath } from "./chat/guidance";
 import { VideoVersions } from "./VideoVersions";
 import { cameraMotion } from "../app/motion";
 import { AiStoryboard } from "./AiStoryboard";
-import { AssetPacks, type Pack } from "./AssetPacks";
+import type { Pack } from "../studio/state";
 import { CinematographyPanel } from "./CinematographyPanel";
 import { OptionSelect, SegmentedOptions } from "./OptionSelect";
 import {
@@ -991,27 +992,6 @@ export function CanvasWorkspace({
       .catch(() => {});
   }, [menu]);
   const [aiStoryboard, setAiStoryboard] = useState(false);
-  const [packPicker, setPackPicker] = useState<string | null>(null);
-  const [packMedia, setPackMedia] = useState<Record<string,string[]>>({});
-  const [availablePacks, setAvailablePacks] = useState<Pack[]>([]);
-  const packsReadSeqRef = useRef(0);
-  const loadAvailablePacks = useCallback(() => {
-    const seq = ++packsReadSeqRef.current;
-    void api<{ packs: Pack[] }>("/api/asset-packs")
-      .then((data) => {
-        if (aliveRef.current && seq === packsReadSeqRef.current) {
-          setAvailablePacks(data.packs);
-          setPackMedia(Object.fromEntries(data.packs.map((p) => [p.id, p.media])));
-        }
-      })
-      .catch(() => {});
-  }, []);
-  useEffect(() => {
-    loadAvailablePacks();
-    return () => {
-      ++packsReadSeqRef.current;
-    };
-  }, [project.id, surface, loadAvailablePacks]);
   const [candidateCount, setCandidateCount] = useState<1 | 2>(1);
   const [confirmCandidates, setConfirmCandidates] = useState(false);
   const [compareNode, setCompareNode] = useState<string | null>(null);
@@ -1087,6 +1067,21 @@ export function CanvasWorkspace({
   );
   const active = selected[0] ? nodeById.get(selected[0]) : undefined,
     single = selected.length === 1 && active ? active : null;
+  const hasLegacyReferences = surface === "canvas" && Boolean(single?.asset_packs?.length);
+  const [legacyRead, setLegacyRead] = useState<Map<string, Pack> | "failed" | null>(null);
+  const [legacyReadAttempt, setLegacyReadAttempt] = useState(0);
+  const legacyPacks = legacyRead instanceof Map ? legacyRead : null;
+  useEffect(() => {
+    if (!hasLegacyReferences) return;
+    let active = true;
+    setLegacyRead(null);
+    void api<{ packs: Pack[] }>("/api/asset-packs").then(({ packs }) => {
+      if (active) setLegacyRead(new Map(packs.map(pack => [pack.id, pack])));
+    }).catch(() => {
+      if (active) setLegacyRead("failed");
+    });
+    return () => { active = false; };
+  }, [hasLegacyReferences, project.workspace, legacyReadAttempt]);
   const current = single ? resolveNodeFromIndex(single, runsByNode) : null;
   const completedVersions = current?.list.filter((job) => job.status === "done" && job.result) ?? [];
   const shotIds = doc.value.document.shots ?? [];
@@ -1218,8 +1213,8 @@ export function CanvasWorkspace({
     if (!single || !['image','video'].includes(single.type) || !selectedModel) return;
     if (!form || nativeMedia) return;
     const values = normalizeForm(form,{ratio:single.params.ratio,resolution:single.params.resolution,seconds:single.params.seconds,quality:single.params.quality,image_quality:single.params.image_quality});
-    const desired:Partial<Params>=flowModel?{model:selectedModel,ratio:flowModel.ratio!,seconds:flowModel.seconds!,resolution:(flowModel.resolution==='原生'?'1K':flowModel.resolution) as Params['resolution'],fast_mode:false,sampling_steps:20,seed:null,flow_source_job:flowModel.mode==='extend'?single.params.flow_source_job||null:null}:
-      {model:selectedModel,flow_source_job:null, ratio:String(values.ratio ?? single.params.ratio),seconds:Number(values.seconds ?? single.params.seconds), resolution:(values.resolution ?? single.params.resolution) as Params["resolution"], quality:(values.quality ?? single.params.quality) as Params["quality"],image_quality:(values.image_quality ?? single.params.image_quality) as Params["image_quality"]};
+    const desired:Partial<Params>=flowModel?{model:selectedModel,ratio:flowModel.ratio!,seconds:flowModel.seconds!,resolution:canvasResolution(flowModel.resolution),fast_mode:false,sampling_steps:20,seed:null,flow_source_job:flowModel.mode==='extend'?single.params.flow_source_job||null:null}:
+      {model:selectedModel,flow_source_job:null, ratio:String(values.ratio ?? single.params.ratio),seconds:Number(values.seconds ?? single.params.seconds), resolution:canvasResolution(values.resolution ?? single.params.resolution), quality:(values.quality ?? single.params.quality) as Params["quality"],image_quality:(values.image_quality ?? single.params.image_quality) as Params["image_quality"]};
     if(Object.entries(desired).every(([key,value])=>(single.params as any)[key]===value))return;
     const nid=single.id;doc.change(d=>({...d,document:{...d.document,nodes:d.document.nodes.map(n=>n.id===nid?{...n,params:{...n.params,...desired}}:n)}}));
   },[single?.id,single?.params.model,single?.params.ratio,single?.params.seconds,single?.params.resolution,selectedModel]);
@@ -2010,7 +2005,7 @@ export function CanvasWorkspace({
             model: nextVideoModel,
             ratio: spec.ratio || (studio.ratios.includes(desiredRatio) ? desiredRatio : "16:9"),
             seconds: (spec.seconds || target.params.seconds) as Params["seconds"],
-            resolution: ((spec.resolution === "原生" ? "1K" : spec.resolution) || "1K") as Params["resolution"],
+            resolution: canvasResolution(spec.resolution),
             flow_source_job: null,
           };
         } else {
@@ -2499,57 +2494,22 @@ export function CanvasWorkspace({
   const h3Options=single?.params.h3 || {mode:"reference" as const,video_audio:[]};
   const h3Frames=h3Native&&h3Options.mode==="frames";
   const h3Ids=[...new Set([...linkedReferenceMedia,...(single?.params.h3_refs||[])])].filter((k):k is string=>Boolean(k));
-  const referenceMedia = [...new Set([...(h3Frames?[h3Options.first_frame,h3Options.last_frame].filter(Boolean):h3Native?h3Ids:linkedReferenceMedia),...(single?.asset_packs||[]).flatMap(p=>packMedia[p.id]||[])])];
-  const packTargetNode = packPicker && nodeById.get(packPicker);
-  const packTargetMedia = !packTargetNode || packTargetNode.id === single?.id ? referenceMedia : [
-    ...doc.value.document.edges.flatMap((edge) => {
-      const source = nodeById.get(edge.source);
-      if (!source || edge.target !== packTargetNode.id) return [];
-      const link = linkedValue(source, edge, runs);
-      return link.kind === "image" && link.value ? [link.value] : [];
-    }),
-    ...(packTargetNode.params.h3_refs ?? []),
-    ...(packTargetNode.asset_packs ?? []).flatMap((pack) => packMedia[pack.id] ?? []),
-  ];
-  const importPack = async (pack:Pack, images?:string[]) => {
-    const latest:Studio = await api('/api/state');
-    const document = doc.ref.current.document;
-    const target = document.nodes.find(n=>n.id===packPicker);
-    if (!target) throw new Error('节点已移除，请重新选择');
-    if (
-      target.type === 'video' &&
-      studio.model_forms?.[target.params.model]?.referenceModes &&
-      target.params.h3?.mode === 'frames'
-    )
-      throw new Error('首尾帧模式请使用首帧和尾帧选择器');
-    const incomingIds = document.edges.filter(e=>e.target===target.id).map(e=>linkedValue(document.nodes.find(n=>n.id===e.source)!,e,runs)).filter(v=>v.kind==="image").map(v=>v.value).filter((id):id is string=>Boolean(id));
-    const direct = [...incomingIds,...(target.params.h3_refs||[])];
-    const keptPacks = images ? target.asset_packs||[] : (target.asset_packs||[]).filter(p=>p.id!==pack.id);
-    const existing = [...new Set([...direct,...keptPacks.flatMap(p=>packMedia[p.id]||[])])];
-    const ids = [...new Set(images || pack.media)];
-    if(ids.some(id=>!latest.assets.some(a=>a.id===id&&(!a.kind||a.kind==='ref'))))throw new Error('图片已移除或不在当前空间，请重新选择');
-    const all = [...new Set([...existing,...ids])];
-    if(all.filter(id=>mediaType(latest.assets.find(a=>a.id===id))==='Picture').length>9)throw new Error('最多选择 9 张参考图片，请先移除部分图片');
-    if(all.length>12)throw new Error('参考素材已达上限，请先移除部分素材');
-    setStudio(s=>({...s,assets:latest.assets}));
-    if(images){
-      const addedIds=ids.filter(id=>!existing.includes(id));
-      if(document.nodes.length+addedIds.length>200||document.edges.length+addedIds.length>600)throw new Error('画布容量不足，请先整理节点');
-      const placed=[...document.nodes];
-      const added=addedIds.map((id,index)=>{
-        const a=latest.assets.find(a=>a.id===id)!, height=Math.max(160,Math.min(480,240*a.h/a.w));
-        const pos=freePosition(placed,target.x-360,target.y,240,height);
-        const node={...newNode('image',pos.x,pos.y,index+1),title:pack.name+' · '+(pack.media.indexOf(id)+1),media_id:id,use_media:true,width:240,height};
-        placed.push(node);return node;
-      });
-      if(added.length)doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,...added],edges:[...d.document.edges,...added.map(n=>({id:crypto.randomUUID(),source:n.id,target:target.id}))]}}));
-    }else{
-      setPackMedia(m=>({...m,[pack.id]:pack.media}));
-      setAvailablePacks((packs) => [...packs.filter((item) => item.id !== pack.id), pack]);
-      edit(target.id,{asset_packs:[...keptPacks,{id:pack.id,revision:pack.revision}]});
-    }
-    setPackPicker(null);
-  };
+  const directMedia = h3Frames ? [h3Options.first_frame, h3Options.last_frame] : h3Native ? h3Ids : linkedReferenceMedia;
+  const legacySelections = single?.asset_packs ?? [];
+  function referenceIds(direct: (string | null | undefined)[], selections = legacySelections) {
+    return [...new Set([
+      ...direct.filter((id): id is string => Boolean(id)),
+      ...selections.flatMap(selection => legacyPacks?.get(selection.id)?.media ?? []),
+    ])];
+  }
+  const referenceMedia = referenceIds(directMedia);
+  const legacyReferenceError = hasLegacyReferences && (
+    legacyRead === "failed" ? "读取历史参考失败"
+    : !legacyPacks ? "正在读取历史参考"
+    : legacySelections.some(selection => legacyPacks.get(selection.id)?.revision !== selection.revision)
+      ? "历史参考已更新或不可用，可移除后从资产重新选择"
+      : ""
+  );
   const firstFrame = single?.type === "video" && !!form?.referenceModes &&
     !single.params.h3 && referenceMedia.length === 1 ? referenceMedia[0] : null;
   const submittedInput=current?.run?.inputs;
@@ -2622,7 +2582,7 @@ export function CanvasWorkspace({
     ["image", "video"].includes(single.type) &&
     hasPrompt &&
     !missing &&
-    !flowInputError &&
+    !flowInputError && !legacyReferenceError &&
     !pendingRun &&
     !submitting && !h3Busy &&
     doc.status !== "conflict" &&
@@ -2630,6 +2590,7 @@ export function CanvasWorkspace({
   const generationBlock = doc.status === "conflict" ? "请先处理画布保存冲突"
     : pendingRun ? "当前节点已有生成任务"
     : submitting ? "正在提交生成…"
+    : legacyReferenceError ? legacyReferenceError
     : h3Busy ? "正在处理参考素材…"
     : single?.type === "image" && !currentImageEnabled ? "当前空间未开放图片生成"
     : !availableModel(selectedModel) ? "当前模型暂不可用"
@@ -2855,16 +2816,17 @@ export function CanvasWorkspace({
     if (!single)return;
     let params={...single.params,...patch};
     const current=studio.model_catalog[params.model];
+    const targetForm = studio.model_forms[patch.model ?? selectedModel];
     if(current?.family){
       const model=FlowPicker.resolve(studio.model_catalog,params.model,availableModel,{ratio:params.ratio,seconds:params.seconds,mode:flowMode||current.mode});
       if(!model)return;
       const spec=studio.model_catalog[model];
       params={...params,model,ratio:spec.ratio!,seconds:spec.seconds!,flow_source_job:spec.mode==='extend'&&spec.ratio===single.params.ratio?params.flow_source_job||null:null};
-    } else if (form) {
-      const editedKey = Object.keys(patch).find((k) => k in form.fields);
+    } else if (targetForm) {
+      const editedKey = Object.keys(patch).find((k) => k in targetForm.fields);
       if (editedKey) {
         const normalized = normalizeForm(
-          form,
+          targetForm,
           {
             ratio: params.ratio,
             resolution: params.resolution,
@@ -2880,7 +2842,7 @@ export function CanvasWorkspace({
           ...params,
           ratio: String(normalized.ratio ?? params.ratio),
           seconds: Number(normalized.seconds ?? params.seconds),
-          resolution: (normalized.resolution ?? params.resolution) as Params["resolution"],
+          resolution: canvasResolution(normalized.resolution ?? params.resolution),
           quality: (normalized.quality ?? params.quality) as Params["quality"],
           image_quality: (normalized.image_quality ?? params.image_quality) as Params["image_quality"],
         };
@@ -2888,14 +2850,31 @@ export function CanvasWorkspace({
     }
     edit(single.id, {params});
   };
-  const updateH3=(options:NonNullable<Params['h3']>,ids:string[])=>{
-    if(!single)return;
-    const allowed=new Set(ids);
-    doc.change(d=>({...d,document:{...d.document,edges:d.document.edges.filter(e=>e.target!==single.id || d.document.nodes.find(n=>n.id===e.source)?.type!=='image' || allowed.has(resolveNode(d.document.nodes.find(n=>n.id===e.source)!,runs).media||'')),nodes:d.document.nodes.map(n=>n.id===single.id?{...n,prompt:remapH3Prompt(n.prompt,h3Ids,ids,studio.assets,options.mode==='frames'?options:undefined),params:{...n.params,h3:options,h3_refs:ids.filter(k=>!linkedReferenceMedia.includes(k))}}:n)}}));
+  const updateH3 = (options: NonNullable<Params["h3"]>, ids: string[]) => {
+    if (!single) return;
+    const allowed = new Set(ids);
+    const nextMedia = referenceIds(ids);
+    doc.change(draft => ({
+      ...draft,
+      document: {
+        ...draft.document,
+        edges: draft.document.edges.filter(edge => {
+          if (edge.target !== single.id) return true;
+          const source = draft.document.nodes.find(node => node.id === edge.source);
+          return source?.type !== "image" || allowed.has(resolveNode(source, runs).media ?? "");
+        }),
+        nodes: draft.document.nodes.map(node => node.id === single.id ? {
+          ...node,
+          prompt: remapH3Prompt(node.prompt, h3Frames ? h3Ids : referenceMedia, nextMedia, studio.assets,
+            options.mode === "frames" ? options : undefined),
+          params: { ...node.params, h3: options, h3_refs: ids.filter(id => !linkedReferenceMedia.includes(id)) },
+        } : node),
+      },
+    }));
   };
   const chooseH3Mode=(mode:'reference'|'frames')=>{
     if(!single)return;
-    if(mode==='frames' && single.asset_packs?.length){notify('请先将素材包图片放入画布并取消素材包，再选择首尾帧');return;}
+    if(mode==='frames' && single.asset_packs?.length){notify('请先移除历史参考，再选择首尾帧');return;}
     if(mode==='reference'){
       edit(single.id,{
         generation_mode:'omni_ref',
@@ -2929,7 +2908,7 @@ export function CanvasWorkspace({
   }, [single?.id, h3Native, single?.params.model, studio.assets]);
   useEffect(()=>{
     if(h3Native && single && !single.params.h3) {
-      patchParams({h3:h3Ids.length===1?{mode:'frames',first_frame:h3Ids[0],last_frame:null,video_audio:[]}:{mode:'reference',video_audio:[]}});
+      patchParams({h3:h3Ids.length===1&&!single.asset_packs?.length?{mode:'frames',first_frame:h3Ids[0],last_frame:null,video_audio:[]}:{mode:'reference',video_audio:[]}});
     }
   },[single?.id,h3Native]);
   const referenceCandidates =
@@ -3737,6 +3716,27 @@ export function CanvasWorkspace({
               )}
             </div>
           )}
+          {legacySelections.length > 0 && (
+            <div className="reference-list" aria-label="历史参考">
+              {legacySelections.map((selection, index) => {
+                const saved = legacyPacks?.get(selection.id);
+                const name = saved?.name || selection.name || `第 ${index + 1} 组`;
+                return (
+                  <div className="reference-chip" key={selection.id} title={name}>
+                    {saved?.media[0] && <img src={mediaURL(saved.media[0])} alt="" />}
+                    <span>{name}</span>
+                    <IconButton icon={X} label={`移除历史参考 ${name}`} onClick={() => {
+                      const remaining = legacySelections.filter(item => item.id !== selection.id);
+                      edit(single.id, {
+                        asset_packs: remaining,
+                        ...(saved && { prompt: remapH3Prompt(single.prompt, referenceMedia, referenceIds(directMedia, remaining), studio.assets) }),
+                      });
+                    }} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {h3Native&&<H3Inputs key={single.id} options={h3Options} ids={h3Ids} assets={studio.assets} onChange={updateH3} onAsset={a=>setStudio(s=>({...s,assets:[{...a,owner:s.me.id},...s.assets]}))} onMention={token=>edit(single.id,{prompt:single.prompt+token+' '})} onBusy={setH3Busy}/>}
           {(() => {
             const effectiveGenMode = resolveEffectiveGenerationMode(
@@ -3757,26 +3757,6 @@ export function CanvasWorkspace({
                     : ImageIcon;
             return (
               <div className="fm-composer-wave3-bar">
-                {!h3Frames && (
-                  <div className="canvas-pack-entry">
-                    <button
-                      type="button"
-                      className={
-                        "fm-ui-chip" +
-                        (single.asset_packs?.length ? " active" : "")
-                      }
-                      onClick={() => setPackPicker(single.id)}
-                    >
-                      <FolderOpen size={14} />
-                      <span>素材包</span>
-                      {single.asset_packs?.length ? (
-                        <span className="fm-chip-badge">
-                          {single.asset_packs.length}
-                        </span>
-                      ) : null}
-                    </button>
-                  </div>
-                )}
                 <OptionSelect
                   ariaLabel="分镜生成链路"
                   icon={genModeIcon}
@@ -3862,56 +3842,19 @@ export function CanvasWorkspace({
           )}
           {h3Native?<H3Prompt
             value={single.prompt}
-            ids={h3Ids}
+            ids={h3Frames ? h3Ids : referenceMedia}
             assets={studio.assets}
             frames={h3Frames}
-            packs={availablePacks}
             onChange={prompt=>edit(single.id,{prompt},false)}
-            onMountPack={(pack) => {
-              const existing = single.asset_packs ?? [];
-              const nextPacks = existing.some((p) => p.id === pack.id)
-                ? existing
-                : [...existing, { id: pack.id, revision: pack.revision, name: pack.name }];
-              setPackMedia((prev) => ({ ...prev, [pack.id]: pack.media }));
-              if (h3Frames) {
-                edit(single.id, {
-                  generation_mode: "omni_ref",
-                  asset_packs: nextPacks,
-                  params: {
-                    ...single.params,
-                    h3: { mode: "reference", video_audio: [] },
-                    h3_refs: [
-                      ...new Set([
-                        ...(single.params.h3_refs || []),
-                        h3Options.first_frame,
-                        h3Options.last_frame,
-                      ].filter((k): k is string => Boolean(k))),
-                    ],
-                  },
-                });
-              } else {
-                edit(single.id, { asset_packs: nextPacks });
-              }
-            }}
             onFocus={doc.begin}
             onBlur={doc.end}
             onKeyDown={generateShortcut}
           />:<ReferencePromptInput
             value={single.prompt}
-            packs={availablePacks}
-            refImages={referenceMedia.filter((id): id is string => Boolean(id))}
-            placeholder={`描述你想生成的${single.type === "image" ? "图片" : "视频"}，键入 @ 引用角色/场景素材包或 @图N`}
+            refImages={referenceMedia}
+            placeholder={`描述你想生成的${single.type === "image" ? "图片" : "视频"}，键入 @ 引用参考图`}
             onFocus={doc.begin}
             onChange={(prompt) => edit(single.id, { prompt }, false)}
-            onMountPack={(pack) => {
-              const existing = single.asset_packs ?? [];
-              setPackMedia((prev) => ({ ...prev, [pack.id]: pack.media }));
-              if (!existing.some((p) => p.id === pack.id)) {
-                edit(single.id, {
-                  asset_packs: [...existing, { id: pack.id, revision: pack.revision, name: pack.name }],
-                });
-              }
-            }}
             onBlur={doc.end}
             onKeyDown={generateShortcut}
           />}
@@ -4025,9 +3968,9 @@ export function CanvasWorkspace({
             </div>
           )}
           <div className="composer-bottom">
-            <div className="parameter-wrap menu-trigger" onKeyDown={modelKeys}>
+            <div className="parameter-wrap menu-trigger composer-model" onKeyDown={modelKeys}>
               <button ref={modelButtonRef} className={"parameter" + (!availableModel(selectedModel) ? " model-unavailable" : "")} disabled={!selectedModel} aria-label="选择模型" aria-haspopup="listbox" aria-controls="canvas-model-options" aria-expanded={menu === "model"} onClick={() => menu === "model" ? closeModelMenu() : setMenu("model")}>
-                {!selectedModel ? "无模型" : FlowPicker.label(studio.model_catalog,selectedModel)}<ChevronDown size={13}/>
+                <span title={FlowPicker.label(studio.model_catalog, selectedModel)}>{selectedModel ? FlowPicker.label(studio.model_catalog, selectedModel) : "无模型"}</span><ChevronDown size={13}/>
               </button>
               {menu === "model" && <div ref={modelMenuRef} id="canvas-model-options" className="cv-menu duration-menu model-menu" role="listbox" aria-label="选择模型">{modelChoices.length>12&&<input className="cv-model-search" aria-label="搜索画布模型" placeholder="搜索模型" value={modelSearch} onChange={e=>setModelSearch(e.target.value)} onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape')closeModelMenu();}}/>} {modelChoices.filter(([,label])=>label.toLowerCase().includes(modelSearch.toLowerCase())).map(([value,label]) => <button key={value} role="option" aria-selected={FlowPicker.sameFamily(studio.model_catalog,selectedModel,value)} tabIndex={FlowPicker.sameFamily(studio.model_catalog,selectedModel,value) ? 0 : -1} onClick={() => {
                 const nextForm = studio.model_forms[value];
@@ -4041,220 +3984,222 @@ export function CanvasWorkspace({
                 }
                 const spec = studio.model_catalog[value];
                 const values = normalizeForm(nextForm, {ratio:single.params.ratio,seconds:single.params.seconds});
-                patchParams(spec?.provider==='flow'?{model:value,ratio:spec.ratio!,seconds:spec.seconds!,resolution:(spec.resolution==='原生'?'1K':spec.resolution) as Params['resolution'],flow_source_job:null}:{model:value,ratio:String(values.ratio ?? single.params.ratio),seconds:Number(values.seconds ?? single.params.seconds),flow_source_job:null});setModelSearch('');closeModelMenu();
+                patchParams(spec?.provider==='flow'?{model:value,ratio:spec.ratio!,seconds:spec.seconds!,resolution:canvasResolution(spec.resolution),flow_source_job:null}:{model:value,ratio:String(values.ratio ?? single.params.ratio),seconds:Number(values.seconds ?? single.params.seconds),flow_source_job:null});setModelSearch('');closeModelMenu();
               }}>{label}{FlowPicker.sameFamily(studio.model_catalog,selectedModel,value) && <Check size={14}/>}</button>)}</div>}
             </div>
-            {!nativeMedia && <div className="parameter-wrap menu-trigger">
-              <button
-                className={"parameter " + (flowModel&&!flowParameters ? "fixed-parameter " : "") + (menu === "format" ? "active" : "")}
-                disabled={Boolean(flowModel&&!flowParameters)}
-                aria-label={flowParameters?'选择生成方式和比例':'选择比例和分辨率'}
-                onClick={() => setMenu(menu === "format" ? null : "format")}
-              >
-                <Square size={14} />
-                {h3Frames&&referenceMedia.length?"自动":single.params.ratio}
-                <span>
-                  {flowModel ? flowModel.resolution : muse ? "原生" : single.type === "image"
-                    ? single.params.resolution
-                    : single.params.quality + "P"}
-                </span>
-              </button>
-              {menu === "format" && (
-                <div className="cv-menu parameter-menu">
-                  {flowParameters&&flowParameters.modes.length>1&&<><span className="menu-label">生成方式</span><div className="resolution-options" role="group" aria-label="生成方式">{flowParameters.modes.map(mode=><button key={mode} className={flowModel?.mode===mode?'active':''} onClick={()=>patchParams({},mode)}>{FlowPicker.modeLabels[mode]}</button>)}</div></>}
-                  <span className="menu-label">选择比例</span>
-                  <div className="ratio-options">
-                    {(flowParameters?.ratios ?? fields?.ratio?.enum?.map(String) ?? []).map((r) => {
-                      const ratioDisabledReason = formConstraints?.fields.ratio?.disabledOptions[JSON.stringify(r)];
+            <div className="composer-options">
+              {!nativeMedia && <div className="parameter-wrap menu-trigger">
+                <button
+                  className={"parameter " + (flowModel&&!flowParameters ? "fixed-parameter " : "") + (menu === "format" ? "active" : "")}
+                  disabled={Boolean(flowModel&&!flowParameters)}
+                  aria-label={flowParameters?'选择生成方式和比例':'选择比例和分辨率'}
+                  onClick={() => setMenu(menu === "format" ? null : "format")}
+                >
+                  <Square size={14} />
+                  {h3Frames&&referenceMedia.length?"自动":single.params.ratio}
+                  <span>
+                    {flowModel ? flowModel.resolution : muse ? "原生" : single.type === "image"
+                      ? single.params.resolution
+                      : single.params.quality + "P"}
+                  </span>
+                </button>
+                {menu === "format" && (
+                  <div className="cv-menu parameter-menu">
+                    {flowParameters&&flowParameters.modes.length>1&&<><span className="menu-label">生成方式</span><div className="resolution-options" role="group" aria-label="生成方式">{flowParameters.modes.map(mode=><button key={mode} className={flowModel?.mode===mode?'active':''} onClick={()=>patchParams({},mode)}>{FlowPicker.modeLabels[mode]}</button>)}</div></>}
+                    <span className="menu-label">选择比例</span>
+                    <div className="ratio-options">
+                      {(flowParameters?.ratios ?? fields?.ratio?.enum?.map(String) ?? []).map((r) => {
+                        const ratioDisabledReason = formConstraints?.fields.ratio?.disabledOptions[JSON.stringify(r)];
+                        return (
+                        <button
+                          key={r}
+                          disabled={(h3Frames&&referenceMedia.length>0) || Boolean(ratioDisabledReason)}
+                          title={ratioDisabledReason}
+                          className={single.params.ratio === r ? "active" : ""}
+                          onClick={() => patchParams({ ratio: r })}
+                        >
+                          <span
+                            className="ratio-icon"
+                            style={{ aspectRatio: r.replace(":", "/") }}
+                          />
+                          {r}
+                        </button>
+                        );
+                      })}
+                    </div>
+                    {!muse && !flowModel && <><span className="menu-label">选择分辨率</span>
+                    <div className="resolution-options">
+                      {((single.type === "image" ? fields?.resolution : fields?.quality)?.enum ?? []).map(
+                        (v) => {
+                          const resField = single.type === "image" ? "resolution" : "quality";
+                          const resDisabledReason = formConstraints?.fields[resField]?.disabledOptions[JSON.stringify(v)];
+                          return (
+                          <button
+                            key={String(v)}
+                            disabled={Boolean(resDisabledReason)}
+                            title={resDisabledReason}
+                            className={
+                              (single.type === "image"
+                                ? single.params.resolution
+                                : single.params.quality) === v
+                                ? "active"
+                                : ""
+                            }
+                            onClick={() =>
+                              patchParams(
+                                single.type === "image"
+                                  ? { resolution: v as "1K" | "2K" }
+                                  : { quality: v as 480 | 768 },
+                              )
+                            }
+                          >
+                            {v}
+                            {single.type === "video" ? "P" : ""}
+                          </button>
+                          );
+                        },
+                      )}
+                    </div></>}
+                  </div>
+                )}
+              </div>}
+              {!nativeMedia && !((muse || flowModel) && single.type === 'image') && <div className="parameter-wrap menu-trigger">
+                <button
+                  className="parameter fm-choice-trigger"
+                  disabled={Boolean(flowModel&&!flowParameters)}
+                  aria-label={single.type === "image" ? "图片质量" : "视频时长"}
+                  aria-expanded={menu === "duration"}
+                  data-choice-direction="up"
+                  onKeyDown={(event) => openComposerChoiceFromKeyboard(event, "duration")}
+                  onClick={(event) => toggleComposerChoice(event, "duration")}
+                >
+                  {single.type === "image" ? (
+                    <Settings2 size={15} />
+                  ) : (
+                    <Clock size={15} />
+                  )}
+                  <span>
+                    {single.type === "image"
+                      ? { low: "草稿", medium: "标准", high: "高清" }[
+                          single.params.image_quality
+                        ]
+                      : single.params.seconds + "s"}
+                  </span>
+                  <ChevronDown size={13} className="fm-choice-chevron" />
+                </button>
+                {menu === "duration" && (
+                  <div
+                    ref={mountComposerChoice}
+                    className="cv-menu duration-menu fm-choice-menu"
+                    role="group"
+                    aria-label={single.type === "image" ? "图片质量" : "视频时长"}
+                    tabIndex={-1}
+                  >
+                    {(single.type === "image"
+                      ? fields?.image_quality?.enum ?? []
+                      : flowParameters?.seconds ?? fields?.seconds?.enum ?? []
+                    ).map((v) => {
+                      const durField = single.type === "image" ? "image_quality" : "seconds";
+                      const durDisabledReason = formConstraints?.fields[durField]?.disabledOptions[JSON.stringify(v)];
+                      const selected = single.params[durField] === v;
                       return (
                       <button
-                        key={r}
-                        disabled={(h3Frames&&referenceMedia.length>0) || Boolean(ratioDisabledReason)}
-                        title={ratioDisabledReason}
-                        className={single.params.ratio === r ? "active" : ""}
-                        onClick={() => patchParams({ ratio: r })}
+                        key={String(v)}
+                        aria-pressed={selected}
+                        disabled={Boolean(durDisabledReason)}
+                        title={durDisabledReason}
+                        onClick={(event) => {
+                          patchParams(
+                            single.type === "image"
+                              ? { image_quality: v as "low" | "medium" | "high" }
+                              : { seconds: v as 5 | 6 | 8 | 10 | 15 },
+                          );
+                          restoreChoiceMenuTriggerFocus(event.currentTarget);
+                          setMenu(null);
+                        }}
                       >
-                        <span
-                          className="ratio-icon"
-                          style={{ aspectRatio: r.replace(":", "/") }}
-                        />
-                        {r}
+                        <span>{single.type === "image"
+                          ? { low: "草稿", medium: "标准", high: "高清" }[
+                              v as "low"
+                            ]
+                          : v + "s"}</span>
+                        {selected && <Check size={14} aria-hidden="true" />}
                       </button>
                       );
                     })}
                   </div>
-                  {!muse && !flowModel && <><span className="menu-label">选择分辨率</span>
-                  <div className="resolution-options">
-                    {((single.type === "image" ? fields?.resolution : fields?.quality)?.enum ?? []).map(
-                      (v) => {
-                        const resField = single.type === "image" ? "resolution" : "quality";
-                        const resDisabledReason = formConstraints?.fields[resField]?.disabledOptions[JSON.stringify(v)];
-                        return (
-                        <button
-                          key={String(v)}
-                          disabled={Boolean(resDisabledReason)}
-                          title={resDisabledReason}
-                          className={
-                            (single.type === "image"
-                              ? single.params.resolution
-                              : single.params.quality) === v
-                              ? "active"
-                              : ""
-                          }
-                          onClick={() =>
-                            patchParams(
-                              single.type === "image"
-                                ? { resolution: v as "1K" | "2K" }
-                                : { quality: v as 480 | 768 },
-                            )
-                          }
-                        >
-                          {v}
-                          {single.type === "video" ? "P" : ""}
-                        </button>
-                        );
-                      },
-                    )}
-                  </div></>}
-                </div>
-              )}
-            </div>}
-            {!nativeMedia && !((muse || flowModel) && single.type === 'image') && <div className="parameter-wrap menu-trigger">
-              <button
-                className="parameter fm-choice-trigger"
-                disabled={Boolean(flowModel&&!flowParameters)}
-                aria-label={single.type === "image" ? "图片质量" : "视频时长"}
-                aria-expanded={menu === "duration"}
-                data-choice-direction="up"
-                onKeyDown={(event) => openComposerChoiceFromKeyboard(event, "duration")}
-                onClick={(event) => toggleComposerChoice(event, "duration")}
-              >
-                {single.type === "image" ? (
-                  <Settings2 size={15} />
-                ) : (
-                  <Clock size={15} />
                 )}
-                <span>
-                  {single.type === "image"
-                    ? { low: "草稿", medium: "标准", high: "高清" }[
-                        single.params.image_quality
-                      ]
-                    : single.params.seconds + "s"}
-                </span>
-                <ChevronDown size={13} className="fm-choice-chevron" />
-              </button>
-              {menu === "duration" && (
-                <div
-                  ref={mountComposerChoice}
-                  className="cv-menu duration-menu fm-choice-menu"
-                  role="group"
-                  aria-label={single.type === "image" ? "图片质量" : "视频时长"}
-                  tabIndex={-1}
-                >
-                  {(single.type === "image"
-                    ? fields?.image_quality?.enum ?? []
-                    : flowParameters?.seconds ?? fields?.seconds?.enum ?? []
-                  ).map((v) => {
-                    const durField = single.type === "image" ? "image_quality" : "seconds";
-                    const durDisabledReason = formConstraints?.fields[durField]?.disabledOptions[JSON.stringify(v)];
-                    const selected = single.params[durField] === v;
-                    return (
-                    <button
-                      key={String(v)}
-                      aria-pressed={selected}
-                      disabled={Boolean(durDisabledReason)}
-                      title={durDisabledReason}
-                      onClick={(event) => {
-                        patchParams(
-                          single.type === "image"
-                            ? { image_quality: v as "low" | "medium" | "high" }
-                            : { seconds: v as 5 | 6 | 8 | 10 | 15 },
-                        );
-                        restoreChoiceMenuTriggerFocus(event.currentTarget);
-                        setMenu(null);
-                      }}
-                    >
-                      <span>{single.type === "image"
-                        ? { low: "草稿", medium: "标准", high: "高清" }[
-                            v as "low"
-                          ]
-                        : v + "s"}</span>
-                      {selected && <Check size={14} aria-hidden="true" />}
-                    </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>}
-            <IconButton
-              icon={AtSign}
-              label="引用画布节点"
-              onClick={() => {
-                setFind("");
-                setPanel("references");
-              }}
-            />
-            {single.type === "video" && !!form?.fastSteps && (
-              <div className="parameter-wrap menu-trigger">
-                <IconButton
-                  icon={Settings2}
-                  label="更多设置"
-                  onClick={() =>
-                    setMenu(menu === "advanced" ? null : "advanced")
-                  }
-                />
-                {menu === "advanced" && (
-                  <div className="cv-menu seed-menu">
-                    <div className="advanced-mode-row">
-                      <span>快速模式</span>
-                      <button type="button" role="switch" aria-label="快速模式" aria-checked={Boolean(single.params.fast_mode)} className="cv-fast-switch"
-                        onClick={()=>patchParams({fast_mode:!single.params.fast_mode})}><span aria-hidden="true" /></button>
-                    </div>
-                    {!single.params.fast_mode && <div>
-                    <div className="sampling-label">采样步数</div>
-                    <div className="sampling-options" role="radiogroup" aria-label="采样步数">
-                      {stepsOptions.map(steps=>(
-                        <button key={steps} type="button" role="radio" aria-checked={(single.params.sampling_steps ?? 20)===steps}
-                          tabIndex={(single.params.sampling_steps ?? 20)===steps?0:-1}
-                          onClick={()=>patchParams({sampling_steps:steps})}
-                          onKeyDown={event=>{
-                            if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
-                            event.preventDefault();event.stopPropagation();
-                            const options=stepsOptions;const direction=['ArrowLeft','ArrowUp'].includes(event.key)?-1:1;
-                            const next=(options.indexOf(steps)+direction+options.length)%options.length;patchParams({sampling_steps:options[next]});
-                            (event.currentTarget.parentElement?.children[next] as HTMLElement)?.focus();
-                          }}>{steps}</button>
-                      ))}
-                    </div>
-                    </div>}
-                    <input
-                      type="number"
-                      aria-label="随机种子"
-                      min={0}
-                      max={Number.MAX_SAFE_INTEGER}
-                      placeholder="随机种子（留空随机）"
-                      value={single.params.seed ?? ""}
-                      onChange={(e) => {
-                        const n =
-                          e.target.value === "" ? null : Number(e.target.value);
-                        if (n === null || (Number.isSafeInteger(n) && n >= 0))
-                          patchParams({ seed: n });
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="parameter-wrap menu-trigger">
-              <button className={'parameter fm-choice-trigger fm-choice-trigger-count ' + (menu === 'candidates' ? 'active' : '')}
-                aria-label="候选数量" aria-expanded={menu === 'candidates'}
-                data-choice-direction="up"
-                onKeyDown={(event) => openComposerChoiceFromKeyboard(event, "candidates")}
-                onClick={(event) => toggleComposerChoice(event, "candidates")}>{candidateCount} 个<ChevronDown size={13} className="fm-choice-chevron" /></button>
-              {menu === 'candidates' && <div ref={mountComposerChoice} className="cv-menu duration-menu candidate-menu fm-choice-menu" role="group" aria-label="候选数量" tabIndex={-1}>
-                {([1, 2] as const).map(count => <button key={count} aria-pressed={candidateCount === count}
-                  onClick={(event) => {setCandidateCount(count); restoreChoiceMenuTriggerFocus(event.currentTarget); setMenu(null);}}><span>{count} 个候选</span>{candidateCount === count && <Check size={16} aria-hidden="true" />}</button>)}
               </div>}
+              <IconButton
+                icon={AtSign}
+                label="引用画布节点"
+                onClick={() => {
+                  setFind("");
+                  setPanel("references");
+                }}
+              />
+              {single.type === "video" && !!form?.fastSteps && (
+                <div className="parameter-wrap menu-trigger">
+                  <IconButton
+                    icon={Settings2}
+                    label="更多设置"
+                    onClick={() =>
+                      setMenu(menu === "advanced" ? null : "advanced")
+                    }
+                  />
+                  {menu === "advanced" && (
+                    <div className="cv-menu seed-menu">
+                      <div className="advanced-mode-row">
+                        <span>快速模式</span>
+                        <button type="button" role="switch" aria-label="快速模式" aria-checked={Boolean(single.params.fast_mode)} className="cv-fast-switch"
+                          onClick={()=>patchParams({fast_mode:!single.params.fast_mode})}><span aria-hidden="true" /></button>
+                      </div>
+                      {!single.params.fast_mode && <div>
+                      <div className="sampling-label">采样步数</div>
+                      <div className="sampling-options" role="radiogroup" aria-label="采样步数">
+                        {stepsOptions.map(steps=>(
+                          <button key={steps} type="button" role="radio" aria-checked={(single.params.sampling_steps ?? 20)===steps}
+                            tabIndex={(single.params.sampling_steps ?? 20)===steps?0:-1}
+                            onClick={()=>patchParams({sampling_steps:steps})}
+                            onKeyDown={event=>{
+                              if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
+                              event.preventDefault();event.stopPropagation();
+                              const options=stepsOptions;const direction=['ArrowLeft','ArrowUp'].includes(event.key)?-1:1;
+                              const next=(options.indexOf(steps)+direction+options.length)%options.length;patchParams({sampling_steps:options[next]});
+                              (event.currentTarget.parentElement?.children[next] as HTMLElement)?.focus();
+                            }}>{steps}</button>
+                        ))}
+                      </div>
+                      </div>}
+                      <input
+                        type="number"
+                        aria-label="随机种子"
+                        min={0}
+                        max={Number.MAX_SAFE_INTEGER}
+                        placeholder="随机种子（留空随机）"
+                        value={single.params.seed ?? ""}
+                        onChange={(e) => {
+                          const n =
+                            e.target.value === "" ? null : Number(e.target.value);
+                          if (n === null || (Number.isSafeInteger(n) && n >= 0))
+                            patchParams({ seed: n });
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="parameter-wrap menu-trigger">
+                <button className={'parameter fm-choice-trigger fm-choice-trigger-count ' + (menu === 'candidates' ? 'active' : '')}
+                  aria-label="候选数量" aria-expanded={menu === 'candidates'}
+                  data-choice-direction="up"
+                  onKeyDown={(event) => openComposerChoiceFromKeyboard(event, "candidates")}
+                  onClick={(event) => toggleComposerChoice(event, "candidates")}>{candidateCount} 个<ChevronDown size={13} className="fm-choice-chevron" /></button>
+                {menu === 'candidates' && <div ref={mountComposerChoice} className="cv-menu duration-menu candidate-menu fm-choice-menu" role="group" aria-label="候选数量" tabIndex={-1}>
+                  {([1, 2] as const).map(count => <button key={count} aria-pressed={candidateCount === count}
+                    onClick={(event) => {setCandidateCount(count); restoreChoiceMenuTriggerFocus(event.currentTarget); setMenu(null);}}><span>{count} 个候选</span>{candidateCount === count && <Check size={16} aria-hidden="true" />}</button>)}
+                </div>}
+              </div>
             </div>
             <span className="canvas-credit" aria-label={!selectedModel?'':creditPrice==null?(nativeMedia?'待估价':'未定价'):`${candidateCost} 积分${creditAvailable?'':'，余额不足'}`} title={`当前空间可用 ${availableCredits} 积分${creditPrice!=null && !creditAvailable?'，余额不足':''}`}>
               {!selectedModel?'':creditPrice==null?(nativeMedia?'待估价':'未定价'):<><svg className="credit-spark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C13.4 8.7 15.3 10.6 22 12C15.3 13.4 13.4 15.3 12 22C10.6 15.3 8.7 13.4 2 12C8.7 10.6 10.6 8.7 12 2Z"/></svg><span>{nativeMedia && "最高 "}{candidateCost}</span></>}
@@ -4276,6 +4221,9 @@ export function CanvasWorkspace({
           {generationBlock && (
             <div className="composer-message">
               <span role="status">{generationBlock}</span>
+              {hasLegacyReferences && legacyRead === "failed" && (
+                <button type="button" onClick={() => setLegacyReadAttempt(attempt => attempt + 1)}>重新读取</button>
+              )}
               {nativeMedia && nativeQuote.retryable && <button type="button" onClick={nativeQuote.refresh}>重新报价</button>}
               {generationBlock === "当前空间积分不足" && <button onClick={openCredits}>去充值</button>}
             </div>
@@ -4865,30 +4813,6 @@ export function CanvasWorkspace({
           requestAnimationFrame(()=>focusNodes(created.map(n=>n.gridImage?n.gridImage.id:n.video.id)));
           notify(isGridPreview?`已加入 ${shots.length} 个宫格预览图 + 视频分镜，可先低成本生图并裁切首帧`:`已加入 ${shots.length} 个分镜，可编辑后再生成`);
         }}/>
-      </Modal>}
-      {packPicker && <Modal title="素材包" wide onClose={() => setPackPicker(null)}>
-        <AssetPacks workspace={project.workspace} userId={studio.me.id} admin={studio.me.role === 'admin'}
-          selected={doc.value.document.nodes.find(n=>n.id===packPicker)?.asset_packs || []}
-          imageRefs={packTargetMedia.filter((id):id is string=>Boolean(id))}
-          onPackMutate={(change) => {
-            ++packsReadSeqRef.current;
-            setAvailablePacks((prev) =>
-              change.kind === "saved"
-                ? [change.pack, ...prev.filter((p) => p.id !== change.pack.id)]
-                : prev.filter((p) => p.id !== change.id),
-            );
-            setPackMedia((prev) => {
-              if (change.kind === "saved") {
-                return { ...prev, [change.pack.id]: change.pack.media };
-              }
-              const next = { ...prev };
-              delete next[change.id];
-              return next;
-            });
-            loadAvailablePacks();
-          }}
-          onImportImages={(ids,pack)=>importPack(pack,ids)} onImportPack={pack=>importPack(pack)}
-          onRemovePack={id=>{const target=doc.ref.current.document.nodes.find(n=>n.id===packPicker);if(target)edit(target.id,{asset_packs:(target.asset_packs||[]).filter(p=>p.id!==id)});setPackPicker(null);}} />
       </Modal>}
       {confirmCandidates && single && <Modal title="生成两个候选" onClose={() => setConfirmCandidates(false)}>
         <p>为“{single.title}”生成 2 个候选，共 {candidateCost} 积分。各候选独立完成，失败或取消的候选会退回积分。</p>

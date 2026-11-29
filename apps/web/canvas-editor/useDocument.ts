@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
 import { api, ApiError } from "./api";
 import { draftEquals } from "./performance";
-import type { Draft, Project } from "./types";
+import { canvasResolution, type Draft, type Project } from "./types";
 const clone = <T>(v: T): T => structuredClone(v);
 type ScriptSaveGuard = { script_id: string; script_revision: number };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
@@ -32,6 +32,11 @@ export function useDocument(project: Project, userId: number) {
       const saved = JSON.parse(localStorage.getItem(key) || "null") as
         | { draft: Draft; revision: number; scriptGuard?: ScriptSaveGuard }
         | null;
+      // Older tabs could cache a provider's display label after switching models.
+      for (const node of saved?.draft?.document?.nodes ?? []) {
+        if (String(node.params?.resolution) === "原生")
+          node.params.resolution = canvasResolution(node.params.resolution);
+      }
       if (
         saved?.draft &&
         saved.draft.document.schemaVersion === 1 &&

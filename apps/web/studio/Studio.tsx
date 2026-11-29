@@ -65,7 +65,6 @@ import { adminSettingsTabs, type SettingsTab } from "./settings-tabs";
 import {
   addImages,
   assignFrame,
-  checkImages,
   composerFeedback,
   estimateBody,
   ensureModel,
@@ -1188,35 +1187,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     scrollAfterRender.current = () => scrollTo(0, referencePicking.scroll);
   }
 
-  async function changePacks(
-    action: (space: StudioState, session: DraftSession) => DraftSession,
-    reload = true,
-    close = true,
-  ) {
-    const before = active.current;
-    if (!before || busy.current.has("upload"))
-      throw new Error("图片正在上传，请稍候切换");
-    if (reload) await refresh();
-    const space = active.current;
-    const session = currentDraft.current;
-    if (!space || !session || !sameSpace(before, space) || leaving.current)
-      return;
-    const next = action(space, session);
-    if (next !== session)
-      updateDraft(
-        syncDraftReferences(
-          space,
-          space,
-          session,
-          next,
-          editor.current
-            ? (nextRefs) => editor.current!.reindex(nextRefs)
-            : undefined,
-        ),
-      );
-    if (close) setDialog(null);
-  }
-
   function removePack(id: string) {
     const space = active.current;
     const session = currentDraft.current;
@@ -1227,53 +1197,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         : undefined,
     });
     if (next !== session) updateDraft(next);
-  }
-
-  function openPacks() {
-    showDialog({
-      kind: "packs",
-      importImages: (ids) =>
-        changePacks((space, session) => addImages(space, session, ids)),
-      importPack: (pack: Pack) =>
-        changePacks((space, session) => {
-          if (frames(session.draft))
-            throw new Error("首尾帧模式请从素材包中选择图片");
-          const packs = [
-            ...(session.draft.packs || []).filter(({ id }) => id !== pack.id),
-            pack,
-          ];
-          checkImages(
-            space,
-            session,
-            packs.flatMap(({ media }) => media),
-            session.refs,
-          );
-          return { ...session, draft: { ...session.draft, packs } };
-        }),
-      removePack: (id) =>
-        changePacks(
-          (_, session) => ({
-            ...session,
-            draft: {
-              ...session.draft,
-              packs: session.draft.packs?.filter((pack) => pack.id !== id),
-            },
-          }),
-          false,
-        ),
-      deletePack: async (id) => {
-        const space = active.current;
-        const session = currentDraft.current;
-        if (!space || !session || leaving.current) return;
-        const next = removeDraftPack(space, session, id, {
-          allSnapshots: true,
-          reindexActive: editor.current
-            ? (nextRefs) => editor.current!.reindex(nextRefs)
-            : undefined,
-        });
-        if (next !== session) updateDraft(next);
-      },
-    });
   }
 
   function assetAction(
@@ -2100,7 +2023,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         onClose={() => setDialog(null)}
         notify={notify}
         state={state}
-        session={session}
         onFavorite={favorite}
         onUse={useAsset}
         onDelete={deleteAsset}
@@ -2229,7 +2151,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             changeRefs={changeRefs}
             removePack={removePack}
             pickAssets={startPicking}
-            openPacks={openPacks}
             notify={notify}
             reposition={positionMenu}
           />

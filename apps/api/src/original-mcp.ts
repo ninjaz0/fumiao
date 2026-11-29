@@ -72,7 +72,7 @@ const MCP_TOOLS = [
   },
   {
     name: "list_asset_packs",
-    description: "列出当前工作区及全局只读的角色/场景/服装素材包（含三视图与声线配置）",
+    description: "读取工作区可访问的历史素材包及已保存的声线配置",
     inputSchema: { type: "object", properties: {} },
   },
   {

@@ -149,9 +149,8 @@ export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   tokenRule("POST", "/api/assets", "asset:write", "Assets", "上传素材文件到当前工作区"),
   tokenRule("DELETE", "/api/assets/:key", "asset:write", "Assets", "删除当前工作区素材"),
   tokenRule("GET", "/media/:key", "asset:read", "Assets", "读取工作区私有媒体（支持 Range）"),
-  // Asset packs
-  tokenRule("GET", "/api/asset-packs", "pack:read", "Assets", "列出当前工作区及全局只读资产包"),
-  tokenRule("POST", "/api/asset-packs/:key/turnaround", "job:submit", "Assets", "生成角色三视图/设定图（受 F031 策略管控）", true),
+  // Read-only access to historical asset packs
+  tokenRule("GET", "/api/asset-packs", "pack:read", "Assets", "读取当前工作区可访问的历史素材包"),
   // Workspace skills
   tokenRule("GET", "/api/skills", "skill:read", "Skills", "列出当前工作区 SKILL.md 技能包"),
   tokenRule("POST", "/api/skills", "skill:write", "Skills", "创建或导入 SKILL.md 技能"),

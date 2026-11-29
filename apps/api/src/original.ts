@@ -625,49 +625,17 @@ class OriginalApi {
   @Get("api/asset-packs") listPacks(@Req() req: AuthRequest) {
     return this.packs.list(req.actor, this.selected(req));
   }
-  @Post("api/asset-packs")
-  @HttpCode(200)
-  createPack(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.packs.save(req.actor, body, this.selected(req));
+  @Post(["api/asset-packs", "api/asset-packs/:key/lock", "api/asset-packs/:key/unlock", "api/asset-packs/:key/turnaround"])
+  retiredPackAction(): never {
+    throw new DomainError(410, "素材包功能已下线，可直接上传或选择参考素材");
   }
-  @Put("api/asset-packs/:key")
-  updatePack(
-    @Req() req: AuthRequest,
-    @Body() body: unknown,
-    @Param("key") key: string,
-  ) {
-    return this.packs.save(req.actor, body, this.selected(req), key);
+  @Put(["api/asset-packs/:key", "api/asset-packs/:key/scope"])
+  updateRetiredPack(): never {
+    return this.retiredPackAction();
   }
   @Delete("api/asset-packs/:key")
-  deletePack(@Req() req: AuthRequest, @Param("key") key: string) {
-    return this.packs.remove(req.actor, key, this.selected(req));
-  }
-  @Post("api/asset-packs/:key/lock")
-  @HttpCode(200)
-  lockPack(@Req() req: AuthRequest, @Param("key") key: string) {
-    return this.packs.setLock(req.actor, key, true, this.selected(req));
-  }
-  @Post("api/asset-packs/:key/unlock")
-  @HttpCode(200)
-  unlockPack(@Req() req: AuthRequest, @Param("key") key: string) {
-    return this.packs.setLock(req.actor, key, false, this.selected(req));
-  }
-  @Put("api/asset-packs/:key/scope")
-  setPackScope(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Body() body: unknown,
-  ) {
-    return this.packs.setScope(req.actor, key, body, this.selected(req));
-  }
-  @Post("api/asset-packs/:key/turnaround")
-  @HttpCode(200)
-  packTurnaround(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Body() body: unknown,
-  ) {
-    return this.packs.turnaround(req.actor, key, body, this.selected(req));
+  deleteRetiredPack(): never {
+    return this.retiredPackAction();
   }
   @Get("api/workspace/scripts")
   listWorkspaceScripts(@Req() req: AuthRequest) {

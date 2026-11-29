@@ -1456,56 +1456,7 @@ test("PR #223 Round 4 Items 3 & 4: quoteCanvasSpeechPlan scopes voice packs to c
   assert.match(workspaceSource, /"--fm-right-obstruction":\s*`\$\{rightObstruction\}px`/);
 });
 
-test("PR #223 Round 5: AssetPacks emits single onPackMutate before modal close/onRemovePack and CanvasWorkspace guards availablePacks refresh with read generation", async () => {
-  const root = process.cwd();
-  const assetPacksSource = await readFile(
-    join(root, "apps/web/canvas-editor/AssetPacks.tsx"),
-    "utf8",
-  );
-  const workspaceSource = await readFile(
-    join(root, "apps/web/canvas-editor/CanvasWorkspace.tsx"),
-    "utf8",
-  );
-
-  // Single optional mutation callback emitted on save, lock/unlock, scope, turnaround-views, & delete BEFORE mountedRef early-return and BEFORE onRemovePack
-  assert.match(
-    assetPacksSource,
-    /onPackMutate\?:\(change:\{kind:'saved';pack:Pack\}\|\{kind:'deleted';id:string\}\)=>void;/,
-  );
-  assert.match(
-    assetPacksSource,
-    /const saved=\(await request\('\/api\/asset-packs'[\s\S]*?onPackMutate\?\.\(\{kind:'saved',pack:saved\}\);\s*if\(!mountedRef\.current\)return;/,
-  );
-  assert.match(
-    assetPacksSource,
-    /const toggleLock=async\(target:Pack\)=>\{[\s\S]*?const updated=\(await request\(`\/api\/asset-packs\/\$\{target\.id\}\/\$\{target\.locked\?'unlock':'lock'\}`,\{\},'POST'\)\) as Pack;\s*onPackMutate\?\.\(\{kind:'saved',pack:updated\}\);\s*if\(!mountedRef\.current\)return;/,
-  );
-  assert.match(
-    assetPacksSource,
-    /const toggleScope=async\(target:Pack\)=>\{[\s\S]*?const updated=\(await request\(`\/api\/asset-packs\/\$\{target\.id\}\/scope`,\{scope:nextScope\},'PUT'\)\) as Pack;\s*onPackMutate\?\.\(\{kind:'saved',pack:updated\}\);\s*if\(!mountedRef\.current\)return;/,
-  );
-  const genStart = assetPacksSource.indexOf("const generateTurnaround=");
-  const bindStart = assetPacksSource.indexOf("const saveTurnaroundBindings=");
-  assert.ok(genStart > 0 && bindStart > genStart);
-  assert.doesNotMatch(
-    assetPacksSource.slice(genStart, bindStart),
-    /onPackMutate/,
-  );
-  assert.match(
-    assetPacksSource.slice(bindStart),
-    /const saveTurnaroundBindings=async\(target:Pack\)=>\{[\s\S]*?if\(res\?\.pack\)onPackMutate\?\.\(\{kind:'saved',pack:res\.pack\}\);\s*if\(!mountedRef\.current\)return;/,
-  );
-  assert.match(
-    assetPacksSource,
-    /await request\('\/api\/asset-packs\/'\+pack\.id,undefined,'DELETE'\);onPackMutate\?\.\(\{kind:'deleted',id:pack\.id\}\);if\(!mountedRef\.current\)return;[\s\S]*?else if\(wasSelected\)await onRemovePack\(pack\.id\);/,
-  );
-
-  // CanvasWorkspace wires onPackMutate + generation-guarded loadAvailablePacks while keeping importPack intact
-  assert.match(workspaceSource, /const packsReadSeqRef = useRef\(0\);/);
-  assert.match(workspaceSource, /seq === packsReadSeqRef\.current/);
-  assert.match(workspaceSource, /onPackMutate=\{\(change\) => \{/);
-
-  // Verify same-workspace duplicate-name packs flip speech quote when lock/scope/turnaround advances `updated`
+test("historical speaker references keep the latest matching voice and quote", async () => {
   const typesMod = await import("../../apps/web/canvas-editor/types.js");
   const studioZeroBalance = {
     workspace_id: 2,
@@ -1552,7 +1503,7 @@ test("PR #223 Round 5: AssetPacks emits single onPackMutate before modal close/o
   assert.equal(beforeLock.dialogue.lineModels.d1, "tts-1");
   assert.equal(beforeLock.dialogue.unavailableReason, "当前空间积分不足");
 
-  // Locking olderFree bumps its `updated` to 102 -> onPackMutate moves it ahead with updated=102 -> free edge-tts selected!
+  // Locking olderFree bumps its `updated` to 102 so the saved free voice now takes precedence.
   const lockedFree = { ...olderFree, locked: true, updated: 102 };
   const afterLock = typesMod.quoteCanvasSpeechPlan({
     studio: studioZeroBalance,

@@ -6,7 +6,6 @@ import {
   CINEMATOGRAPHY_DIMENSIONS,
   GENERATION_MODE_OPTIONS,
   GRID_LAYOUT_OPTIONS,
-  TURNAROUND_VIEW_OPTIONS,
   buildCinematographyOptions,
   countActiveCinematography,
   resolveEffectiveGenerationMode,
@@ -63,7 +62,6 @@ test("cinematography helpers count active fields, clear empty values to null, an
     { value: "omni_ref", label: "全能参考" },
   );
   assert.equal(GRID_LAYOUT_OPTIONS.length, 2);
-  assert.equal(TURNAROUND_VIEW_OPTIONS.length, 4);
 
   assert.equal(countActiveCinematography(null), 0);
   assert.equal(countActiveCinematography({}), 0);
@@ -104,13 +102,12 @@ test("cinematography helpers count active fields, clear empty values to null, an
   ]);
 });
 
-test("canvas composer, cinematography panel, shot list, and asset packs use unified custom controls without raw mode selects or duplicate H3 mode dropdown", async () => {
+test("canvas composer and cinematography panel use unified custom controls without raw mode selects or duplicate H3 mode dropdown", async () => {
   const root = process.cwd();
   const [
     optionSelectSource,
     cineSource,
     workspaceSource,
-    assetPacksSource,
     aiStoryboardSource,
     overridesCss,
   ] = await Promise.all([
@@ -120,7 +117,6 @@ test("canvas composer, cinematography panel, shot list, and asset packs use unif
       "utf8",
     ),
     readFile(join(root, "apps/web/canvas-editor/CanvasWorkspace.tsx"), "utf8"),
-    readFile(join(root, "apps/web/canvas-editor/AssetPacks.tsx"), "utf8"),
     readFile(join(root, "apps/web/canvas-editor/AiStoryboard.tsx"), "utf8"),
     readFile(
       join(root, "apps/web/canvas-editor/canvas-overrides.css"),
@@ -149,23 +145,13 @@ test("canvas composer, cinematography panel, shot list, and asset packs use unif
   assert.match(cineSource, /variant="field"/);
   assert.match(cineSource, /导演镜头参数/);
 
-  // CanvasWorkspace uses unified .fm-ui-chip, OptionSelect, SegmentedOptions, .fm-chip-badge,
-  // preserves .canvas-pack-entry for Playwright contracts, and removes duplicate bottom h3-mode menu
-  assert.match(workspaceSource, /className="canvas-pack-entry"/);
+  assert.doesNotMatch(workspaceSource, /canvas-pack-entry|onMountPack/);
   assert.match(workspaceSource, /ariaLabel="分镜生成链路"/);
   assert.match(workspaceSource, /SegmentedOptions[\s\S]*?ariaLabel="宫格规格"/);
   assert.match(workspaceSource, /fm-chip-badge/);
   assert.doesNotMatch(workspaceSource, /className="fm-mode-select"/);
   assert.doesNotMatch(workspaceSource, /menu\s*===\s*['"]h3-mode['"]/);
 
-  // AssetPacks uses OptionSelect for the turnaround view
-  assert.match(assetPacksSource, /OptionSelect[\s\S]*?ariaLabel="三视图生成视角"/);
-
-  // canvas-overrides.css defines unified 32px chip height, resets .canvas-pack-entry padding, and styles segmented & cine pills
-  assert.match(
-    overridesCss,
-    /\.fm-composer-wave3-bar\s+\.canvas-pack-entry\s*\{[\s\S]*?padding:\s*0;/,
-  );
   assert.match(overridesCss, /\.fm-ui-chip\s*\{[\s\S]*?height:\s*32px;/);
   assert.match(overridesCss, /\.fm-grid-seg\s*\{[\s\S]*?height:\s*32px;/);
   assert.match(overridesCss, /\.fm-cine-trigger\s*\{/);

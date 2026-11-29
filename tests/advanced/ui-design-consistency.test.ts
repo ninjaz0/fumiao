@@ -181,58 +181,11 @@ test("Settings*.tsx strip internal ticket codes and raw DB enums while relocatin
   );
 });
 
-test("AssetPacks, asset-packs.css, and AssetDialog remove dead ref-audio slot, replace emoji badges, and unify cross-route pack/field styles", () => {
-  const packsTsx = readRepoFile("apps/web/canvas-editor/AssetPacks.tsx");
-  const packsCss = readRepoFile("apps/web/studio/asset-packs.css");
+test("plugin action fields use the standard dialog labels", () => {
   const assetDialogTsx = readRepoFile("apps/web/studio/AssetDialog.tsx");
-
-  assert.match(packsTsx, /import\s+["']\.\.\/studio\/asset-packs\.css["']/);
-  assert.doesNotMatch(packsTsx, /参考音频槽/);
-  assert.doesNotMatch(packsTsx, /已绑参考音频/);
-  assert.doesNotMatch(packsTsx, /audioAssets/);
-  assert.doesNotMatch(packsTsx, /🔒|🌐/);
-  assert.match(packsTsx, /<legend>角色专属声线（对白自动匹配）<\/legend>/);
-
-  // Preserve Playwright selectors and accessible names
-  assert.match(packsTsx, /新建素材包/);
-  assert.match(packsTsx, /返回素材包/);
-  assert.match(packsTsx, /返回素材包列表/);
-  assert.match(packsTsx, /保存素材包/);
-  assert.match(packsTsx, /打开素材包 /);
-  assert.match(packsTsx, /导入整个素材包/);
-  assert.match(packsTsx, /移除整包引用/);
-  assert.match(packsTsx, /未保存的素材包修改/);
-
-  assert.match(packsCss, /\.fm-pack-voice\b/);
-  assert.match(packsCss, /\.fm-pack-turnaround-bind\b/);
-  assert.match(packsCss, /\.fm-pack-turnaround-actions\b/);
-  assert.match(packsCss, /\.fm-pack-governance-bar\b/);
-  assert.match(packsCss, /\.fm-turnaround-strip\b/);
-  assert.match(packsCss, /\.fm-badge-lock\b/);
-  assert.match(packsCss, /\.fm-badge-global\b/);
-  assert.match(packsCss, /white-space:\s*nowrap/);
-
   assert.match(
     assetDialogTsx,
     /content\.entry\.fields\?\.map\(\(field\)\s*=>\s*\(\s*<label[^>]*className="formlabel"/,
-  );
-});
-
-test("asset-packs.css replaces emerald green .fm-pack-notice colors with Fumiao ocean-blue light and dark tokens", () => {
-  const packsCss = readRepoFile("apps/web/studio/asset-packs.css");
-
-  assert.doesNotMatch(packsCss, /#15803d/i);
-  assert.doesNotMatch(packsCss, /#4ade80/i);
-  assert.doesNotMatch(packsCss, /34,\s*197,\s*94/);
-  assert.doesNotMatch(packsCss, /22,\s*163,\s*74/);
-
-  assert.match(
-    packsCss,
-    /\.fm-packs\s+\.fm-pack-notice\s*\{[\s\S]*?background:\s*rgba\(54,\s*134,\s*173,\s*0\.12\);[\s\S]*?color:\s*#3686ad;/i,
-  );
-  assert.match(
-    packsCss,
-    /:root\[data-theme="dark"\]\s+\.fm-packs\s+\.fm-pack-notice\s*\{[\s\S]*?background:\s*rgba\(104,\s*168,\s*219,\s*0\.16\);[\s\S]*?color:\s*#68a8db;/i,
   );
 });
 
