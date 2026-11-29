@@ -1,38 +1,78 @@
 .canvas-workspace .insert-toolbar {
-  max-height: calc(100dvh - 164px);
+  --wb-rail-height: calc(100dvh - 164px);
+  max-height: var(--wb-rail-height);
   overflow: visible;
   padding: 4px;
   gap: 0;
 }
 .wb-rail-scroll {
+  --wb-rail-label-space: 156px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  overflow: auto;
+  /* Keep labels inside the vertical scroller, outside the visible icon rail. */
+  width: 100%;
+  padding-inline-end: var(--wb-rail-label-space);
+  box-sizing: content-box;
+  overflow: hidden auto;
+  pointer-events: none;
   scrollbar-width: none;
-  max-height: calc(100dvh - 178px);
+  max-height: calc(var(--wb-rail-height) - 8px);
 }
 .wb-rail-scroll::-webkit-scrollbar {
   display: none;
 }
-.wb-rail-scroll .menu-trigger {
-  display: contents;
-}
-.wb-rail-scroll > button,
-.wb-rail-scroll .menu-trigger button {
+.wb-rail-scroll > .icon-button {
+  position: relative;
   flex: none;
+  pointer-events: auto;
 }
 .wb-rail-scroll .menu-divider {
   width: 24px;
   min-height: 1px;
 }
-.wb-toolbox.cv-menu {
+.wb-rail-label {
   position: absolute;
-  left: calc(100% + 8px);
-  top: 48%;
+  inset-block-start: 50%;
+  inset-inline-start: 100%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(var(--wb-rail-label-space) - 4px);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cv-surface) 94%, transparent);
+  color: var(--cv-muted);
+  font-size: 13px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   transform: translateY(-50%);
-  min-width: 132px;
+  translate: -5px 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-exit, 110ms) var(--motion-ease, ease),
+    translate var(--motion-exit, 110ms) var(--motion-ease, ease);
+}
+.wb-rail-scroll:has(> .icon-button:focus-visible) .wb-rail-label {
+  opacity: 1;
+  translate: none;
+  transition-duration: var(--motion-enter, 180ms);
+}
+@media (hover: hover) {
+  .insert-toolbar:hover .wb-rail-label {
+    opacity: 1;
+    translate: none;
+    pointer-events: auto;
+    transition-duration: var(--motion-enter, 180ms);
+  }
+}
+.wb-rail-scroll > .icon-button:is(:hover, :focus-visible) .wb-rail-label {
+  color: var(--cv-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-rail-label { transition: none; }
 }
 .wb-summary {
   position: relative;

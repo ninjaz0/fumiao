@@ -1,7 +1,7 @@
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
 import {emptyStage,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
-import ToolSettings, {directorTools,toolIcons} from "./workbench/ToolSettings";
+import ToolSettings, {toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
 import type {WorkAsset} from "./workbench/CompositionEditor";
@@ -75,7 +75,7 @@ import {
   Download,
   FileText,
   Film,
-  SquarePlay, AudioLines, Disc3,
+  SquarePlay, AudioLines,
   FolderOpen,
   Hand,
   Image as ImageIcon,
@@ -391,6 +391,13 @@ function IconButton({
       {children}
     </button>
   );
+}
+const insertWorkbenchTools = ["timeline", "subject", "director", "layers"] as const;
+
+function RailButton({ caption, label, ...props }: Parameters<typeof IconButton>[0] & { caption?: string }) {
+  return <IconButton {...props} label={label} title={undefined}>
+    <span className="wb-rail-label" aria-hidden="true">{caption ?? label}</span>
+  </IconButton>;
 }
 function Modal({
   title,
@@ -1028,7 +1035,7 @@ export function CanvasWorkspace({
   const [menu, setMenu] = useState<
       | "project"
       | FinishedMenu | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools"
-      | "zoom" | "toolbox" | "more" | "summary" | "info" | "share"
+      | "zoom" | "more" | "summary" | "info" | "share"
       | "format"
       | "model"
       | "duration"
@@ -4748,7 +4755,8 @@ export function CanvasWorkspace({
             e.preventDefault();
             const type=e.dataTransfer.getData("application/x-fumiao-tool");
             const point=flow.screenToFlowPosition({x:e.clientX,y:e.clientY});
-            if(Object.hasOwn(workbenchNames,type))addTool(type as WorkbenchKind,point);
+            const tool = insertWorkbenchTools.find(kind => kind === type);
+            if (tool) addTool(tool, point);
             else if(["text","image","audio","video","sticky"].includes(type))add(type as Kind,undefined,point);
             else void uploadFiles([...e.dataTransfer.files]);
           }}
@@ -5055,31 +5063,30 @@ export function CanvasWorkspace({
         </div>
       )}
       <aside className="insert-toolbar" aria-label="添加节点">
-        <div className="wb-rail-scroll">{(["text","image","video","audio"] as const).map(kind=><IconButton key={kind} draggable onDragStart={e=>dragTool(e,kind)} icon={icons[kind]} label={"添加"+names[kind]} onClick={()=>add(kind)}/>)}
-        {(["timeline","subject"] as const).map(kind=><IconButton key={kind} draggable onDragStart={e=>dragTool(e,kind)} icon={toolIcons[kind]} label={workbenchNames[kind]} onClick={()=>addTool(kind)}/>)}
-        <span className="menu-trigger"><IconButton icon={Disc3} label="导演工具箱" aria-expanded={menu==="toolbox"} onClick={()=>setMenu(menu==="toolbox"?null:"toolbox")}/></span>
-        {(["director","layers"] as const).map(kind=><IconButton key={kind} draggable onDragStart={e=>dragTool(e,kind)} icon={toolIcons[kind]} label={kind==="director"?"3D 导演台":workbenchNames[kind]} onClick={()=>addTool(kind)}/>)}
-        <IconButton icon={StickyNote} label="添加便签" onClick={()=>add("sticky")}/>
-        {(studio.canvas_nodes ?? []).map(def => <IconButton
-          key={def.plugin + "/" + def.id} icon={Settings2} label={"添加" + def.title}
-          onClick={() => add("plugin",undefined,undefined,def)}/>)}
-        <div className="menu-divider" />
-        <IconButton
-          icon={FolderOpen}
-          label="资产库"
-          onClick={openAssetLibrary}
-        />
-        <IconButton
-          icon={Upload}
-          label="上传素材"
-          disabled={progress !== null}
-          onClick={() => {
-            fileTarget.current = null;
-            fileRef.current?.click();
-          }}
-        />
+        <div className="wb-rail-scroll">
+          {(["text", "image", "video", "audio"] as const).map(kind => <RailButton key={kind}
+            draggable onDragStart={event => dragTool(event, kind)} icon={icons[kind]}
+            label={"添加" + names[kind]} caption={names[kind]} onClick={() => add(kind)}/>)}
+          {insertWorkbenchTools.map(kind => <RailButton key={kind}
+            draggable onDragStart={event => dragTool(event, kind)} icon={toolIcons[kind]}
+            label={kind === "director" ? "3D 导演台" : workbenchNames[kind]} onClick={() => addTool(kind)}/>)}
+          <RailButton icon={StickyNote} label="添加便签" caption="便签" onClick={() => add("sticky")}/>
+          {(studio.canvas_nodes ?? []).map(def => <RailButton key={def.plugin + "/" + def.id}
+            icon={Settings2} label={"添加" + def.title} caption={def.title}
+            onClick={() => add("plugin", undefined, undefined, def)}/>)}
+          <div className="menu-divider" />
+          <RailButton icon={FolderOpen} label="资产库" onClick={openAssetLibrary}/>
+          <RailButton
+            icon={Upload}
+            label="上传素材"
+            caption="上传"
+            disabled={progress !== null}
+            onClick={() => {
+              fileTarget.current = null;
+              fileRef.current?.click();
+            }}
+          />
         </div>
-        {menu==="toolbox"&&<div className="cv-menu wb-toolbox" aria-label="导演工具箱">{directorTools.map(k=>{const I=toolIcons[k];return <button key={k} onClick={()=>addTool(k)}><I size={16}/>{workbenchNames[k]}</button>})}</div>}
       </aside>
       <input
         ref={fileRef}
@@ -6016,7 +6023,7 @@ export function CanvasWorkspace({
                   {names[kind]}
                 </button>
               ))}
-              {(["timeline","subject","director","layers",...directorTools] as const).map(kind=>{const I=toolIcons[kind];return <button key={kind} onClick={()=>addTool(kind,flow.screenToFlowPosition({x:context.x,y:context.y}))}><I size={16}/>{kind==="director"?"3D 导演台":workbenchNames[kind]}</button>})}
+              {insertWorkbenchTools.map(kind=>{const I=toolIcons[kind];return <button key={kind} onClick={()=>addTool(kind,flow.screenToFlowPosition({x:context.x,y:context.y}))}><I size={16}/>{kind==="director"?"3D 导演台":workbenchNames[kind]}</button>})}
               <div className="menu-divider" />
               <button
                 disabled={!clipboard.current?.nodes.length}

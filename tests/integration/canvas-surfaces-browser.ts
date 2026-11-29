@@ -170,6 +170,37 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   }
   assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
 
+  const rail = page.getByRole("complementary", { name: "添加节点" });
+  const textTool = rail.getByRole("button", { name: "添加文本", exact: true });
+  const textCaption = rail.getByText("文本", { exact: true });
+  const directorCaption = rail.getByText("3D 导演台", { exact: true });
+  await expect(rail.getByRole("button", { name: "导演工具箱" })).toHaveCount(0);
+  await expect(textTool).not.toHaveAttribute("title", /./);
+  await expect(textCaption).toHaveCSS("opacity", "0");
+  const beforeHover = await textTool.boundingBox();
+  await textTool.hover();
+  await expect(textCaption).toHaveCSS("opacity", "1");
+  await expect(directorCaption).toHaveCSS("opacity", "1");
+  await expect(textCaption).toHaveCSS("transition-property", /opacity/);
+  assert.deepEqual(await textTool.boundingBox(), beforeHover, "悬停时图标的点击位置保持稳定");
+  await directorCaption.hover();
+  await expect(directorCaption).toHaveCSS("opacity", "1");
+  await page.mouse.move(850, 110);
+  await expect(textCaption).toHaveCSS("opacity", "0");
+  await expect(textCaption).toHaveCSS("pointer-events", "none");
+  await textTool.focus();
+  await page.keyboard.press("Tab");
+  await expect(rail.getByRole("button", { name: "添加图片", exact: true })).toBeFocused();
+  await expect(directorCaption).toHaveCSS("opacity", "1");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(textCaption).toHaveCSS("transition-duration", "0s");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.locator(".react-flow__pane").click({ button: "right", position: { x: 800, y: 160 } });
+  const addMenu = page.locator(".context-menu");
+  await expect(addMenu.getByRole("button", { name: "3D 导演台", exact: true })).toBeVisible();
+  await expect(addMenu.getByRole("button", { name: /^(相机|配色|风格|运镜)$/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
   // An unrelated 409 stays retryable. Only an actual revision conflict blocks saving.
   const titleInput = page.getByRole("textbox", { name: "画布名称" });
   nextSaveOverride = { status: 409, detail: "主剧本文档版本不存在" };

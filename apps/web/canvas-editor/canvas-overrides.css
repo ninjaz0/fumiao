@@ -182,8 +182,7 @@
   .canvas-workspace[data-composer-open="true"] .insert-toolbar {
     top: calc(var(--fm-workspace-top, 96px) + 6px);
     transform: none;
-    max-height: max(120px, calc(100dvh - 46dvh - var(--fm-workspace-top, 96px) - 82px));
-    overflow-y: auto;
+    --wb-rail-height: max(120px, calc(100dvh - 46dvh - var(--fm-workspace-top, 96px) - 82px));
   }
 
   /* Keep mobile selection-toolbar below wrapped header, switcher, and orb. */
