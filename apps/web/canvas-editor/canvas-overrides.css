@@ -232,7 +232,7 @@
 .content-node .node-content {
   contain: layout paint style;
 }
-.node-video img {
+.node-video img, .node-video > video {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -244,6 +244,8 @@
   height: 100%;
   background: #111;
 }
+.node-video[data-poster] > video { object-fit: cover; }
+.node-video[data-poster]:not(:hover):not(:focus-within) .node-play { opacity: 0; }
 .picker-item img.video-poster {
   width: 100%;
   height: 130px;

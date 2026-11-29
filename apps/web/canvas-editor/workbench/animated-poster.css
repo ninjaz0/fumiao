@@ -1,0 +1,91 @@
+.cv-dialog.wb-oncanvas:has(.wb-poster) {
+  padding: 0;
+  overflow: visible;
+  max-height: calc(100dvh - 24px);
+}
+.wb-oncanvas:has(.wb-poster) > .dialog-head:not(:focus-within) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.wb-poster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  color: var(--cv-text);
+}
+.wb-poster-source {
+  max-width: 100%;
+  max-height: min(42dvh, 320px);
+  width: auto;
+  border-radius: 5px;
+  outline: 2px solid var(--cv-focus, #329bd5);
+}
+.wb-poster-bar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  width: min(680px, 100%);
+  background: var(--cv-surface, #fff);
+  box-shadow: 0 4px 20px #1111;
+  border-radius: 14px;
+  font-size: 13px;
+}
+.wb-poster-bar input {
+  flex: 1;
+  min-width: 3em;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+.wb-poster-bar select {
+  flex: 0 1 auto;
+  max-width: 28%;
+  min-width: 0;
+  border: 0;
+  background: var(--cv-surface, #fff);
+  color: inherit;
+  font: inherit;
+}
+.wb-poster-bar small {
+  color: var(--cv-muted);
+  white-space: nowrap;
+}
+.wb-poster-bar button {
+  white-space: nowrap;
+  border-radius: 8px;
+  padding: 7px 14px;
+  background: var(--cv-text, #111);
+  color: var(--cv-surface, #fff);
+}
+.wb-poster-bar button:disabled {
+  opacity: 0.45;
+}
+.wb-poster-bar button.wb-poster-draft {
+  background: var(--cv-soft, #f1f1f1);
+  color: inherit;
+}
+.wb-poster p {
+  margin: 0;
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .wb-poster-bar {
+    flex-wrap: wrap;
+  }
+  .wb-poster-bar input {
+    flex: 1 0 100%;
+    min-height: 32px;
+  }
+  .wb-poster-bar select {
+    max-width: 38%;
+  }
+  .wb-poster-bar small {
+    margin-inline-start: auto;
+  }
+}

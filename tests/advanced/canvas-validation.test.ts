@@ -42,6 +42,19 @@ const resources: CanvasValidationResources = {
     return false;
   },
 };
+test("only video nodes persist an optional animated poster flag", () => {
+  const parse = (type: string, fields = {}) => parseCanvasDocument({ nodes: [node("source", type, fields)] }).nodes[0];
+  assert.equal(Object.hasOwn(parse("video"), "animated_poster"), false);
+  assert.equal(parse("video", { animated_poster: true }).animated_poster, true);
+  assert.equal(parse("video", { animated_poster: false }).animated_poster, false);
+  assert.throws(() => parse("video", { animated_poster: "true" }), { status: 422 });
+  assert.throws(() => parse("image", { animated_poster: true }), { status: 422 });
+  assert.equal(parse("video", { animated_poster: true, poster_ratio: 420 / 320 }).poster_ratio, 420 / 320);
+  for (const value of [0, -1, Infinity, true, "1"]) {
+    assert.throws(() => parse("video", { animated_poster: true, poster_ratio: value }), { status: 422 });
+  }
+  assert.throws(() => parse("video", { animated_poster: false, poster_ratio: 1 }), { status: 422 });
+});
 test("Canvas parser preserves null-vs-empty shots, Unicode, literal booleans and rejects prototype-shaped extras", () => {
   assert.deepEqual(parseCanvasDocument({}), {
     schemaVersion: 1,

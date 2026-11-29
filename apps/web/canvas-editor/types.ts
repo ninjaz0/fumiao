@@ -112,6 +112,8 @@ export type CanvasNode = {
   stack_collapsed?: boolean;
   edit_template?: boolean;
   panoramic?: boolean;
+  animated_poster?: boolean;
+  poster_ratio?: number;
   output_size?: import("@fumiao/plugin-sdk/canvas-image-size.js").CanvasImageSize;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;

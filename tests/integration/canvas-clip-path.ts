@@ -428,6 +428,32 @@ export async function verifyCanvasClip(
     )?.workbench?.subtitles;
     assert.equal(cues?.[0].text, "海面上的晨光");
     assert.equal(cues?.[0].end, 1.1);
+    const completed = await read();
+    const poster = {
+      ...node, id: "poster", title: "双色动态海报", x: node.x - 500,
+      animated_poster: true, poster_ratio: 1,
+    };
+    const withPoster = await api.put("/api/canvases/" + project.id + "/document", { headers, data: {
+      title, expected_revision: completed.revision,
+      document: { ...completed.document, nodes: [...completed.document.nodes, poster] },
+    } });
+    assert.equal(withPoster.status(), 200);
+    await page.reload();
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Shift+1");
+    const card = page.locator('.react-flow__node[data-id="poster"]');
+    await card.click({ position: { x: 20, y: 20 } });
+    await expect(card.locator("video")).toHaveJSProperty("loop", true);
+    const gifDownload = page.waitForEvent("download");
+    await page.getByRole("toolbar", { name: "节点操作", exact: true }).getByRole("button", { name: "下载", exact: true }).click();
+    const gif = await gifDownload;
+    assert.equal(gif.suggestedFilename(), poster.title + ".gif");
+    const filename = await gif.path();
+    assert.ok(filename);
+    const gifInfo = JSON.parse(execFileSync("ffprobe", ["-v","error","-show_entries","stream=codec_name,width,height,nb_frames","-of","json",filename], { encoding: "utf8" }));
+    assert.deepEqual([gifInfo.streams[0].codec_name, gifInfo.streams[0].width, gifInfo.streams[0].height], ["gif", 120, 120]);
+    assert.ok(Number(gifInfo.streams[0].nb_frames) > 1);
+    console.log("PASS animated poster loop and private multi-frame GIF download at the source image aspect ratio");
     console.log(
       "PASS private video edits, multi-segment reverse, rotated pixels, speed, extracted audio, positioned timeline tracks and timed subtitles in the rendered MP4",
     );

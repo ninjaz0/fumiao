@@ -1,5 +1,11 @@
 import type { Asset, CanvasNode, Doc, H3Options } from "./types";
 
+export function initialVideoReferenceMode(ids: string[], hasLegacyPacks = false): H3Options {
+  return ids.length === 1 && !hasLegacyPacks
+    ? { mode: "frames", first_frame: ids[0], last_frame: null, video_audio: [] }
+    : { mode: "reference", video_audio: [] };
+}
+
 export function portableReferences(
   document: Doc,
   targetId: string,
