@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { ModelForm } from "@fumiao/plugin-sdk/model-form.js";
 import { workspaceURL } from "../api";
+import { VideoEditMarks } from "./VideoEditMarks";
+import { videoEditPrompt, videoEditPromptLimit, type VideoEditMark } from "./video-mark-geometry";
 type Tool =
   "截取" | "裁剪" | "旋转" | "倒放" | "倍速" | "音频分离" | "光效" | "清晰度" | "超清" | "补帧" | "提取人声" | "提取背景音";
 export const videoTools: Tool[] = [
@@ -22,13 +25,15 @@ export type ClipEdit = {
 };
 export function ClipEditor({
   clip,
+  referenceForm,
   publish,
 }: {
   clip: ClipEdit;
+  referenceForm?: ModelForm;
   publish: (
     file: File,
     size: { width: number; height: number },
-    reshoot?: { prompt: string; start: number; end: number },
+    reshoot?: { prompt: string; start: number; end: number; signal: AbortSignal },
   ) => Promise<void>;
 }) {
   const sharpeningId = useId();
@@ -45,6 +50,20 @@ export function ClipEditor({
   const [audioOnly, setAudioOnly] = useState(["音频分离","提取人声","提取背景音"].includes(clip.tool));
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const marking = clip.kind === "video" && clip.tool === "视频编辑";
+  const [marks, setMarks] = useState<VideoEditMark[]>([]);
+  const [draftMark, setDraftMark] = useState<VideoEditMark | null>(null);
+  const minReferenceSeconds = reshooting ? referenceForm?.references.minSeconds : undefined;
+  const maxReferenceSeconds = reshooting ? referenceForm?.references.maxSeconds : undefined;
+  // Canvas generation uses the native H3 video-reference protocol for this form.
+  const frameRate = reshooting && referenceForm?.referenceModes ? 24 : undefined;
+  const span = Math.round((to - from) * 1e6) / 1e6;
+  const rangeError = duration > 0 && (span < (minReferenceSeconds ?? 0) || span > (maxReferenceSeconds ?? Infinity))
+    ? `参考片段需为 ${minReferenceSeconds ?? 0.08}–${maxReferenceSeconds ?? 300} 秒` : "";
+  const prompt = marking ? videoEditPrompt(instruction, marks, from) : instruction.trim();
+  const outside = marks.find(mark => mark.time < from || mark.time >= to);
+  const markError = marking && (outside ? `标记 ${outside.number} 超出截取范围，请调整标记时间或截取范围。`
+    : prompt.length > videoEditPromptLimit ? `编辑要求和标记合计超过 ${videoEditPromptLimit} 字，请缩短后再创建。` : "");
   const media = useRef<HTMLMediaElement | null>(null);
   const [light, setLight] = useState({
     brightness: 0,
@@ -62,7 +81,7 @@ export function ClipEditor({
       return;
     }
     setDuration(el.duration);
-    setTo(el.duration);
+    setTo(Math.min(el.duration, maxReferenceSeconds ?? el.duration));
   }
   function select(next: Tool) {
     setTool(next);
@@ -70,7 +89,7 @@ export function ClipEditor({
     if (next === "音频分离") setAudioOnly(true);
   }
   async function save() {
-    if (controller.current || !media.current) return;
+    if (controller.current || !media.current || rangeError || markError || draftMark || (reshooting && !prompt)) return;
     const current = new AbortController();
     controller.current = current;
     setBusy(true);
@@ -84,7 +103,7 @@ export function ClipEditor({
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           signal: current.signal,
-          body: JSON.stringify({
+          body: JSON.stringify(marking || frameRate ? { output: "video", start: from, end: to, preserveResolution: true, frameRate } : {
             output: audio ? "audio" : "video",
             start: from,
             end: to,
@@ -122,7 +141,7 @@ export function ClipEditor({
         file,
         { width, height },
         reshooting
-          ? { prompt: instruction.trim(), start: from, end: to }
+          ? { prompt, start: from, end: to, signal: current.signal }
           : undefined,
       );
     } catch (e) {
@@ -172,9 +191,8 @@ export function ClipEditor({
           </filter>
         </defs>
       </svg>
-      <div className="wb-raster-bar" role="toolbar" aria-label="剪辑工具">
-        {!reshooting &&
-          (video ? videoTools : audioTools).map((name) => (
+      {!reshooting && <div className="wb-raster-bar" role="toolbar" aria-label="剪辑工具">
+        {(video ? videoTools : audioTools).map((name) => (
             <button
               key={name}
               disabled={busy}
@@ -184,8 +202,9 @@ export function ClipEditor({
               {name}
             </button>
           ))}
-      </div>
-      <div className="wb-clip-preview">
+      </div>}
+      {marking ? <VideoEditMarks source={clip.media} media={media} duration={duration} start={from} end={to} busy={busy}
+        marks={marks} setMarks={setMarks} draft={draftMark} setDraft={setDraftMark} loaded={loaded} onError={setError}/> : <div className="wb-clip-preview">
         {video ? (
           <div style={{ transform: "rotate(" + rotation + "deg)" }}>
             <video
@@ -210,8 +229,8 @@ export function ClipEditor({
         ) : (
           <audio {...view} aria-label="剪辑预览" />
         )}
-      </div>
-      <fieldset disabled={busy}>
+      </div>}
+      <fieldset className={marking ? "wb-video-edit-settings" : undefined} disabled={busy}>
         {(reshooting || tool === "截取") && (
           <>
             <label>
@@ -222,6 +241,7 @@ export function ClipEditor({
                 max={to}
                 step=".01"
                 value={from}
+                disabled={!!draftMark}
                 onChange={(e) => {
                   const v = Math.max(0, Math.min(to - 0.08, +e.target.value));
                   setFrom(v);
@@ -237,6 +257,7 @@ export function ClipEditor({
                 max={duration}
                 step=".01"
                 value={to}
+                disabled={!!draftMark}
                 onChange={(e) => {
                   const v = Math.min(
                     duration,
@@ -250,14 +271,14 @@ export function ClipEditor({
           </>
         )}
         {reshooting && (
-          <label>
+          <label className={marking ? "wb-video-edit-instruction" : undefined}>
             {clip.tool==="片段重拍"?"重拍要求":"编辑要求"}
             <textarea
               rows={3}
               value={instruction}
-              maxLength={12000}
+              maxLength={videoEditPromptLimit}
               onChange={(e) => setInstruction(e.target.value)}
-              placeholder="描述这一段需要改变的内容"
+              placeholder={marking ? "例如：保留运镜，把标记 1 内的花盆改成青瓷" : "描述这一段需要改变的内容"}
             />
           </label>
         )}
@@ -391,13 +412,14 @@ export function ClipEditor({
             busy ||
             !duration ||
             to <= from ||
-            (reshooting && !instruction.trim())
+            !!rangeError || !!markError || !!draftMark || (reshooting && !prompt)
           }
           onClick={() => void save()}
         >
           {busy ? "正在处理…" : reshooting ? (clip.tool==="片段重拍"?"创建重拍节点":"创建视频编辑节点") : "保存到画布"}
         </button>
       </div>
+      {(markError || rangeError) && <p role="status">{markError || rangeError}</p>}
       {error && <p role="alert">{error}</p>}
     </div>
   );

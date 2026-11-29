@@ -2404,7 +2404,12 @@ export function CanvasWorkspace({
     setMenu(null);
   }
   const [frameStudy,setFrameStudy] = useState<{source:CanvasNode;media:string}|null>(null);
-  const [clipEdit,setClipEdit]=useState<ClipEdit|null>(null);
+  const [clipEdit, setClipEdit] = useState<ClipEdit | null>(null);
+  const activeClipEdit = useRef<ClipEdit | null>(null);
+  function showClipEdit(edit: ClipEdit | null) {
+    activeClipEdit.current = edit;
+    setClipEdit(edit);
+  }
   const [audioEdit, setAudioEdit] = useState<AudioEdit | null>(null);
   const activeAudioEdit = useRef<AudioEdit | null>(null);
   activeAudioEdit.current = graphVisible && single?.id === audioEdit?.source.id && current?.media === audioEdit?.media ? audioEdit : null;
@@ -2485,7 +2490,7 @@ export function CanvasWorkspace({
     if (!aliveRef.current) return;
     placeDerived(source,asset,size,source.title.slice(0,73)+" · 编辑");
     setImageEdit(current => current?.node.id===source.id ? null : current);
-    setClipEdit(current => current?.nodeId===source.id ? null : current);
+    if (activeClipEdit.current?.nodeId === source.id) showClipEdit(null);
   }
   async function publishMediaEdit(file: File, size: { width: number; height: number }) {
     if (!guided || activeGuide.current !== guided) return;
@@ -2580,30 +2585,60 @@ export function CanvasWorkspace({
     }
     setCutout(null);
   }
-  async function createReshoot(source:CanvasNode,file:File,request:{prompt:string;start:number;end:number}) {
-    if(!videoReferenceModel)throw new Error("当前工作区没有支持视频参考的模型");
-    const check=()=>{
-      const graph=doc.ref.current.document;
-      if(graph.nodes.length+2>canvasNodeLimit || graph.edges.length+2>canvasEdgeLimit)throw new Error("画布容量不足，请先整理节点或连线");
-      if(!graph.nodes.some(n=>n.id===source.id))throw new Error("源视频节点已移除");
-      return graph;
-    };
-    check();
-    const asset=await importWorkbenchFile(file);
-    if(!aliveRef.current)return;
-    const graph=check();
-    const reference=newNode("video",0,0,1);
-    const placement=freePosition(graph.nodes,source.x+source.width+90,source.y,760,240);
-    Object.assign(reference,placement,{title:source.title.slice(0,50)+" · "+request.start.toFixed(1)+"–"+request.end.toFixed(1)+" 秒",media_id:asset.id,use_media:true,generation_mode:"omni_ref"});
-    const target=newNode("video",reference.x+reference.width+100,reference.y,1);
-    target.title=source.title.slice(0,60)+" · "+(clipEdit?.tool==="片段重拍"?"重拍":clipEdit?.tool||"编辑");target.prompt=request.prompt;target.generation_mode="omni_ref";
-    target.params.model=videoReferenceModel;
-    const form=studio.model_forms[videoReferenceModel];
-    target.params.seconds=Number(form?.fields.seconds?.default??target.params.seconds);
-    if(published(videoReferenceModel)&&form){const {seconds:_,...defaults}=normalizeForm(form,{});target.extra_params=defaults}
-    doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,reference,target],edges:[...d.document.edges,
-      {id:crypto.randomUUID(),source:source.id,target:reference.id},{id:crypto.randomUUID(),source:reference.id,target:target.id}]}}));
-    setClipEdit(null);selectOne(target.id);requestAnimationFrame(()=>reveal(target));
+  async function createReshoot(edit: ClipEdit, file: File, request: { prompt: string; start: number; end: number; signal: AbortSignal }) {
+    if (activeClipEdit.current !== edit) return;
+    if (!videoReferenceModel) throw new Error("当前工作区没有支持视频参考的模型");
+    function checkSource(sourceRuns = runsRef.current) {
+      const graph = ensureDerivedRoom(edit.nodeId, 2, 2);
+      const source = graph.nodes.find(node => node.id === edit.nodeId)!;
+      if (resolveNode(source, sourceRuns).media !== edit.media)
+        throw new Error("来源视频已更换，请重新打开" + edit.tool);
+      return { graph, source };
+    }
+    const initial = checkSource();
+    const asset = await importWorkbenchFile(file, "edited-video", request.signal);
+    if (!aliveRef.current || activeClipEdit.current !== edit) return;
+    // Generated nodes may follow a newer job without changing the canvas revision.
+    const sourceRuns = initial.source.use_media ? undefined : (await api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`)).runs;
+    if (!aliveRef.current || activeClipEdit.current !== edit) return;
+    const { graph, source } = checkSource(sourceRuns);
+    const reference = newNode("video", 0, 0, 1);
+    const placement = freePosition(graph.nodes, source.x + source.width + 90, source.y, 760, 240);
+    Object.assign(reference, placement, {
+      title: `${source.title.slice(0, 50)} · ${request.start.toFixed(2)}–${request.end.toFixed(2)} 秒`,
+      media_id: asset.id,
+      use_media: true,
+      generation_mode: "omni_ref",
+    });
+    const target = newNode("video", reference.x + reference.width + 100, reference.y, 1);
+    target.title = source.title.slice(0, 60) + " · " + (edit.tool === "片段重拍" ? "重拍" : edit.tool);
+    target.prompt = request.prompt;
+    target.generation_mode = "omni_ref";
+    target.params.model = videoReferenceModel;
+    const form = studio.model_forms[videoReferenceModel];
+    target.params.seconds = Number(form?.fields.seconds?.default ?? target.params.seconds);
+    if (form?.referenceModes) {
+      target.params.h3 = { mode: "reference", video_audio: [] };
+      const minimum = Math.ceil((asset.seconds ?? request.end - request.start) - 0.05);
+      const choices = (form.fields.seconds?.enum ?? []).map(Number).sort((a, b) => a - b);
+      target.params.seconds = choices.find(seconds => seconds >= Math.max(minimum, target.params.seconds)) ?? target.params.seconds;
+    }
+    if (published(videoReferenceModel) && form) {
+      const { seconds: _, ...defaults } = normalizeForm(form, {});
+      target.extra_params = defaults;
+    }
+    doc.change(d => ({ ...d, document: {
+      ...d.document,
+      nodes: [...d.document.nodes, reference, target],
+      edges: [...d.document.edges,
+        { id: crypto.randomUUID(), source: source.id, target: reference.id },
+        { id: crypto.randomUUID(), source: reference.id, target: target.id },
+      ],
+    } }));
+    showClipEdit(null);
+    selectOne(target.id);
+    requestAnimationFrame(() => reveal(target));
+    await doc.flush().catch((error: Error) => notify("视频编辑节点已保留在画布草稿中。" + error.message));
   }
   function ensureDerivedRoom(source: string, nodes: number, edges: number) {
     const graph = doc.ref.current.document;
@@ -3348,7 +3383,7 @@ export function CanvasWorkspace({
     }
     if (source.type === "audio" && (label === "编辑音频" || label === "倒放")) {
       setAudioEdit(null);
-      setClipEdit({kind:"audio", nodeId:source.id, title:source.title, media, tool: label === "编辑音频" ? "截取" : label});
+      showClipEdit({kind:"audio", nodeId:source.id, title:source.title, media, tool: label === "编辑音频" ? "截取" : label});
       return;
     }
     if (label === "替换内容") {
@@ -3484,7 +3519,7 @@ export function CanvasWorkspace({
       const mapped: Record<string, ClipEdit["tool"]> = {
         局部重拍: "片段重拍",
       };
-      setClipEdit({
+      showClipEdit({
         kind: "video",
         nodeId: source.id,
         media,
@@ -3875,10 +3910,11 @@ export function CanvasWorkspace({
       setSelected([...related]); setSelectedEdges([]); focusNodes([...related]);
     }
   }
-  async function importWorkbenchFile(file:File, format?: CanvasExportFormat):Promise<WorkAsset> {
+  async function importWorkbenchFile(file:File, format?: CanvasExportFormat, signal?: AbortSignal):Promise<WorkAsset> {
     const kind=file.type.startsWith("audio/")?"audio":file.type.startsWith("video/")?"video":imageFile(file)?"image":null;
     if(!kind)throw new Error("不支持该素材格式");
-    const asset=await uploadH3(file,true,format);
+    const asset=await uploadH3(file,true,format,signal);
+    signal?.throwIfAborted();
     setStudio(s=>({...s,assets:[{...asset,name:file.name,owner:s.me.id},...s.assets.filter(a=>a.id!==asset.id)]}));
     return {id:asset.id,kind,title:file.name,seconds:asset.seconds};
   }
@@ -6051,11 +6087,12 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>setClipEdit(null)}>
-        <ClipEditor clip={clipEdit} publish={(file,size,reshoot)=>{
+      {clipEdit && <Modal title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
+        <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={(file,size,reshoot)=>{
+          if (reshoot) return createReshoot(clipEdit, file, reshoot);
           const source=doc.ref.current.document.nodes.find(n=>n.id===clipEdit.nodeId);
           if(!source) return Promise.reject(new Error("源节点已删除，请重新选择素材"));
-          return reshoot ? createReshoot(source,file,reshoot) : publishDerived(source,file,size);
+          return publishDerived(source,file,size);
         }}/>
       </Modal>}
       {imageEdit && <Modal title="编辑图片" wide onClose={() => setImageEdit(null)}>

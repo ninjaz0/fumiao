@@ -23,6 +23,7 @@ const editSchema = z
       .default(0),
     reverse: z.boolean().default(false),
     preserveResolution: z.literal(true).optional(),
+    frameRate: z.number().int().min(1).max(60).optional(),
     preserveAudio: z.literal(true).optional(),
     upscale: z.union([z.literal(2),z.literal(3)]).optional(),
     interpolate: z.union([z.literal(30),z.literal(48),z.literal(60)]).optional(),
@@ -270,6 +271,8 @@ export async function renderCanvasMedia(
       "1",
     ];
     const filters = [];
+    const fps = edit.frameRate ?? meta.fps;
+    requireValue(edit.frameRate === undefined || (video && edit.preserveResolution), 400, "指定帧率适用于原分辨率视频剪辑");
     if (edit.preserveResolution) {
       requireValue(video && edit.speed === 1 && !edit.rotation && !edit.reverse && !edit.upscale &&
         !edit.interpolate && !edit.audioStem && !edit.lighting && !edit.sharpness, 400, "原始分辨率适用于视频裁剪和修剪");
@@ -298,7 +301,7 @@ export async function renderCanvasMedia(
         ? `scale=w='min(3840,iw*${edit.upscale})':h='min(3840,ih*${edit.upscale})':flags=lanczos:force_original_aspect_ratio=decrease:force_divisible_by=2`
         : "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
     );
-    filters.push("setsar=1", "fps=" + meta.fps);
+    filters.push("setsar=1", "fps=" + fps);
     const output = join(directory, video ? "edit.mp4" : "edit.wav");
     const makeInput = (start: number, seconds: number) => [
       ...inputFlags,
@@ -407,7 +410,7 @@ export async function renderCanvasMedia(
         [
           ...(edit.reverse ? [] : filters),
           "setpts=(PTS-STARTPTS)/" + edit.speed,
-          ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${outputDuration}`]:["fps="+meta.fps]),
+          ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${outputDuration}`]:["fps="+fps]),
         ].join(","),
         "-c:v",
         "libx264",

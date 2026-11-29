@@ -106,7 +106,7 @@ export function downloadJSON(name: string, data: unknown) {
 }
 
 export type CanvasExportFormat = "canvas-png" | "fusion-png" | "edited-audio" | "edited-video";
-export async function uploadH3(file: File, canvasMedia = false, format?: CanvasExportFormat): Promise<any> {
+export async function uploadH3(file: File, canvasMedia = false, format?: CanvasExportFormat, signal?: AbortSignal): Promise<any> {
   const kind = file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : "image";
   let path = "/api/assets";
   if (format) {
@@ -119,6 +119,7 @@ export async function uploadH3(file: File, canvasMedia = false, format?: CanvasE
   const response = await fetch(path, {
     method: "POST",
     credentials: "same-origin",
+    signal,
     headers: {
       ...(workspaceId ? { "X-Workspace-Id": workspaceId } : {}),
       "X-File-Name": encodeURIComponent(file.name),
