@@ -1,6 +1,6 @@
 import {createPortal} from "react-dom";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AtSign, FileText, Layers, MessageSquare, Grip, X, Maximize2, Minimize2 } from "lucide-react";
+import { AtSign, FileText, Layers, MessageSquare, Grip, X, Plus, Maximize2, Minimize2 } from "lucide-react";
 import {
   ChatWorkspace,
   type ApplyOptions,
@@ -84,6 +84,8 @@ export function FloatingCanvasAgent({
     selectedNodes.length === 1 ? selectedNodes[0] : undefined;
   const [canvasRect, setCanvasRect] = useState(() => fitWindow());
   const [stageRect, setStageRect] = useState(() => fitWindow());
+  const [stageHeader,setStageHeader]=useState<HTMLDivElement|null>(null);
+  const [conversationTitle,setConversationTitle]=useState("新会话");
   const [stageExpanded, setStageExpanded] = useState(false);
   const stageMoved = useRef(false);
   const rect = portalHost ? stageRect : canvasRect;
@@ -199,38 +201,7 @@ export function FloatingCanvasAgent({
     onNotify(`已挂载 @${label} 正文至对话上下文（提问时将由服务端授权注入）`);
   };
 
-  const panel = (
-    <aside
-      className="fm-floating-agent"
-      data-stage={portalHost ? true : undefined}
-      aria-label="AI 创作助手"
-      hidden={!visible}
-      style={rect}
-    >
-      <header className="fm-floating-agent-head">
-        <button
-          type="button"
-          className="fm-agent-drag"
-          aria-label="移动 AI 创作助手"
-          {...windowHandle(false)}
-        >
-          <MessageSquare size={16} /> {portalHost?"导演台对话":"AI 创作助手"}
-        </button>
-        {portalHost && <button className="icon-button" aria-label={stageExpanded?"还原导演台对话尺寸":"放大导演台对话"} onClick={()=>{stageMoved.current=false;setStageExpanded(v=>!v);}}>
-          {stageExpanded?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
-        </button>}
-        <button
-          ref={closeBtn}
-          type="button"
-          className="icon-button"
-          aria-label="收起 AI 创作助手"
-          onClick={onClose}
-        >
-          <X size={16} />
-        </button>
-      </header>
-      <div className="fm-floating-agent-chat">
-        <div className="fm-agent-context-strip">
+  const contextStrip = (<div className="fm-agent-context-strip">
           {activeScript && (
             <span
               className="fm-agent-ctx-chip"
@@ -282,6 +253,7 @@ export function FloatingCanvasAgent({
           <div className="fm-agent-mention-wrap">
             <button
               type="button"
+              hidden={!!portalHost}
               className="fm-agent-mention-btn"
               onClick={() => setMentionOpen((v) => !v)}
             >
@@ -327,12 +299,49 @@ export function FloatingCanvasAgent({
               </div>
             )}
           </div>
-        </div>
+        </div>);
+
+  const panel = (
+    <aside
+      className="fm-floating-agent"
+      data-stage={portalHost ? true : undefined}
+      aria-label="AI 创作助手"
+      hidden={!visible}
+      style={rect}
+    >
+      <header className="fm-floating-agent-head">
+        <button
+          type="button"
+          className="fm-agent-drag"
+          aria-label="移动 AI 创作助手"
+          {...windowHandle(false)}
+        >
+          {portalHost ? conversationTitle : <><MessageSquare size={16}/> AI 创作助手</>}
+        </button>
+        {portalHost && <div className="wb-stage-chat-actions" ref={setStageHeader}/>}
+        {portalHost && <button className="icon-button" aria-label={stageExpanded?"还原导演台对话尺寸":"放大导演台对话"} onClick={()=>{stageMoved.current=false;setStageExpanded(v=>!v);}}>
+          {stageExpanded?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
+        </button>}
+        <button
+          ref={closeBtn}
+          type="button"
+          className="icon-button"
+          aria-label="收起 AI 创作助手"
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
+      </header>
+      <div className="fm-floating-agent-chat">
+        {!portalHost && contextStrip}
 
         <div className="fm-agent-chat-host">
           <ChatWorkspace
             compact
             stage={Boolean(portalHost)}
+            stageHeader={portalHost ? stageHeader : null}
+            onConversationTitle={portalHost ? setConversationTitle : undefined}
+            composerLeading={portalHost && <div className="wb-stage-context" onKeyDown={e=>{if(e.key==="Escape" && mentionOpen){e.stopPropagation();setMentionOpen(false);}}}><button type="button" className="fm-chat-icon wb-stage-add-context" aria-label="引用剧本或画布节点" aria-expanded={mentionOpen} onClick={()=>setMentionOpen(v=>!v)}><Plus size={17}/></button>{mentionOpen && contextStrip}</div>}
             canvasRuns={runs}
             onCanvasRevision={onCanvasRevision}
             workspace={workspace}

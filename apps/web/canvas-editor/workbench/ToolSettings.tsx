@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Camera,
+  Box,
   Clapperboard,
-  Film,
+  ContactRound,
   Layers,
   Palette,
-  PersonStanding,
   Shapes,
   Video,
   X,
@@ -14,10 +14,10 @@ import { workbenchNames } from "@fumiao/web-compat/canvas-workbench";
 import type { CanvasNode } from "../types";
 import type { WorkAsset } from "./CompositionEditor";
 export const toolIcons = {
-  director: Clapperboard,
+  director: Box,
   layers: Layers,
-  timeline: Film,
-  subject: PersonStanding,
+  timeline: Clapperboard,
+  subject: ContactRound,
   camera: Camera,
   palette: Palette,
   style: Shapes,

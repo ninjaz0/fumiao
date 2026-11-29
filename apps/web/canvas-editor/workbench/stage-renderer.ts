@@ -223,6 +223,7 @@ function disposeObject(object: T.Object3D) {
 export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(43, 1, 0.03, 400);
+  const haze = new T.FogExp2(0x171717,0.032);
   let renderer: T.WebGLRenderer | SVGRenderer;
   try {
     renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
@@ -257,7 +258,35 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
-  const grid = new T.GridHelper(100, 100, 0x66666a, 0x414145);
+  // Draw the grid with a screen-space line width so foreground lines survive antialiasing.
+  const grid = renderer instanceof T.WebGLRenderer
+    ? new T.Mesh(new T.PlaneGeometry(140,140), new T.ShaderMaterial({
+        transparent: true, depthWrite:false,
+        vertexShader: `
+          varying vec2 floorPoint;
+          varying float depth;
+          void main() {
+            floorPoint = position.xy;
+            vec4 viewPoint = modelViewMatrix * vec4(position,1.0);
+            depth = -viewPoint.z;
+            gl_Position = projectionMatrix * viewPoint;
+          }`,
+        fragmentShader: `
+          varying vec2 floorPoint;
+          varying float depth;
+          float gridLine(vec2 p) {
+            vec2 distanceToLine = abs(fract(p + 0.5) - 0.5) / max(fwidth(p), vec2(0.0001));
+            return 1.0-smoothstep(0.15,1.3,min(distanceToLine.x,distanceToLine.y));
+          }
+          void main() {
+            float line = max(0.35*gridLine(floorPoint), 0.7*gridLine(floorPoint/5.0));
+            float fade = 1.0-smoothstep(7.0,35.0,depth);
+            gl_FragColor = vec4(vec3(0.45),line*fade);
+          }`,
+      }))
+    : new T.GridHelper(100,100,0x66666a,0x414145);
+  if (grid instanceof T.Mesh) grid.rotation.x=-Math.PI/2;
+  grid.renderOrder=1;
   grid.position.y = 0.005;
   scene.add(ambient, key, ground, grid);
   let pano: string | undefined,
@@ -397,7 +426,10 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
           });
         }
       }
-      scene.background = texture ?? new T.Color(bgColor);
+      const backdrop = new T.Color(bgColor);
+      scene.background = texture ?? backdrop;
+      haze.color.copy(backdrop);
+      scene.fog = texture ? null : haze;
       ground.visible = !pano && data.showFloor !== false;
       ground.material.color.set(data.floor ?? data.background);
       ground.material.opacity = data.floorOpacity ?? 1;

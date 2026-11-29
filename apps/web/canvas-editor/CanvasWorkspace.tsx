@@ -5,7 +5,7 @@ import ToolSettings, {directorTools,toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
 import type {WorkAsset} from "./workbench/CompositionEditor";
-import {Music2, Wrench, Info, Share2, Minus, ZoomIn, Ellipsis} from "lucide-react";
+import {Music2, Info, Share2, Minus, ZoomIn, Ellipsis} from "lucide-react";
 import { acceptsCanvasEdge,tailParentNode } from "@fumiao/plugin-sdk/canvas-ports";
 import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { ParameterFields } from "../studio/ParameterFields";
@@ -68,6 +68,7 @@ import {
   Download,
   FileText,
   Film,
+  SquarePlay, AudioLines, Disc3,
   FolderOpen,
   Hand,
   Image as ImageIcon,
@@ -175,7 +176,9 @@ import { boundsOf, cloneSelection, collapsedStackOwners, layoutSelection, layout
 import { SelectionOverlay } from "./SelectionOverlay";
 import { ClipEditor, videoTools, audioTools, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
-import { copyRaster } from "./workbench/raster-edit";
+import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
+import { ImageCreationTools, type ImageRecipe, type ImageToolGroup } from "./workbench/ImageCreationTools";
+import { copyRaster, png } from "./workbench/raster-edit";
 import { SaveSelection } from "./SaveSelection";
 import { captureFrame } from "./videoFrame";
 import { AssetManager, type AssetAction } from "./workbench/AssetManager";
@@ -192,6 +195,8 @@ import {
   studioFingerprint,
 } from "./performance";
 
+const Filmstrip = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.Filmstrip),{ssr:false});
+const PanoramaView = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.PanoramaView),{ssr:false});
 const DirectorEditor = dynamic(() => import("./workbench/DirectorEditor"), {ssr:false});
 const CompositionEditor = dynamic(() => import("./workbench/CompositionEditor"), {ssr:false});
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence,image/avif,image/tiff,image/bmp,image/gif,.jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.tif,.tiff,.bmp,.gif";
@@ -199,8 +204,8 @@ const imageFile = (file: File) => /\.(jpe?g|png|webp|heic|heif|avif|tiff?|bmp|gi
 const icons: Record<Kind, LucideIcon> = {
   text: Type,
   image: ImageIcon,
-  video: Film,
-  audio: Music2,
+  video: SquarePlay,
+  audio: AudioLines,
   sticky: StickyNote,
   plugin: Settings2,
   group: Layers,
@@ -378,6 +383,17 @@ const TOOLBAR_POSITION_STYLE: React.CSSProperties = {
   left: "var(--cv-toolbar-left, 76px)",
   top: "var(--cv-toolbar-top, 100px)",
 };
+function measureToolbar(element: HTMLDivElement | null) {
+  if (!element) return;
+  const update = () => {
+    element.style.setProperty("--cv-tools-width", element.offsetWidth + "px");
+    element.style.setProperty("--cv-tools-half", (element.offsetWidth / 2) + "px");
+  };
+  update();
+  const observer = new ResizeObserver(update);
+  observer.observe(element);
+  return () => observer.disconnect();
+}
 const COMPOSER_POSITION_STYLE: React.CSSProperties = {
   left: "var(--cv-composer-left, 76px)",
   top: "var(--cv-composer-top, 100px)",
@@ -435,6 +451,7 @@ const CanvasViewportEffects = memo(function CanvasViewportEffects({
         fromInput,
       });
       if (positions.toolbar) {
+        if (anchorNode) el.style.setProperty("--cv-toolbar-center", `${viewport.x + (anchorNode.x + anchorNode.width / 2) * viewport.zoom}px`);
         el.style.setProperty("--cv-toolbar-left", `${positions.toolbar.left}px`);
         el.style.setProperty("--cv-toolbar-top", `${positions.toolbar.top}px`);
       }
@@ -889,7 +906,7 @@ export function CanvasWorkspace({
     } | null>(null);
   const [menu, setMenu] = useState<
       | "project"
-      | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools" | "clip-tools"
+      | ImageToolGroup | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools" | "clip-tools"
       | "zoom" | "toolbox" | "more" | "summary" | "info" | "share"
       | "format"
       | "model"
@@ -948,6 +965,7 @@ export function CanvasWorkspace({
     layout: "2x2" | "3x3";
     independent?: boolean;
   } | null>(null);
+  const splittingGrid = useRef(false);
   const [showCinePanel, setShowCinePanel] = useState(false);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
   const [surface, setSurface] = useState<"canvas" | "document">("canvas");
@@ -1067,6 +1085,13 @@ export function CanvasWorkspace({
     () => new Map(doc.value.document.nodes.map((node) => [node.id, node])),
     [doc.value.document.nodes],
   );
+  useEffect(() => {
+    setSelected(ids => ids.every(id => nodeById.has(id)) ? ids : ids.filter(id => nodeById.has(id)));
+  }, [nodeById]);
+  useEffect(() => {
+    const existing = new Set(doc.value.document.edges.map(edge => edge.id));
+    setSelectedEdges(ids => ids.every(id => existing.has(id)) ? ids : ids.filter(id => existing.has(id)));
+  }, [doc.value.document.edges]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedNodes = useMemo(
     () => doc.value.document.nodes.filter((n) => selectedSet.has(n.id)),
@@ -1525,7 +1550,7 @@ export function CanvasWorkspace({
       notify("请先框选或 Shift 多选至少 2 个节点");
       return;
     }
-    if (doc.ref.current.document.nodes.length >= 200) {notify("每张画布最多 200 个节点"); return;}
+    if (doc.ref.current.document.nodes.length >= canvasNodeLimit) {notify(`每张画布最多 ${canvasNodeLimit} 个节点`); return;}
     const pad = 44;
     const minX = Math.min(...picked.map((n) => n.x)) - pad;
     const minY = Math.min(...picked.map((n) => n.y)) - pad - 24;
@@ -1855,9 +1880,10 @@ export function CanvasWorkspace({
     tool?: WorkbenchKind,
     destination?:string,
     sources: string[] = source ? [source] : [],
+    recipe?: ImageRecipe,
   ) => {
-    if (doc.ref.current.document.nodes.length >= 200) {
-      notify("每张画布最多 200 个节点");
+    if (doc.ref.current.document.nodes.length >= canvasNodeLimit) {
+      notify(`每张画布最多 ${canvasNodeLimit} 个节点`);
       return;
     }
     const parent = source
@@ -1901,6 +1927,16 @@ export function CanvasWorkspace({
     }
     if (type === 'image' || type === 'video') {
       node.params.model=Object.keys(type==='image'?studio.images.models||{}:studio.video_models||{}).find(availableModel) || '';
+      if (recipe && type === "image") {
+        node.title = recipe.title;
+        node.prompt = recipe.prompt;
+        const ids = [defaultImageModel,...Object.keys(studio.images.models || {})];
+        const supportsSource = (id:string) => availableModel(id) &&
+          (studio.model_forms[id]?.references?.max ?? 0) > 0 &&
+          (studio.model_forms[id]?.references?.counts?.image ?? 1) > 0;
+        node.params.model = ids.find(supportsSource) ?? node.params.model;
+        if (recipe.title === "720° 全景图" && studio.ratios.includes("2:1")) node.params.ratio="2:1";
+      }
       const selectedForm = studio.model_forms[node.params.model];
       node.params.seconds = Number(selectedForm?.fields.seconds?.default ?? node.params.seconds);
       if (published(node.params.model) && selectedForm) {
@@ -1915,6 +1951,10 @@ export function CanvasWorkspace({
     if(type==="audio") node.params.model=canvasAudioModels(studio)[0]?.[0]??"";
     const trial = {...doc.ref.current.document, nodes:[...doc.ref.current.document.nodes,node], edges:[...doc.ref.current.document.edges]};
     const connections = destination ? [{source: node.id, target: destination}] : sources.map(id => ({source:id, target:node.id}));
+    if (trial.edges.length + connections.length > canvasEdgeLimit) {
+      notify(`每张画布最多 ${canvasEdgeLimit} 条参考连线`);
+      return;
+    }
     for (const edge of connections) {
       const problem = connectionError(trial,edge.source,edge.target);
       if (problem) {notify(problem); return;}
@@ -1979,8 +2019,8 @@ export function CanvasWorkspace({
     for (const target of targets) {
       if (edges.some((edge) => edge.source === sharedReference && edge.target === target)) continue;
       const error = connectionError({ ...document, edges }, sharedReference, target);
-      if (error || edges.length >= 600) {
-        setReferenceError(error || "每张画布最多 600 条参考连线");
+      if (error || edges.length >= canvasEdgeLimit) {
+        setReferenceError(error || `每张画布最多 ${canvasEdgeLimit} 条参考连线`);
         return;
       }
       edges.push({ id: crypto.randomUUID(), source: sharedReference, target });
@@ -2000,7 +2040,7 @@ export function CanvasWorkspace({
     }
     const checkCapacity = () => {
       const d = doc.ref.current.document;
-      if (d.nodes.length + (next ? 2 : 1) > 200 || (next && d.edges.length >= 600))
+      if (d.nodes.length + (next ? 2 : 1) > canvasNodeLimit || (next && d.edges.length >= canvasEdgeLimit))
         throw new Error("画布节点或连线已达上限，请先整理画布");
       if (!d.nodes.some((node) => node.id === source.id))
         throw new Error("来源节点已移除");
@@ -2089,8 +2129,8 @@ export function CanvasWorkspace({
       setContext(null);
       return;
     }
-    if (doc.ref.current.document.nodes.length + source.nodes.length > 200) {
-      notify("每张画布最多 200 个节点");
+    if (doc.ref.current.document.nodes.length + source.nodes.length > canvasNodeLimit) {
+      notify(`每张画布最多 ${canvasNodeLimit} 个节点`);
       setContext(null);
       return;
     }
@@ -2133,6 +2173,7 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
+  const [frameStudy,setFrameStudy] = useState<{source:CanvasNode;media:string;kind:"panorama"|"filmstrip"}|null>(null);
   const [clipEdit,setClipEdit]=useState<ClipEdit|null>(null);
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
     const asset = await importWorkbenchFile(file);
@@ -2143,7 +2184,7 @@ export function CanvasWorkspace({
   }
   function placeDerived(source: CanvasNode, asset: Pick<WorkAsset,"id"|"kind">, size: {width:number; height:number}, title:string) {
     const graph = doc.ref.current.document;
-    if (graph.nodes.length >= 200) throw new Error("画布已满，编辑结果已保存到资产库");
+    if (graph.nodes.length >= canvasNodeLimit) throw new Error("画布已满，编辑结果已保存到资产库");
     const node = newNode(asset.kind, 0, 0, graph.nodes.length + 1);
     const scale = Math.min(1, 440 / Math.max(size.width,size.height));
     node.width = Math.max(160, Math.round(size.width * scale));
@@ -2157,6 +2198,49 @@ export function CanvasWorkspace({
     doc.change(d => ({...d, document:{...d.document, nodes:[...d.document.nodes,node], edges:[...d.document.edges,...edge]}}));
     selectOne(node.id);
     requestAnimationFrame(() => reveal(node));
+  }
+  async function splitImageGrid(rows: number, cols: number) {
+    if (!gridCropTarget || splittingGrid.current) return;
+    splittingGrid.current = true;
+    const {nodeId, mediaId} = gridCropTarget;
+    const count = rows * cols;
+    const checkRoom = () => {
+      const graph = doc.ref.current.document;
+      if (graph.nodes.length + count > canvasNodeLimit || graph.edges.length + count > canvasEdgeLimit)
+        throw new Error("这次切分会超出画布的节点或连线数量上限");
+    };
+    try {
+      checkRoom();
+      await doc.flush();
+      type Cell = {asset_id:string; row:number; col:number; width:number; height:number};
+      const {cells} = await api<{cells:Cell[]}>(
+        `/api/canvases/${project.id}/nodes/${nodeId}/grid-split`,
+        {rows,cols,media_id:mediaId},
+      );
+      if (!aliveRef.current) return;
+      checkRoom();
+      const graph = doc.ref.current.document;
+      const source = graph.nodes.find(n=>n.id===nodeId);
+      if (!source || resolveNode(source,runsRef.current).media !== mediaId)
+        throw new Error("源节点已变更，切分结果已保存到资产库");
+      const {width,height} = cells[0];
+      const scale = Math.min(300 / width, 240 / height);
+      const w = Math.max(80,Math.round(width * scale)), h = Math.max(80,Math.round(height * scale));
+      const gap = 48;
+      const origin = freePosition(graph.nodes,source.x+source.width+100,source.y,cols*(w+gap)-gap,rows*(h+gap)-gap);
+      const added = cells.map(cell=>({
+        ...newNode("image",origin.x+cell.col*(w+gap),origin.y+cell.row*(h+gap),1),
+        title:source.title.slice(0,70)+" · 格#"+(cell.row*cols+cell.col+1),
+        media_id:cell.asset_id,use_media:true,width:w,height:h,
+      }));
+      doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,...added],
+        edges:[...d.document.edges,...added.map(n=>({id:crypto.randomUUID(),source:nodeId,target:n.id}))]}}));
+      const ids=added.map(n=>n.id);
+      setSelected(ids);setSelectedEdges([]);
+      requestAnimationFrame(()=>focusNodes(ids));
+    } finally {
+      splittingGrid.current = false;
+    }
   }
   const [transfer, setTransfer] = useState<ReturnType<typeof cloneSelection> | null>(null);
   function chooseDestination() {
@@ -2357,8 +2441,8 @@ export function CanvasWorkspace({
   function importAssetIds(ids: Set<string>, targetId: string | null) {
     const assets = assetItems.filter((a) => ids.has(a.id));
     if (!assets.length) return;
-    if (!targetId && doc.ref.current.document.nodes.length + assets.length > 200) {
-      notify("每张画布最多 200 个节点");
+    if (!targetId && doc.ref.current.document.nodes.length + assets.length > canvasNodeLimit) {
+      notify(`每张画布最多 ${canvasNodeLimit} 个节点`);
       return;
     }
     const center = flow.screenToFlowPosition({
@@ -2448,7 +2532,7 @@ export function CanvasWorkspace({
     if (!aliveRef.current) return;
     if (!doc.ref.current.document.nodes.some(n => n.id === source.id))
       throw new Error("源节点已移除，导出素材已保存在资产库");
-    if (doc.ref.current.document.nodes.length >= 200)
+    if (doc.ref.current.document.nodes.length >= canvasNodeLimit)
       throw new Error("画布已满，导出素材已保存在资产库");
     const point = freePosition(doc.ref.current.document.nodes,source.x+source.width+92,source.y,320,240);
     const name = source.title.slice(0,74) + " · " + (asset.kind==="video"?"视频":source.workbench?.kind==="layers"?"合成图":"取景图");
@@ -2475,7 +2559,7 @@ export function CanvasWorkspace({
         if (file.type.startsWith("video/")||file.type.startsWith("audio/")) {
           const kind=file.type.startsWith("video/")?"video":"audio";
           if(targetKind&&targetKind!==kind) throw new Error("请选择与节点类型一致的素材");
-          if(!target&&doc.ref.current.document.nodes.length>=200)throw new Error("每张画布最多 200 个节点");
+          if(!target&&doc.ref.current.document.nodes.length>=canvasNodeLimit)throw new Error(`每张画布最多 ${canvasNodeLimit} 个节点`);
           const a=await importWorkbenchFile(file);
           const id=target??add(kind)?.id;
           if(id)edit(id,{media_id:a.id,use_media:true,active_job:null,...(!target&&{title:file.name.slice(0,80)})});
@@ -2490,8 +2574,8 @@ export function CanvasWorkspace({
           notify("每张图片不能超过 16 MB");
           continue;
         }
-        if (!target && doc.ref.current.document.nodes.length >= 200)
-          throw new Error("每张画布最多 200 个节点");
+        if (!target && doc.ref.current.document.nodes.length >= canvasNodeLimit)
+          throw new Error(`每张画布最多 ${canvasNodeLimit} 个节点`);
         const asset = await upload(file, setProgress);
         if (asset.first_frame) notify("动态图或多页图片已按首帧导入");
         else if (asset.resized) notify(`图片已适配为 ${asset.w} × ${asset.h}`);
@@ -3534,7 +3618,7 @@ export function CanvasWorkspace({
       <aside className="insert-toolbar" aria-label="添加节点">
         <div className="wb-rail-scroll">{(["text","image","video","audio"] as const).map(kind=><IconButton key={kind} draggable onDragStart={e=>dragTool(e,kind)} icon={icons[kind]} label={"添加"+names[kind]} onClick={()=>add(kind)}/>)}
         {(["timeline","subject"] as const).map(kind=><IconButton key={kind} draggable onDragStart={e=>dragTool(e,kind)} icon={toolIcons[kind]} label={workbenchNames[kind]} onClick={()=>addTool(kind)}/>)}
-        <span className="menu-trigger"><IconButton icon={Wrench} label="导演工具箱" aria-expanded={menu==="toolbox"} onClick={()=>setMenu(menu==="toolbox"?null:"toolbox")}/></span>
+        <span className="menu-trigger"><IconButton icon={Disc3} label="导演工具箱" aria-expanded={menu==="toolbox"} onClick={()=>setMenu(menu==="toolbox"?null:"toolbox")}/></span>
         {(["director","layers"] as const).map(kind=><IconButton key={kind} draggable onDragStart={e=>dragTool(e,kind)} icon={toolIcons[kind]} label={kind==="director"?"3D 导演台":workbenchNames[kind]} onClick={()=>addTool(kind)}/>)}
         <IconButton icon={StickyNote} label="添加便签" onClick={()=>add("sticky")}/>
         {(studio.canvas_nodes ?? []).map(def => <IconButton
@@ -3590,7 +3674,9 @@ export function CanvasWorkspace({
         </div>
       )}
       {single && !editing && (
-        <div className="selection-toolbar" style={TOOLBAR_POSITION_STYLE}>
+        <div className="selection-toolbar" ref={measureToolbar} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
+          {single.type === "image" && current?.media && <ImageCreationTools menu={menu} toggle={setMenu}
+            apply={recipe=>add("image",single.id,undefined,undefined,undefined,undefined,[single.id],recipe)}/>}
           <IconButton
             icon={Copy}
             label="复制副本"
@@ -3629,6 +3715,8 @@ export function CanvasWorkspace({
           {(single.type==="video" || single.type==="audio") && current?.media && <span className="menu-trigger wb-image-trigger">
             <button aria-label={single.type==="video"?"视频剪辑":"音频剪辑"} aria-expanded={menu==="clip-tools"} onClick={()=>setMenu(menu==="clip-tools"?null:"clip-tools")}><Film size={16}/>剪辑<ChevronDown size={12}/></button>
             {menu==="clip-tools" && <div className="cv-menu wb-image-menu">
+              {single.type === "video" && <button onClick={()=>{contextValue.preview(single);setMenu(null)}}><SquarePlay size={15}/>抽帧</button>}
+              {single.type === "video" && <button onClick={()=>{setFrameStudy({source:single,media:current.media!,kind:"filmstrip"});setMenu(null)}}><Film size={15}/>拉片</button>}
               {(single.type==="video"?videoTools:audioTools).map(tool=><button key={tool} onClick={()=>{
                 setClipEdit({nodeId:single.id,title:single.title,media:current.media!,kind:single.type==="video"?"video":"audio",tool});setMenu(null);
               }}>{tool}</button>)}
@@ -3641,7 +3729,10 @@ export function CanvasWorkspace({
               <button onClick={() => openImageEdit("crop")}><Crop size={16}/>裁剪</button>
               <button onClick={() => openImageEdit("draw")}><Pencil size={16}/>标注</button>
               <button onClick={() => openImageEdit("rotate")}><RotateCw size={16}/>旋转</button>
-              <button onClick={() => {setGridCropTarget({nodeId:single.id,mediaId:current.media!,layout:"3x3",independent:true});setMenu(null);}}><LayoutGrid size={16}/>宫格拆图</button>
+              <button onClick={() => {setGridCropTarget({nodeId:single.id,mediaId:current.media!,layout:"3x3",independent:true});setMenu(null);}}><LayoutGrid size={16}/>宫格切分</button>
+              <button onClick={()=>{setFrameStudy({source:single,media:current.media!,kind:"panorama"});setMenu(null)}}><Maximize size={15}/>全景取景</button>
+              <button onClick={()=>addTool("layers",undefined,[single])}><Layers size={15}/>在图层编辑器中打开</button>
+              <button onClick={()=>addTool("timeline",undefined,[single])}><Film size={15}/>在多轨编辑器中打开</button>
             </div>}
           </span>}
           {single.type === "image" && current?.media && (
@@ -3729,7 +3820,7 @@ export function CanvasWorkspace({
           <button className="menu-trigger" aria-expanded={menu==="multi-layout"} onClick={() => setMenu(menu==="multi-layout"?null:"multi-layout")}><LayoutGrid size={15}/>布局<ChevronDown size={12}/></button>
           <IconButton icon={Download} label="批量下载" disabled={!canDownloadSelected} onClick={downloadNodes}/>
           <span className="menu-trigger"><IconButton icon={Ellipsis} label="更多选区操作" aria-expanded={menu==="multi-more"} onClick={() => setMenu(menu==="multi-more"?null:"multi-more")}/></span>
-          {menu==="multi-group" && <div className="cv-menu wb-multi-menu"><button disabled={selectedNodes.filter(n=>n.type!=="group").length<2} onClick={() => createGroupFromSelection()}><Layers size={15}/>建工作流组<span>⌘G</span></button></div>}
+          {menu==="multi-group" && <div className="cv-menu wb-multi-menu"><button disabled={selectedNodes.filter(n=>n.type!=="group").length<2} onClick={() => createGroupFromSelection()}><Layers size={15}/>建工作流组<span aria-hidden="true">⌘G</span></button></div>}
           {menu==="multi-layout" && <div className="cv-menu wb-multi-menu">{(Object.keys(layouts) as Layout[]).map(key=><button key={key} disabled={(key==="across"||key==="down")&&selectedNodes.length<3} onClick={()=>arrange(key)}>{layouts[key]}</button>)}</div>}
           {menu==="multi-tags" && <div className="cv-menu wb-multi-menu wb-tag-menu">{colors.map((c,i)=><button key={c} title={colorNames[i]} aria-label={colorNames[i]} className={"color-choice "+c} onClick={()=>{
             const tagsOf=(n:CanvasNode)=>n.tags??(n.color==="none"?[]:[n.color]);
@@ -4540,6 +4631,18 @@ export function CanvasWorkspace({
           <div className="dialog-actions"><button onClick={()=>{edit(stackGallery,{stack_collapsed:false});setStackGallery(null);}}>展开堆叠到画布</button></div>
         </Modal>;
       })()}
+      {frameStudy && (() => {
+        const View=frameStudy.kind==="panorama"?PanoramaView:Filmstrip;
+        return <Modal title={frameStudy.kind==="panorama"?"全景取景":"视频拉片"} wide onClose={()=>setFrameStudy(null)}>
+          <View media={frameStudy.media} save={async(frame,label)=>{
+            const source=frameStudy.source,title=source.title.slice(0,70)+" · "+label;
+            const asset=await importWorkbenchFile(new File([await png(frame)],title+".png",{type:"image/png"}));
+            if(!aliveRef.current)return;
+            placeDerived(source,asset,frame,title);
+            setFrameStudy(null);
+          }}/>
+        </Modal>;
+      })()}
       {clipEdit && <Modal title={clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>setClipEdit(null)}>
         <ClipEditor clip={clipEdit} publish={(file,size)=>{
           const source=doc.ref.current.document.nodes.find(n=>n.id===clipEdit.nodeId);
@@ -4910,7 +5013,7 @@ export function CanvasWorkspace({
           const isGridPreview=options.generationMode==='grid_preview';
           const nodesPerShot=isGridPreview?3:2;
           const edgesPerShot=isGridPreview?2:1;
-          if(current.nodes.length+shots.length*nodesPerShot>400||current.edges.length+shots.length*edgesPerShot>1200)throw new Error('画布容量不足（最多 400 节点 / 1200 连线），请先整理节点');
+          if(current.nodes.length+shots.length*nodesPerShot>canvasNodeLimit||current.edges.length+shots.length*edgesPerShot>canvasEdgeLimit)throw new Error('画布容量不足（最多 400 节点 / 1200 连线），请先整理节点');
           const x=current.nodes.length?Math.max(...current.nodes.map(n=>n.x+n.width))+120:0;
           const created=shots.map((shot,i)=>{
             const text={...newNode('text',x+i*420,0,i+1),title:shot.title+' · 文案',text:shot.prompt};
@@ -5151,13 +5254,14 @@ export function CanvasWorkspace({
       )}
       {gridCropTarget && (
         <Modal
-          title="宫格构图单格裁切"
+          title={gridCropTarget.independent ? "宫格切分" : "宫格构图单格裁切"}
           wide
-          onClose={() => setGridCropTarget(null)}
+          onClose={() => {if(!splittingGrid.current)setGridCropTarget(null)}}
         >
           <GridCropModal
             mediaId={gridCropTarget.mediaId}
             defaultLayout={gridCropTarget.layout}
+            onSplit={gridCropTarget.independent ? splitImageGrid : undefined}
             onCrop={async (opts) => {
               await doc.flush();
               const res = await api<{

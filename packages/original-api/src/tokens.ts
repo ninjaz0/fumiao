@@ -139,6 +139,7 @@ export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   tokenRule("POST", "/api/canvases/:key/nodes/:node/tail-frame", "canvas:write", "Canvas", "抽取分镜尾帧作为衔接素材"),
   tokenRule("POST", "/api/canvases/:key/nodes/:node/grid-crop", "asset:write", "Canvas", "裁切宫格图单格并入库"),
   // Direct generation & job lifecycle (matching real Nest routes)
+  tokenRule("POST", "/api/canvases/:key/nodes/:node/grid-split", "asset:write", "Canvas", "拆分宫格并保存独立图片"),
   tokenRule("POST", "/api/jobs", "job:submit", "Jobs", "提交视频生成任务（受 F031 策略管控）", true),
   tokenRule("POST", "/api/image-jobs", "job:submit", "Jobs", "提交图片生成任务（受 F031 策略管控）", true),
   tokenRule("POST", "/api/audio-jobs", "job:submit", "Jobs", "提交音频/配音生成任务（受 F031 策略管控）", true),

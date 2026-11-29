@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import type { TrackItem } from "@fumiao/web-compat/canvas-workbench";
+import type { TrackItem, SubtitleCue } from "@fumiao/web-compat/canvas-workbench";
 import { sequenceLayout } from "./sequence";
 
 type Props = {
   items: TrackItem[];
+  subtitles: SubtitleCue[];
   time: number;
   selected: string | null;
   disabled: boolean;
@@ -24,6 +25,7 @@ type Drag = {
 
 export function ClipTimeline({
   items,
+  subtitles,
   time,
   selected,
   disabled,
@@ -42,7 +44,8 @@ export function ClipTimeline({
       : items,
   );
   const [scale, setScale] = useState(54);
-  const total = Math.ceil(Math.max(layout.duration + 2, 10));
+  const duration = Math.max(layout.duration,...subtitles.map(c=>c.end));
+  const total = Math.ceil(Math.max(duration + 2, 10));
   const width = total * scale;
   const labelWidth = 74;
   const snap = (t: number) => Math.round(t * 20) / 20;
@@ -58,7 +61,7 @@ export function ClipTimeline({
               seek(
                 Math.max(
                   0,
-                  Math.min(layout.duration, (e.clientX - r.left) / scale),
+                  Math.min(duration, (e.clientX - r.left) / scale),
                 ),
               );
             }}
@@ -75,6 +78,13 @@ export function ClipTimeline({
               );
             })}
           </div>
+          {subtitles.length>0 && <div className="wb-clip-row" data-type="captions">
+            <span className="wb-track-label">字幕</span><div className="wb-clip-lane">
+              {subtitles.map(c=><button className="wb-timeline-clip" key={c.id} disabled={disabled}
+                aria-pressed={selected===c.id} aria-label={"字幕 · "+c.text}
+                style={{left:c.start*scale,width:Math.max(6,(c.end-c.start)*scale)}} onClick={()=>{select(c.id);seek(c.start)}}>
+                <span>{c.text}</span></button>)}
+            </div></div>}
           {(["video", "audio"] as const).map((kind) => {
             const list = layout.clips.filter(
               (c) => (c.item.kind === "audio" ? "audio" : "video") === kind,
