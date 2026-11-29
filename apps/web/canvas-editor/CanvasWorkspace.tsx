@@ -204,14 +204,16 @@ import {
   studioFingerprint,
 } from "./performance";
 
-type ImageEditTool = GuidedTool | PortraitTool | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸";
+type ImageEditTool = GuidedTool | PortraitTool | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字";
 const sourcePreviews: Partial<Record<ImageEditTool, string>> = {
   图片调色: ".wb-color-preview canvas",
   超清: ".wb-upscale-source",
   人像质感: ".wb-portrait-source",
   表情调节: ".wb-portrait-source",
   智能多尺寸: ".wb-size-source",
+  编辑文字: ".wb-image-text-source",
 };
+const ImageTextEdit=dynamic(()=>import("./workbench/ImageTextEdit").then(m=>m.ImageTextEdit),{ssr:false});
 const MultiSizeEdit=dynamic(()=>import("./workbench/MultiSizeEdit").then(m=>m.MultiSizeEdit),{ssr:false});
 const PortraitEdit=dynamic(()=>import("./workbench/PortraitEdit").then(m=>m.PortraitEdit),{ssr:false});
 const UpscaleEdit=dynamic(()=>import("./workbench/UpscaleEdit").then(m=>m.UpscaleEdit),{ssr:false});
@@ -2290,6 +2292,12 @@ export function CanvasWorkspace({
   }
   const activeGuide=useRef(guided);
   activeGuide.current=guided;
+  function dismissGuided() {
+    if (guided && guided.tool !== "多角度" && guided.tool !== "全景")
+      void flow.setViewport(guided.viewport, cameraMotion());
+    activeGuide.current = null;
+    setGuided(null);
+  }
   const editorAnchor = guided?.source ?? fusionNode;
   const editorTitle = guided?.tool === "多角度" ? "多角度编辑" : guided?.tool ?? (fusionNode && "多图融合");
   const editorPreview = guided ? sourcePreviews[guided.tool] : fusionNode ? ".wb-fusion-inline > .wb-fusion-preview" : undefined;
@@ -2873,7 +2881,8 @@ export function CanvasWorkspace({
     if(prepared.authorization){
       setSubmitting(target.id);
       try {
-        await requestCandidates(target.id,1,prepared.authorization);
+        await requestCandidates(target.id, 1, prepared.authorization, true, undefined,
+          tool === "编辑文字" ? [guided.media] : undefined);
         notify("已加入生成队列");
       } catch(e) {
         notify("已保存生成节点。"+(e as Error).message);
@@ -3557,9 +3566,11 @@ export function CanvasWorkspace({
     authorization?: MediaQuote | Pick<MediaQuote, "price_revision">,
     requiresQuote = false,
     confirmedRevision?: number,
+    expectedRefs?: string[],
   ) {
+    const confirmedEdit = doc.editVersion.current;
     const rev = await doc.flush();
-    if (confirmedRevision !== undefined && rev !== confirmedRevision)
+    if ((requiresQuote && doc.editVersion.current !== confirmedEdit) || (confirmedRevision !== undefined && rev !== confirmedRevision))
       throw new Error("画布已更新，请重新核对节点和报价");
     const storageKey = `fm-canvas-candidates-${studio.me.id}-${project.id}-${nid}`;
     let pending;
@@ -3571,6 +3582,7 @@ export function CanvasWorkspace({
       pending = {
         uid: crypto.randomUUID(),
         expected_revision: rev,
+        ...(expectedRefs && { expected_refs: expectedRefs }),
         price_revision: studio.pricing.revision,
         count,
         ...authorization,
@@ -5598,11 +5610,9 @@ export function CanvasWorkspace({
         </Modal>;
       })()}
       {gradePicker && <div className="wb-grade-picking" role="status">选择画布上的参考图<button onClick={()=>endGradePick()}>取消</button></div>}
-      {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={() => {
-        if (guided.tool !== "多角度" && guided.tool !== "全景") void flow.setViewport(guided.viewport, cameraMotion());
-        setGuided(null);
-      }}>
+      {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={dismissGuided}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          guided.tool === "编辑文字" ? <ImageTextEdit key={guided.media} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided} close={dismissGuided}/> :
           guided.tool === "智能多尺寸" ? <MultiSizeEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveSizeBatch}/> :
           guided.tool === "人像质感" || guided.tool === "表情调节" ? <PortraitEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "超清" ? <UpscaleEdit media={guided.media} title={guided.source.title} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :

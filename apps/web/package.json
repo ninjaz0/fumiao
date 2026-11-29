@@ -12,6 +12,8 @@
     "@fumiao/plugin-sdk": "workspace:*",
     "@fumiao/web-compat": "workspace:*",
     "@mediapipe/tasks-vision": "catalog:",
+    "@tesseract.js-data/chi_sim": "catalog:",
+    "@tesseract.js-data/eng": "catalog:",
     "@xyflow/react": "catalog:",
     "dompurify": "catalog:",
     "lucide-react": "catalog:",
@@ -19,6 +21,8 @@
     "next": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "tesseract.js": "catalog:",
+    "tesseract.js-core": "catalog:",
     "three": "catalog:"
   },
   "devDependencies": {

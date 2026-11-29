@@ -284,6 +284,7 @@ export const canvasRunFields: Fields = {
 export const canvasCandidatesFields: Fields = {
   ...canvasRunFields,
   count: literal([1, 2], 1),
+  expected_refs: { kind: "list", item: media, max: 12, optional: true },
 };
 const batchStageField = literal(["image", "video", "narration", "dialogue"]);
 const directorBatchFields: Fields = {
