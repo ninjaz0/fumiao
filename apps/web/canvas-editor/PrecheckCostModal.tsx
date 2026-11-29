@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, ShieldAlert } from "lucide-react";
 import type { PrecheckResponse, PrecheckStage } from "./types";
+import { canvasBatchKey, canvasBatchUid } from "./api";
 
 const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
   { id: "image", label: "图片生成" },
@@ -40,28 +41,14 @@ export function PrecheckCostModal({
   const [error, setError] = useState("");
   // F010 (#9): Persist deterministic batch UID across retries AND page reloads
   // keyed by (workspace, project, nodes, stages) so lost responses recover the same receipt.
-  const batchStorageKey = `fm-batch-uid:${workspace}:${projectId}:${[...new Set(nodeIds)].sort().join(",")}:${[...new Set(stages)].sort().join(",")}`;
+  const batchStorageKey = canvasBatchKey(workspace,projectId,nodeIds,stages);
   const batchUidRef = useRef<{ key: string; uid: string } | null>(null);
   const getOrCreateBatchUid = () => {
     if (batchUidRef.current?.key === batchStorageKey) {
       return batchUidRef.current.uid;
     }
-    try {
-      const saved = localStorage.getItem(batchStorageKey);
-      if (saved && /^[0-9a-f-]{36}$/i.test(saved)) {
-        batchUidRef.current = { key: batchStorageKey, uid: saved };
-        return saved;
-      }
-    } catch {
-      // Ignore storage errors in restricted contexts.
-    }
-    const fresh = crypto.randomUUID();
+    const fresh = canvasBatchUid(batchStorageKey);
     batchUidRef.current = { key: batchStorageKey, uid: fresh };
-    try {
-      localStorage.setItem(batchStorageKey, fresh);
-    } catch {
-      // Ignore storage errors.
-    }
     return fresh;
   };
   const clearBatchUid = () => {

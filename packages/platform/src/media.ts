@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,22 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { requireValue } from "./security.js";
 const run = promisify(execFile);
+
+/** Size an accepted canvas rendition after provider validation, before private storage and settlement. */
+export async function fitCanvasImage(
+  bytes: Buffer,
+  metadata: Record<string, any> & { mime: string },
+  size: CanvasImageSize,
+) {
+  requireValue(validCanvasImageSize(size), 422, "图片输出尺寸无效");
+  const output = await sharp(bytes, { limitInputPixels: 64_000_000 })
+    .autoOrient()
+    .resize(size.width, size.height, { fit: "cover", position: sharp.strategy.attention })
+    .png()
+    .toBuffer();
+  return { bytes: output, metadata: { ...metadata, ...size, mime: "image/png" } };
+}
+
 export async function inspectMedia(
   bytes: Buffer,
   kind: string,

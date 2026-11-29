@@ -2,6 +2,7 @@ import { imageOutputFormat } from "./image-formats.js";
 import { DefiniteSubmissionFailure, uncertainSubmissionStatus } from "./submission-failure.js";
 import { ArtifactValidationError } from "@fumiao/plugin-sdk/preparation.js";
 import { one } from "../db.js";
+import { fitCanvasImage } from "../media.js";
 import type { Platform } from "../platform.js";
 import { generationTransport } from "../plugin-host.js";
 import { inspectProviderOutput } from "../provider-output.js";
@@ -225,6 +226,9 @@ export async function executeNativeImages(
         if (error instanceof ArtifactValidationError && error.status !== 503)
           continue;
         throw error;
+      }
+      if (job.input.canvasImageSize) {
+        ({ bytes, metadata } = await fitCanvasImage(bytes, metadata, job.input.canvasImageSize));
       }
       await stage(p, job, index, bytes, metadata);
     }

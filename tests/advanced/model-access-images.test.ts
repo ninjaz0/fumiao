@@ -301,6 +301,94 @@ test("画布候选确认的是全部候选总价，分镜脚本文档信息不�
   assert.deepEqual((await f.db.query("SELECT input->'params' AS params FROM jobs WHERE catalog_id=$1", [f.model])).rows, [{ params: { n: 2 } }, { params: { n: 2 } }]);
 });
 
+test("画布多尺寸按接单时的目标像素交付，重试保持原价，输出尺寸不发送给提供方", async (t) => {
+  const f = await fixture(t);
+  const { OriginalCanvases } = await import("@fumiao/original-api/canvases.js");
+  const canvases = new OriginalCanvases(f.p);
+  const project = await canvases.create(f.member, { title: "多尺寸" });
+  const save = (revision: number, width: number, height: number) =>
+    canvases.save(f.member, project.id, {
+      expected_revision: revision,
+      title: "多尺寸",
+      document: {
+        nodes: [
+          {
+            id: "size",
+            type: "image",
+            x: 0,
+            y: 0,
+            prompt: "保留主体，重新构图",
+            params: { model: f.model },
+            output_size: { width, height },
+          },
+        ],
+        edges: [],
+      },
+    });
+  await assert.rejects(save(1, 3024, 3024));
+  await save(1, 1200, 1600);
+  const path = "/api/canvases/" + project.id;
+  const pre = await f.request(path + "/batch-precheck", {
+    expected_revision: 2,
+    node_ids: ["size"],
+    stages: ["image"],
+  });
+  assert.equal(pre.status, 200);
+  const submit = {
+    uid: randomUUID(),
+    expected_revision: 2,
+    price_revision: pre.body.price_revision,
+    expected_total_credits: pre.body.summary.exact_total_credits,
+    precheck_token: pre.body.precheck_token,
+    node_ids: ["size"],
+    stages: ["image"],
+  };
+  const batch = await f.request(path + "/batch-runs", submit);
+  assert.equal(batch.status, 200, JSON.stringify(batch.body));
+  const job = await one(f.db, "SELECT * FROM jobs WHERE public_id=$1", [
+    batch.body.submitted[0].job_id,
+  ]);
+  assert.deepEqual(job.input.canvasImageSize, { width: 1200, height: 1600 });
+  await save(2, 1920, 1080);
+  const png = await samplePng();
+  await new Executor(f.p, async (_url, init) => {
+    assert.doesNotMatch(String(init.body), /canvasImageSize|output_size/);
+    return imageResponse(png);
+  }).execute(job.id);
+  const asset = await one(
+    f.db,
+    "SELECT a.object_key,a.metadata,a.mime FROM assets a JOIN job_assets j ON j.asset_id=a.id WHERE j.job_id=$1 AND j.role='output'",
+    [job.id],
+  );
+  const delivered = await sharp(
+    await f.p.storage.read(asset.object_key),
+  ).metadata();
+  assert.deepEqual(
+    [
+      delivered.width,
+      delivered.height,
+      asset.metadata.width,
+      asset.metadata.height,
+    ],
+    [1200, 1600, 1200, 1600],
+  );
+  assert.equal(asset.mime, "image/png");
+  assert.deepEqual(
+    (await f.request(path + "/batch-runs", submit)).body,
+    batch.body,
+  );
+  assert.equal(
+    (
+      await one(
+        f.db,
+        "SELECT count(*)::int n FROM ledger WHERE job_id=$1 AND action='spend'",
+        [job.id],
+      )
+    ).n,
+    1,
+  );
+});
+
 test("原生画布提案的逐张报价、审批上限、预检与提交使用同一精确金额", async (t) => {
   const f = await fixture(t);
   const api = new OriginalModelAccess(f.identity);

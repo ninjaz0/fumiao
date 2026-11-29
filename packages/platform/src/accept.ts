@@ -1,3 +1,4 @@
+import type { CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import type { FrozenModelRoute } from "./model-access/publication.js";
 import { hasStudioPackages } from "./studio-plugin-profile.js";
 import { randomUUID } from "node:crypto";
@@ -12,6 +13,7 @@ import {
 } from "./agent-policy.js";
 
 export type AcceptTaskMeta = {
+  canvasImageSize?: CanvasImageSize;
   projectId?: string | null;
   nodeId?: string | null;
   executionKey?: string | null;
@@ -146,7 +148,7 @@ export async function acceptTask(
       model.config,
       model.provider_model,
       model.kind,
-      JSON.stringify(input),
+      JSON.stringify({ ...input, canvasImageSize: meta?.canvasImageSize }),
       input.key,
       fingerprint,
       quote.amount,

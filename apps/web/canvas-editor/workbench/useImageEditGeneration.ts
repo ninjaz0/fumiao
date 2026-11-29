@@ -22,22 +22,17 @@ export type PreparedImage = {
   authorization?: MediaQuote | Pick<MediaQuote, "price_revision">;
 };
 
-export function useImageEditGeneration(
+export function imageEditSettings(
   studio: Studio,
-  models: [string, string][],
+  model: string,
   media: string,
   width: number,
   height: number,
-  enabled: boolean,
+  size = "",
   preferredSizes?: readonly string[],
+  fallbackModel = model,
 ) {
-  const [selection, setSelection] = useState<string | undefined>(undefined);
-  const [size, setSize] = useState("");
-  const model =
-    selection === ""
-      ? ""
-      : (models.find(([id]) => id === selection)?.[0] ?? models[0]?.[0] ?? "");
-  const form = studio.model_forms[model || models[0]?.[0]];
+  const form = studio.model_forms[model || fallbackModel];
   const ratios = (form?.fields.ratio?.enum ?? studio.ratios)
     .map(String)
     .filter((r) => /^\d+:\d+$/.test(r));
@@ -80,13 +75,10 @@ export function useImageEditGeneration(
   const published = studio.pricing.published?.some(
     (entry) => entry.model === model && entry.price.kind === "image",
   );
-  const quote = useMediaQuote(
-    enabled && model && form && published && !incompatible
+  const quoteItem =
+    model && form && published && !incompatible
       ? { model, kind: "image", params, refs: [media], count: 1 }
-      : null,
-    studio.workspace_id,
-    studio.pricing.revision,
-  );
+      : null;
   const tiers = form?.tiers.filter((tier) =>
     matches(tier.when, {
       ratio,
@@ -102,6 +94,51 @@ export function useImageEditGeneration(
       ? studio.pricing.items.find((p) => p.key === model + "|" + tiers[0].tier)
           ?.amount
       : null;
+  return {
+    model,
+    params: { ratio, ...params } as FormValues,
+    published,
+    resolutions,
+    native: Boolean(form?.nativeResolution),
+    quoteItem,
+    price,
+    reason: incompatible
+      ? refs.reason || "当前模型不支持单张参考图"
+      : undefined,
+  };
+}
+
+export function useImageEditGeneration(
+  studio: Studio,
+  models: [string, string][],
+  media: string,
+  width: number,
+  height: number,
+  enabled: boolean,
+  preferredSizes?: readonly string[],
+) {
+  const [selection, setSelection] = useState<string>();
+  const [size, setSize] = useState("");
+  const model =
+    selection === ""
+      ? ""
+      : (models.find(([id]) => id === selection)?.[0] ?? models[0]?.[0] ?? "");
+  const settings = imageEditSettings(
+    studio,
+    model,
+    media,
+    width,
+    height,
+    size,
+    preferredSizes,
+    models[0]?.[0],
+  );
+  const { published, price } = settings;
+  const quote = useMediaQuote(
+    enabled ? settings.quoteItem : null,
+    studio.workspace_id,
+    studio.pricing.revision,
+  );
   const charge = published
     ? quote.authorization?.max_charge
     : price != null
@@ -120,22 +157,21 @@ export function useImageEditGeneration(
       : price != null
         ? { price_revision: studio.pricing.revision }
         : undefined;
-  const draftParams: FormValues = { ratio, ...params };
   return {
     model,
-    params: draftParams,
+    params: settings.params,
     authorization,
-    resolutions,
-    native: Boolean(form?.nativeResolution),
+    resolutions: settings.resolutions,
+    native: settings.native,
     setModel(id: string) {
       setSelection(id);
       setSize("");
     },
     setSize,
-    cost: incompatible
-      ? refs.reason || "当前模型不支持单张参考图"
-      : charge !== undefined
+    cost:
+      settings.reason ||
+      (charge !== undefined
         ? (insufficient ? "积分不足 · " : "✦ ") + charge
-        : quote.error || (published ? "报价中…" : "暂无报价"),
+        : quote.error || (published ? "报价中…" : "暂无报价")),
   };
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { verifyColorGrade } from "./canvas-color-grade-path.js";
 import { verifyPortraitTools } from "./canvas-portrait-path.js";
+import { verifyLocalSizes, verifyQuotedSizes } from "./canvas-multi-size-path.js";
 import { expect, type Page } from "@playwright/test";
 import type {
   CanvasNode,
@@ -129,6 +130,10 @@ export async function verifyGuidedImage(
     "表情调节",
   ]);
   await verifyColorGrade(page, source, toolbar, read);
+  await verifyLocalSizes(page, source, read);
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await picture.click({ position: { x: 20, y: 20 } });
   await toolbar.getByRole("button", { name: "超清", exact: true }).click();
   const upscale = page.getByRole("dialog", { name: "超清", exact: true });
   await upscale.getByRole("button", { name: "超清模式" }).click();
@@ -374,6 +379,7 @@ export async function verifyGuidedImage(
         },
       };
       state.images.default_model = model;
+      state.pricing.revision = 77;
       state.model_access = { ...state.model_access, [model]: true };
       state.pricing.published = [
         ...(state.pricing.published || []).filter(
@@ -392,19 +398,16 @@ export async function verifyGuidedImage(
       route.fulfill({
         json: {
           price_revision: 77,
-          items: [
-            {
+          items: route
+            .request()
+            .postDataJSON()
+            .items.map((item: { params: { resolution?: string } }) => ({
               allowed: true,
               priced: true,
-              exact_credits:
-                route.request().postDataJSON().items[0].params.resolution ===
-                "2K"
-                  ? "2.5"
-                  : "1",
+              exact_credits: item.params.resolution === "2K" ? "2.5" : "1",
               route_revision: "sample-route",
               price_revision_id: "sample-price",
-            },
-          ],
+            })),
         },
       }),
     );
@@ -584,6 +587,7 @@ export async function verifyGuidedImage(
     assert.equal(smart.postDataJSON().max_charge, "2.5");
     assert.equal(smart.postDataJSON().expected_revision, postedGraph!.revision);
     await verifyPortraitTools(routed, source, () => postedGraph!);
+    await verifyQuotedSizes(routed, source, () => postedGraph!);
     console.log(
       "PASS free 2× image upscale, requested detail and exact provider resolution, priced and revision-bound smart generation",
     );
