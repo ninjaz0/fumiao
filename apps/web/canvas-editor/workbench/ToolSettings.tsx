@@ -23,7 +23,6 @@ export const toolIcons = {
   style: Shapes,
   motion: Video,
 };
-export const directorTools = ["camera", "palette", "style", "motion"] as const;
 const presets = {
   camera: [
     "大远景",
