@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
+import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
 import { capacity } from "./capacity.js";
 import { ensureDerivativeQueued } from "./derivatives.js";
 import type { Platform } from "./platform.js";
@@ -45,19 +46,9 @@ async function cropCells(
   p: Platform,
   input: GridSource,
   cells: { row: number; col: number }[],
+  minimumCellPixels: number,
 ): Promise<GridCropResult[]> {
   const { rows, cols } = input;
-  requireValue(
-    Number.isInteger(rows) &&
-      Number.isInteger(cols) &&
-      rows >= 1 &&
-      cols >= 1 &&
-      rows <= 5 &&
-      cols <= 5 &&
-      rows * cols >= 2,
-    400,
-    "宫格行列应为 1 至 5，且至少包含两格",
-  );
   requireValue(
     cells.every(
       ({ row, col }) =>
@@ -87,7 +78,7 @@ async function cropCells(
     .raw()
     .toBuffer({ resolveWithObject: true });
   requireValue(
-    info.width >= cols * 4 && info.height >= rows * 4,
+    info.width >= cols * minimumCellPixels && info.height >= rows * minimumCellPixels,
     400,
     "图片分辨率过小，无法进行宫格裁切",
   );
@@ -118,7 +109,7 @@ async function cropCells(
         mime === "image/jpeg" ? cell.jpeg({ quality: 92 }) : cell.png()
       ).toBuffer();
       total += bytes.length;
-      await capacity(p.db, p.storage, total);
+      await capacity(p.db, p.storage, total, bytes.length);
       const id = randomUUID();
       const publicId = randomUUID().replaceAll("-", "");
       const objectKey = "crop-" + publicId;
@@ -188,9 +179,7 @@ export async function cropGridCell(
     400,
     "仅支持 2x2 或 3x3 宫格裁切",
   );
-  const [asset] = await cropCells(p, input, [
-    { row: input.row, col: input.col },
-  ]);
+  const [asset] = await cropCells(p, input, [{ row: input.row, col: input.col }], 4);
   return asset;
 }
 
@@ -202,11 +191,11 @@ export function splitGrid(
     Number.isInteger(input.rows) &&
       Number.isInteger(input.cols) &&
       input.rows >= 1 &&
-      input.rows <= 5 &&
+      input.rows <= maxCanvasGridAxis &&
       input.cols >= 1 &&
-      input.cols <= 5,
+      input.cols <= maxCanvasGridAxis,
     400,
-    "宫格行列应为 1 至 5",
+    `宫格行列应为 1 至 ${maxCanvasGridAxis}`,
   );
   return cropCells(
     p,
@@ -215,5 +204,6 @@ export function splitGrid(
       row: Math.floor(i / input.cols),
       col: i % input.cols,
     })),
+    1,
   );
 }

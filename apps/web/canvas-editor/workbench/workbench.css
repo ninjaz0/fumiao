@@ -1998,3 +1998,44 @@ span.fm-grid-cell {pointer-events:none;}
 @media(min-width:761px){.canvas-workspace[data-manager-open] .project-heading input{width:clamp(76px,calc(var(--wb-manager-width) - 169px),260px);}.canvas-workspace[data-manager-open] .wb-assets-link span{display:none;}}
 .wb-angle-controls footer select {min-width:0;max-width:40%;margin-right:auto;background:transparent;color:var(--cv-muted);font-size:12px;border:0;}
 @media(min-width:761px){.canvas-workspace[data-manager-open] .wb-manager-pop{top:136px;}}
+.wb-finished-menu[data-edit] {box-sizing:border-box;width:min(200px,calc(100vw - 16px));padding:4px;border-radius:12px;max-height:min(448px,55dvh);}
+.wb-finished-menu[data-edit]>small {display:block;padding:8px 10px 4px;color:var(--cv-muted);font-size:11px;font-weight:400;}
+.canvas-workspace .wb-finished-menu[data-edit]>button {display:flex;align-items:center;gap:8px;justify-content:flex-start;height:40px;padding:0 12px;border-radius:8px;font-size:13px;}
+.wb-finished-menu[data-edit] .wb-grid-chevron {margin-left:auto;color:var(--cv-muted);}
+.wb-finished-menu[data-edit]>button[aria-expanded=true] {background:var(--cv-hover);}
+.canvas-workspace .wb-grid-split-menu {position:fixed;z-index:70;right:auto;bottom:auto;box-sizing:border-box;width:177px;min-width:0;max-height:calc(100dvh - 8px);overflow-y:auto;padding:8px;border-radius:12px;display:grid;gap:4px;}
+.wb-split-presets {display:grid;grid-template-columns:repeat(4,1fr);}
+.canvas-workspace .wb-split-presets button {display:grid;place-content:center;padding:0;height:24px;font-size:12px;font-variant-numeric:tabular-nums;min-width:0;text-align:center;border-radius:5px;}
+.wb-split-caption {display:flex;align-items:center;justify-content:space-between;color:var(--cv-muted);font-size:11px;line-height:16px;}
+.wb-split-matrix {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;}
+.canvas-workspace .wb-split-matrix button {box-sizing:border-box;width:100%;min-width:0;height:auto;min-height:0;aspect-ratio:1;border:0;border-radius:2px;padding:0;background:var(--cv-soft);}
+.canvas-workspace .wb-split-matrix button[data-highlight] {background:color-mix(in srgb,var(--cv-focus) 38%,var(--cv-soft));}
+.canvas-workspace .wb-grid-split-menu button:focus-visible {outline:2px solid var(--cv-focus);outline-offset:-1px;}
+.canvas-workspace .wb-finished-trigger .wb-finished-menu {
+  position:absolute;
+  box-sizing:border-box;
+  right:auto;
+  transform:none;
+  max-width:calc(100vw - 12px);
+  overscroll-behavior:contain;
+}
+.wb-finished-menu[data-tools="预设"] {width:240px;padding:2px 4px;}
+.wb-finished-menu[data-tools="营销"] {width:280px;padding:4px;}
+.wb-finished-menu[data-tools="营销"]>small {display:block;padding:10px 12px 4px;color:var(--cv-muted);font-size:11px;}
+.canvas-workspace .wb-finished-menu:is([data-tools="预设"],[data-tools="营销"])>button {
+  display:flex;justify-content:flex-start;align-items:center;gap:8px;padding:0 12px;height:40px;
+  border-radius:8px;text-align:start;font-size:13px;
+}
+.canvas-workspace .wb-finished-menu[data-tools="营销"]>button {height:56px;}
+.wb-finished-menu :is(svg,.wb-marketing-item i) {flex:none;}
+.wb-marketing-item {display:grid;gap:3px;min-width:0;}
+.wb-marketing-item i {margin-left:4px;color:var(--cv-focus);font-style:normal;font-size:11px;}
+.wb-marketing-item small {overflow:hidden;text-overflow:ellipsis;color:var(--cv-muted);font-size:11px;font-weight:400;}
+.canvas-workspace .wb-finished-menu[data-tools="AI 助手"] {
+  display:grid;justify-items:start;gap:4px;min-width:0;width:max-content;padding:0;border:0;background:transparent;box-shadow:none;
+}
+.canvas-workspace .wb-finished-menu[data-tools="AI 助手"]>button {
+  width:max-content;display:flex;align-items:center;gap:6px;padding:0 12px;height:32px;
+  border-radius:18px;background:var(--cv-soft);font-size:13px;
+}
+.canvas-workspace .wb-finished-menu[data-tools="AI 助手"]>button:hover {background:var(--cv-hover);}

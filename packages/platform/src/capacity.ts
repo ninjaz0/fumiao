@@ -6,9 +6,9 @@ export const JOB_RESERVE = 64 << 20;
 export const EXPORT_RESERVE = 256 << 20;
 export const capacityMessage = "空间不足，请先清理素材或作品";
 
-/** A cheap preflight; the deferred database constraint is the authoritative
- * concurrent quota check. Include this transaction's uncommitted deltas. */
-export async function capacity(sql: Sql, storage: Storage, extra: number) {
+/** Include the whole unregistered batch in the quota. Physical free space already
+ * reflects previous writes. The deferred database constraint enforces concurrent changes. */
+export async function capacity(sql: Sql, storage: Storage, extra: number, bytesToWrite = extra) {
   const row = await one(
     sql,
     `SELECT c.used+COALESCE(d.used_delta,0) AS used,
@@ -22,7 +22,7 @@ export async function capacity(sql: Sql, storage: Storage, extra: number) {
   );
   if (storage.availableBytes)
     requireValue(
-      (await storage.availableBytes()) >= Math.max(0, extra) + (1 << 30),
+      (await storage.availableBytes()) >= Math.max(0, bytesToWrite) + (1 << 30),
       507,
       capacityMessage,
     );

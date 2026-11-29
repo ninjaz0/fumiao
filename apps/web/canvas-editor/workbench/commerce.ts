@@ -20,6 +20,7 @@ export type CommerceRequest = {
   unit?: string;
   total?: string;
   quote?: MediaQuote;
+  native4K?: boolean;
   generate: boolean;
 };
 
@@ -62,12 +63,20 @@ export function useCommerceQuote(
     height: number;
     resolution: string;
     count: number;
+    native4K?: boolean;
   },
 ) {
   const { refs, width, height, resolution, count } = selection;
-  const settings = models.map(([id]) =>
-    imageEditSettings(studio, id, refs, width, height, resolution),
-  );
+  const settings = models.map(([id]) => {
+    const values = studio.model_forms[id]?.fields.resolution?.enum;
+    const size = values?.find(v => typeof v === "string" && v.toUpperCase() === resolution.toUpperCase());
+    const settings = imageEditSettings(studio, id, refs, width, height, typeof size === "string" ? size : resolution);
+    if (!selection.native4K) return settings;
+    const nativeSize = /^(\d+)[x×](\d+)$/i.exec(String(settings.params.size ?? ""));
+    const delivers4K = String(settings.params.resolution ?? "").toUpperCase() === "4K" ||
+      (nativeSize && Math.max(Number(nativeSize[1]), Number(nativeSize[2])) >= 3840);
+    return delivers4K ? settings : { ...settings, reason: "此模型不支持超清（4K）" };
+  });
   const candidates = settings.flatMap(s => {
     const candidate = commerceCandidate(s, refs);
     return candidate ? [candidate] : [];
@@ -139,6 +148,7 @@ export function useCommerceQuote(
     unit,
     total,
     authorized,
+    canSaveDraft: !selection.native4K || Boolean(offer && !offer.reason),
     cost:
       total !== undefined
         ? (authorized ? "✦ " : "积分不足 · ") + total

@@ -5,7 +5,6 @@ export function GridCropModal({
   mediaId,
   defaultLayout = "3x3",
   onCrop,
-  onSplit,
   onClose,
 }: {
   mediaId: string;
@@ -16,7 +15,6 @@ export function GridCropModal({
     row: number;
     col: number;
   }) => Promise<void>;
-  onSplit?: (rows: number, cols: number) => Promise<void>;
   onClose: () => void;
 }) {
   const [layout, setLayout] = useState<"2x2" | "3x3">(defaultLayout);
@@ -26,34 +24,18 @@ export function GridCropModal({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [whole, setWhole] = useState(Boolean(onSplit));
-  const [rows, setRows] = useState(3);
-  const [cols, setCols] = useState(3);
   const size: 2 | 3 = layout === "2x2" ? 2 : 3;
-  const rowCount = whole ? rows : size;
-  const colCount = whole ? cols : size;
 
   const cells: { row: number; col: number; index: number }[] = [];
-  for (let r = 0; r < rowCount; r++) {
-    for (let c = 0; c < colCount; c++) {
-      cells.push({ row: r, col: c, index: r * colCount + c + 1 });
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      cells.push({ row: r, col: c, index: r * size + c + 1 });
     }
   }
 
   return (
     <div className="fm-grid-crop">
-      {onSplit && <div className="fm-grid-crop-toolbar" role="group" aria-label="切分方式">
-        <button disabled={busy} aria-pressed={whole} onClick={()=>setWhole(true)}>整图切分</button>
-        <button disabled={busy} aria-pressed={!whole} onClick={()=>setWhole(false)}>裁切单格</button>
-      </div>}
-      {whole ? <div className="fm-grid-crop-toolbar">
-        <label>行数 <select disabled={busy} value={rows} onChange={e=>setRows(Number(e.target.value))}>
-          {[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}
-        </select></label>
-        <label>列数 <select disabled={busy} value={cols} onChange={e=>setCols(Number(e.target.value))}>
-          {[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}
-        </select></label>
-      </div> : <div className="fm-grid-crop-toolbar">
+      <div className="fm-grid-crop-toolbar">
         <span>选择宫格布局：</span>
         <button
           type="button"
@@ -77,18 +59,17 @@ export function GridCropModal({
           <Grid3X3 size={15} />
           3×3 九宫格
         </button>
-      </div>}
+      </div>
       <div className="fm-grid-crop-stage">
         <img src={`/media/${mediaId}`} alt="宫格分镜预览图" />
         <div
           className="fm-grid-crop-overlay"
           style={{
-            gridTemplateColumns: `repeat(${colCount}, 1fr)`,
-            gridTemplateRows: `repeat(${rowCount}, 1fr)`,
+            gridTemplateColumns: `repeat(${size}, 1fr)`,
+            gridTemplateRows: `repeat(${size}, 1fr)`,
           }}
         >
           {cells.map((cell) => {
-            if (whole) return <span className="fm-grid-cell" key={cell.index}>#{cell.index}</span>;
             const active =
               cell.row === selected.row && cell.col === selected.col;
             return (
@@ -112,24 +93,23 @@ export function GridCropModal({
         </p>
       )}
       <div className="dialog-actions">
-        {whole ? <span>{cells.length} 张独立图片</span> : <span>
+        <span>
           已选第 {selected.row * size + selected.col + 1} 格（第{" "}
           {selected.row + 1} 行第 {selected.col + 1} 列）
-        </span>}
+        </span>
         <div className="fm-grid-crop-btns">
-          <button type="button" className="secondary" disabled={busy} onClick={onClose}>
+          <button type="button" className="secondary" onClick={onClose}>
             取消
           </button>
           <button
             type="button"
             className="primary"
-            disabled={busy || whole && cells.length < 2}
+            disabled={busy}
             onClick={async () => {
               setBusy(true);
               setError("");
               try {
-                if (whole && onSplit) await onSplit(rows,cols);
-                else await onCrop({
+                await onCrop({
                   rows: size,
                   cols: size,
                   row: selected.row,
@@ -144,7 +124,7 @@ export function GridCropModal({
             }}
           >
             <Crop size={15} />
-            {busy ? "切分中…" : whole ? "切分到画布" : onSplit ? "裁切为新图片" : "裁切为新参考图 / 首帧"}
+            {busy ? "裁切中…" : "裁切为新参考图 / 首帧"}
           </button>
         </div>
       </div>
