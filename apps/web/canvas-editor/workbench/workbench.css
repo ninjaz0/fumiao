@@ -1903,3 +1903,5 @@ span.fm-grid-cell {pointer-events:none;}
 .wb-asset-peek figcaption {padding:6px 3px 2px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:12px;}
 @keyframes wb-asset-peek-in {from{opacity:0;transform:translateX(-4px);}to{opacity:1;transform:translateX(0);}}
 @media(prefers-reduced-motion:reduce){.wb-asset-peek{animation:none;}}
+.wb-oncanvas .wb-guided-prompt select {flex:0 1 auto;min-width:0;max-width:min(140px,24vw);border:0;border-radius:7px;background:var(--cv-soft);color:inherit;padding:5px;font:inherit;}
+.wb-oncanvas .wb-guided-size {max-width:25%;overflow:hidden;text-overflow:ellipsis;}

@@ -10,6 +10,7 @@ import { acceptsCanvasEdge,tailParentNode } from "@fumiao/plugin-sdk/canvas-port
 import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { ParameterFields } from "../studio/ParameterFields";
 import { useMediaQuote } from "./useMediaQuote";
+import type { MediaQuote } from "../studio/state";
 import type { CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import type { DirectorAudioInputs, DirectorShotInputs } from "@fumiao/web-compat/director.js";
 import { PluginNodeForm, PluginNodePorts, PluginNodeOutputs } from "./PluginNode";
@@ -1185,7 +1186,11 @@ export function CanvasWorkspace({
     Object.keys(studio.video_models || {}).find(availableModel) || "";
   const videoReferenceModel = Object.keys(studio.video_models || {}).find(id=>availableModel(id) &&
     (studio.model_forms[id]?.references?.counts?.video??0)>0);
-  const imageReferenceModel=[defaultImageModel,...Object.keys(studio.images.models||{})].find(id=>availableModel(id)&&(studio.model_forms[id]?.references?.max??0)>0&&(studio.model_forms[id]?.references?.counts?.image??1)>0);
+  const imageReferenceChoices = Object.entries(studio.images.models || {}).filter(([id]) => {
+    const refs = studio.model_forms[id]?.references;
+    return availableModel(id) && refs && refs.max > 0 && (refs.counts?.image ?? 1) > 0;
+  }).sort(([left], [right]) => Number(right === defaultImageModel) - Number(left === defaultImageModel));
+  const imageReferenceModel = imageReferenceChoices[0]?.[0];
   const imagesEnabled = Object.keys(studio.images.models || {}).some(availableModel);
   const rawModelChoices = Object.entries(single?.type==='image' ? studio.images.models || {} : studio.video_models || {}).filter(([model])=>availableModel(model));
   const requestedModel = single?.params.model || (single?.type === 'image' ? (defaultImageModel || 'gpt-image-2.6-sunburst') : defaultVideoModel);
@@ -2316,7 +2321,7 @@ export function CanvasWorkspace({
       setGuided(null);
       return;
     }
-    const model = imageReferenceModel || defaultImageModel || "";
+    const model = prepared.model || imageReferenceModel || defaultImageModel || "";
     const h = Math.max(
       80,
       Math.min(300, Math.round((320 * prepared.height) / prepared.width)),
@@ -2358,6 +2363,7 @@ export function CanvasWorkspace({
       target.params.ratio = ratios.reduce((a, b) =>
         distance(a) < distance(b) ? a : b,
       );
+    if(prepared.generationRatio) target.params.ratio=prepared.generationRatio;
     if (published(model) && form) {
       const { seconds: _duration, ...defaults } = normalizeForm(form, {
         ratio: target.params.ratio,
@@ -2385,6 +2391,17 @@ export function CanvasWorkspace({
     setGuided(null);
     selectOne(target.id);
     requestAnimationFrame(() => reveal(target));
+    if(prepared.authorization){
+      setSubmitting(target.id);
+      try {
+        await requestCandidates(target.id,1,prepared.authorization);
+        notify("已加入生成队列");
+      } catch(e) {
+        notify("已保存生成节点。"+(e as Error).message);
+      } finally {
+        setSubmitting(null);
+      }
+    }
   }
   function savePose(stage: Stage) {
     if (!poseInput) return;
@@ -3052,6 +3069,40 @@ export function CanvasWorkspace({
       if (fileRef.current) fileRef.current.value = "";
     }
   };
+  async function requestCandidates(
+    nid: string,
+    count: number,
+    authorization?: MediaQuote | Pick<MediaQuote, "price_revision">,
+    requiresQuote = false,
+  ) {
+    const rev = await doc.flush();
+    const storageKey = `fm-canvas-candidates-${studio.me.id}-${project.id}-${nid}`;
+    let pending;
+    try {
+      pending = JSON.parse(localStorage.getItem(storageKey) || "null");
+    } catch {}
+    if (!pending) {
+      if (requiresQuote && !authorization) throw new Error("请确认当前线路报价");
+      pending = {
+        uid: crypto.randomUUID(),
+        expected_revision: rev,
+        price_revision: studio.pricing.revision,
+        count,
+        ...authorization,
+      };
+      localStorage.setItem(storageKey, JSON.stringify(pending));
+    }
+    try {
+      await api(`/api/canvases/${project.id}/nodes/${nid}/candidates`, pending);
+      localStorage.removeItem(storageKey);
+    } catch (e) {
+      if (e instanceof ApiError && e.status < 500)
+        localStorage.removeItem(storageKey);
+      if (e instanceof ApiError && e.status === 409) await fetchRuns();
+      throw e;
+    }
+    await fetchRuns();
+  }
   const submit = async () => {
     setConfirmCandidates(false);
     if (!single || submitting) return;
@@ -3063,27 +3114,7 @@ export function CanvasWorkspace({
     if (!single.active_job && !directorReference && !directorVideo) edit(nid, { use_media: false });
     setSubmitting(nid);
     try {
-      const rev = await doc.flush();
-      const storageKey = `fm-canvas-candidates-${studio.me.id}-${project.id}-${nid}`;
-      let pending;
-      try {
-        pending = JSON.parse(localStorage.getItem(storageKey) || "null");
-      } catch {}
-      if (!pending) {
-        if (nativeMedia && !nativeQuote?.authorization) throw new Error("请确认当前线路报价");
-        pending = { uid: crypto.randomUUID(), expected_revision: rev, price_revision:studio.pricing.revision, count: candidateCount, ...nativeQuote?.authorization };
-        localStorage.setItem(storageKey, JSON.stringify(pending));
-      }
-      try {
-        await api(`/api/canvases/${project.id}/nodes/${nid}/candidates`, pending);
-        localStorage.removeItem(storageKey);
-      } catch (e) {
-        if (e instanceof ApiError && e.status < 500)
-          localStorage.removeItem(storageKey);
-        if (e instanceof ApiError && e.status === 409) await fetchRuns();
-        throw e;
-      }
-      await fetchRuns();
+      await requestCandidates(nid,candidateCount,nativeQuote?.authorization,nativeMedia);
       notify("已加入生成队列");
     } catch (e) {
       notify((e as Error).message);
@@ -5062,7 +5093,7 @@ export function CanvasWorkspace({
           <div className="dialog-actions"><button onClick={()=>{edit(stackGallery,{stack_collapsed:false});setStackGallery(null);}}>展开堆叠到画布</button></div>
         </Modal>;
       })()}
-      {guided&&<Modal title={guided.tool} wide onCanvas onClose={()=>{void flow.setViewport(guided.viewport,cameraMotion());setGuided(null)}}><GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} save={saveGuided}/></Modal>}
+      {guided&&<Modal title={guided.tool} wide onCanvas onClose={()=>{void flow.setViewport(guided.viewport,cameraMotion());setGuided(null)}}><GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} save={saveGuided} studio={studio} models={imageReferenceChoices}/></Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
       {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
         <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>

@@ -22,14 +22,20 @@ export async function verifyGuidedImage(
   const picture = page.locator(
     '.react-flow__node[data-id="' + source.id + '"]',
   );
-  await page.getByRole("button",{name:"资产管理",exact:true}).click();
-  const manager=page.getByRole("complementary",{name:"资产管理"});
-  const asset=manager.getByRole("button",{name:source.title,exact:true});
+  await page.getByRole("button", { name: "资产管理", exact: true }).click();
+  const manager = page.getByRole("complementary", { name: "资产管理" });
+  const asset = manager.getByRole("button", {
+    name: source.title,
+    exact: true,
+  });
   await asset.hover();
-  await expect(page.locator(".wb-asset-peek img")).toHaveJSProperty("naturalWidth",420);
+  await expect(page.locator(".wb-asset-peek img")).toHaveJSProperty(
+    "naturalWidth",
+    420,
+  );
   await asset.click();
   await expect(page.locator(".wb-asset-peek")).toHaveCount(0);
-  await manager.getByRole("button",{name:"关闭资产管理"}).click();
+  await manager.getByRole("button", { name: "关闭资产管理" }).click();
   const toolbar = page.getByRole("toolbar", { name: "节点操作", exact: true });
   const labels = await toolbar
     .locator(".wb-finished-trigger>button")
@@ -49,12 +55,25 @@ export async function verifyGuidedImage(
     "全屏",
     "下载",
   ]);
-  const more=toolbar.getByRole("button",{name:"更多工具",exact:true});
+  const more = toolbar.getByRole("button", { name: "更多工具", exact: true });
   await more.click();
-  await expect(toolbar.locator(".wb-finished-menu button")).toHaveText(["消除笔","裁剪与旋转","标注","宫格切分","多图融合","智能多尺寸","智能打光","图片调色","人像质感","表情调节"]);
+  await expect(toolbar.locator(".wb-finished-menu button")).toHaveText([
+    "消除笔",
+    "裁剪与旋转",
+    "标注",
+    "宫格切分",
+    "多图融合",
+    "智能多尺寸",
+    "智能打光",
+    "图片调色",
+    "人像质感",
+    "表情调节",
+  ]);
   await more.click();
   await toolbar.getByRole("button", { name: "智能改图", exact: true }).click();
   const smart = page.getByRole("dialog", { name: "智能改图", exact: true });
+  if (await smart.getByLabel("编辑模型").count())
+    await smart.getByLabel("编辑模型").selectOption("");
   await expect(
     smart.getByRole("button", { name: "标记", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -82,6 +101,8 @@ export async function verifyGuidedImage(
   await picture.click({ position: { x: 30, y: 20 } });
   await toolbar.getByRole("button", { name: "扩图", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "扩图", exact: true });
+  if (await panel.getByLabel("编辑模型").count())
+    await panel.getByLabel("编辑模型").selectOption("");
   await panel.getByRole("button", { name: "1:1", exact: true }).click();
   await panel.getByLabel("扩图倍率").selectOption("2");
   await panel
@@ -153,11 +174,9 @@ export async function verifyGuidedImage(
   await page.keyboard.press("Shift+1");
   await page
     .locator('.react-flow__node[data-id="' + target.id + '"]')
-    .click({ button:"right", position: { x: 23, y: 20 } });
+    .click({ button: "right", position: { x: 23, y: 20 } });
   await page.locator(".wb-context-media summary").click();
-  await page
-    .getByRole("button", { name: "应用重绘结果", exact: true })
-    .click();
+  await page.getByRole("button", { name: "应用重绘结果", exact: true }).click();
   await expect
     .poll(async () =>
       (await read()).document.nodes.some(
@@ -208,4 +227,119 @@ export async function verifyGuidedImage(
   console.log(
     "PASS original finished-image toolbar, outpaint PNG geometry and alpha, protected-pixel compositing, and contextual assistant draft",
   );
+  // Use an isolated browser price and intercept submission so this path never consumes provider credits.
+  const routed = await page.context().newPage();
+  try {
+    let model = "";
+    const initial = await read();
+    let postedGraph: Project | undefined;
+    await routed.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      const state = await response.json();
+      model =
+        Object.keys(state.images.models).find(
+          (id) => state.model_forms[id]?.references?.max > 0,
+        ) ?? "";
+      assert.ok(model);
+      state.images.configured = true;
+      state.model_forms[model] = { ...state.model_forms[model], canvas: true };
+      state.model_access = { ...state.model_access, [model]: true };
+      state.pricing.published = [
+        ...(state.pricing.published || []).filter(
+          (p: { model: string }) => p.model !== model,
+        ),
+        { model, price: { kind: "image" } },
+      ];
+      state.credits = {
+        ...state.credits,
+        available: 100,
+        exact: { ...state.credits.exact, available: "100" },
+      };
+      await route.fulfill({ response, json: state });
+    });
+    await routed.route("**/api/quotes/batch*", (route) =>
+      route.fulfill({
+        json: {
+          price_revision: 77,
+          items: [
+            {
+              allowed: true,
+              priced: true,
+              exact_credits: "2.5",
+              route_revision: "sample-route",
+              price_revision_id: "sample-price",
+            },
+          ],
+        },
+      }),
+    );
+    await routed.route("**/nodes/*/candidates*", (route) =>
+      route.fulfill({ json: {} }),
+    );
+    await routed.route("**/canvases/*/document*", async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      const draft = route.request().postDataJSON();
+      assert.equal(draft.expected_revision, initial.revision);
+      postedGraph = {
+        ...initial,
+        title: draft.title,
+        document: draft.document,
+        revision: draft.expected_revision + 1,
+      };
+      await route.fulfill({ json: postedGraph });
+    });
+    await routed.setViewportSize({ width: 1494, height: 900 });
+    await routed.goto("/canvas/" + projectId + "?workspace=" + workspace);
+    await routed.locator(".canvas-workspace").focus();
+    await routed.keyboard.press("Shift+1");
+    await routed
+      .locator('.react-flow__node[data-id="' + source.id + '"]')
+      .click({ position: { x: 20, y: 20 } });
+    await routed.getByRole("button", { name: "智能改图", exact: true }).click();
+    const editing = routed.getByRole("dialog", {
+      name: "智能改图",
+      exact: true,
+    });
+    await editing.getByLabel("编辑模型").selectOption(model);
+    await editing.getByLabel("描述你想如何调整图片").fill("整幅画面变成傍晚");
+    await expect(editing.getByText("✦ 2.5")).toBeVisible();
+    const posted = routed.waitForRequest(
+      (r) =>
+        new URL(r.url()).pathname.endsWith("/candidates") &&
+        r.method() === "POST",
+      { timeout: 10000 },
+    );
+    await editing
+      .getByRole("button", { name: "生成图片", exact: true })
+      .click();
+    const req = await posted,
+      body = req.postDataJSON();
+    assert.ok(postedGraph);
+    const doc = postedGraph,
+      node = doc.document.nodes.find(
+        (n) => n.id === new URL(req.url()).pathname.split("/").at(-2),
+      );
+    assert.ok(
+      node?.prompt.includes("整幅画面") &&
+        doc.document.edges.some(
+          (e) => e.source === source.id && e.target === node.id,
+        ),
+    );
+    assert.deepEqual(
+      [
+        body.count,
+        body.expected_revision,
+        body.price_revision,
+        body.max_charge,
+        body.route_revision,
+        body.price_revision_id,
+      ],
+      [1, doc.revision, 77, "2.5", "sample-route", "sample-price"],
+    );
+    console.log(
+      "PASS prompt-only full-image edit, direct one-click generation request and price/revision enforcement",
+    );
+  } finally {
+    await routed.close();
+  }
 }
