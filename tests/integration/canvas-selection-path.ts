@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { verifyCanvasGridSplit, verifyLegacyGridCrop } from "./canvas-grid-split-path.js";
 import { verifyImageCrop } from "./canvas-media-crop-path.js";
+import { verifyLegacyModelSelection } from "./canvas-legacy-model-path.js";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyCanvasSelection(
@@ -359,7 +360,9 @@ export async function verifyCanvasSelection(
     page.locator('.react-flow__node[data-id="' + edited.id + '"]'),
   ).toBeVisible();
   await verifyImageCrop(page, image, () => read());
-  await verifyLegacyGridCrop(page, await create("旧宫格分镜 " + stamp), headers, image);
+  const legacyProject = await create("旧宫格分镜 " + stamp);
+  await verifyLegacyGridCrop(page, legacyProject, headers, image);
+  await verifyLegacyModelSelection(page, legacyProject, asset);
   console.log(
     "PASS selection layout, stack drag and persistence, guarded cross-canvas copy, and rotated, cropped, annotated image pixels",
   );

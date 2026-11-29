@@ -77,3 +77,59 @@ test("native trim and crop preserve private video display geometry and audio, in
   }
   assert.deepEqual(await renderSize("rotated", { preserveResolution: true }), [576, 768]);
 });
+
+test("native audio at 0.10× and 10× preserves duration, stereo pitches and sample rate within the clip limits", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "native-audio-speed-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const key = "stereo";
+  const sampleRate = 96000;
+  execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i",
+    `aevalsrc=0.2*sin(2*PI*440*t)|0.2*sin(2*PI*660*t):s=${sampleRate}:d=31:c=stereo`,
+    "-c:a", "pcm_s16le", "-f", "wav", join(dir, key),
+  ]);
+  const storage = new DiskStorage(dir);
+  const asset = { object_key: key, size: (await stat(join(dir, key))).size };
+  const signal = new AbortController().signal;
+  for (const speed of [0.1, 10]) {
+    await renderCanvasMedia(storage, asset, { output: "audio", preserveAudio: true, start: 1, end: 5, speed }, signal, async (path, mime) => {
+      assert.equal(mime, "audio/wav");
+      const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries",
+        "stream=codec_type,sample_rate,channels:format=duration", "-of", "json", path], { encoding: "utf8" }));
+      assert.deepEqual(probe.streams, [{ codec_type: "audio", sample_rate: String(sampleRate), channels: 2 }]);
+      const expected = 4 / speed;
+      assert.ok(Math.abs(Number(probe.format.duration) - expected) < 0.001, `expected ${expected}s at ${speed}×`);
+      const audio = execFileSync("ffmpeg", ["-v", "error", "-ss", String(expected / 2 - 0.1), "-i", path,
+        "-t", "0.2", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]);
+      const crossings = [0, 0];
+      for (let i = 0; i < 2; i++) {
+        for (let offset = 4 + i * 2; offset < audio.length; offset += 4) {
+          if (audio.readInt16LE(offset - 4) <= 0 && audio.readInt16LE(offset) > 0) crossings[i]++;
+        }
+      }
+      for (const [channel, pitch] of [440, 660].entries()) {
+        assert.ok(Math.abs(crossings[channel] / 0.2 - pitch) < 10, `channel ${channel} must retain ${pitch} Hz at ${speed}×`);
+      }
+    });
+  }
+
+  // The edited-audio importer accepts 80 ms and longer. Keep the boundary sample-accurate at 10×.
+  await renderCanvasMedia(storage, asset, { output: "audio", preserveAudio: true, start: 1, end: 1.8, speed: 10 }, signal, async path => {
+    const audio = execFileSync("ffmpeg", ["-v", "error", "-i", path, "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]);
+    assert.ok(Math.abs(audio.length / (sampleRate * 2 * 2) - 0.08) < 0.0001);
+    assert.ok(audio.some(byte => byte !== 0));
+  });
+
+  const unexpectedOutput = async () => { assert.fail("invalid speed request must not produce output"); };
+  for (const output of ["video", "audio"]) {
+    for (const speed of [0.1, 0.24, 4.01, 10]) {
+      await assert.rejects(renderCanvasMedia(storage, asset, { output, speed, end: 4 }, signal, unexpectedOutput), /剪辑参数无效/);
+    }
+  }
+  for (const speed of [0.09, 10.01]) {
+    await assert.rejects(renderCanvasMedia(storage, asset, { output: "audio", preserveAudio: true, speed }, signal, unexpectedOutput), /剪辑参数无效/);
+  }
+  await assert.rejects(renderCanvasMedia(storage, asset, { output: "audio", preserveAudio: true, start: 1, end: 1.79, speed: 10 }, signal, unexpectedOutput), /0.08 秒/);
+  await assert.rejects(renderCanvasMedia(storage, asset, { output: "audio", preserveAudio: true, speed: 0.1 }, signal, unexpectedOutput), /5 分钟/);
+  await assert.rejects(renderCanvasMedia(storage, asset, { output: "audio", preserveAudio: true, speed: 0.1, end: 20 }, signal, unexpectedOutput), /容量限制/);
+});

@@ -47,11 +47,16 @@ const editSchema = z
       .optional(),
   })
   .strict();
+const nativeAudioSchema = editSchema.extend({
+  output: z.literal("audio"),
+  preserveAudio: z.literal(true),
+  speed: z.number().min(0.1).max(10).default(1),
+});
 const posterSchema = editSchema.pick({ start: true, end: true }).extend({
   output: z.literal("gif"),
   posterRatio: z.number().finite().positive().optional(),
 }).strict();
-const clipSchema = z.union([editSchema, posterSchema]);
+const clipSchema = z.union([editSchema, nativeAudioSchema, posterSchema]);
 const inputFlags = [
   "-protocol_whitelist",
   "file",
@@ -66,9 +71,17 @@ const posterPixels = 1920 * 1080;
 let processing = 0;
 
 function tempo(speed: number) {
-  if (speed < 0.5) return ["atempo=0.5", "atempo=" + speed * 2];
-  if (speed > 2) return ["atempo=2", "atempo=" + speed / 2];
-  return ["atempo=" + speed];
+  const stages: string[] = [];
+  while (speed < 0.5) {
+    stages.push("atempo=0.5");
+    speed *= 2;
+  }
+  while (speed > 2) {
+    stages.push("atempo=2");
+    speed /= 2;
+  }
+  stages.push("atempo=" + speed);
+  return stages;
 }
 async function metadata(path: string, signal: AbortSignal) {
   const result: {
@@ -241,8 +254,10 @@ export async function renderCanvasMedia(
       return;
     }
     // FFmpeg uses microseconds. Decimal endpoints such as 0.21–0.29 must retain their full 80 ms.
+    const outputDuration = span / edit.speed;
     requireValue(
-      Math.round(span * 1_000_000) >= 80_000 && span <= 300.05 && span / edit.speed <= 300.05,
+      Math.round(span * 1_000_000) >= 80_000 && span <= 300.05 && outputDuration <= 300.05 &&
+        (!edit.preserveAudio || Math.round(outputDuration * 1_000_000) >= 80_000),
       400,
       "剪辑后的素材时长需在 0.08 秒到 5 分钟之间",
     );
@@ -296,11 +311,16 @@ export async function renderCanvasMedia(
       "-i",
       input,
     ];
-    const audioFilters=tempo(edit.speed);
+    const audioFilters = tempo(edit.speed);
+    if (edit.preserveAudio && edit.speed !== 1) {
+      // Flush each atempo stage's overlap window, then cut to the duration the user confirmed.
+      audioFilters.unshift("apad=pad_dur=0.5");
+      audioFilters.push("atrim=duration=" + outputDuration);
+    }
     if(edit.audioStem){
       requireValue(!video && meta.audio,400,"请选择包含声音的视频或音频");
       audioFilters.unshift("aresample=48000", "arnndn=m=rnnoise-voice.rnnn:mix="+(edit.audioStem==="voice"?1:-1));
-      audioFilters.push("apad","atrim=duration="+span/edit.speed);
+      audioFilters.push("apad","atrim=duration="+outputDuration);
     }
     let audioArgs: string[] = [];
     if (edit.preserveResolution) {
@@ -387,7 +407,7 @@ export async function renderCanvasMedia(
         [
           ...(edit.reverse ? [] : filters),
           "setpts=(PTS-STARTPTS)/" + edit.speed,
-          ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${span/edit.speed}`]:["fps="+meta.fps]),
+          ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${outputDuration}`]:["fps="+meta.fps]),
         ].join(","),
         "-c:v",
         "libx264",
@@ -419,7 +439,7 @@ export async function renderCanvasMedia(
     requireValue(
       size > 0 &&
         size < maxBytes &&
-        Math.abs(finished.duration - span / edit.speed) < 0.25,
+        Math.abs(finished.duration - outputDuration) < 0.25,
       413,
       "剪辑结果超过容量限制或素材不完整",
     );

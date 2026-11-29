@@ -2046,6 +2046,10 @@ span.fm-grid-cell {pointer-events:none;}
   top:clamp(58px,calc(var(--cv-node-bottom) + 16px),calc(100% - 116px));
 }
 @media(min-width:761px){.canvas-workspace[data-manager-open] .wb-audio-edit-anchor {--audio-inset:calc(var(--wb-manager-width) + 8px);}}
+.wb-audio-edit-anchor[data-speed] {
+  --audio-width:min(408px,calc(100% - var(--audio-inset) - 8px));
+  top:clamp(58px,calc(var(--cv-node-bottom) + 12px),max(58px,calc(100% - 268px)));
+}
 .wb-pending-audio-edge {position:absolute;overflow:visible;pointer-events:none;fill:none;stroke:var(--cv-line);stroke-width:2;}
 .wb-pending-audio {position:absolute;display:grid;place-content:center;justify-items:center;gap:12px;border-radius:14px;background:var(--cv-surface);color:var(--cv-muted);pointer-events:none;}
 .wb-pending-audio svg {animation:wb-audio-spin 1s linear infinite;}
