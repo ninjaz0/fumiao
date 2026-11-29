@@ -168,6 +168,9 @@ export async function verifyFusionBoard(page: Page, source: CanvasNode, read: ()
   const overlay = (await items())[1];
   assert.deepEqual([overlay.name, overlay.x, overlay.y], [name, 0, 0]);
   assert.notEqual(overlay.media, source.media_id);
+  await page.reload();
+  await fit(page);
+  await button(card(page, board.id), "打开图层编辑").click();
   await button(panel, "添加图片").first().click();
   await button(panel, "从资产库添加").click();
   const picker = page.getByRole("dialog", {

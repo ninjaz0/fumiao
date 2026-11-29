@@ -535,7 +535,19 @@ export default function FusionEditor({
     </aside>;
   }
   function auxiliary() {
-    const matches = picking ? assets.filter(a => a.kind === "image" && a.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) : [];
+    const matches = new Map<string, WorkAsset>();
+    if (picking) {
+      const query = search.trim().toLocaleLowerCase();
+      for (const asset of assets) {
+        if (asset.kind === "image" && asset.title.toLocaleLowerCase().includes(query)) matches.set(asset.id, asset);
+      }
+      // Older uploads have no library title. The board retains the name used when importing the layer.
+      for (const item of items) {
+        if (item.kind === "image" && item.name.toLocaleLowerCase().includes(query)) {
+          matches.set(item.media, { id: item.media, kind: item.kind, title: item.name });
+        }
+      }
+    }
     const editTitle = editing?.item.name.replace(rasterExtension, "") || "图层";
     return <>
       <input ref={fileInput} type="file" aria-label="上传融合图片" hidden multiple
@@ -547,10 +559,10 @@ export default function FusionEditor({
       {picking && <FusionDialog title="从资产库添加" className="wb-fusion-subdialog wb-fusion-picker" close={() => setPicking(false)}>
         <header><h2>从资产库添加</h2><Action icon={X} label="关闭资产库" onClick={() => setPicking(false)} /></header>
         <label className="wb-fusion-search"><Search size={16} /><input aria-label="搜索图片" placeholder="搜索图片" value={search} onChange={e => setSearch(e.currentTarget.value)} /></label>
-        <div className="wb-fusion-assets">{matches.map(asset => <button type="button" key={asset.id} className="wb-fusion-asset" data-asset-id={asset.id}
+        <div className="wb-fusion-assets">{Array.from(matches.values(), asset => <button type="button" key={asset.id} className="wb-fusion-asset" data-asset-id={asset.id}
           disabled={busy} onClick={() => void run(() => addAssets([asset]))}>
           <img src={"/media/" + encodeURIComponent(asset.id) + "?variant=thumb"} loading="lazy" alt="" /><span>{asset.title}</span></button>)}</div>
-        {!matches.length && <p>{search ? "没有匹配的图片" : "暂无图片"}</p>}
+        {!matches.size && <p>{search ? "没有匹配的图片" : "暂无图片"}</p>}
         {error && <p role="alert">{error}</p>}
       </FusionDialog>}
       {editing && <FusionDialog title={editing.tool} className="wb-fusion-subdialog wb-fusion-layer-editor" close={() => setLayerEdit(null)}>
