@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { chromium, expect } from "@playwright/test";
+import { build } from "esbuild";
+import { OriginalCanvases, canvasConflict } from "@fumiao/original-api/canvases.js";
+import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
+import { newNode } from "../../apps/web/canvas-editor/types.js";
+import { chatsFixture } from "../helpers/chats.js";
+
+test("旧画布直接进入画布，双标签可往返文档，保存保留历史镜头与导演台数据", async (t) => {
+  const f = await chatsFixture();
+  let closeBrowser: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    await closeBrowser?.();
+    await f.cleanup();
+  });
+  await f.db.query(
+    "INSERT INTO studio_plugin_profile(mode) VALUES('compatible') ON CONFLICT DO NOTHING",
+  );
+
+  const canvases = new OriginalCanvases(f.p);
+  const created = await canvases.create(
+    f.admin,
+    { title: "旧画布双标签验收" },
+    String(f.workspace.public_id),
+  );
+  const script = await new OriginalScriptDocuments(f.p).create(f.admin, { path: "开场.md", body_md: "雨后的街灯" }, String(f.workspace.public_id));
+  const saved = await canvases.save(
+    f.admin,
+    created.id,
+    {
+      title: created.title,
+      expected_revision: created.revision,
+      document: {
+        schemaVersion: 1,
+        nodes: [
+          { ...newNode("text", -640, 160, 1), id: "scene", title: "场记", text: "雨后的街灯" },
+          {
+            id: "shot_1",
+            type: "video",
+            title: "S01-01 开场",
+            x: -120,
+            y: 160,
+            width: 320,
+            height: 240,
+            text: "",
+            prompt: "雨夜街道",
+            narration_text: "",
+            color: "none",
+            params: {},
+          } as any,
+        ],
+        edges: [{ id: "scene-shot", source: "scene", target: "shot_1" }],
+        shots: ["shot_1"],
+        director: { script_id: script.id, script_revision: script.revision, shot_ids: ["shot_1"] },
+      },
+    },
+  );
+  assert.equal(saved.revision, 2);
+
+  const bundle = await build({
+    stdin: {
+      loader: "tsx",
+      resolveDir: join(process.cwd(), "apps/web"),
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import CanvasEditor from "./canvas-editor/CanvasEditor";
+        createRoot(document.getElementById("root")).render(<CanvasEditor loadingLogo="" />);
+      `,
+    },
+    bundle: true,
+    write: false,
+    jsx: "automatic",
+    outdir: "browser",
+    external: ["/static/*"],
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const baseline = await readFile("baseline/production/static/canvas.css", "utf8");
+
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  closeBrowser = async () => {
+    await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+    await browser.close();
+  };
+
+  let nextSaveOverride: { status: number; detail: string } | null = null;
+
+  await page.route("https://canvas-surfaces.test/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (path === "/editor.js") {
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: bundle.outputFiles.find((o) => o.path.endsWith(".js"))!.text,
+      });
+    }
+    if (path === "/editor.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        body: baseline + bundle.outputFiles.find((o) => o.path.endsWith(".css"))!.text,
+      });
+    }
+    if (path.startsWith("/canvas/")) {
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<meta charset="utf-8"><link rel="stylesheet" href="/editor.css"><div id="root"></div><script src="/editor.js"></script>',
+      });
+    }
+    if (!path.startsWith("/api/")) {
+      return route.fulfill({ status: 404, body: "" });
+    }
+    if (path === `/api/canvases/${created.id}/document` && req.method() === "PUT" && nextSaveOverride) {
+      const override = nextSaveOverride;
+      nextSaveOverride = null;
+      return route.fulfill({ status: override.status, json: { detail: override.detail } });
+    }
+    const body = req.method() === "GET" ? undefined : (req.postDataJSON() ?? undefined);
+    const result = await f.request(req.method(), path + url.search, body, 0);
+    return route.fulfill({ status: result.status, json: result.body });
+  });
+
+  const url = `https://canvas-surfaces.test/canvas/${created.id}`;
+  const nav = page.locator(".fm-surface-switcher");
+  const shot = page.locator('.react-flow__node[data-id="shot_1"]');
+  const submitted: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") submitted.push(new URL(request.url()).pathname);
+  });
+  await page.goto(url);
+  for (const [mode, width, height] of [
+    ["split", 320, 568],
+    ["list", 375, 812],
+    ["list", 1440, 900],
+  ] as const) {
+    await page.evaluate((value) => localStorage.setItem("fm-canvas-view-mode", value), mode);
+    await page.setViewportSize({ width, height });
+    await page.reload();
+    await expect(nav.getByRole("tab")).toHaveText(["画布", "文档"]);
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".fm-view-switch, .fm-docked-storyboard, .fm-director-desk")).toHaveCount(0);
+    await shot.click();
+    await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
+    await expect(page.getByRole("button", { name: /镜头列表|在导演台查看/ })).toHaveCount(0);
+    const switcher = await nav.boundingBox();
+    const orb = await page.locator(".fm-agent-orb").boundingBox();
+    assert.ok(switcher && orb);
+    assert.ok(switcher.x + switcher.width <= orb.x || orb.x + orb.width <= switcher.x ||
+      switcher.y + switcher.height <= orb.y || orb.y + orb.height <= switcher.y, `导航与助手重叠 · ${width}px`);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await expect(page.locator(".fm-doc-workspace")).toBeVisible();
+    await expect(shot).toBeHidden();
+    await nav.getByRole("tab", { name: "画布" }).click();
+    await expect(shot).toBeVisible();
+  }
+  assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
+
+  // An unrelated 409 stays retryable. Only an actual revision conflict blocks saving.
+  const titleInput = page.getByRole("textbox", { name: "画布名称" });
+  nextSaveOverride = { status: 409, detail: "主剧本文档版本不存在" };
+  await titleInput.fill("旧画布双标签验收 · 可重试修改");
+  await titleInput.blur();
+  await expect(page.locator(".save-state")).toHaveText("保存失败，重试");
+  await page.locator(".save-state").click();
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+
+  const reopened = await canvases.get(f.admin, created.id);
+  assert.deepEqual(reopened.document.director, saved.document.director);
+  assert.deepEqual(reopened.document.shots, saved.document.shots);
+
+  nextSaveOverride = { status: 409, detail: canvasConflict };
+  await titleInput.fill("旧画布双标签验收 · 真并发冲突");
+  await titleInput.blur();
+  await expect(page.locator(".save-state")).toHaveText("保存冲突");
+
+  // A legacy tab may have stopped between saving the script and saving its canvas.
+  await new OriginalScriptDocuments(f.p).update(f.admin, script.id, {
+    expected_revision: script.revision,
+    body_md: "协作者更新了源文档",
+  }, String(f.workspace.public_id));
+  const state = await f.request("GET", "/api/state", undefined, 0);
+  await page.evaluate(({ userId, project, scriptId, scriptRevision }) => {
+    sessionStorage.setItem("fm-canvas-editor", "legacy");
+    localStorage.setItem(`fm-canvas-${userId}-${project.id}-legacy`, JSON.stringify({
+      revision: project.revision,
+      draft: { title: "未保存的画布草稿", document: project.document },
+      scriptGuard: { script_id: scriptId, script_revision: scriptRevision },
+    }));
+  }, { userId: state.body.me.id, project: reopened, scriptId: script.id, scriptRevision: script.revision });
+  await page.reload();
+  await expect(titleInput).toHaveValue("未保存的画布草稿");
+  const conflict = page.locator(".save-banner");
+  await expect(conflict).toContainText("源剧本已更新");
+  const download = page.waitForEvent("download");
+  await conflict.getByRole("button", { name: "下载本地副本" }).click();
+  const backup = JSON.parse(await readFile((await (await download).path())!, "utf8"));
+  assert.equal(backup.title, "未保存的画布草稿");
+  assert.deepEqual(backup.document.director, saved.document.director);
+  await conflict.getByRole("button", { name: "重新载入" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "重新载入" }).click();
+  await expect(titleInput).toHaveValue(reopened.title);
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+});

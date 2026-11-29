@@ -1,9 +1,9 @@
-import { canvasShotOrder, tailParentNode } from "@fumiao/plugin-sdk/canvas-ports";
+import { tailParentNode } from "@fumiao/plugin-sdk/canvas-ports";
 import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { ParameterFields } from "../studio/ParameterFields";
 import { useMediaQuote } from "./useMediaQuote";
 import type { CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
-import { canvasTailSourceId, directorAdoptionBasis, directorBasis, directorMissingApproval, directorShotIds, directorVideoSelection, type DirectorAudioInputs, type DirectorBatchSelection, type DirectorShotInputs, type DirectorTarget, type DirectorVideoSelection } from "@fumiao/web-compat/director.js";
+import type { DirectorAudioInputs, DirectorShotInputs } from "@fumiao/web-compat/director.js";
 import { PluginNodeForm, PluginNodePorts, PluginNodeOutputs } from "./PluginNode";
 import {
   evaluateFormConstraints,
@@ -80,9 +80,7 @@ import {
   Clock,
   RefreshCw,
   LayoutGrid,
-  ListVideo,
   Columns2,
-  Maximize2,
   Palette,
   LoaderCircle,
   Play,
@@ -93,7 +91,6 @@ import {
   Layers,
   Crop,
   Clapperboard,
-  List,
   Sparkles,
   BookOpen,
   MessageSquare,
@@ -101,16 +98,13 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { api, upload, downloadJSON, ApiError, workspaceURL } from "./api";
 import {
-  directorAudioAttachment, directorAudioPromotion, directorCompletedAudioNodes, directorRetryTargets, promoteOrdinaryCanvasAudio,
-  type BatchReceipt, type PendingDirectorBatch,
-} from "./director-batch";
-import { useDirectorBatchRecovery } from "./director-batch-recovery";
+  directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio,
+} from "./canvas-audio";
 import { useDocument } from "./useDocument";
 import {
   newNode,
   names,
   resolveNode,
-  videoSeconds,
   connectionError,
   createClipboardSnapshot,
   resolvePasteOffset,
@@ -126,16 +120,10 @@ import {
   matchViewportFocusShortcut,
   isCanvasComposerOpen,
   hasCanvasSelectionToolbar,
-  resolveBatchShots,
   resolveCinePopoverPlacement,
   resolveNextShotContinuation,
-  reconcileCanvasRightDocks,
   resolveCanvasWorkspaceTop,
-  resolveCanvasSpeechModels,
-  quoteCanvasSpeechPlan,
   linkedValue,
-  indexLinkedPromptTexts,
-  type CanvasEdge,
   type CanvasClipboard,
   type CanvasNode,
   type Doc,
@@ -145,21 +133,16 @@ import {
   type Job,
   type Studio,
   type Params,
-  type CanvasGenerationMode,
   type PrecheckStage,
 } from "./types";
 import {ChatWorkspace, chatRequest} from "./chat/ChatWorkspace";
 import { chatSettingsPath } from "./chat/guidance";
-import { ShotList } from "./ShotList";
 import { VideoVersions } from "./VideoVersions";
 import { cameraMotion } from "../app/motion";
 import { AiStoryboard } from "./AiStoryboard";
-import { Narration } from "./Narration";
-import { Composition } from "./Composition";
 import { AssetPacks, type Pack } from "./AssetPacks";
 import { CinematographyPanel } from "./CinematographyPanel";
 import { OptionSelect, SegmentedOptions } from "./OptionSelect";
-import { isBgmMusicModel } from "@fumiao/plugin-sdk/speech-routing";
 import {
   GENERATION_MODE_OPTIONS,
   GRID_LAYOUT_OPTIONS,
@@ -170,10 +153,8 @@ import { GridCropModal } from "./GridCropModal";
 import { PrecheckCostModal } from "./PrecheckCostModal";
 import { ReferencePromptInput } from "./ReferencePromptInput";
 import { FloatingCanvasAgent } from "./FloatingCanvasAgent";
-import { DirectorDesk } from "./DirectorDesk";
 import {
   ScriptWorkspace,
-  hasCachedScriptEdits,
   type ScriptWorkspaceHandle,
 } from "./ScriptWorkspace";
 import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
@@ -491,7 +472,6 @@ const FloatingCinematographyPopover = memo(function FloatingCinematographyPopove
   panelHeight,
   windowSize,
   headerBottom,
-  viewMode,
   agentDock,
   agentDockedWidth,
   mediaPanelRef,
@@ -503,7 +483,6 @@ const FloatingCinematographyPopover = memo(function FloatingCinematographyPopove
   panelHeight: number;
   windowSize: { w: number; h: number };
   headerBottom: number;
-  viewMode: "canvas" | "split" | "list";
   agentDock: boolean;
   agentDockedWidth: number;
   mediaPanelRef: React.RefObject<HTMLElement | null>;
@@ -531,7 +510,6 @@ const FloatingCinematographyPopover = memo(function FloatingCinematographyPopove
     windowWidth: windowSize.w,
     windowHeight: windowSize.h,
     headerBottom,
-    viewMode,
     agentDock,
     agentDockedWidth,
   });
@@ -924,65 +902,11 @@ export function CanvasWorkspace({
     setMenu(choice);
   }
   const [agentDock, setAgentDock] = useState(false);
-  const [viewMode, setViewModeState] = useState<"canvas" | "split" | "list">(() => {
-    try {
-      const saved = localStorage.getItem("fm-canvas-view-mode");
-      if (saved === "canvas" || saved === "split" || saved === "list") return saved;
-    } catch {
-      // Ignore storage failures in restricted contexts.
-    }
-    return "canvas";
-  });
-  const viewModeRef = useRef(viewMode);
-  viewModeRef.current = viewMode;
-  const setViewMode = useCallback(
-    (
-      next:
-        | "canvas"
-        | "split"
-        | "list"
-        | ((prev: "canvas" | "split" | "list") => "canvas" | "split" | "list"),
-    ) => {
-      const resolved =
-        typeof next === "function" ? next(viewModeRef.current) : next;
-      viewModeRef.current = resolved;
-      setViewModeState(resolved);
-      if (
-        resolved !== "canvas" &&
-        typeof window !== "undefined" &&
-        window.innerWidth <= 1100
-      ) {
-        setAgentDock(false);
-      }
-      try {
-        localStorage.setItem("fm-canvas-view-mode", resolved);
-      } catch {
-        // Ignore storage failures.
-      }
-    },
-    [],
-  );
   const [precheckTarget, setPrecheckTarget] = useState<{
     nodeIds: string[];
     title?: string;
     stages?: PrecheckStage[];
-    lockedStages?: boolean;
-    director?: DirectorBatchSelection | "recover";
   } | null>(null);
-  const directorRecovery = useDirectorBatchRecovery(`fm-director-batch:${initial.me.id}:${project.workspace}:${project.id}`);
-  const [directorModalUid, setDirectorModalUid] = useState<string>();
-  const directorPending = directorRecovery.batches.find((batch) => batch.request.uid === directorModalUid);
-  const chooseDirectorReceipt = (uid: string) => {
-    directorRecovery.prefer(uid);
-    setDirectorModalUid(uid);
-  };
-  const openDirectorReceipt = () => {
-    const chosen = directorRecovery.batches.find((batch) => batch.request.uid === directorRecovery.preferredUid)
-      ?? directorRecovery.batches[0];
-    if (!chosen) return;
-    chooseDirectorReceipt(chosen.request.uid);
-    setPrecheckTarget({ nodeIds: [], title: "导演台提交回执", lockedStages: true, director: "recover" });
-  };
   const [gridCropTarget, setGridCropTarget] = useState<{
     nodeId: string;
     mediaId: string;
@@ -1012,14 +936,7 @@ export function CanvasWorkspace({
       clearInterval(timer);
     };
   }, [project.id, project.workspace]);
-  const [surface, setSurface] = useState<"canvas" | "document" | "director">("canvas");
-  const [directorShotId, setDirectorShotId] = useState<string | null>(null);
-  const directorAccount = `${initial.me.id}:${project.workspace}`;
-  const directorShotKey = `fm-director-shot:${directorAccount}:${project.id}`;
-  useEffect(() => {
-    if (directorShotId) sessionStorage.setItem(directorShotKey, directorShotId);
-  }, [directorShotId, directorShotKey]);
-  const [directorMounted, setDirectorMounted] = useState(false);
+  const [surface, setSurface] = useState<"canvas" | "document">("canvas");
   const [scriptWorkspaceMounted, setScriptWorkspaceMounted] = useState(false);
   const [agentTab, setAgentTab] = useState<"chat" | "proposals">("chat");
   const [agentDockedWidth, setAgentDockedWidth] = useState(0);
@@ -1034,7 +951,6 @@ export function CanvasWorkspace({
     anchor?: string;
     shotId?: string;
     line?: number;
-    directorPreview?: boolean;
     seq: number;
   } | null>(null);
   const openScript = (request?: Omit<NonNullable<typeof scriptJumpReq>, "seq">) => {
@@ -1042,43 +958,13 @@ export function CanvasWorkspace({
     setSurface("document");
     if (request) setScriptJumpReq((previous) => ({ ...request, seq: (previous?.seq ?? 0) + 1 }));
   };
-  const openDirector = (request?: { docId: string; nodeId?: string }) => {
-    const current = doc.ref.current.document;
-    const production = current.director;
-    if (production && (!request || production.script_id === request.docId)) {
-      const members = directorShotIds(current.shots ?? [], production);
-      setDirectorShotId((previous) => {
-        const target = request?.nodeId ?? previous ?? sessionStorage.getItem(directorShotKey);
-        return target && members.includes(target) ? target : members[0] ?? null;
-      });
-    }
-    setDirectorMounted(true);
-    setSurface("director");
-  };
-  const showGraphForNavigation = () => {
-    setSurface("canvas");
-    if (viewModeRef.current !== "canvas") {
-      setViewMode(windowSize.w <= 760 ? "canvas" : "split");
-    }
-  };
   const openCanvasNode = (nodeId: string) => {
-    showGraphForNavigation();
+    setSurface("canvas");
     selectOne(nodeId);
     requestAnimationFrame(() => focusNodes([nodeId]));
   };
-  const changeDirectorDocument = (updater: (current: Doc) => Doc, history = true) => {
+  const changeCanvasDocument = (updater: (current: Doc) => Doc, history = true) => {
     doc.change((draft) => ({ ...draft, document: updater(draft.document) }), history);
-  };
-  const confirmDirectorOrder = async () => {
-    const current = doc.ref.current.document;
-    const production = current.director;
-    if (!production) return;
-    const basis = await directorBasis(directorShotIds(current.shots ?? [], production));
-    changeDirectorDocument((latest) => {
-      if (latest !== current) throw new Error("片单已更新，请重新确认顺序。");
-      return { ...latest, director: { ...production, order_basis: basis } };
-    });
-    await doc.flush();
   };
   const readDirectorInputs = useCallback((nodeId: string) => api<DirectorShotInputs>(
     `/api/canvases/${project.id}/nodes/${encodeURIComponent(nodeId)}/director-inputs`,
@@ -1092,70 +978,6 @@ export function CanvasWorkspace({
     if (checked.some((input) => input.revision !== revision)) throw new Error("画布版本已变更，请重新载入");
     return Object.assign({}, ...checked.map((input) => input.audio_inputs)) as DirectorAudioInputs;
   }, [readDirectorInputs]);
-  const adoptDirectorVideo = async (nodeId: string, selection: DirectorVideoSelection, reviewed: string, continuing = false) => {
-    const revision = await doc.flush();
-    const current = doc.ref.current.document;
-    const inputs = await readDirectorInputs(nodeId);
-    const node = current.nodes.find((item) => item.id === nodeId && item.type === "video");
-    const director = current.director;
-    if (!node || !director?.shot_ids.includes(nodeId) || inputs.revision !== revision ||
-      inputs.adoption_input_basis !== reviewed) {
-      throw new Error("镜头的采用依据已更新，请检查后重新确认。");
-    }
-    const previous = director.shots?.find((shot) => shot.node_id === nodeId);
-    const missingApproval = directorMissingApproval(inputs, previous);
-    if (missingApproval) throw new Error(`请先确认当前${missingApproval}。`);
-    if (continuing) {
-      const pin = directorVideoSelection(node);
-      const same = "job_id" in selection
-        ? pin && "job_id" in pin && pin.job_id === selection.job_id
-        : pin && "media_id" in pin && pin.media_id === selection.media_id;
-      if (!same) throw new Error("已采用的视频已变更，请检查后重新确认。");
-    } else if (!inputs.story_basis || !inputs.material_basis) {
-      throw new Error("请先确认当前分镜和素材。");
-    }
-    if ("job_id" in selection && !runsRef.current.some((run) =>
-      run.id === selection.job_id && run.canvas_node === nodeId && run.kind === "video" && run.status === "done" && run.result)) {
-      throw new Error("这一版视频尚未就绪。");
-    }
-    const adoption_basis = await directorAdoptionBasis(reviewed, selection);
-    changeDirectorDocument((latest) => {
-      if (latest !== current) throw new Error("镜头的采用依据已更新，请检查后重新确认。");
-      const approved = { ...previous, node_id: nodeId, adoption_basis };
-      return {
-        ...current,
-        director: {
-          ...director,
-          shots: previous
-            ? director.shots?.map((shot) => shot.node_id === nodeId ? approved : shot)
-            : [...(director.shots ?? []), approved],
-        },
-        nodes: !continuing && "job_id" in selection
-          ? current.nodes.map((item) => item.id === nodeId ? { ...node, active_job: selection.job_id, use_media: false } : item)
-          : current.nodes,
-      };
-    });
-    await doc.flush();
-  };
-  const confirmDirectorShot = async (nodeId: string, field: "story_basis" | "material_basis", reviewedBasis: string) => {
-    const revision = await doc.flush();
-    const current = doc.ref.current.document;
-    const inputs = await readDirectorInputs(nodeId);
-    if (inputs.revision !== revision || inputs[field] !== reviewedBasis) {
-      throw new Error("镜头的确认依据已更新，请检查后重新确认。");
-    }
-    changeDirectorDocument((latest) => {
-      const director = latest.director;
-      if (latest !== current || !director?.shot_ids.includes(nodeId)) throw new Error("本集镜头已更新，请重新确认。");
-      const previous = director.shots?.find((shot) => shot.node_id === nodeId);
-      const state = { ...previous, node_id: nodeId, [field]: reviewedBasis };
-      const shots = previous
-        ? director.shots?.map((shot) => shot.node_id === nodeId ? state : shot)
-        : [...(director.shots ?? []), state];
-      return { ...latest, director: { ...director, shots } };
-    });
-    await doc.flush();
-  };
   const [projectCanvases, setProjectCanvases] = useState<
     WorkspaceCanvasSummary[]
   >([]);
@@ -1170,7 +992,6 @@ export function CanvasWorkspace({
   }, [menu]);
   const [aiStoryboard, setAiStoryboard] = useState(false);
   const [packPicker, setPackPicker] = useState<string | null>(null);
-  const [directorPickerShot, setDirectorPickerShot] = useState<string | null>(null);
   const [packMedia, setPackMedia] = useState<Record<string,string[]>>({});
   const [availablePacks, setAvailablePacks] = useState<Pack[]>([]);
   const packsReadSeqRef = useRef(0);
@@ -1205,8 +1026,7 @@ export function CanvasWorkspace({
     [assetType, setAssetType] = useState<"all" | "image" | "video">("all"),
     [assetSelection, setAssetSelection] = useState<Set<string>>(new Set()),
     [windowSize, setWindowSize] = useState({ w: innerWidth, h: innerHeight });
-  const graphVisible = surface === "canvas" &&
-    (viewMode === "canvas" || (viewMode === "split" && windowSize.w > 760));
+  const graphVisible = surface === "canvas";
   const flow = useReactFlow<RFNode>(),
     theme = useTheme(),
     workspaceRef = useRef<HTMLDivElement | null>(null),
@@ -1219,7 +1039,7 @@ export function CanvasWorkspace({
     fileRef = useRef<HTMLInputElement>(null),
     modelButtonRef = useRef<HTMLButtonElement>(null),
     modelMenuRef = useRef<HTMLDivElement>(null),
-    fileTarget = useRef<string | { shotId: string } | null>(null),
+    fileTarget = useRef<string | null>(null),
     clipboard = useRef<CanvasClipboard | null>(null),
     dragging = useRef(false);
   runsRef.current = runs;
@@ -1256,10 +1076,6 @@ export function CanvasWorkspace({
     () => new Map(doc.value.document.nodes.map((node) => [node.id, node])),
     [doc.value.document.nodes],
   );
-  const linkedTexts = useMemo(
-    () => indexLinkedPromptTexts(nodeById, doc.value.document.edges),
-    [nodeById, doc.value.document.edges],
-  );
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectedNodes = useMemo(
     () => doc.value.document.nodes.filter((n) => selectedSet.has(n.id)),
@@ -1274,17 +1090,6 @@ export function CanvasWorkspace({
   const current = single ? resolveNodeFromIndex(single, runsByNode) : null;
   const completedVersions = current?.list.filter((job) => job.status === "done" && job.result) ?? [];
   const shotIds = doc.value.document.shots ?? [];
-  const batchShots = useMemo(
-    () => resolveBatchShots(selectedNodes, selected, shotIds),
-    [selectedNodes, selected, shotIds],
-  );
-  const studioJobByResult = useMemo(() => {
-    const map = new Map<string, Job>();
-    for (const job of studio.jobs) {
-      if (job.result && !map.has(job.result)) map.set(job.result, job);
-    }
-    return map;
-  }, [studio.jobs]);
   const availableModel = useCallback(
     (model: string) =>
       !!studio.model_forms?.[model]?.canvas &&
@@ -1323,81 +1128,10 @@ export function CanvasWorkspace({
       ),
     [studio, availableModel, formatVideoModelLabel],
   );
-  const shots = useMemo(
-    () =>
-      shotIds.flatMap((id) => {
-        const node = nodeById.get(id);
-        if (!node) return [];
-        const { run, media } = resolveNodeFromIndex(node, runsByNode);
-        const source = run ?? (media ? studioJobByResult.get(media) : undefined);
-        const voice = node.narration_job
-          ? runById.get(node.narration_job)
-          : undefined;
-        return [
-          {
-            id,
-            title: node.title,
-            media,
-            adopted: node.active_job,
-            prompt: node.prompt,
-            linked: linkedTexts.get(id),
-            voice: Boolean(
-              node.narration_text?.trim() ||
-                node.dialogue_lines?.some((line) => line.text?.trim()),
-            ),
-            state: run?.status,
-            generation_mode: node.generation_mode,
-            cinematography: node.cinematography ?? null,
-            tailContinuation: media
-              ? resolveNodeTailContinuation(node, source)
-              : null,
-            seconds: Math.max(
-              videoSeconds(source) || node.params.seconds,
-              voice?.status === "done" ? voice.actual?.duration || 0 : 0,
-            ),
-            status: run ? labels[run.status] || "待生成" : "待生成",
-          },
-        ];
-      }),
-    [
-      shotIds,
-      nodeById,
-      linkedTexts,
-      runsByNode,
-      runById,
-      studioJobByResult,
-      resolveNodeTailContinuation,
-    ],
-  );
-  const compositionIssue = useMemo(() => {
-    if (viewMode === "canvas") return "";
-    if (shots.reduce((sum, shot) => sum + shot.seconds, 0) > 900) {
-      return "成片最多 15 分钟（900 秒），请减少镜头或缩短旁白";
-    }
-    for (let index = 0; index < shotIds.length; index++) {
-      const node = nodeById.get(shotIds[index]);
-      if (!node) continue;
-      if (!resolveNodeFromIndex(node, runsByNode).media) {
-        return `镜头 ${index + 1} 的视频尚未就绪`;
-      }
-      const pending = node.narration_pending
-        ? runById.get(node.narration_pending)
-        : undefined;
-      if (pending && ["queued", "running"].includes(pending.status)) {
-        return `镜头 ${index + 1} 的旁白仍在生成`;
-      }
-      const voice = node.narration_job
-        ? runById.get(node.narration_job)
-        : undefined;
-      if (node.narration_text?.trim() && (!voice?.result || voice.status !== "done")) {
-        return `请先生成镜头 ${index + 1} 的旁白`;
-      }
-      if (voice && voice.prompt.trim() !== (node.narration_text || "").trim()) {
-        return `镜头 ${index + 1} 的文稿已修改，请更新旁白`;
-      }
-    }
-    return "";
-  }, [viewMode, shots, shotIds, nodeById, runsByNode, runById]);
+  const shots = shotIds.flatMap((id) => {
+    const node = nodeById.get(id);
+    return node ? [node] : [];
+  });
   const compared = compareNode ? nodeById.get(compareNode) : undefined;
   const comparisonRuns = compared ? resolveNodeFromIndex(compared, runsByNode).list.filter((job) => job.status === "done" && job.result) : [];
   const defaultImageModel =
@@ -1639,25 +1373,6 @@ export function CanvasWorkspace({
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
-  const prevWindowWidthRef = useRef(windowSize.w);
-  const prevAgentDockedWidthRef = useRef(agentDockedWidth);
-  useEffect(() => {
-    const decision = reconcileCanvasRightDocks({
-      prevWindowWidth: prevWindowWidthRef.current,
-      windowWidth: windowSize.w,
-      viewMode,
-      agentDock,
-      prevAgentDockedWidth: prevAgentDockedWidthRef.current,
-      agentDockedWidth,
-    });
-    prevWindowWidthRef.current = windowSize.w;
-    prevAgentDockedWidthRef.current = agentDockedWidth;
-    if (decision.closeAgentDock) {
-      setAgentDock(false);
-    } else if (decision.switchSplitToCanvas) {
-      setViewMode("canvas");
-    }
-  }, [windowSize.w, viewMode, agentDock, agentDockedWidth, setViewMode]);
   useEffect(() => {
     if (innerWidth <= 760) {
       const n = doc.ref.current.document.nodes.find(
@@ -1711,7 +1426,7 @@ export function CanvasWorkspace({
         const inputs = await readDirectorAudioInputs(currentDoc, nodes, revision);
         if (!current || currentDoc !== doc.ref.current.document || revision !== doc.revision.current) return;
         const next = directorAudioPromotion(currentDoc, runs, inputs);
-        if (next !== currentDoc) changeDirectorDocument(() => next, false);
+        if (next !== currentDoc) changeCanvasDocument(() => next, false);
       } catch {
         // Preserve pending takes while the saved inputs are unavailable.
       } finally {
@@ -2054,11 +1769,7 @@ export function CanvasWorkspace({
     if (!root || root.clientWidth <= 760) return 0;
     const { right, width } = root.getBoundingClientRect();
     const agent = root.querySelector(".fm-floating-agent.is-docked");
-    const storyboard = root.querySelector('.fm-docked-storyboard:not(.fm-full-list)');
-    const inset = Math.max(0, Math.ceil(Math.max(
-      agent ? right - agent.getBoundingClientRect().left : agentDockedWidth,
-      storyboard && root.dataset.surface === "canvas" ? right - storyboard.getBoundingClientRect().left : 0,
-    )));
+    const inset = Math.max(0, Math.ceil(agent ? right - agent.getBoundingClientRect().left : agentDockedWidth));
     return width - inset >= 260 ? inset : 0;
   }, [agentDockedWidth]);
   const revealText = (n: CanvasNode, force = false) => {
@@ -2217,52 +1928,6 @@ export function CanvasWorkspace({
     setSelectedEdges([]);
     setMenu(null);
     setContext(null);
-  };
-  const updateShots = (change: (ids: string[]) => string[]) =>
-    doc.change((d) => ({ ...d, document: { ...d.document, shots: change(d.document.shots ?? []) } }));
-  const addShot = (node: CanvasNode) => {
-    updateShots((ids) => ids.includes(node.id) ? ids : [...ids, node.id]);
-    notify("已加入镜头列表");
-  };
-  const addSelectedShots = () => {
-    const current = doc.ref.current.document;
-    const { videoIds, addedIds } = resolveBatchShots(
-      current.nodes,
-      selected,
-      current.shots ?? [],
-    );
-    if (!videoIds.length) return;
-    if (!addedIds.length) {
-      setViewMode((m) => (m === "canvas" ? "split" : m));
-      return;
-    }
-    updateShots((ids) => {
-      const plan = resolveBatchShots(
-        doc.ref.current.document.nodes,
-        selected,
-        ids,
-      );
-      return plan.addedIds.length ? plan.nextShots : ids;
-    });
-    notify(`已将 ${addedIds.length} 个视频加入镜头列表`);
-  };
-  const moveShot = (id: string, offset: number) => updateShots((ids) => {
-    const index = ids.indexOf(id);
-    const target = index + offset;
-    if (index < 0 || target < 0 || target >= ids.length) return ids;
-    const ordered = [...ids];
-    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
-    return ordered;
-  });
-  const exportShots = async () => {
-    const expected_revision = await doc.flush();
-    const download = await api<{ url: string; filename: string }>(
-      `/api/canvases/${project.id}/shots/download`, { expected_revision },
-    );
-    const link = document.createElement("a");
-    link.href = download.url;
-    link.download = download.filename;
-    link.click();
   };
   const openSharedReference = (id: string) => {
     setReferenceError("");
@@ -2542,7 +2207,7 @@ export function CanvasWorkspace({
         return;
       if (
         !graphVisible ||
-        targetEl?.closest?.(".fm-docked-storyboard,.fm-floating-agent")
+        targetEl?.closest?.(".fm-floating-agent")
       ) {
         if (e.key === "Escape") {
           setMenu(null);
@@ -2646,147 +2311,15 @@ export function CanvasWorkspace({
         })),
     ];
   }, [studio]);
-  const addDirectorImage = (
-    shotId: string,
-    media?: { id: string; title: string; w?: number; h?: number },
-    replaceEdge?: string,
-  ) => {
-    const document = doc.ref.current.document;
-    const shot = document.nodes.find((node) => node.id === shotId && node.type === "video");
-    if (!shot || !document.director?.shot_ids.includes(shotId)) throw new Error("本集镜头已移除。");
-    if (document.nodes.length >= 200 || (!replaceEdge && document.edges.length >= 600)) {
-      throw new Error("画布节点或连线已达上限，请先整理画布。");
-    }
-    const height = media?.w && media.h ? Math.max(160, Math.min(480, 320 * media.h / media.w)) : 240;
-    const position = freePosition(document.nodes, shot.x - 400, shot.y, 320, height);
-    const node = {
-      ...newNode("image", position.x, position.y, 1),
-      title: media?.title.slice(0, 80) || "参考图",
-      height,
-      ...(media ? { media_id: media.id, use_media: true } : {}),
-    };
-    const edge = { id: replaceEdge ?? crypto.randomUUID(), source: node.id, target: shotId };
-    const nodes = [...document.nodes, node];
-    const reason = connectionError({ ...document, nodes, edges: document.edges.filter((item) => item.id !== replaceEdge) }, node.id, shotId);
-    if (reason) throw new Error(reason);
-    const edges = replaceEdge
-      ? document.edges.map((item) => item.id === replaceEdge ? edge : item)
-      : [...document.edges, edge];
-    changeDirectorDocument((current) => ({ ...current, nodes, edges }));
-    return node;
-  };
-  const openImagePicker = (nodeId: string | null, shotId: string | null = null) => {
-    setDirectorPickerShot(shotId);
+  const openImagePicker = (nodeId: string) => {
     setPickerTarget(nodeId);
     setAssetType("image");
     setAssetSelection(new Set());
     setPanel("assets");
   };
-  const pinDirectorImage = (edge: CanvasEdge, media: string) => {
-    const document = doc.ref.current.document;
-    const link = document.edges.find((item) => item.id === edge.id);
-    const source = document.nodes.find((item) => item.id === link?.source);
-    if (!link || !source || linkedValue(source, link, runsRef.current).value !== media) {
-      throw new Error("参考图已更新，请检查后重新选择。");
-    }
-    if (source.extension) {
-      addDirectorImage(link.target, { id: media, title: source.title }, link.id);
-    } else {
-      edit(source.id, { use_media: true, media_id: media, active_job: null });
-    }
-  };
-  const hasLocalScriptEdits = (id: string) => scriptWorkspaceRef.current?.hasUnsavedScript(id)
-    ?? hasCachedScriptEdits(initial.me.id, project.workspace, id);
-  const precheckDirector = async (targets: DirectorTarget[], title = "导演台生成预检") => {
-    if (directorRecovery.batches.some((batch) => batch.request.uid === directorRecovery.preferredUid)) {
-      openDirectorReceipt();
-      return;
-    }
-    setDirectorModalUid(undefined);
-    await doc.flush();
-    const production = doc.ref.current.document.director;
-    if (!production) throw new Error("本集片单已移除。");
-    setPrecheckTarget({
-      nodeIds: [], title, lockedStages: true,
-      director: { script_revision: production.script_revision, targets },
-    });
-  };
-  const precheckDirectorImage = async (nodeId: string) => {
-    const node = doc.ref.current.document.nodes.find((item) => item.id === nodeId && item.type === "image");
-    if (!node) throw new Error("参考图节点已移除。");
-    await precheckDirector([{ node_id: node.id, stage: "image" }], `参考图预检 · ${node.title}`);
-  };
-  const attachDirectorReceipt = async (receipt: BatchReceipt) => {
-    if (!receipt.submitted.some((item) => item.stage === "narration" || item.stage === "dialogue")) {
-      await fetchRuns();
-      return {};
-    }
-    const { runs: latest } = await api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`);
-    const revision = await doc.flush();
-    const document = doc.ref.current.document;
-    const nodes = receipt.submitted.filter((item) => item.stage === "narration" || item.stage === "dialogue").map(({ node }) => node);
-    const styles = await readDirectorAudioInputs(document, nodes, revision);
-    if (document !== doc.ref.current.document || revision !== doc.revision.current) {
-      throw new Error("画布版本已变更，请重新载入");
-    }
-    const attachment = directorAudioAttachment(document, receipt.submitted, latest, styles);
-    if (attachment.document !== document) {
-      changeDirectorDocument(() => attachment.document);
-      await doc.flush();
-    }
-    await fetchRuns();
-    return attachment.detached
-      ? { note: `${attachment.detached} 项音轨的镜头、台词或设置已变更，原任务仍可在画布记录中查看。` }
-      : {};
-  };
-  const recheckDirectorReceipt = async (pending: PendingDirectorBatch, only?: DirectorTarget) => {
-    const revision = await doc.flush();
-    const document = doc.ref.current.document;
-    const production = document.director;
-    if (!production) {
-      setPrecheckTarget(null);
-      return;
-    }
-    const nodes = pending.request.director.targets.filter((target) =>
-      target.stage === "narration" || target.stage === "dialogue").map(({ node_id }) => node_id);
-    const [{ runs: latest }, styles] = await Promise.all([
-      api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`),
-      readDirectorAudioInputs(document, nodes, revision),
-    ]);
-    if (document !== doc.ref.current.document || revision !== doc.revision.current) {
-      throw new Error("画布版本已变更，请重新载入");
-    }
-    const targets = directorRetryTargets(document, pending, latest, styles, only);
-    if (!targets.length) {
-      if (only) throw new Error("此条台词已变更、正在生成或已有更新的音轨。");
-      setPrecheckTarget(null);
-      notify("此回执中没有需要补跑的任务。");
-      return;
-    }
-    setPrecheckTarget({
-      nodeIds: [], title: "导演台补跑预检", lockedStages: true,
-      director: { script_revision: production.script_revision, targets },
-    });
-  };
-  const describeDirectorReceiptItem = (item: { node: string; line_id?: string }) => {
-    const node = doc.ref.current.document.nodes.find((entry) => entry.id === item.node);
-    const line = item.line_id && node?.dialogue_lines?.find((entry) => entry.id === item.line_id);
-    return [node?.title || item.node, line && [line.speaker, line.text].filter(Boolean).join("：")].filter(Boolean).join(" · ");
-  };
   const importAssets = () => {
     const assets = assetItems.filter((a) => assetSelection.has(a.id));
     if (!assets.length) return;
-    if (directorPickerShot) {
-      try {
-        addDirectorImage(directorPickerShot, assets[0]);
-        setPanel(null);
-        setDirectorPickerShot(null);
-        setAssetSelection(new Set());
-      } catch (cause) {
-        notify((cause as Error).message);
-      }
-      return;
-    }
     if (!pickerTarget && doc.ref.current.document.nodes.length + assets.length > 200) {
       notify("每张画布最多 200 个节点");
       return;
@@ -2855,7 +2388,7 @@ export function CanvasWorkspace({
           notify("每张图片不能超过 16 MB");
           continue;
         }
-        if (typeof target !== "string" && doc.ref.current.document.nodes.length >= 200)
+        if (!target && doc.ref.current.document.nodes.length >= 200)
           throw new Error("每张画布最多 200 个节点");
         const asset = await upload(file, setProgress);
         if (asset.first_frame) notify("动态图或多页图片已按首帧导入");
@@ -2864,7 +2397,7 @@ export function CanvasWorkspace({
           ...s,
           assets: [{ ...asset, owner: s.me.id }, ...s.assets],
         }));
-        if (typeof target === "string")
+        if (target)
           edit(target, {
             media_id: asset.id,
             active_job: null,
@@ -2872,9 +2405,7 @@ export function CanvasWorkspace({
             width: 360,
             height: Math.max(160, Math.min(480, (360 * asset.h) / asset.w)),
           });
-        else if (target) {
-          addDirectorImage(target.shotId, { ...asset, title: file.name });
-        } else {
+        else {
           const n = add("image");
           if (n)
             edit(n.id, {
@@ -2884,7 +2415,6 @@ export function CanvasWorkspace({
               height: Math.max(160, Math.min(480, (360 * asset.h) / asset.w)),
             });
         }
-        if (typeof target === "object" && target) break;
         target = null;
       }
     } catch (e) {
@@ -3159,7 +2689,6 @@ export function CanvasWorkspace({
     windowSize.w,
     windowSize.h,
     surface,
-    viewMode,
   ]);
   useEffect(() => {
     const root = workspaceRef.current;
@@ -3168,16 +2697,14 @@ export function CanvasWorkspace({
     const agentEl = root?.querySelector<HTMLElement>(
       ".fm-floating-agent.is-docked",
     );
-    const sbEl = root?.querySelector<HTMLElement>(".fm-docked-storyboard");
     if (!root || !headerEl || typeof ResizeObserver === "undefined") return;
     const obs = new ResizeObserver(measureTopChrome);
     obs.observe(headerEl);
     if (switcherEl) obs.observe(switcherEl);
     if (agentEl) obs.observe(agentEl);
-    if (sbEl) obs.observe(sbEl);
     obs.observe(root);
     return () => obs.disconnect();
-  }, [measureTopChrome, agentDock, viewMode]);
+  }, [measureTopChrome, agentDock]);
 
   const downloadLocalBackup = (baseDraft: {
     title: string;
@@ -3421,14 +2948,6 @@ export function CanvasWorkspace({
     [runs],
   );
   const latestBgmRun = bgmRuns[0] ?? null;
-  const activeBgmRun =
-    bgmRuns.find((r) => BGM_ACTIVE_STATUSES.has(r.status)) ?? null;
-  const bgmGenerating =
-    Boolean(activeBgmRun) ||
-    (pendingBgmJobId !== null &&
-      !bgmRuns.some(
-        (r) => r.id === pendingBgmJobId && !BGM_ACTIVE_STATUSES.has(r.status),
-      ));
   const appliedBgmJobsRef = useRef<Set<number>>(new Set());
   const notifiedBgmFailedRef = useRef<Set<number>>(new Set());
   useEffect(() => {
@@ -3478,233 +2997,11 @@ export function CanvasWorkspace({
     }
   }, [latestBgmRun, pendingBgmJobId, studio.jobs, doc.change, doc.flush, doc.ref]);
 
-  const availableAudioModels = Object.entries(studio.model_catalog)
-    .filter(([id, spec]) => spec.kind === "audio" && availableModel(id))
-    .map(([id, spec]) => ({ id, label: spec.label || id }));
-  const availableSpeechModels = resolveCanvasSpeechModels(studio);
-  const bgmModels = availableAudioModels.filter((m) =>
-    isBgmMusicModel(m.id, studio.model_catalog[m.id]),
-  );
-  const defaultBgmPrompt = shots.length
-    ? `为以下分镜创作背景配乐：${shots
-        .slice(0, 4)
-        .map((s) => s.title || s.prompt.slice(0, 20))
-        .filter(Boolean)
-        .join(" / ")}，电影感器乐配乐`
-    : "电影感器乐背景配乐，情绪层次丰富";
-  const handleGenerateBgm = async (opts: { prompt: string; model?: string }) => {
-    const model = opts.model || bgmModels[0]?.id;
-    if (!model) throw new Error("暂无可用的 AI 配乐模型");
-    const res = await api<{ id: number }>(`/api/canvases/${project.id}/bgm`, {
-      uid: crypto.randomUUID(),
-      model,
-      prompt: opts.prompt.slice(0, 300),
-      instruction: "background music soundtrack",
-      price_revision: studio.pricing.revision,
-    });
-    setPendingBgmJobId(res.id);
-    await fetchRuns();
-  };
-  const compositionAudioAssets = [
-    ...bgmRuns
-      .filter((r) => r.status === "done" && r.result)
-      .map((r) => ({
-        id: r.result!,
-        label: `${r.model || "配乐"} · ${(r.prompt || "").slice(0, 18) || "#" + r.id}`,
-      })),
-    ...studio.assets
-      .filter((a) => a.kind === "audio" || a.kind === "ref_audio")
-      .map((a) => ({
-        id: a.id,
-        label: a.name || `音频 ${a.id.slice(0, 6)}`,
-      })),
-    ...studio.jobs
-      .filter((j) => j.kind === "audio" && j.status === "done" && j.result)
-      .map((j) => ({
-        id: j.result!,
-        label: `${j.model || "配乐"} · ${(j.prompt || "").slice(0, 18) || "#" + j.id}`,
-      })),
-  ].filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx);
-  const handleInheritTailFrame = async (shotId: string) => {
-    const source = doc.ref.current.document.nodes.find((n) => n.id === shotId);
-    if (!source) return;
-    const { run, media } = resolveNodeFromIndex(source, runsByNode);
-    const sourceRun = run ?? (media ? studioJobByResult.get(media) : undefined);
-    const continuation = resolveNodeTailContinuation(source, sourceRun);
-    if (!continuation) {
-      notify("当前空间没有支持参考图首帧续接的视频模型");
-      return;
-    }
-    const nextVideoModel = continuation.model;
-    await doc.flush();
-    const res = await api<{ asset_id: string; width: number; height: number }>(
-      `/api/canvases/${project.id}/nodes/${shotId}/tail-frame`,
-      {},
-    );
-    const nextIdx = doc.ref.current.document.nodes.length + 1;
-    const imgNode = newNode("image", source.x + source.width + 64, source.y, nextIdx);
-    imgNode.title = `${source.title || "镜头"} · 尾帧`;
-    imgNode.media_id = res.asset_id;
-    imgNode.use_media = true;
-    const vidNode = newNode("video", imgNode.x + imgNode.width + 64, source.y, nextIdx + 1);
-    vidNode.title = `${source.title || "镜头"} 续镜`;
-    vidNode.tail_inherited = true;
-    vidNode.generation_mode = "first_last_frame";
-    const supportsH3Frames = Boolean(
-      studio.model_forms?.[nextVideoModel]?.referenceModes?.includes("frames"),
-    );
-    const nextSpec = studio.model_catalog?.[nextVideoModel];
-    vidNode.params = {
-      ...source.params,
-      model: nextVideoModel,
-      ...(nextSpec?.provider === "flow"
-        ? {
-            ratio: nextSpec.ratio || source.params.ratio,
-            seconds: (nextSpec.seconds || source.params.seconds) as Params["seconds"],
-            resolution: ((nextSpec.resolution === "原生" ? "1K" : nextSpec.resolution) || "1K") as Params["resolution"],
-            flow_source_job: null,
-          }
-        : {}),
-      h3: supportsH3Frames
-        ? {
-            mode: "frames",
-            first_frame: res.asset_id,
-            last_frame: null,
-            video_audio: [],
-          }
-        : null,
-    };
-    doc.change((d) => {
-      const shots = [...canvasShotOrder(d.document)];
-      const sourceIndex = shots.indexOf(source.id);
-      if (sourceIndex < 0) shots.push(source.id, vidNode.id);
-      else shots.splice(sourceIndex + 1, 0, vidNode.id);
-      return {
-        ...d,
-        document: {
-          ...d.document,
-          nodes: [...d.document.nodes, imgNode, vidNode],
-          edges: [
-            ...d.document.edges,
-            { id: crypto.randomUUID(), source: imgNode.id, target: vidNode.id },
-          ],
-          shots,
-        },
-      };
-    });
-    notify(
-      continuation.switched
-        ? `已抽取尾帧并用 ${continuation.label} 创建续接镜头`
-        : "已抽取尾帧并创建续接镜头",
-    );
-    openCanvasNode(vidNode.id);
-  };
-  const fixDirectorTailFrame = async (sourceId: string, nodeId: string) => {
-    await doc.flush();
-    const res = await api<{ asset_id: string }>(`/api/canvases/${project.id}/nodes/${encodeURIComponent(sourceId)}/tail-frame`, {});
-    const document = doc.ref.current.document;
-    const node = document.nodes.find((item) => item.id === nodeId);
-    if (!node?.tail_inherited || canvasTailSourceId(document, nodeId) !== sourceId || !document.director?.shot_ids.includes(nodeId)) {
-      throw new Error("自动尾帧来源已更新，请重新选择。");
-    }
-    edit(nodeId, {
-      tail_inherited: false,
-      generation_mode: "first_last_frame",
-      params: {
-        ...node.params,
-        h3: { ...node.params.h3, mode: "frames", first_frame: res.asset_id, video_audio: [] },
-      },
-    });
-    await doc.flush();
-  };
-  const renderShotNarration = (shot: { id: string }) => {
-    const node = doc.value.document.nodes.find((n) => n.id === shot.id);
-    if (!node) return null;
-    const speechPlan = quoteCanvasSpeechPlan({
-      studio,
-      node,
-      packs: availablePacks,
-    });
-    return (
-      <Narration
-        node={node}
-        runs={runs}
-        cost={speechPlan.narration.cost}
-        costIndeterminate={speechPlan.narration.costIndeterminate}
-        unavailableReason={speechPlan.narration.unavailableReason}
-        dialogueUnavailableReason={speechPlan.dialogue.unavailableReason}
-        dialogueLineUnavailableReasons={speechPlan.dialogue.lineReasons}
-        audioModels={availableSpeechModels}
-        activeModel={speechPlan.narration.activeModel}
-        onEditStart={doc.begin}
-        onEditEnd={doc.end}
-        onChange={(patch, history) => edit(shot.id, patch, history)}
-        onGenerate={async () => {
-          const rev = await doc.flush();
-          const key = `fm-canvas-voice-${studio.me.id}-${project.id}-${shot.id}`;
-          let pending;
-          try {
-            pending = JSON.parse(localStorage.getItem(key) || "null");
-          } catch {}
-          if (!pending) {
-            pending = {
-              uid: crypto.randomUUID(),
-              expected_revision: rev,
-              price_revision: studio.pricing.revision,
-            };
-            localStorage.setItem(key, JSON.stringify(pending));
-          }
-          try {
-            const result = await api(
-              `/api/canvases/${project.id}/nodes/${shot.id}/narration`,
-              pending,
-            );
-            edit(shot.id, { narration_pending: result.id });
-            await doc.flush();
-            localStorage.removeItem(key);
-            await fetchRuns();
-          } catch (e) {
-            if (e instanceof ApiError && e.status < 500)
-              localStorage.removeItem(key);
-            throw e;
-          }
-        }}
-        onGenerateDialogue={async (lineId) => {
-          const rev = await doc.flush();
-          const result = await api<{ items: { line_id: string; id: number }[] }>(
-            `/api/canvases/${project.id}/nodes/${shot.id}/dialogue`,
-            {
-              uid: crypto.randomUUID(),
-              expected_revision: rev,
-              price_revision: studio.pricing.revision,
-              ...(lineId ? { line_id: lineId } : {}),
-            },
-          );
-          const idMap = new Map(result.items.map((it) => [it.line_id, it.id]));
-          const current = doc.ref.current.document.nodes.find(
-            (n) => n.id === shot.id,
-          );
-          if (current?.dialogue_lines?.length) {
-            // F027 (#9): Write ONLY audio_pending on submission; preserve previous
-            // valid audio_job until the new run actually completes with an output asset.
-            edit(shot.id, {
-              dialogue_lines: current.dialogue_lines.map((l) =>
-                idMap.has(l.id) ? { ...l, audio_pending: idMap.get(l.id)! } : l,
-              ),
-            });
-            await doc.flush();
-          }
-          await fetchRuns();
-        }}
-      />
-    );
-  };
   return (
     <div
       ref={workspaceRef}
       className="canvas-workspace"
       data-surface={surface}
-      data-view-mode={viewMode}
       data-graph-hidden={!graphVisible || undefined}
       data-composer-open={composerOpen ? "true" : "false"}
       data-selection-toolbar={selectionToolbarOpen ? "true" : "false"}
@@ -3939,40 +3236,6 @@ export function CanvasWorkspace({
           </button>
         </div>
         <div className="global-tools">
-          {surface === "canvas" && (
-            <div className="fm-view-switch" role="group" aria-label="画布与分镜表视图切换">
-              <button
-                type="button"
-                className={viewMode === "canvas" ? "active" : ""}
-                aria-pressed={viewMode === "canvas"}
-                onClick={() => setViewMode("canvas")}
-                title="纯画布视图"
-              >
-                <LayoutGrid size={14} />
-                画布
-              </button>
-              <button
-                type="button"
-                className={viewMode === "split" ? "active" : ""}
-                aria-pressed={viewMode === "split"}
-                onClick={() => setViewMode("split")}
-                title="画布 + 分镜表双轨分屏"
-              >
-                <Columns2 size={14} />
-                分屏
-              </button>
-              <button
-                type="button"
-                className={viewMode === "list" ? "active" : ""}
-                aria-pressed={viewMode === "list"}
-                onClick={() => setViewMode("list")}
-                title="纯分镜表视图"
-              >
-                <List size={14} />
-                镜头列表
-              </button>
-            </div>
-          )}
           <IconButton
             icon={Search}
             label="搜索节点"
@@ -4002,9 +3265,6 @@ export function CanvasWorkspace({
               } else {
                 setAgentTab("chat");
                 setAgentDock(true);
-                if (window.innerWidth <= 1100 && viewMode !== "canvas") {
-                  setViewMode("canvas");
-                }
               }
             }}
           />
@@ -4023,9 +3283,6 @@ export function CanvasWorkspace({
               } else {
                 setAgentTab("proposals");
                 setAgentDock(true);
-                if (window.innerWidth <= 1100 && viewMode !== "canvas") {
-                  setViewMode("canvas");
-                }
               }
             }}
           >
@@ -4039,7 +3296,7 @@ export function CanvasWorkspace({
       <div
         className="fm-surface-switcher"
         role="tablist"
-        aria-label="画布、文档与导演台"
+        aria-label="画布与文档"
       >
         <button
           type="button"
@@ -4060,10 +3317,6 @@ export function CanvasWorkspace({
         >
           <BookOpen size={14} />
           文档
-        </button>
-        <button type="button" role="tab" aria-selected={surface === "director"} className={surface === "director" ? "active" : ""} onClick={() => openDirector()}>
-          <Clapperboard size={14} />
-          导演台
         </button>
       </div>
       {menu === "project" && (
@@ -4189,7 +3442,6 @@ export function CanvasWorkspace({
           label="资产库"
           onClick={() => {
             setPickerTarget(null);
-            setDirectorPickerShot(null);
             setAssetType("all");
             setAssetSelection(new Set());
             setPanel("assets");
@@ -4258,10 +3510,6 @@ export function CanvasWorkspace({
               }}
             />
           )}
-          {doc.value.document.director?.shot_ids.includes(single.id) && (
-            <IconButton icon={Clapperboard} label="在导演台查看"
-              onClick={() => openDirector({ docId: doc.value.document.director!.script_id, nodeId: single.id })} />
-          )}
           <span className="menu-trigger">
             <IconButton
               icon={Palette}
@@ -4273,11 +3521,6 @@ export function CanvasWorkspace({
             <IconButton icon={Download} label="下载" onClick={downloadNodes} />
           )}
           <IconButton icon={Trash2} label="删除节点" onClick={removeSelected} />
-          {single.type === "video" && (
-            <IconButton icon={ListVideo}
-              label={shotIds.includes(single.id) ? "查看镜头列表" : "加入镜头列表"}
-              onClick={() => shotIds.includes(single.id) ? setViewMode((m) => (m === "canvas" ? "split" : m)) : addShot(single)} />
-          )}
           {single.type === "image" && current?.media && shots.length > 0 && (
             <IconButton icon={Link2} label="应用参考图到镜头" onClick={() => openSharedReference(single.id)} />
           )}
@@ -4371,17 +3614,6 @@ export function CanvasWorkspace({
             disabled={!canDownloadSelected}
             onClick={downloadNodes}
           />
-          {batchShots.videoIds.length > 0 && (
-            <IconButton
-              icon={ListVideo}
-              label={batchShots.allInShots ? "查看镜头列表" : "加入镜头列表"}
-              onClick={() =>
-                batchShots.allInShots
-                  ? setViewMode((m) => (m === "canvas" ? "split" : m))
-                  : addSelectedShots()
-              }
-            />
-          )}
           <IconButton
             icon={Trash2}
             label="删除所选节点"
@@ -4620,7 +3852,6 @@ export function CanvasWorkspace({
               panelHeight={panelHeight}
               windowSize={windowSize}
               headerBottom={workspaceTop}
-              viewMode={viewMode}
               agentDock={agentDock}
               agentDockedWidth={agentDockedWidth}
               mediaPanelRef={mediaPanelRef}
@@ -5319,14 +4550,13 @@ export function CanvasWorkspace({
           wide
           onClose={() => {
             setPanel(null);
-            setDirectorPickerShot(null);
             setAssetSelection(new Set());
           }}
         >
           <div className="picker-filter">
             <div>
               {(["all", "image", "video"] as const)
-                .filter((t) => (!pickerTarget && !directorPickerShot) || t === "image")
+                .filter((t) => !pickerTarget || t === "image")
                 .map((t) => (
                   <button
                     className={assetType === t ? "active" : ""}
@@ -5340,10 +4570,9 @@ export function CanvasWorkspace({
             <button
               className="secondary"
               onClick={() => {
-                fileTarget.current = directorPickerShot ? { shotId: directorPickerShot } : pickerTarget;
+                fileTarget.current = pickerTarget;
                 fileRef.current?.click();
                 setPanel(null);
-                setDirectorPickerShot(null);
               }}
             >
               <Upload size={16} />
@@ -5362,7 +4591,7 @@ export function CanvasWorkspace({
                   key={a.id}
                   onClick={() =>
                     setAssetSelection((current) => {
-                      const set = pickerTarget || directorPickerShot
+                      const set = pickerTarget
                         ? new Set<string>()
                         : new Set(current);
                       if (current.has(a.id)) set.delete(a.id);
@@ -5398,7 +4627,7 @@ export function CanvasWorkspace({
               disabled={!assetSelection.size}
               onClick={importAssets}
             >
-              {pickerTarget ? "替换内容" : directorPickerShot ? "用作参考图" : "添加到画布"}
+              {pickerTarget ? "替换内容" : "添加到画布"}
             </button>
           </div>
         </Modal>
@@ -5788,94 +5017,6 @@ export function CanvasWorkspace({
           </div>
         </Modal>
       )}
-      {viewMode !== "canvas" && (
-        <aside
-          className={
-            "fm-docked-storyboard" +
-            (viewMode === "list" ? " fm-full-list" : "") +
-            (agentDockedWidth > 0 ? " fm-with-agent-dock" : "")
-          }
-          aria-label="分镜表双向同步视图"
-        >
-          <div className="fm-docked-head">
-            <div className="fm-docked-title">
-              <ListVideo size={16} aria-hidden="true" />
-              <h2>分镜表</h2>
-              <span className="fm-docked-count fm-number">{shots.length} 镜</span>
-              <span
-                className="fm-docked-sync"
-                title="标题、提示词与镜头参数的修改会实时写回画布节点"
-              >
-                <RefreshCw size={12} aria-hidden="true" />
-                与画布实时同步
-              </span>
-            </div>
-            <div className="fm-docked-head-actions">
-              <IconButton
-                icon={viewMode === "list" ? Columns2 : Maximize2}
-                label={viewMode === "list" ? "与画布并排显示" : "展开为完整列表"}
-                onClick={() => setViewMode(viewMode === "list" ? "split" : "list")}
-              />
-              <IconButton
-                icon={X}
-                label="返回纯画布"
-                onClick={() => setViewMode("canvas")}
-              />
-            </div>
-          </div>
-          <ShotList
-            docked
-            shots={shots}
-            activeId={single?.id ?? null}
-            onMove={moveShot}
-            onExport={exportShots}
-            onEditShot={(id, patch) => edit(id, patch, false)}
-            onBatchPrecheck={(nodeIds) => {
-              void doc
-                .flush()
-                .then(() =>
-                  setPrecheckTarget({
-                    nodeIds,
-                    title: `分镜批量预检 (${nodeIds.length} 镜)`,
-                    stages: ["video", "narration", "dialogue"],
-                  }),
-                )
-                .catch((e) => notify((e as Error).message));
-            }}
-            onInheritTailFrame={(shotId) => handleInheritTailFrame(shotId)}
-            onRemove={(id) =>
-              updateShots((ids) => ids.filter((item) => item !== id))
-            }
-            onSelect={openCanvasNode}
-            composition={
-              <Composition
-                project={project.id}
-                getRevision={doc.flush}
-                ready={shots.length > 0 && !compositionIssue}
-                waitingReason={compositionIssue}
-                audioAssets={compositionAudioAssets}
-                bgm={doc.value.document.bgm ?? null}
-                loudnorm={doc.value.document.loudnorm}
-                defaultBgmPrompt={defaultBgmPrompt}
-                bgmModels={bgmModels}
-                bgmGenerating={bgmGenerating}
-                onGenerateBgm={handleGenerateBgm}
-                onMixChange={(patch) =>
-                  doc.change((d) => ({
-                    ...d,
-                    document: {
-                      ...d.document,
-                      ...("bgm" in patch ? { bgm: patch.bgm } : {}),
-                      ...("loudnorm" in patch ? { loudnorm: patch.loudnorm } : {}),
-                    },
-                  }))
-                }
-              />
-            }
-            renderNarration={renderShotNarration}
-          />
-        </aside>
-      )}
       {precheckTarget && (
         <Modal
           title={precheckTarget.title || "批量生成预检与积分确认"}
@@ -5889,29 +5030,6 @@ export function CanvasWorkspace({
             nodeIds={precheckTarget.nodeIds}
             title={precheckTarget.title}
             initialStages={precheckTarget.stages}
-            lockedStages={precheckTarget.lockedStages}
-            director={precheckTarget.director ? {
-              selection: precheckTarget.director === "recover" ? undefined : precheckTarget.director,
-              hasLocalScriptEdits: () => {
-                const id = doc.ref.current.document.director?.script_id;
-                return Boolean(id && hasLocalScriptEdits(id));
-              },
-              pending: directorPending,
-              batches: directorRecovery.batches,
-              onPick: chooseDirectorReceipt,
-              onPending: (batch) => {
-                directorRecovery.save(batch);
-                setDirectorModalUid(batch.request.uid);
-              },
-              onClear: (uid) => {
-                directorRecovery.clear(uid);
-                setDirectorModalUid(undefined);
-              },
-              onAttach: attachDirectorReceipt,
-              onRecheck: recheckDirectorReceipt,
-              canRetryItem: (jobId) => runs.some((job) => job.id === jobId && (job.status === "failed" || job.status === "cancelled")),
-              describe: describeDirectorReceiptItem,
-            } : undefined}
             onSubmitted={async (res) => {
               // F010/F027 (#9): Write back submitted narration_pending & dialogue_lines[].audio_pending
               // so completed batch audio jobs promote cleanly for playback and storyboard export.
@@ -6049,44 +5167,6 @@ export function CanvasWorkspace({
           />
         </Modal>
       )}
-      {directorMounted && (
-        <DirectorDesk
-          active={surface === "director"}
-          canvasSaved={doc.status === "saved"}
-          revision={doc.revision.current}
-          document={doc.value.document}
-          runs={runs}
-          packs={availablePacks}
-          activeShotId={directorShotId}
-          onSelectShot={setDirectorShotId}
-          onChooseScript={() => openScript(activeScript ? { docId: activeScript.id, directorPreview: true } : undefined)}
-          hasLocalScriptEdits={hasLocalScriptEdits}
-          onEditSource={openScript}
-          onUpdateScript={(docId) => openScript({ docId, directorPreview: true })}
-          onFocusCanvas={openCanvasNode}
-          onChangeDocument={changeDirectorDocument}
-          onConfirmOrder={confirmDirectorOrder}
-          onReadInputs={readDirectorInputs}
-          onConfirmShot={confirmDirectorShot}
-          onChooseImage={openImagePicker}
-          onPinImage={pinDirectorImage}
-          onAddImage={(nodeId) => {
-            const image = addDirectorImage(nodeId);
-            openCanvasNode(image.id);
-          }}
-          onPrecheckImage={precheckDirectorImage}
-          onPrecheck={precheckDirector}
-          hasPendingBatch={directorRecovery.batches.length > 0}
-          onRecoverBatch={openDirectorReceipt}
-          onChoosePack={setPackPicker}
-          onFixTailFrame={fixDirectorTailFrame}
-          onAdoptVideo={adoptDirectorVideo}
-          onSave={doc.flush}
-          project={project.id}
-          account={directorAccount}
-          assets={studio.assets}
-        />
-      )}
       {(surface === "document" || scriptWorkspaceMounted) && (
         <ScriptWorkspace
           ref={scriptWorkspaceRef}
@@ -6104,23 +5184,17 @@ export function CanvasWorkspace({
           defaultImageModel={defaultImageModel}
           externalOpenRequest={scriptJumpReq}
           onActiveScriptChange={setActiveScript}
-          onChangeCanvasDoc={changeDirectorDocument}
-          flushCanvas={doc.flush}
-          onOpenDirector={openDirector}
-          onOpenAssistant={() => {
-            setAgentTab("chat");
-            setAgentDock(true);
-          }}
+          onChangeCanvasDoc={changeCanvasDocument}
           onEditCanvasNode={(nodeId, patch, history) =>
             edit(nodeId, patch, history)
           }
           onFocusCanvasNode={openCanvasNode}
           onSwitchToCanvas={(focusIds) => {
+            setSurface("canvas");
             if (focusIds?.length) {
-              showGraphForNavigation();
               setSelected(focusIds);
               requestAnimationFrame(() => focusNodes(focusIds));
-            } else setSurface("canvas");
+            }
           }}
           onSwitchCanvasProject={(targetCanvasId) => {
             void closeAndLeave("/canvas/" + targetCanvasId);
@@ -6142,9 +5216,6 @@ export function CanvasWorkspace({
           onClick={() => {
             setAgentTab("chat");
             setAgentDock(true);
-            if (window.innerWidth <= 1100 && viewMode !== "canvas") {
-              setViewMode("canvas");
-            }
           }}
         >
           <span className="fm-agent-orb-dot" aria-hidden="true" />

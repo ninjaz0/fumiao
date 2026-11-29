@@ -13,7 +13,6 @@ import {
   matchViewportFocusShortcut,
   newNode,
   nextContextSelection,
-  resolveBatchShots,
   resolveCinePopoverSide,
   resolveFocusTargets,
   resolveHistoryModalState,
@@ -25,97 +24,10 @@ import {
 } from "../../apps/web/canvas-editor/types.js";
 
 import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
-import { directorGenerationTargets, directorAudioAttachment, directorAudioPromotion, directorCompletedAudioNodes, directorRetryTargets, promoteOrdinaryCanvasAudio, type PendingDirectorBatch } from "../../apps/web/canvas-editor/director-batch.js";
-
-test("director quotes only missing or failed audio for the effective strategy", () => {
-  const shot = { ...newNode("video", 0, 0, 1), id: "shot" };
-  const dialogue = { ...shot, narration_text: "旁白", dialogue_lines: [
-    { id: "done", text: "你好", speaker: "甲", audio_job: 11 },
-    { id: "failed", text: "再见", speaker: "乙", audio_pending: 12 },
-  ] };
-  const runs = [
-    makeJob({ id: 11, kind: "audio", prompt: "你好", canvas_node: "dialogue:shot:done" }),
-    makeJob({ id: 12, kind: "audio", status: "failed", prompt: "再见", canvas_node: "dialogue:shot:failed" }),
-  ];
-  assert.deepEqual(directorGenerationTargets([dialogue], runs, "audio"), [
-    { node_id: "shot", stage: "dialogue", line_id: "failed" },
-  ]);
-  assert.deepEqual(directorGenerationTargets([{ ...shot, narration_text: "旁白" }], runs, "audio"), [
-    { node_id: "shot", stage: "narration" },
-  ]);
-  const newerVoices = { "shot:dialogue:done": audioInput("new") };
-  const previousVoices = [{ ...runs[0], inputs: { director_basis: "old" } }, runs[1]];
-  assert.deepEqual(directorGenerationTargets([dialogue], previousVoices, "audio", newerVoices).map(({ line_id }) => line_id),
-    ["done", "failed"]);
-  const original = { ...dialogue, audio_strategy: "keep_original" } as const;
-  assert.deepEqual(directorGenerationTargets([original], runs, "audio"), []);
-  assert.deepEqual(directorGenerationTargets([original], runs, "video"), [{ node_id: "shot", stage: "video" }]);
-});
-
-test("director recovers only the accepted dialogue link on the current canvas", () => {
-  const shot = { ...newNode("video", 0, 0, 1), id: "shot", dialogue_lines: [
-    { id: "done", text: "你好", speaker: "甲", audio_job: 11 },
-    { id: "failed", text: "再见", speaker: "乙", audio_pending: 12 },
-  ] };
-  const graph = { schemaVersion: 1, nodes: [shot], edges: [] } as Doc;
-  const accepted = { node: "shot", stage: "dialogue", job_id: 13, line_id: "failed" } as const;
-  const job = makeJob({ id: 13, kind: "audio", prompt: "再见", canvas_node: "dialogue:shot:failed", status: "queued" });
-  const attachment = directorAudioAttachment(graph, [accepted], [job]);
-  assert.deepEqual(attachment.document.nodes[0].dialogue_lines, [
-    shot.dialogue_lines[0], { ...shot.dialogue_lines[1], audio_pending: 13 },
-  ]);
-  assert.deepEqual(directorAudioAttachment(attachment.document, [accepted], [job]).document, attachment.document);
-  const edited = { ...graph, nodes: [{ ...shot, dialogue_lines: [shot.dialogue_lines[0], { ...shot.dialogue_lines[1], text: "新台词" }] }] };
-  assert.equal(directorAudioAttachment(edited, [accepted], [job]).document, edited);
-  const oldVoice = { ...job, inputs: { director_basis: "old" } };
-  const mismatch = directorAudioAttachment(graph, [accepted], [oldVoice], { "shot:dialogue:failed": audioInput("new") });
-  assert.equal(mismatch.document, graph);
-  assert.equal(mismatch.detached, 1);
-  const matching = directorAudioAttachment(graph, [accepted], [oldVoice], { "shot:dialogue:failed": audioInput("old") });
-  assert.deepEqual(matching.document, attachment.document);
-});
+import { directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio } from "../../apps/web/canvas-editor/canvas-audio.js";
 
 const audioInput = (basis: string, voice_id: string | null = null) => ({
   basis, model: "edge-tts", pack_id: "pack", voice_id, instruction: "",
-});
-
-test("director retains unknown legacy audio and re-quotes a known outdated character voice", () => {
-  const node = { ...newNode("video", 0, 0, 1), id: "shot", dialogue_lines: [
-    { id: "line", speaker: "甲", text: "台词", audio_job: 11 },
-  ] };
-  const target = { node_id: "shot", stage: "dialogue", line_id: "line" };
-  const job = makeJob({ id: 11, kind: "audio", model: "edge-tts", prompt: "台词", canvas_node: "dialogue:shot:line" });
-  const actual = { "shot:dialogue:line": audioInput("current", "young") };
-  assert.deepEqual(directorGenerationTargets([node], [job], "audio", actual), []);
-  assert.deepEqual(directorGenerationTargets([node], [{
-    ...job, inputs: { pack_id: "pack", voice_id: "old", instruction: "" },
-  }], "audio", actual), [target]);
-  assert.deepEqual(directorGenerationTargets([node], [{
-    ...job, inputs: { pack_id: "pack", voice_id: "young", instruction: "" },
-  }], "audio", actual), []);
-});
-
-test("director quotes ordinary Edge dialogue only when the rendered voice changes", () => {
-  const node = { ...newNode("video", 0, 0, 1), id: "shot", dialogue_lines: [
-    { id: "line", speaker: "甲", text: "台词", audio_job: 11 },
-  ] };
-  const target = { node_id: "shot", stage: "dialogue", line_id: "line" } as const;
-  const params = { voice: "zh-CN-XiaoxiaoNeural", rate: "+0%", pitch: "+0Hz" };
-  const current = (rate: string) => ({
-    "shot:dialogue:line": { ...audioInput("updated"), params: { ...params, rate } },
-  });
-  const ordinary = makeJob({ id: 11, kind: "audio", model: "edge-tts", prompt: "台词", canvas_node: "dialogue:shot:line",
-    inputs: { model: "edge-tts", pack_id: "pack", voice_id: null, instruction: "" }, audio_settings: params });
-  assert.deepEqual(directorGenerationTargets([node], [ordinary], "audio", current("+15%")), [target]);
-  const signed = { ...ordinary, inputs: { ...ordinary.inputs, director_basis: "before-clamp" },
-    audio_settings: { ...params, rate: "+100%" } };
-  assert.deepEqual(directorGenerationTargets([node], [signed], "audio", current("+100%")), []);
-  assert.deepEqual(directorGenerationTargets([node], [signed], "audio", current("+99%")), [target]);
-  const changedDefault = { ...ordinary, inputs: { ...ordinary.inputs, director_basis: "updated" } };
-  assert.deepEqual(directorGenerationTargets([node], [changedDefault], "audio", current("+15%")), [target]);
-  const equivalentPack = { "shot:dialogue:line": { ...current("+100%")["shot:dialogue:line"],
-    pack_id: "new-pack", instruction: "Edge 忽略此提示" } };
-  assert.deepEqual(directorGenerationTargets([node], [signed], "audio", equivalentPack), []);
 });
 
 test("director revalidates attached audio before promotion and keeps the existing take", () => {
@@ -141,69 +53,6 @@ test("director revalidates attached audio before promotion and keeps the existin
   assert.deepEqual(directorAudioPromotion(newer, [job], {
     "shot:dialogue:line": audioInput("old"),
   }).nodes[0].dialogue_lines?.[0], { ...node.dialogue_lines[0], audio_job: 15, audio_pending: null });
-});
-
-test("director receipt retries intersect exact targets with current nodes and newer takes", () => {
-  const shot = { ...newNode("video", 0, 0, 1), id: "shot", dialogue_lines: [
-    { id: "success-after", speaker: "甲", text: "新录音", audio_job: 8 },
-    { id: "old-keep", speaker: "乙", text: "待补一句", audio_job: 9 },
-  ] };
-  const original = { ...shot, id: "original", audio_strategy: "keep_original" } as const;
-  const image = { ...newNode("image", 0, 0, 1), id: "orphan-ref" };
-  const graph = { schemaVersion: 1, nodes: [shot, original, image], edges: [], shots: [shot.id, original.id],
-    director: { script_id: "script", script_revision: 1, shot_ids: [shot.id, original.id] },
-  } as Doc;
-  const recovered = ["success-after", "old-keep", "removed"].map((line_id) => ({ node_id: shot.id, stage: "dialogue" as const, line_id }));
-  const held: PendingDirectorBatch = {
-    request: {
-      uid: "fixture", expected_revision: 1, price_revision: 1, precheck_token: "fixture", expected_total_credits: 0,
-      director: { script_revision: 1, targets: [...recovered,
-        { node_id: original.id, stage: "dialogue", line_id: "old-keep" },
-        { node_id: image.id, stage: "image" },
-      ] },
-    },
-    receipt: {
-      submitted: recovered.map((candidate, index) => ({ node: candidate.node_id, stage: "dialogue", line_id: candidate.line_id, job_id: 12 + index })),
-      skipped: [], total_credits: 0,
-    },
-  };
-  const audioJob = (id: number, line: string, prompt: string, status = "done") => makeJob({
-    id, kind: "audio", canvas_node: `dialogue:shot:${line}`, prompt, status, model: "edge-tts",
-  });
-  const runs = [audioJob(40, "success-after", "新录音"), audioJob(12, "success-after", "新录音", "failed"),
-    audioJob(13, "old-keep", "待补一句", "failed"), audioJob(9, "old-keep", "待补一句")];
-  assert.deepEqual(directorRetryTargets(graph, held, runs, {}), [recovered[1]]);
-  assert.deepEqual(directorRetryTargets(graph, held, runs, {}, recovered[0]), []);
-  assert.deepEqual(directorRetryTargets(graph, held, runs, {}, recovered[1]), [recovered[1]]);
-});
-
-test("director receipt retries a skipped or unclaimed line when its latest attempt failed", () => {
-  const shot = { ...newNode("video", 0, 0, 1), id: "shot", dialogue_lines: [
-    { id: "line", speaker: "甲", text: "补录", audio_job: 30 },
-  ] };
-  const document: Doc = {
-    schemaVersion: 1, nodes: [shot], edges: [], shots: [shot.id],
-    director: { script_id: "script", script_revision: 1, shot_ids: [shot.id] },
-  };
-  const target = { node_id: shot.id, stage: "dialogue", line_id: "line" } as const;
-  const unclaimed: PendingDirectorBatch = {
-    request: { uid: "fixture", expected_revision: 1, price_revision: 1, precheck_token: "fixture", expected_total_credits: 4,
-      director: { script_revision: 1, targets: [target] } },
-    rejected: true,
-  };
-  const skipped: PendingDirectorBatch = {
-    request: unclaimed.request, receipt: { submitted: [], total_credits: 0,
-      skipped: [{ node: shot.id, stage: "dialogue", line_id: "line", reason: "素材需确认" }] },
-  };
-  const job = (id: number, status = "done") => makeJob({
-    id, status, kind: "audio", model: "edge-tts", canvas_node: "dialogue:shot:line", prompt: "补录",
-  });
-  const afterFailure = [job(30), job(31, "failed")];
-  const afterRecovery = [...afterFailure, job(32)];
-  for (const pending of [unclaimed, skipped]) {
-    assert.deepEqual(directorRetryTargets(document, pending, afterFailure, {}), [target]);
-    assert.deepEqual(directorRetryTargets(document, pending, afterRecovery, {}), []);
-  }
 });
 
 test("director dialogue clips stale markers to the applied take and the latest rejection", () => {
@@ -701,37 +550,6 @@ test("#106 viewport focus shortcuts prefer physical Digit1/Digit2 codes and igno
   );
 });
 
-test("#108 narration text/instruction inputs coalesce keystrokes via edit-session hooks while discrete actions keep undo entries", async () => {
-  const root = process.cwd();
-  const narrationSource = await readFile(
-    join(root, "apps/web/canvas-editor/Narration.tsx"),
-    "utf8",
-  );
-  const workspaceSource = await readFile(
-    join(root, "apps/web/canvas-editor/CanvasWorkspace.tsx"),
-    "utf8",
-  );
-
-  // Verify Narration wires focus/change(history=false)/blur/unmount and commits session before discrete actions
-  assert.match(narrationSource, /onFocus=\{\(\) => onEditStart\?\.\(\)\}/);
-  assert.match(
-    narrationSource,
-    /onChange=\{\(e\) => onChange\(\{ narration_text: e\.target\.value \}, false\)\}/,
-  );
-  assert.match(
-    narrationSource,
-    /onChange=\{\(e\) =>\s*onChange\(\{ narration_instruction: e\.target\.value \}, false\)\s*\}/,
-  );
-  assert.match(narrationSource, /onBlur=\{\(\) => onEditEnd\?\.\(\)\}/);
-  assert.match(narrationSource, /onEditEndRef\.current\?\.\(\)/);
-  assert.match(workspaceSource, /onEditStart=\{doc\.begin\}/);
-  assert.match(workspaceSource, /onEditEnd=\{doc\.end\}/);
-  assert.match(
-    workspaceSource,
-    /onChange=\{\(\s*patch\s*,\s*history\s*\)\s*=>\s*edit\(\s*shot\.id\s*,\s*patch\s*,\s*history\s*\)\}/,
-  );
-});
-
 test("#110 #111 mobile composer/toolbar flags and canvas-overrides.css rules are wired without modifying pinned canvas.css", async () => {
   const textNode = newNode("text", 0, 0, 1);
   const imageNode = newNode("image", 0, 0, 1);
@@ -773,105 +591,7 @@ test("#110 #111 mobile composer/toolbar flags and canvas-overrides.css rules are
   );
 });
 
-test("#44 resolveBatchShots filters video nodes, preserves order, deduplicates existing shots, and switches multi-toolbar state", async () => {
-  const existingVideo = newNode("video", 0, 0, 1);
-  const videoA = newNode("video", 400, 0, 2);
-  const sticky = newNode("sticky", 800, 0, 1);
-  const image = newNode("image", 1200, 0, 1);
-  const text = newNode("text", 1600, 0, 1);
-  const plugin = newNode("plugin", 2000, 0, 1);
-  const videoB = newNode("video", 2400, 0, 3);
-  const unselectedVideo = newNode("video", 2800, 0, 4);
-  const nodes = [
-    existingVideo,
-    videoA,
-    sticky,
-    image,
-    text,
-    plugin,
-    videoB,
-    unselectedVideo,
-  ];
-
-  // Non-video multi-selection exposes no video shot targets
-  assert.deepEqual(
-    resolveBatchShots(
-      nodes,
-      [sticky.id, image.id, text.id, plugin.id],
-      [existingVideo.id],
-    ),
-    {
-      videoIds: [],
-      addedIds: [],
-      nextShots: [existingVideo.id],
-      allInShots: false,
-    },
-  );
-
-  // Mixed selection keeps only selected video nodes in stable document order and skips existing shots
-  const mixed = resolveBatchShots(
-    nodes,
-    [
-      videoB.id,
-      sticky.id,
-      existingVideo.id,
-      image.id,
-      videoA.id,
-      videoA.id,
-      "missing-node",
-    ],
-    [existingVideo.id],
-  );
-  assert.deepEqual(mixed, {
-    videoIds: [existingVideo.id, videoA.id, videoB.id],
-    addedIds: [videoA.id, videoB.id],
-    nextShots: [existingVideo.id, videoA.id, videoB.id],
-    allInShots: false,
-  });
-
-  // Once all selected videos are in shots, allInShots flips true so toolbar shows "查看镜头列表"
-  const afterAdd = resolveBatchShots(
-    nodes,
-    [videoB.id, sticky.id, existingVideo.id, videoA.id],
-    mixed.nextShots,
-  );
-  assert.deepEqual(afterAdd, {
-    videoIds: [existingVideo.id, videoA.id, videoB.id],
-    addedIds: [],
-    nextShots: [existingVideo.id, videoA.id, videoB.id],
-    allInShots: true,
-  });
-
-  // Single video + sticky multi-selection also works both before and after adding
-  const oneVideoAndSticky = resolveBatchShots(nodes, [videoA.id, sticky.id], []);
-  assert.deepEqual(oneVideoAndSticky, {
-    videoIds: [videoA.id],
-    addedIds: [videoA.id],
-    nextShots: [videoA.id],
-    allInShots: false,
-  });
-  assert.equal(
-    resolveBatchShots(nodes, [videoA.id, sticky.id], [videoA.id]).allInShots,
-    true,
-  );
-
-  // Verify CanvasWorkspace multi-toolbar wires ListVideo, atomic updateShots, and notify feedback
-  const root = process.cwd();
-  const workspaceSource = await readFile(
-    join(root, "apps/web/canvas-editor/CanvasWorkspace.tsx"),
-    "utf8",
-  );
-  assert.match(
-    workspaceSource,
-    /className="multi-toolbar"[\s\S]*?batchShots\.videoIds\.length > 0[\s\S]*?icon=\{ListVideo\}[\s\S]*?batchShots\.allInShots \? "查看镜头列表" : "加入镜头列表"/,
-  );
-  assert.match(
-    workspaceSource,
-    /notify\(`已将 \$\{addedIds\.length\} 个视频加入镜头列表`\)/,
-  );
-});
-
-test("CanvasWorkspace merges multi-select toolbars, deduplicates shot-list views, auto-hides empty proposal dock, and removes hardcoded MiniMax H3", async () => {
+test("CanvasWorkspace merges multi-select toolbars, auto-hides empty proposal dock, and removes hardcoded MiniMax H3", async () => {
   const root = process.cwd();
   const workspaceSource = await readFile(
     join(root, "apps/web/canvas-editor/CanvasWorkspace.tsx"),
@@ -882,30 +602,9 @@ test("CanvasWorkspace merges multi-select toolbars, deduplicates shot-list views
   assert.doesNotMatch(workspaceSource, /fm-multi-bar/);
   assert.match(
     workspaceSource,
-    /className="multi-toolbar"[\s\S]*?batchShots\.videoIds\.length > 0[\s\S]*?icon=\{ListVideo\}[\s\S]*?batchShots\.allInShots \? "查看镜头列表" : "加入镜头列表"[\s\S]*?建工作流组[\s\S]*?预检并批量生成/,
+    /className="multi-toolbar"[\s\S]*?建工作流组[\s\S]*?预检并批量生成/,
   );
 
-  // 2. Deduplicated shot-list view & top-bar actions
-  assert.doesNotMatch(workspaceSource, /setShotList/);
-  assert.doesNotMatch(workspaceSource, /<Modal\s+title="镜头列表"/);
-  assert.equal(
-    workspaceSource.match(/<ShotList\b/g)?.length ?? 0,
-    1,
-    "ShotList must be mounted in only one place",
-  );
-  assert.equal(
-    workspaceSource.match(/<Composition\b/g)?.length ?? 0,
-    1,
-    "Composition must be mounted in only one place",
-  );
-  assert.match(
-    workspaceSource,
-    /className="fm-view-switch"[\s\S]*?画布[\s\S]*?分屏[\s\S]*?镜头列表/,
-  );
-  assert.doesNotMatch(
-    workspaceSource,
-    /className="global-tools"[\s\S]*?icon=\{ListVideo\}[\s\S]*?<\/header>/,
-  );
   assert.doesNotMatch(
     workspaceSource,
     /className="global-tools"[\s\S]*?icon=\{FolderOpen\}[\s\S]*?label="所有画布"[\s\S]*?<\/header>/,
@@ -918,10 +617,6 @@ test("CanvasWorkspace merges multi-select toolbars, deduplicates shot-list views
     workspaceSource,
     /className="cv-menu project-menu\b[^"]*"[\s\S]*?所有画布/,
   );
-  assert.match(
-    workspaceSource,
-    /setViewMode\(\(m\)\s*=>\s*\(m\s*===\s*"canvas"\s*\?\s*"split"\s*:\s*m\)\)/,
-  );
 
   // 3. Fetch pending proposals badge, integrate FloatingCanvasAgent without legacy skills modal
   assert.doesNotMatch(workspaceSource, /SkillEditorModal|skillsModal|onOpenSkills/);
@@ -930,7 +625,7 @@ test("CanvasWorkspace merges multi-select toolbars, deduplicates shot-list views
     /\/api\/canvases\/\$\{project\.id\}\/proposals\?workspace=\$\{project\.workspace\}/,
   );
   assert.match(workspaceSource, /pendingProposals\s*>\s*0/);
-  assert.match(workspaceSource, /fm-with-agent-dock/);
+  assert.match(workspaceSource, /<FloatingCanvasAgent/);
 
   // 4. No hardcoded "MiniMax H3" in CanvasWorkspace.tsx
   assert.doesNotMatch(workspaceSource, /["']MiniMax H3["']/);
@@ -943,7 +638,6 @@ test("resolveCinePopoverSide bounds floating CinematographyPanel within unobstru
       composerLeft: 460,
       composerWidth: 520,
       windowWidth: 1440,
-      viewMode: "canvas",
       agentDock: false,
     }),
     "right",
@@ -955,44 +649,43 @@ test("resolveCinePopoverSide bounds floating CinematographyPanel within unobstru
       composerLeft: 896,
       composerWidth: 520,
       windowWidth: 1440,
-      viewMode: "canvas",
       agentDock: false,
     }),
     "left",
   );
 
-  // Left-edge node in Split View -> right clips into docked storyboard (76 + 520 + 352 = 948 > 908)
+  // Left-edge node in the docked assistant -> right clips into docked assistant (76 + 520 + 352 = 948 > 908)
   // AND left would clip offscreen at x = -276px (76 - 352 = -276 < 76) -> falls back to "top"
   assert.equal(
     resolveCinePopoverSide({
       composerLeft: 76,
       composerWidth: 520,
       windowWidth: 1440,
-      viewMode: "split",
+      agentDockedWidth: 520,
       agentDock: false,
     }),
     "top",
   );
 
-  // Split View with composer shifted right enough for left placement (440 - 352 = 88 >= 76)
+  // the docked assistant with composer shifted right enough for left placement (440 - 352 = 88 >= 76)
   assert.equal(
     resolveCinePopoverSide({
       composerLeft: 440,
       composerWidth: 520,
       windowWidth: 1440,
-      viewMode: "split",
+      agentDockedWidth: 520,
       agentDock: false,
     }),
     "left",
   );
 
-  // Wide 1920px Split View with left-side node -> right fits cleanly before docked storyboard (100 + 520 + 352 = 972 <= 1388)
+  // Wide 1920px the docked assistant with left-side node -> right fits cleanly before docked assistant (100 + 520 + 352 = 972 <= 1388)
   assert.equal(
     resolveCinePopoverSide({
       composerLeft: 100,
       composerWidth: 520,
       windowWidth: 1920,
-      viewMode: "split",
+      agentDockedWidth: 520,
       agentDock: false,
     }),
     "right",
@@ -1004,7 +697,6 @@ test("resolveCinePopoverSide bounds floating CinematographyPanel within unobstru
       composerLeft: 460,
       composerWidth: 520,
       windowWidth: 1440,
-      viewMode: "canvas",
       agentDock: true,
     }),
     "left",
@@ -1037,33 +729,6 @@ test("resolveCinePopoverSide bounds floating CinematographyPanel within unobstru
       dockedWidth: 0,
     }),
     "top", // 427 - 352 = 75 < 76 -> "top"
-  );
-});
-
-test("CanvasWorkspace centralizes <= 1100px agentDock mutual exclusion inside setViewMode for every split transition", async () => {
-  const root = process.cwd();
-  const workspaceSource = await readFile(
-    join(root, "apps/web/canvas-editor/CanvasWorkspace.tsx"),
-    "utf8",
-  );
-
-  const setViewModeMatch = workspaceSource.match(
-    /const setViewMode = useCallback\([\s\S]*?\n  \);/,
-  );
-  assert.ok(setViewModeMatch, "CanvasWorkspace.tsx must define setViewMode via useCallback");
-  const setViewModeBody = setViewModeMatch[0];
-
-  assert.match(
-    setViewModeBody,
-    /resolved\s*!==\s*"canvas"\s*&&\s*typeof window\s*!==\s*"undefined"\s*&&\s*window\.innerWidth\s*<=\s*1100[\s\S]*?setAgentDock\(false\)/,
-    "setViewMode must dismiss agentDock whenever resolved !== 'canvas' (split or list) on <= 1100px viewports",
-  );
-
-  // Every view mode change must route through setViewMode rather than bypassing setViewModeState directly
-  assert.equal(
-    workspaceSource.match(/\bsetViewModeState\(/g)?.length ?? 0,
-    1,
-    "setViewModeState must only be called inside setViewMode",
   );
 });
 
@@ -1213,12 +878,12 @@ test("PR #223 Item 4: resolveNextShotVideoModel avoids text-only video models li
     "",
   );
 
-  // Round 2 Item 4: Unified resolveNextShotContinuation governs BOTH ShotList and Preview Modal availability & target-model copy
+  // Round 2 Item 4: Unified resolveNextShotContinuation governs the Preview Modal availability & target-model copy
   assert.equal(typeof typesMod.resolveNextShotContinuation, "function");
   const labelOf = (id: string) =>
     (studioMock.model_catalog as Record<string, any>)[id]?.label || id;
 
-  // 1) No candidate accepts a single image -> returns null (both ShotList and Preview hide/disable continuation)
+  // 1) No candidate accepts a single image -> returns null (preview disables continuation)
   assert.equal(
     typesMod.resolveNextShotContinuation(
       studioMock,
@@ -1230,7 +895,7 @@ test("PR #223 Item 4: resolveNextShotVideoModel avoids text-only video models li
     null,
   );
 
-  // 2) Candidate differs from source text-only model -> switched=true and both ShotList title & Preview copy surface actual target model label!
+  // 2) Candidate differs from source text-only model -> switched=true and preview controls surface actual target model label!
   const switchedCont = typesMod.resolveNextShotContinuation(
     studioMock,
     "flow:veo-3.1-lite-4s-landscape",
@@ -1241,7 +906,7 @@ test("PR #223 Item 4: resolveNextShotVideoModel avoids text-only video models li
   assert.ok(switchedCont);
   assert.equal(switchedCont.model, "flow:veo-3.1-lite-i2v-4s-landscape");
   assert.equal(switchedCont.switched, true);
-  assert.match(switchedCont.shotTitle, /Veo 3\.1 - Lite I2V/);
+  assert.match(switchedCont.previewHint, /Veo 3\.1 - Lite I2V/);
   assert.match(switchedCont.previewHint, /Veo 3\.1 - Lite I2V/);
 
   // 3) Same model accepts a single image -> switched=false, still surfaces model label consistently
@@ -1255,23 +920,18 @@ test("PR #223 Item 4: resolveNextShotVideoModel avoids text-only video models li
   assert.ok(sameCont);
   assert.equal(sameCont.model, "muse-video-v1");
   assert.equal(sameCont.switched, false);
-  assert.match(sameCont.shotTitle, /Muse Video/);
+  assert.match(sameCont.previewHint, /Muse Video/);
 
-  const shotListSrc = await readFile(
-    join(process.cwd(), "apps/web/canvas-editor/ShotList.tsx"),
-    "utf8",
-  );
-  assert.match(shotListSrc, /tailContinuation/);
 });
 
-test("PR #223 Item 5: resolveCinePopoverPlacement considers both horizontal and vertical clearance across Split View top-composer, short viewports, and 760-960px widths", async () => {
+test("PR #223 Item 5: resolveCinePopoverPlacement considers both horizontal and vertical clearance across the docked assistant top-composer, short viewports, and 760-960px widths", async () => {
   const typesMod = (await import("../../apps/web/canvas-editor/types.js")) as Record<
     string,
     any
   >;
   assert.equal(typeof typesMod.resolveCinePopoverPlacement, "function");
 
-  // 1. Split View where composer sits near the top (composerTop = 96, height = 240, window 1280x820):
+  // 1. the docked assistant where composer sits near the top (composerTop = 96, height = 240, window 1280x820):
   // Neither right nor left fits, AND above only has 14px -> MUST place below ("bottom") instead of clipping off the top!
   const splitTop = typesMod.resolveCinePopoverPlacement({
     composerLeft: 96,
@@ -1280,13 +940,13 @@ test("PR #223 Item 5: resolveCinePopoverPlacement considers both horizontal and 
     composerHeight: 240,
     windowWidth: 1280,
     windowHeight: 820,
-    viewMode: "split",
+    agentDockedWidth: 520,
     agentDock: false,
   });
   assert.equal(splitTop.side, "bottom");
   assert.ok(splitTop.maxHeight >= 220 && splitTop.maxHeight <= 360);
 
-  // 2. Short viewport (e.g. 1024x480 in Split View) where neither right, left, top, nor bottom has >= 200px around a middle composer:
+  // 2. Short viewport (e.g. 1024x480 in the docked assistant) where neither right, left, top, nor bottom has >= 200px around a middle composer:
   // Uses viewport-clamped placement so header + close button stay 100% inside [safeTop, safeBottom]
   const shortViewport = typesMod.resolveCinePopoverPlacement({
     composerLeft: 88,
@@ -1296,7 +956,7 @@ test("PR #223 Item 5: resolveCinePopoverPlacement considers both horizontal and 
     windowWidth: 1024,
     windowHeight: 480,
     headerBottom: 60,
-    viewMode: "split",
+    agentDockedWidth: 520,
     agentDock: false,
   });
   assert.equal(shortViewport.side, "viewport");
@@ -1311,7 +971,6 @@ test("PR #223 Item 5: resolveCinePopoverPlacement considers both horizontal and 
     composerHeight: 240,
     windowWidth: 840,
     windowHeight: 800,
-    viewMode: "canvas",
     agentDock: false,
   });
   assert.equal(tablet.side, "top");
@@ -1369,108 +1028,12 @@ test("PR #223 Item 5: resolveCinePopoverPlacement considers both horizontal and 
   assert.equal(atRightEdge.width, 120);
 });
 
-test("PR #223 Item 7: reconcileCanvasRightDocks collapses docked panel when resizing across 1100px breakpoint", async () => {
-  const typesMod = (await import("../../apps/web/canvas-editor/types.js")) as Record<
-    string,
-    any
-  >;
-  assert.equal(typeof typesMod.reconcileCanvasRightDocks, "function");
-
-  // Wide (>1100px): both split storyboard and docked agent coexist side-by-side
-  assert.deepEqual(
-    typesMod.reconcileCanvasRightDocks({
-      prevWindowWidth: 1440,
-      windowWidth: 1360,
-      viewMode: "split",
-      agentDock: true,
-      prevAgentDockedWidth: 400,
-      agentDockedWidth: 400,
-    }),
-    { closeAgentDock: false, switchSplitToCanvas: false },
-  );
-
-  // Shrinking window from 1360px -> 1040px (<= 1100px) while both are open collapses agentDock
-  assert.deepEqual(
-    typesMod.reconcileCanvasRightDocks({
-      prevWindowWidth: 1360,
-      windowWidth: 1040,
-      viewMode: "split",
-      agentDock: true,
-      prevAgentDockedWidth: 400,
-      agentDockedWidth: 400,
-    }),
-    { closeAgentDock: true, switchSplitToCanvas: false },
-  );
-
-  // Re-docking floating PiP agent (0 -> 400) while already <= 1100px in split view switches split -> canvas
-  assert.deepEqual(
-    typesMod.reconcileCanvasRightDocks({
-      prevWindowWidth: 980,
-      windowWidth: 980,
-      viewMode: "split",
-      agentDock: true,
-      prevAgentDockedWidth: 0,
-      agentDockedWidth: 400,
-    }),
-    { closeAgentDock: false, switchSplitToCanvas: true },
-  );
-
-  // Round 2 Item 7: <= 1100px mutual exclusion ALSO covers viewMode === "list" (镜头列表) across resize and re-docking, while > 1100px keeps side-by-side!
-  assert.deepEqual(
-    typesMod.reconcileCanvasRightDocks({
-      prevWindowWidth: 1400,
-      windowWidth: 1320,
-      viewMode: "list",
-      agentDock: true,
-      prevAgentDockedWidth: 400,
-      agentDockedWidth: 400,
-    }),
-    { closeAgentDock: false, switchSplitToCanvas: false },
-  );
-  assert.deepEqual(
-    typesMod.reconcileCanvasRightDocks({
-      prevWindowWidth: 1320,
-      windowWidth: 1020,
-      viewMode: "list",
-      agentDock: true,
-      prevAgentDockedWidth: 400,
-      agentDockedWidth: 400,
-    }),
-    { closeAgentDock: true, switchSplitToCanvas: false },
-  );
-  assert.deepEqual(
-    typesMod.reconcileCanvasRightDocks({
-      prevWindowWidth: 980,
-      windowWidth: 980,
-      viewMode: "list",
-      agentDock: true,
-      prevAgentDockedWidth: 0,
-      agentDockedWidth: 400,
-    }),
-    { closeAgentDock: false, switchSplitToCanvas: true },
-  );
-  const workspaceSrc = await readFile(
-    join(process.cwd(), "apps/web/canvas-editor/CanvasWorkspace.tsx"),
-    "utf8",
-  );
-  assert.doesNotMatch(
-    workspaceSrc,
-    /window\.innerWidth\s*<=\s*1100\s*&&\s*viewMode\s*===\s*["']split["']/,
-  );
-});
-
 test("PR #223 Item 8: resolveEffectiveNarrationModel hides 音色描述 when node's saved commercial TTS model is disabled and falls back to edge-tts", async () => {
   const typesMod = (await import("../../apps/web/canvas-editor/types.js")) as Record<
     string,
     any
   >;
   assert.equal(typeof typesMod.resolveEffectiveNarrationModel, "function");
-
-  const narrationSource = await readFile(
-    join(process.cwd(), "apps/web/canvas-editor/Narration.tsx"),
-    "utf8",
-  );
-  assert.match(narrationSource, /resolveEffectiveNarrationModel\(/);
 
   // Node saved historic "tts-1", which is now disabled (only "edge-tts" is in audioModels and activeModel="edge-tts")
   assert.equal(
@@ -1630,7 +1193,7 @@ test("PR #223 Round 3 Item 2: resolveCanvasSpeechModels and quoteCanvasSpeechPla
   assert.equal(mixedPlan.dialogue.unavailableReason, "当前空间积分不足");
 });
 
-test("PR #223 Round 3 Item 3: resolveCanvasWorkspaceTop reserves dedicated sub-header band when surface switcher stacks below header and keeps storyboard dock unobstructed", async () => {
+test("PR #223 Round 3 Item 3: resolveCanvasWorkspaceTop reserves dedicated sub-header band when surface switcher stacks below header for document content", async () => {
   const typesMod = (await import("../../apps/web/canvas-editor/types.js")) as Record<
     string,
     any
@@ -1670,14 +1233,6 @@ test("PR #223 Round 3 Item 3: resolveCanvasWorkspaceTop reserves dedicated sub-h
     { headerBottom: 104, workspaceTop: 152 },
   );
 
-  const overridesCss = await readFile(
-    join(process.cwd(), "apps/web/canvas-editor/canvas-overrides.css"),
-    "utf8",
-  );
-  assert.match(
-    overridesCss,
-    /\.fm-docked-storyboard\s*\{[\s\S]*?top:\s*var\(\s*--fm-workspace-top,/,
-  );
 });
 
 test("PR #223 Round 4 Items 3 & 4: quoteCanvasSpeechPlan scopes voice packs to current workspace (updated DESC, non-null profile stops speaker fallback) and handles multi-tier indeterminate fallback safely", async () => {

@@ -11,7 +11,6 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import {
   Bold,
-  Check,
   ChevronDown,
   ChevronRight,
   Clapperboard,
@@ -63,25 +62,18 @@ import {
 import {
   buildPersistedScriptDraftForSession,
   computeScriptDescendantsSignature,
-  directorMemberForScriptShot,
-  directorSyncPreview,
   extractScriptAnchorsMap,
   parseScriptBreakdown,
   reconcileLoadedScriptDraft,
   reconcileRenamedOpenScriptSession,
   resolvePreferredShotIdLines,
   scriptSourceJump,
-  stampDirectorScriptShotIds,
   stampScriptShotIds,
   stripShotCommentMarkers,
   syncScriptBreakdownToCanvas,
-  syncDirectorBreakdownToCanvas,
-  type DirectorSyncOptions,
   type ExportedUnsavedScript,
   type PersistedScriptDraftRecord,
-  type ScriptAnchorLink,
   type ScriptSyncOptions,
-  type ScriptSyncDestination,
 } from "./script-fusion";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
@@ -100,7 +92,6 @@ export type ScriptWorkspaceHandle = {
   flushScripts: (docIds: string[]) => Promise<void>;
   rememberAll: () => boolean;
   hasUnsavedChanges: () => boolean;
-  hasUnsavedScript: (docId: string) => boolean;
   hasConflictChanges: () => boolean;
   exportUnsavedScripts: () => ExportedUnsavedScript[];
   prepareLeave: () => void;
@@ -179,11 +170,6 @@ function readPersistedScriptDraft(
     // Ignore storage errors
   }
   return null;
-}
-
-export function hasCachedScriptEdits(userId: number, workspace: number, docId: string) {
-  const draft = readPersistedScriptDraft(userId, workspace, docId);
-  return Boolean(draft && draft.draftBody !== draft.savedBody);
 }
 
 function writePersistedScriptDraft(
@@ -486,16 +472,12 @@ type ScriptWorkspaceProps = {
     anchor?: string;
     shotId?: string;
     line?: number;
-    directorPreview?: boolean;
     seq: number;
   } | null;
   onActiveScriptChange?: (
     activeScript: { id: string; path: string; body_md: string } | null,
   ) => void;
   onChangeCanvasDoc: (updater: (current: Doc) => Doc) => void;
-  flushCanvas: (expectedScriptRevision?: number) => Promise<number>;
-  onOpenDirector: (request: { docId: string; nodeId?: string }) => void;
-  onOpenAssistant: () => void;
   onEditCanvasNode: (
     nodeId: string,
     patch: Partial<CanvasNode>,
@@ -528,9 +510,6 @@ export const ScriptWorkspace = forwardRef<
     externalOpenRequest,
     onActiveScriptChange,
     onChangeCanvasDoc,
-    flushCanvas,
-    onOpenDirector,
-    onOpenAssistant,
     onEditCanvasNode,
     onFocusCanvasNode,
     onSwitchToCanvas,
@@ -604,8 +583,7 @@ export const ScriptWorkspace = forwardRef<
   const [focusedPane, setFocusedPane] = useState<"left" | "right">("left");
 
   // Modals
-  const [syncRequest, setSyncRequest] = useState<{ docId: string; director?: boolean; reviewedBody?: string } | null>(null);
-  const syncModalDocId = syncRequest?.docId;
+  const [syncModalDocId, setSyncModalDocId] = useState<string | null>(null);
   const [workspaceSearchOpen, setWorkspaceSearchOpen] = useState(false);
 
   const ensureScriptLoaded = useCallback(
@@ -633,22 +611,6 @@ export const ScriptWorkspace = forwardRef<
     },
     [commitSessions, userId, workspace],
   );
-
-  const startDirectorPreview = useCallback((session: LoadedScriptState) => {
-    if (session.status === "conflict") {
-      onNotify(session.error);
-      return;
-    }
-    setSyncRequest({ docId: session.detail.id, director: true, reviewedBody: session.draftBody });
-  }, [onNotify]);
-  const openSyncPreview = (docId: string, director?: boolean) => {
-    if (!director) {
-      setSyncRequest({ docId });
-      return;
-    }
-    void scriptApi.get(docId).then((detail) => ensureScriptLoaded(docId, detail)).then(startDirectorPreview)
-      .catch((error) => onNotify(error instanceof Error ? error.message : "无法读取最新剧本版本"));
-  };
 
   const loadWorkspaceTree = useCallback(async () => {
     setLoadingTree(true);
@@ -850,12 +812,11 @@ export const ScriptWorkspace = forwardRef<
             targetShotId: externalOpenRequest.shotId,
           },
         );
-        if (externalOpenRequest.directorPreview) startDirectorPreview(session);
       })
       .catch((e) =>
         onNotify(e instanceof Error ? e.message : "无法打开关联剧本文档"),
       );
-  }, [ensureScriptLoaded, externalOpenRequest, onNotify, openScriptTab, startDirectorPreview]);
+  }, [ensureScriptLoaded, externalOpenRequest, onNotify, openScriptTab]);
 
   // Serialized per-document save queue with synchronous follow-up edit chaining
   const flushScript = useCallback(
@@ -1203,10 +1164,6 @@ export const ScriptWorkspace = forwardRef<
       },
       rememberAll: rememberAllScripts,
       hasUnsavedChanges: hasUnsavedScripts,
-      hasUnsavedScript: (docId) => {
-        const session = sessionsRef.current[docId];
-        return session ? session.draftBody !== session.savedBody : hasCachedScriptEdits(userId, workspace, docId);
-      },
       hasConflictChanges: () =>
         Object.values(sessionsRef.current).some((s) => s.status === "conflict"),
       exportUnsavedScripts: () =>
@@ -1232,7 +1189,7 @@ export const ScriptWorkspace = forwardRef<
         allowUnloadRef.current = true;
       },
     }),
-    [flushScript, hasUnsavedScripts, rememberAllScripts, userId, workspace],
+    [flushScript, hasUnsavedScripts, rememberAllScripts],
   );
 
   // Persist pending script drafts on tab hide / beforeunload
@@ -1825,8 +1782,7 @@ export const ScriptWorkspace = forwardRef<
 
   const handleApplyScriptSync = async (
     options: ScriptSyncOptions,
-    destination: ScriptSyncDestination,
-    directorOptions?: Omit<DirectorSyncOptions, "scriptRevision">,
+    switchAfterSync: boolean,
   ) => {
     if (!syncModalDocId || !syncModalState) return;
     const curSession = sessionsRef.current[syncModalDocId];
@@ -1836,51 +1792,21 @@ export const ScriptWorkspace = forwardRef<
       ? await ensureFreshRuns()
       : { runs, runsKnown };
 
-    if (directorOptions) {
-      const remote = await scriptApi.get(syncModalDocId);
-      if (remote.revision !== sessionsRef.current[syncModalDocId]?.revision) {
-        await ensureScriptLoaded(syncModalDocId, remote);
-        throw new Error("剧本已更新，请重新打开预览确认分镜。");
-      }
-      if (sessionsRef.current[syncModalDocId]?.draftBody !== syncRequest?.reviewedBody ||
-          sessionsRef.current[syncModalDocId]?.draftBody !== curSession.draftBody) {
-        throw new Error("剧本有新的本地修改，请重新打开预览确认分镜。");
-      }
-    }
-
-    const preferredLines = directorOptions ? Object.fromEntries(directorSyncPreview(canvasDoc, syncModalState.breakdown, {
-      ...runsSnapshot,
-      bindings: directorOptions.bindings,
-    }).flatMap((row) => {
-      const node = canvasDoc.nodes.find((item) => item.id === row.nodeId);
-      const shot = syncModalState.breakdown.shots.find((item) => item.anchor === row.anchor);
-      const stableId = node && scriptSourceJump(node)?.shotId;
-      return stableId && shot ? [[stableId, shot.lineStart]] : [];
-    })) : resolvePreferredShotIdLines(
+    const preferredLines = resolvePreferredShotIdLines(
       canvasDoc,
       syncModalState.breakdown,
       options.explicitNodeBindings ?? {},
       runsSnapshot.runs,
       runsSnapshot.runsKnown,
     );
-    const stamped = directorOptions
-      ? stampDirectorScriptShotIds(curSession.draftBody, syncModalState.breakdown, preferredLines)
-      : stampScriptShotIds(curSession.draftBody, preferredLines);
+    const stamped = stampScriptShotIds(curSession.draftBody, preferredLines);
     if (stamped.changed) {
       updateScriptDraft(syncModalDocId, stamped.markdown, false);
     }
-    try {
-      await flushScript(syncModalDocId, { throwOnError: true });
-    } catch (error) {
-      if (!directorOptions) throw error;
-      throw new Error(`剧本保存失败。${error instanceof Error ? error.message : "请重试。"}`);
-    }
+    await flushScript(syncModalDocId, { throwOnError: true });
 
     const syncedBody =
       sessionsRef.current[syncModalDocId]?.draftBody ?? stamped.markdown;
-    if (directorOptions && syncedBody !== (stamped.changed ? stamped.markdown : curSession.draftBody)) {
-      throw new Error("剧本已保存，但预览后内容有变化，请重新打开预览确认。");
-    }
     const freshBreakdown = parseScriptBreakdown(syncedBody, {
       docId: syncModalDocId,
       docPath: curSession.detail.path,
@@ -1889,13 +1815,13 @@ export const ScriptWorkspace = forwardRef<
     let focusTargets: string[] = [];
     let createdCount = 0;
     let updatedCount = 0;
-    const syncOptions = { ...options, ...runsSnapshot };
-    const scriptRevision = sessionsRef.current[syncModalDocId]?.revision ?? curSession.revision;
 
     onChangeCanvasDoc((current) => {
-      const synced = directorOptions
-        ? syncDirectorBreakdownToCanvas(current, freshBreakdown, { ...syncOptions, ...directorOptions, scriptRevision })
-        : syncScriptBreakdownToCanvas(current, freshBreakdown, syncOptions);
+      const synced = syncScriptBreakdownToCanvas(current, freshBreakdown, {
+        ...options,
+        runs: runsSnapshot.runs,
+        runsKnown: runsSnapshot.runsKnown,
+      });
       focusTargets =
         synced.shotNodeIds.length > 0
           ? synced.shotNodeIds
@@ -1905,20 +1831,10 @@ export const ScriptWorkspace = forwardRef<
       return synced.document;
     });
 
-    if (destination === "director") {
-      setSyncRequest((current) => current?.docId === syncModalDocId ? { ...current, reviewedBody: syncedBody } : current);
-      try {
-        await flushCanvas(scriptRevision);
-      } catch (error) {
-        throw new Error(`剧本已保存，画布保存失败。本集改动已保留为画布草稿。${error instanceof Error ? error.message : "请重试。"}`);
-      }
-      onOpenDirector({ docId: syncModalDocId });
-      return;
-    }
     onNotify(
       `已融合同步至画布：新增 ${createdCount} 个节点，更新 ${updatedCount} 个节点`,
     );
-    if (destination === "canvas") {
+    if (switchAfterSync) {
       onSwitchToCanvas(focusTargets);
     }
   };
@@ -2458,8 +2374,7 @@ export const ScriptWorkspace = forwardRef<
                   }));
                 }}
                 onOverwriteScriptConflict={overwriteScriptConflict}
-                onOpenSyncModal={openSyncPreview}
-                onOpenDirector={onOpenDirector}
+                onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
                 onEditCanvasNode={onEditCanvasNode}
                 onFocusCanvasNode={onFocusCanvasNode}
                 onOpenNodeInSplit={(nodeId) => {
@@ -2564,8 +2479,7 @@ export const ScriptWorkspace = forwardRef<
                     }));
                   }}
                   onOverwriteScriptConflict={overwriteScriptConflict}
-                  onOpenSyncModal={openSyncPreview}
-                onOpenDirector={onOpenDirector}
+                  onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
                   onEditCanvasNode={onEditCanvasNode}
                   onFocusCanvasNode={onFocusCanvasNode}
                   onOpenNodeInSplit={(nodeId) => {
@@ -2662,13 +2576,8 @@ export const ScriptWorkspace = forwardRef<
           existingLinks={syncModalState.links}
           defaultVideoModel={defaultVideoModel}
           defaultImageModel={defaultImageModel}
-          director={syncRequest?.director}
-          onOpenAssistant={() => {
-            setSyncRequest(null);
-            onOpenAssistant();
-          }}
           onSync={handleApplyScriptSync}
-          onClose={() => setSyncRequest(null)}
+          onClose={() => setSyncModalDocId(null)}
         />
       )}
 
@@ -2857,7 +2766,6 @@ function EditorPaneBody({
   onReloadScript,
   onOverwriteScriptConflict,
   onOpenSyncModal,
-  onOpenDirector,
   onEditCanvasNode,
   onFocusCanvasNode,
   onOpenNodeInSplit,
@@ -2883,8 +2791,7 @@ function EditorPaneBody({
   ) => Promise<void>;
   onReloadScript: (docId: string) => Promise<void>;
   onOverwriteScriptConflict: (docId: string) => Promise<void>;
-  onOpenSyncModal: (docId: string, director?: boolean) => void;
-  onOpenDirector: (request: { docId: string; nodeId?: string }) => void;
+  onOpenSyncModal: (docId: string) => void;
   onEditCanvasNode: (
     nodeId: string,
     patch: Partial<CanvasNode>,
@@ -2947,8 +2854,6 @@ function EditorPaneBody({
       onReload={() => onReloadScript(tab.docId)}
       onOverwriteConflict={() => onOverwriteScriptConflict(tab.docId)}
       onOpenSync={() => onOpenSyncModal(tab.docId)}
-      onOpenDirectorSync={() => onOpenSyncModal(tab.docId, true)}
-      onOpenDirectorShot={(nodeId) => onOpenDirector({ docId: tab.docId, nodeId })}
       onFocusCanvasNode={onFocusCanvasNode}
       onOpenNodeInSplit={onOpenNodeInSplit}
       onAssetUploaded={onAssetUploaded}
@@ -2973,8 +2878,6 @@ function MarkdownScriptEditor({
   onReload,
   onOverwriteConflict,
   onOpenSync,
-  onOpenDirectorSync,
-  onOpenDirectorShot,
   onFocusCanvasNode,
   onOpenNodeInSplit,
   onAssetUploaded,
@@ -2995,8 +2898,6 @@ function MarkdownScriptEditor({
   onReload: () => Promise<void>;
   onOverwriteConflict: () => Promise<void>;
   onOpenSync: () => void;
-  onOpenDirectorSync: () => void;
-  onOpenDirectorShot: (nodeId: string) => void;
   onFocusCanvasNode: (nodeId: string) => void;
   onOpenNodeInSplit: (nodeId: string) => void;
   onAssetUploaded: (asset: { id: string; w: number; h: number }) => void;
@@ -3030,11 +2931,6 @@ function MarkdownScriptEditor({
   );
 
   const linkedShotCount = Object.keys(anchorLinks).length;
-  const directorLinks = useMemo(() => breakdown.shots.flatMap((shot) => {
-    if (!shot.shotId || breakdown.shots.filter((item) => item.shotId === shot.shotId).length !== 1) return [];
-    const nodeId = directorMemberForScriptShot(canvasDoc, session.detail.id, shot.shotId);
-    return nodeId ? [{ shot, nodeId }] : [];
-  }), [breakdown, canvasDoc, session.detail.id]);
 
   const richBlocks = useMemo(
     () =>
@@ -3323,9 +3219,6 @@ function MarkdownScriptEditor({
               </strong>
             )}
           </span>
-          <button type="button" className="secondary" onClick={onOpenDirectorSync}>
-            {canvasDoc.director?.script_id === session.detail.id ? "更新本集分镜" : "用于本集制作"}
-          </button>
           <button
             type="button"
             className="primary fm-sync-canvas-btn"
@@ -3688,18 +3581,6 @@ function MarkdownScriptEditor({
                 const cleanEditableText = stripShotCommentMarkers(
                   block.rawText,
                 ).trimEnd();
-                const directorButtons = directorLinks
-                  .filter(({ shot }) => shot.lineStart >= block.lineStart && shot.lineStart <= block.lineEnd)
-                  .map(({ shot, nodeId }) => (
-                    <button key={shot.shotId} type="button" className="fm-canvas-jump-pill secondary"
-                      aria-label={`在导演台查看 ${shot.anchor}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onOpenDirectorShot(nodeId);
-                      }}>
-                      在导演台查看 {block.blockType === "markdown" ? shot.anchor : ""}
-                    </button>
-                  ));
 
                 if (isEditing) {
                   return (
@@ -3802,7 +3683,6 @@ function MarkdownScriptEditor({
                             </button>
                           </span>
                         )}
-                        {directorButtons}
                       </div>
                       <p>
                         {cleanEditableText.replace(/^[△▲]\s*/, "").trim()}
@@ -3837,7 +3717,6 @@ function MarkdownScriptEditor({
                           {linkedShot.anchor}
                         </button>
                       )}
-                      {directorButtons}
                     </div>
                   );
                 }
@@ -3848,10 +3727,10 @@ function MarkdownScriptEditor({
                     data-block-id={block.id}
                     className={"fm-rich-markdown-block" + highlightClass}
                     onClick={() => setEditingBlockId(block.id)}
-                  >
-                    <div dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(cleanEditableText) }} />
-                    {directorButtons}
-                  </div>
+                    dangerouslySetInnerHTML={{
+                      __html: renderSafeMarkdown(cleanEditableText),
+                    }}
+                  />
                 );
               })
             )}

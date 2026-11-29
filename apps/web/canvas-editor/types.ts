@@ -1,6 +1,5 @@
 import type { CanvasExtension, CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import {acceptsCanvasEdge,canvasSourceKind} from "@fumiao/plugin-sdk/canvas-ports";
-import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   mediaDownloadFilename,
   normalizeMediaMime,
@@ -283,25 +282,6 @@ export function linkedValue(node: CanvasNode, edge: CanvasEdge, runs: Job[]) {
       ? node.text
       : resolveNode(node, runs).media;
   return { kind, value };
-}
-export type ShotLinkedText = { edgeId: string; nodeId: string; title: string; text: string };
-
-export function indexLinkedPromptTexts(
-  nodes: ReadonlyMap<string, CanvasNode>,
-  edges: readonly CanvasEdge[],
-) {
-  const byTarget = new Map<string, ShotLinkedText[]>();
-  for (const edge of edges) {
-    const source = nodes.get(edge.source);
-    if (!source || canvasSourceKind(source, edge.sourcePort) !== "text") continue;
-    const text = pythonStrip(linkedValue(source, edge, []).value ?? "");
-    if (!text) continue;
-    const entry = { edgeId: edge.id, nodeId: source.id, title: source.title, text };
-    const list = byTarget.get(edge.target);
-    if (list) list.push(entry);
-    else byTarget.set(edge.target, [entry]);
-  }
-  return byTarget;
 }
 export function connectionError(
   doc: Doc,
@@ -600,43 +580,6 @@ export function hasCanvasSelectionToolbar(
   return Boolean(single && !editing);
 }
 
-export type BatchShotPlan = {
-  videoIds: string[];
-  addedIds: string[];
-  nextShots: string[];
-  allInShots: boolean;
-};
-
-export function resolveBatchShots(
-  nodes: readonly Pick<CanvasNode, "id" | "type">[],
-  selectedIds: readonly string[],
-  existingShots: readonly string[] = [],
-): BatchShotPlan {
-  const selectedSet = new Set(selectedIds);
-  const videoIds: string[] = [];
-  const seenVideos = new Set<string>();
-  for (const node of nodes) {
-    if (
-      node.type === "video" &&
-      selectedSet.has(node.id) &&
-      !seenVideos.has(node.id)
-    ) {
-      seenVideos.add(node.id);
-      videoIds.push(node.id);
-    }
-  }
-  const inShots = new Set(existingShots);
-  const addedIds = videoIds.filter((id) => !inShots.has(id));
-  return {
-    videoIds,
-    addedIds,
-    nextShots: addedIds.length
-      ? [...existingShots, ...addedIds]
-      : [...existingShots],
-    allInShots: videoIds.length > 0 && addedIds.length === 0,
-  };
-}
-
 export function videoModelAcceptsSingleFirstFrame(
   studio: Pick<Studio, "video_models" | "model_catalog" | "model_forms">,
   modelId: string,
@@ -741,7 +684,6 @@ export type NextShotContinuation = {
   model: string;
   label: string;
   switched: boolean;
-  shotTitle: string;
   previewHint: string;
   previewButtonLabel: string;
 };
@@ -766,9 +708,6 @@ export function resolveNextShotContinuation(
     model,
     label,
     switched,
-    shotTitle: switched
-      ? `抽取尾帧并用 ${label} 续接下一镜`
-      : `抽取尾帧续接下一镜（${label}）`,
     previewHint: `，或设为 ${label} 下一镜头的首帧。`,
     previewButtonLabel: switched
       ? `用作 ${label} 下一镜头首帧`
@@ -800,7 +739,6 @@ export type CinePopoverInput = {
   windowHeight?: number;
   headerBottom?: number;
   dockedWidth?: number;
-  viewMode?: "canvas" | "split" | "list";
   agentDock?: boolean;
   agentDockedWidth?: number;
 };
@@ -815,9 +753,7 @@ export function resolveCinePopoverPlacement(
   const safeTop = headerBottom + 8;
   const safeBottom = Math.max(safeTop + 120, windowHeight - 12);
   const dockedWidth =
-    input.dockedWidth ??
-    (input.viewMode === "split" ? Math.min(520, input.windowWidth * 0.46) : 0) +
-      (input.agentDockedWidth ?? (input.agentDock ? 400 : 0));
+    input.dockedWidth ?? input.agentDockedWidth ?? (input.agentDock ? 400 : 0);
   const rightLimit = input.windowWidth - dockedWidth - 12;
   const leftLimit = 76;
   const composerTop =
@@ -948,29 +884,6 @@ export function resolveOptionMenuFloatingRect(input: {
     width,
     maxHeight,
   };
-}
-
-export function reconcileCanvasRightDocks(input: {
-  prevWindowWidth: number;
-  windowWidth: number;
-  viewMode: "canvas" | "split" | "list";
-  agentDock: boolean;
-  prevAgentDockedWidth: number;
-  agentDockedWidth: number;
-}): { closeAgentDock: boolean; switchSplitToCanvas: boolean } {
-  if (
-    input.windowWidth <= 1100 &&
-    input.viewMode !== "canvas" &&
-    input.agentDock
-  ) {
-    if (input.prevWindowWidth > 1100) {
-      return { closeAgentDock: true, switchSplitToCanvas: false };
-    }
-    if (input.prevAgentDockedWidth === 0 && input.agentDockedWidth > 0) {
-      return { closeAgentDock: false, switchSplitToCanvas: true };
-    }
-  }
-  return { closeAgentDock: false, switchSplitToCanvas: false };
 }
 
 export function resolveCanvasWorkspaceTop(input: {

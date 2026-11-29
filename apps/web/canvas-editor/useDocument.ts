@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { canvasConflict } from "@fumiao/web-compat/director.js";
+import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
 import { api, ApiError } from "./api";
 import { draftEquals } from "./performance";
 import type { Draft, Project } from "./types";
@@ -150,13 +150,7 @@ export function useDocument(project: Project, userId: number) {
     },
     [apply, end],
   );
-  const flush = useCallback(async (expectedScriptRevision?: number): Promise<number> => {
-    if (expectedScriptRevision !== undefined && serial.current !== ack.current) {
-      const director = ref.current.document.director;
-      if (!director || director.script_revision !== expectedScriptRevision) throw new Error("本集剧本版本与同步预览不一致");
-      scriptGuard.current = { script_id: director.script_id, script_revision: expectedScriptRevision };
-      remember();
-    }
+  const flush = useCallback(async (): Promise<number> => {
     if (blocked.current) throw new Error("请先处理保存冲突");
     if (busy.current) {
       await busy.current;
@@ -198,11 +192,17 @@ export function useDocument(project: Project, userId: number) {
         return revision.current;
       })
       .catch((e) => {
-        const conflict =
-          e instanceof ApiError && e.status === 409 && e.message === canvasConflict;
-        const saveError = conflict
-          ? new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status)
-          : e;
+        let saveError = e;
+        let conflict = false;
+        if (e instanceof ApiError && e.status === 409) {
+          if (e.message === canvasConflict) {
+            conflict = true;
+            saveError = new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status);
+          } else if (guardMatchesDraft(guard, snapshot) && e.message === directorScriptConflict) {
+            conflict = true;
+            saveError = new ApiError("源剧本已更新，旧画布草稿保存在本机。可先下载本地副本，再重新载入画布。", e.status);
+          }
+        }
         if (alive.current) {
           if (conflict) {
             blocked.current = true;
