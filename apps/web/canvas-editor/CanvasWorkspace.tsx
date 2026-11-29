@@ -182,6 +182,7 @@ import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limi
 import { legacyImageRecipes, type ImageRecipe } from "./workbench/ImageCreationTools";
 import { FinishedMediaTools, imageRecipes, type FinishedMenu } from "./workbench/FinishedMediaTools";
 import type { GuidedTool } from "./workbench/GuidedImageEdit";
+import type { PortraitTool } from "./workbench/PortraitEdit";
 import type { ColorGradeSession } from "./workbench/ColorGradeEdit";
 import type { PreparedImage } from "./workbench/useImageEditGeneration";
 import { loadRaster, copyRaster, png } from "./workbench/raster-edit";
@@ -201,6 +202,14 @@ import {
   studioFingerprint,
 } from "./performance";
 
+type ImageEditTool = GuidedTool | PortraitTool | "多角度" | "全景" | "图片调色" | "超清";
+const sourcePreviews: Partial<Record<ImageEditTool, string>> = {
+  图片调色: ".wb-color-preview canvas",
+  超清: ".wb-upscale-source",
+  人像质感: ".wb-portrait-source",
+  表情调节: ".wb-portrait-source",
+};
+const PortraitEdit=dynamic(()=>import("./workbench/PortraitEdit").then(m=>m.PortraitEdit),{ssr:false});
 const UpscaleEdit=dynamic(()=>import("./workbench/UpscaleEdit").then(m=>m.UpscaleEdit),{ssr:false});
 const ColorGradeEdit=dynamic(()=>import("./workbench/ColorGradeEdit").then(m=>m.ColorGradeEdit),{ssr:false});
 const MultiAngleEdit=dynamic(()=>import("./workbench/MultiAngleEdit").then(m=>m.MultiAngleEdit),{ssr:false});
@@ -2201,7 +2210,7 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
-  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool|"多角度"|"全景"|"图片调色"|"超清";viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:ImageEditTool;viewport:{x:number;y:number;zoom:number}}|null>(null);
   const colorSessions=useRef(new Map<string,ColorGradeSession>());
   const [gradePicker,setGradePicker]=useState<{accept:(media:string)=>void;viewport:{x:number;y:number;zoom:number}}|null>(null);
   function beginGradePick(accept:(media:string)=>void) {
@@ -2223,14 +2232,15 @@ export function CanvasWorkspace({
   const activeGuide=useRef(guided);
   activeGuide.current=guided;
   useEffect(() => {
-    if (!guided || gradePicker || !["多角度","图片调色","超清"].includes(guided.tool)) return;
+    if (!guided || gradePicker) return;
     const orbit=guided.tool==="多角度";
+    const selector=sourcePreviews[guided.tool];
+    if (!orbit && !selector) return;
     if (orbit && windowSize.w<=760) return;
     const root=workspaceRef.current;
     const dialog=root?.querySelector<HTMLDialogElement>('dialog[aria-label="'+(orbit?"多角度编辑":guided.tool)+'"]');
     if (!root || !dialog) return;
     const {source}=guided;
-    const selector=guided.tool==="超清"?".wb-upscale-source":".wb-color-preview canvas";
     let preview:Element|null=null;
     const align=()=>{
       if(!dialog.open || activeGuide.current!==guided)return;
@@ -2248,7 +2258,7 @@ export function CanvasWorkspace({
     const observer=new ResizeObserver(align);
     observer.observe(dialog);
     const findPreview=()=>{
-      const next=dialog.querySelector(selector);
+      const next=selector && dialog.querySelector(selector);
       if(next && next!==preview){if(preview)observer.unobserve(preview);preview=next;observer.observe(next)}
     };
     const children=new MutationObserver(findPreview);
@@ -2669,17 +2679,15 @@ export function CanvasWorkspace({
       return;
     }
     if (
-      ["智能改图", "消除笔", "扩图", "智能多尺寸", "图片调色", "超清", "多角度", "全景"].includes(
-        label,
-      )
+      Object.hasOwn(sourcePreviews, label) || ["智能改图", "消除笔", "扩图", "智能多尺寸", "多角度", "全景"].includes(label)
     ) {
       setGuided({
         source,
         media,
-        tool: label as GuidedTool | "多角度" | "全景" | "图片调色" | "超清",
+        tool: label as ImageEditTool,
         viewport: flow.getViewport(),
       });
-      if (["多角度","全景","图片调色","超清"].includes(label)) return;
+      if (Object.hasOwn(sourcePreviews,label) || label==="多角度" || label==="全景") return;
       const zoom = Math.min(
         2,
         ((windowSize.w - managerInset) * 0.78) / source.width,
@@ -5177,6 +5185,7 @@ export function CanvasWorkspace({
         setGuided(null);
       }}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          guided.tool === "人像质感" || guided.tool === "表情调节" ? <PortraitEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "超清" ? <UpscaleEdit media={guided.media} title={guided.source.title} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "图片调色" ? <ColorGradeEdit key={guided.media} media={guided.media} title={guided.source.title} assets={assetItems} pickCanvas={beginGradePick} save={saveGuided}
             initial={colorSessions.current.get(guided.source.id)} remember={settings=>colorSessions.current.set(guided.source.id,settings)}/> :
