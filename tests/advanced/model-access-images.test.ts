@@ -307,7 +307,7 @@ test("原生画布提案的逐张报价、审批上限、预检与提交使用�
   const { OriginalCanvases } = await import("@fumiao/original-api/canvases.js");
   const { OriginalCanvasRuns } =
     await import("@fumiao/original-api/canvas-runs.js");
-  const { OriginalAgentPolicies } =
+  const { OriginalAgentPolicies, OriginalCanvasProposals } =
     await import("@fumiao/original-api/proposals.js");
   await new OriginalAgentPolicies(f.p).set(f.member, {
     execution_policy: "propose_and_confirm",
@@ -355,7 +355,8 @@ test("原生画布提案的逐张报价、审批上限、预检与提交使用�
       },
     });
     const path = "/api/canvases/" + canvas.id;
-    const proposal = await f.request(path + "/proposals", {
+    const historical = new OriginalCanvasProposals(f.p);
+    const proposal = await historical.create(f.member, canvas.id, {
       title: "更新镜头",
       base_revision: 2,
       operations: [
@@ -363,19 +364,14 @@ test("原生画布提案的逐张报价、审批上限、预检与提交使用�
         { op: "update_node", id: "draw", patch: { title: "同一镜头" } },
       ],
     });
-    assert.equal(proposal.status, 200, JSON.stringify(proposal.body));
-    assert.equal(proposal.body.estimated_credits, Number(exact));
-    assert.equal(proposal.body.exact_estimated_credits, exact);
-    const applied = await f.request(
-      path + "/proposals/" + proposal.body.id + "/apply",
-      { expected_revision: 2 },
-    );
-    assert.equal(applied.status, 200, JSON.stringify(applied.body));
+    assert.equal(proposal.estimated_credits, Number(exact));
+    assert.equal(proposal.exact_estimated_credits, exact);
+    await historical.apply(f.member, canvas.id, proposal.id, { expected_revision: 2 });
     const scope = await one(
       f.db,
       `SELECT trim_scale(s.approved_credits)::text AS cap FROM agent_proposal_scopes s
       JOIN canvas_proposals p ON p.id=s.proposal_id WHERE p.public_id=$1`,
-      [proposal.body.id],
+      [proposal.id],
     );
     assert.equal(scope.cap, exact);
     const pre = await f.request(path + "/batch-precheck", {
@@ -388,7 +384,7 @@ test("原生画布提案的逐张报价、审批上限、预检与提交使用�
       ...f.member,
       agentAction: {
         source: "mcp" as const,
-        approvedProposalId: proposal.body.id,
+        approvedProposalId: proposal.id,
       },
     };
     const args = {

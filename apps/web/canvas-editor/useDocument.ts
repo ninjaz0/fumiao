@@ -282,6 +282,20 @@ export function useDocument(project: Project, userId: number) {
     localStorage.removeItem(key);
     location.reload();
   };
+  const syncAssistantRevision = async (target: number) => {
+    if (target <= revision.current) return;
+    const before = JSON.stringify(ref.current);
+    const saved = await api<Project>(`/api/canvases/${project.id}`);
+    if (!alive.current || saved.revision <= revision.current) return;
+    if (hasUnsavedChanges() || blocked.current) {
+      blocked.current = true;
+      setStatus("conflict");
+      setError("助手已更新画布，本地修改已保留。");
+      remember();
+      throw new Error("助手已更新画布，本地修改已保留。");
+    }
+    acceptRemote(saved, before, "助手编辑");
+  };
   const leave = (url: string) => {
     allowUnload.current = true;
     location.assign(url);
@@ -301,6 +315,7 @@ export function useDocument(project: Project, userId: number) {
     error,
     reload,
     acceptRemote,
+    syncAssistantRevision,
     canUndo: undo.current.length > 0,
     canRedo: redo.current.length > 0,
     dirty: hasUnsavedChanges(),

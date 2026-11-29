@@ -50,7 +50,7 @@ export type FixtureMedia = {
   mime: string;
 };
 
-export async function mediaProviderFixture() {
+export async function mediaProviderFixture(flowPrompt?: string) {
   const png = await sharp({
     create: { width: 32, height: 32, channels: 3, background: "#6945be" },
   })
@@ -153,7 +153,7 @@ export async function mediaProviderFixture() {
       assert.equal(path, "/v1/chat/completions");
       assert.equal(body.stream, true);
       assert.equal(body.model, "veo-3.1-quality-4s-landscape");
-      assert.equal(body.messages[0].content[0].text, provider);
+      assert.equal(body.messages[0].content[0].text, flowPrompt ?? provider);
       assert.ok(
         ["flow-saved", "flow-missing", "flow-unknown"].includes(provider),
       );

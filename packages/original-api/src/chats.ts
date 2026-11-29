@@ -1,3 +1,4 @@
+import { canvasActions } from "@fumiao/web-compat/canvas-assistant.js";
 import { listedStudioCatalog } from "@fumiao/platform/studio-plugin-profile.js";
 import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
@@ -118,6 +119,42 @@ export class OriginalChats {
         [row.id],
       )
     ).rows;
+    const videoActions = records.flatMap((m) =>
+      m.role === "assistant"
+        ? canvasActions(m.context).filter((a) => a.video)
+        : [],
+    );
+    if (videoActions.length) {
+      const { rows: receipts } = await sql.query(
+        `SELECT b.uid,b.response,d.public_id AS project,u.public_id AS owner FROM canvas_batch_runs b
+         JOIN documents d ON d.id=b.project_id JOIN users u ON u.id=b.owner_id
+         WHERE d.workspace_id=$1 AND b.uid=ANY($2::uuid[]) AND b.status='completed'`,
+        [row.workspace_id, videoActions.map((action) => action.video!.uid)],
+      );
+      const jobs = new Map(
+        receipts.map((r) => [
+          r.project + ":" + r.owner + ":" + r.uid,
+          r.response,
+        ]),
+      );
+      for (const message of records) {
+        if (message.role !== "assistant") continue;
+        const actions = canvasActions(message.context);
+        for (const action of actions) {
+          const video = action.video;
+          if (!video) continue;
+          const result = jobs.get(
+            action.project + ":" + video.owner + ":" + video.uid,
+          );
+          const job = result?.submitted?.find(
+            (item: { node: string }) => item.node === video.node,
+          );
+          if (job) video.job = job.job_id;
+        }
+        if (actions.length)
+          message.context = JSON.stringify({ canvas_actions: actions });
+      }
+    }
     return {
       conversation: await this.publicChat(sql, row, actor),
       messages: records.map((m) => ({

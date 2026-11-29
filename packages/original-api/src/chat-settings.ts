@@ -34,7 +34,7 @@ export class OriginalChatSettings {
       }
       if (await hasModelAccess(sql)) {
         const native = await sql.query(
-          `SELECT c.id, c.descriptor, c.display_label
+          `SELECT c.id, c.descriptor, c.display_label, r.capabilities
           FROM model_access_publications p JOIN studio_catalog c ON c.id=p.catalog_id
           JOIN model_access_route_revisions r ON r.id=p.route_revision_id JOIN connections s ON s.id=r.connection_id
           WHERE p.purpose='chat' AND s.enabled AND NOT s.removed
@@ -46,6 +46,7 @@ export class OriginalChatSettings {
             models[row.id] = {
               ...row.descriptor,
               billing: "token",
+              canvas_tools: row.capabilities.tools ?? row.capabilities.names?.includes("tools") ?? false,
               label: row.display_label ?? row.descriptor.label,
             };
           }

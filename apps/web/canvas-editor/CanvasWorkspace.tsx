@@ -91,9 +91,7 @@ import {
   Layers,
   Crop,
   Clapperboard,
-  Sparkles,
   BookOpen,
-  MessageSquare,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, upload, downloadJSON, ApiError, workspaceURL } from "./api";
@@ -473,8 +471,6 @@ const FloatingCinematographyPopover = memo(function FloatingCinematographyPopove
   panelHeight,
   windowSize,
   headerBottom,
-  agentDock,
-  agentDockedWidth,
   mediaPanelRef,
   value,
   onChange,
@@ -484,8 +480,6 @@ const FloatingCinematographyPopover = memo(function FloatingCinematographyPopove
   panelHeight: number;
   windowSize: { w: number; h: number };
   headerBottom: number;
-  agentDock: boolean;
-  agentDockedWidth: number;
   mediaPanelRef: React.RefObject<HTMLElement | null>;
   value?: CinematographySpec | null;
   onChange: (next: CinematographySpec | null) => void;
@@ -511,8 +505,6 @@ const FloatingCinematographyPopover = memo(function FloatingCinematographyPopove
     windowWidth: windowSize.w,
     windowHeight: windowSize.h,
     headerBottom,
-    agentDock,
-    agentDockedWidth,
   });
   const popoverStyle: React.CSSProperties =
     windowSize.w <= 760
@@ -839,7 +831,6 @@ export function CanvasWorkspace({
   const [retryingLeave, setRetryingLeave] = useState(false);
   const [headerBottom, setHeaderBottom] = useState(60);
   const [workspaceTop, setWorkspaceTop] = useState(60);
-  const [rightObstruction, setRightObstruction] = useState(0);
   const leaveInFlight = useRef(false);
   const [activeTextNodes,setActiveTextNodes]=useState<string[]>([]);
   const textApplyQueue=useRef<Promise<void>>(Promise.resolve());
@@ -902,7 +893,9 @@ export function CanvasWorkspace({
     choiceOpenedByKeyboard.current = true;
     setMenu(choice);
   }
-  const [agentDock, setAgentDock] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantMounted, setAssistantMounted] = useState(false);
+  const assistantLauncher = useRef<HTMLButtonElement>(null);
   const [precheckTarget, setPrecheckTarget] = useState<{
     nodeIds: string[];
     title?: string;
@@ -915,32 +908,8 @@ export function CanvasWorkspace({
   } | null>(null);
   const [showCinePanel, setShowCinePanel] = useState(false);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
-  const [pendingProposals, setPendingProposals] = useState(0);
-  useEffect(() => {
-    let active = true;
-    const syncProposals = () => {
-      void api<{ proposals?: { status: string }[] }>(
-        `/api/canvases/${project.id}/proposals?workspace=${project.workspace}`,
-      )
-        .then((data) => {
-          if (!active) return;
-          setPendingProposals(
-            (data.proposals ?? []).filter((p) => p.status === "pending").length,
-          );
-        })
-        .catch(() => {});
-    };
-    syncProposals();
-    const timer = setInterval(syncProposals, 15000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [project.id, project.workspace]);
   const [surface, setSurface] = useState<"canvas" | "document">("canvas");
   const [scriptWorkspaceMounted, setScriptWorkspaceMounted] = useState(false);
-  const [agentTab, setAgentTab] = useState<"chat" | "proposals">("chat");
-  const [agentDockedWidth, setAgentDockedWidth] = useState(0);
   const [activeScript, setActiveScript] = useState<{
     id: string;
     path: string;
@@ -1759,20 +1728,12 @@ export function CanvasWorkspace({
     },
     [doc.change, notify],
   );
-  const measureRightObstruction = useCallback(() => {
-    const root = workspaceRef.current;
-    if (!root || root.clientWidth <= 760) return 0;
-    const { right, width } = root.getBoundingClientRect();
-    const agent = root.querySelector(".fm-floating-agent.is-docked");
-    const inset = Math.max(0, Math.ceil(agent ? right - agent.getBoundingClientRect().left : agentDockedWidth));
-    return width - inset >= 260 ? inset : 0;
-  }, [agentDockedWidth]);
   const revealText = (n: CanvasNode, force = false) => {
     if (windowSize.w <= 760) return;
     const vp = flow.getViewport();
     const top = n.y * vp.zoom + vp.y;
     if (!force && top >= 150 && top + n.height * vp.zoom + 20 + textPanelHeight <= windowSize.h - 80) return;
-    const width = windowSize.w - measureRightObstruction();
+    const width = windowSize.w;
     const zoom = Math.max(0.15, Math.min(vp.zoom, 1, (width - 112) / n.width, Math.max(32, windowSize.h - 250 - textPanelHeight) / n.height));
     const center = force ? width * 0.55 : (n.x + n.width / 2) * vp.zoom + vp.x;
     const centerX = Math.max(76 + n.width * zoom / 2, Math.min(center, width - 24 - n.width * zoom / 2));
@@ -1830,10 +1791,9 @@ export function CanvasWorkspace({
       revealText(node, true);
       return;
     }
-    const inset = measureRightObstruction();
     void flow.fitView({
       nodes: targets.map((id) => ({ id })),
-      padding: inset ? { left: "76px", right: `${inset + 24}px`, y: 0.5 } : 0.5,
+      padding: 0.5,
       maxZoom: 1,
       ...cameraMotion(),
     });
@@ -2638,15 +2598,12 @@ export function CanvasWorkspace({
     setWorkspaceTop((prev) =>
       prev === resolved.workspaceTop ? prev : resolved.workspaceTop,
     );
-    setRightObstruction(measureRightObstruction());
-  }, [measureRightObstruction]);
+  }, []);
   useLayoutEffect(() => {
     measureTopChrome();
   }, [
     measureTopChrome,
     headerBottom,
-    agentDock,
-    agentDockedWidth,
     windowSize.w,
     windowSize.h,
     surface,
@@ -2655,17 +2612,13 @@ export function CanvasWorkspace({
     const root = workspaceRef.current;
     const headerEl = root?.querySelector<HTMLElement>(".canvas-header");
     const switcherEl = root?.querySelector<HTMLElement>(".fm-surface-switcher");
-    const agentEl = root?.querySelector<HTMLElement>(
-      ".fm-floating-agent.is-docked",
-    );
     if (!root || !headerEl || typeof ResizeObserver === "undefined") return;
     const obs = new ResizeObserver(measureTopChrome);
     obs.observe(headerEl);
     if (switcherEl) obs.observe(switcherEl);
-    if (agentEl) obs.observe(agentEl);
     obs.observe(root);
     return () => obs.disconnect();
-  }, [measureTopChrome, agentDock]);
+  }, [measureTopChrome]);
 
   const downloadLocalBackup = (baseDraft: {
     title: string;
@@ -2986,8 +2939,6 @@ export function CanvasWorkspace({
       data-selection-toolbar={selectionToolbarOpen ? "true" : "false"}
       style={
         {
-          "--fm-agent-width": `${agentDockedWidth}px`,
-          "--fm-right-obstruction": `${rightObstruction}px`,
           "--fm-header-bottom": `${headerBottom}px`,
           "--fm-workspace-top": `${workspaceTop}px`,
         } as React.CSSProperties
@@ -3234,42 +3185,6 @@ export function CanvasWorkspace({
             }}
           />
           <IconButton icon={FileText} label="AI 分镜" onClick={() => setAiStoryboard(true)} />
-          <IconButton
-            icon={MessageSquare}
-            label="AI 创作助手"
-            active={agentDock && agentTab === "chat"}
-            onClick={() => {
-              if (agentDock && agentTab === "chat") {
-                setAgentDock(false);
-              } else {
-                setAgentTab("chat");
-                setAgentDock(true);
-              }
-            }}
-          />
-          <button
-            type="button"
-            className={
-              "icon-button fm-agent-trigger" +
-              (agentDock && agentTab === "proposals" ? " active" : "")
-            }
-            title="画布 Agent 提案箱"
-            aria-label="画布 Agent 提案箱"
-            aria-expanded={agentDock && agentTab === "proposals"}
-            onClick={() => {
-              if (agentDock && agentTab === "proposals") {
-                setAgentDock(false);
-              } else {
-                setAgentTab("proposals");
-                setAgentDock(true);
-              }
-            }}
-          >
-            <Sparkles size={18} />
-            {pendingProposals > 0 && (
-              <span className="fm-agent-badge fm-number">{pendingProposals}</span>
-            )}
-          </button>
         </div>
       </header>
       <div
@@ -3832,8 +3747,6 @@ export function CanvasWorkspace({
               panelHeight={panelHeight}
               windowSize={windowSize}
               headerBottom={workspaceTop}
-              agentDock={agentDock}
-              agentDockedWidth={agentDockedWidth}
               mediaPanelRef={mediaPanelRef}
               value={single.cinematography}
               onChange={(cinematography) => edit(single.id, { cinematography })}
@@ -5132,33 +5045,21 @@ export function CanvasWorkspace({
           onNotify={notify}
         />
       )}
-      {!agentDock && (
-        <button
-          type="button"
-          className="fm-agent-orb"
-          aria-label="AI 创作助手"
-          onClick={() => {
-            setAgentTab("chat");
-            setAgentDock(true);
-          }}
-        >
+      {!assistantOpen && (
+        <button ref={assistantLauncher} type="button" className="fm-agent-orb" aria-label="AI 创作助手"
+          onClick={() => { setAssistantMounted(true); setAssistantOpen(true); }}>
           <span className="fm-agent-orb-dot" aria-hidden="true" />
           <span className="fm-agent-orb-label">AI 创作助手</span>
         </button>
       )}
-      <FloatingCanvasAgent
-        visible={agentDock}
-        activeTab={agentTab}
-        onTabChange={setAgentTab}
-        onClose={() => setAgentDock(false)}
-        onDockedWidthChange={setAgentDockedWidth}
+      {assistantMounted && <FloatingCanvasAgent
+        visible={assistantOpen}
+        runs={runById}
+        onClose={() => { setAssistantOpen(false); requestAnimationFrame(() => assistantLauncher.current?.focus({preventScroll:true})); }}
         workspace={project.workspace}
         userId={initial.me.id}
         isAdmin={studio.me.role === "admin"}
         projectId={project.id}
-        canEditPolicy={
-          studio.me.role === "admin" || project.owner === studio.me.id
-        }
         configureHref={
           studio.me.role === "admin"
             ? workspaceURL(chatSettingsPath(studio))
@@ -5181,7 +5082,7 @@ export function CanvasWorkspace({
             : undefined
         }
         onRecharge={openCredits}
-        selectedNode={single}
+        selectedNodes={selectedNodes}
         activeScript={activeScript}
         canvasNodes={doc.value.document.nodes}
         flushScripts={(ids) =>
@@ -5247,35 +5148,9 @@ export function CanvasWorkspace({
           textApplyQueue.current = queued.catch(() => {});
           return queued;
         }}
-        onApproveProposal={(proposalId) => {
-          const runApprove = async (): Promise<{ conflict?: string }> => {
-            const expectedRevision = await doc.flush();
-            const baselineSnapshot = JSON.stringify(doc.ref.current);
-            const res = await api<{ proposal: unknown; canvas: Project }>(
-              `/api/canvases/${project.id}/proposals/${proposalId}/apply`,
-              { expected_revision: expectedRevision },
-            );
-            try {
-              doc.acceptRemote(res.canvas, baselineSnapshot, "批准提案");
-              notify("提案已批准并落图到当前画布");
-              return {};
-            } catch {
-              const conflictMsg =
-                "提案已在服务器落图，但批准期间画布有新的本地修改，已保留本地草稿并标记冲突，请先处理保存冲突。";
-              notify(conflictMsg);
-              return { conflict: conflictMsg };
-            }
-          };
-          const queued = textApplyQueue.current.then(runApprove);
-          textApplyQueue.current = queued.then(
-            () => {},
-            () => {},
-          );
-          return queued;
-        }}
-        onPendingCountChange={setPendingProposals}
+        onCanvasRevision={doc.syncAssistantRevision}
         onNotify={notify}
-      />
+      />}
       {leaveFailure && (
         <Modal
           title="保存失败，仍要离开？"

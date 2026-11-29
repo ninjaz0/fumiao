@@ -699,26 +699,7 @@ for (const legacyChild of [false, true])
         pre.items.every((item) => item.status !== "blocked"),
         JSON.stringify(pre.items),
       );
-      if (!legacyChild) {
-        const proposal = await f.request(
-          "/api/canvases/" + canvas.id + "/proposals",
-          {
-            base_revision: 2,
-            title: "父子镜头",
-            operations: ["child", "parent"].map((id) => ({
-              op: "update_node",
-              id,
-              patch: { prompt: "更新镜头" },
-            })),
-          },
-        );
-        assert.equal(proposal.status, 200, JSON.stringify(proposal.body));
-        assert.equal(proposal.body.estimated_credits, 48);
-        assert.equal(
-          proposal.body.exact_estimated_credits,
-          pre.summary.exact_total_credits,
-        );
-      }
+
       const singleQuote = async (refs: string[], count = 1) => (await f.request("/api/quotes/batch", {
         items: [{ kind: "video", model: childModel, params: { seconds: 8 }, count, refs, canvas_tail: { project: canvas.id, parent: "parent" } }],
       })).body.items[0];

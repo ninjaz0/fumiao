@@ -229,23 +229,15 @@ test("ProjectList, dialog.css, and CanvasList retire SeriesTree while preserving
   );
 });
 
-test("Canvas editor floats CinematographyPanel, strips neon hexes and raw policy enums, and styles H3Inputs controls", () => {
+test("Canvas editor floats CinematographyPanel, strips neon hexes, and styles H3Inputs controls", () => {
   const workspaceTsx = readRepoFile("apps/web/canvas-editor/CanvasWorkspace.tsx");
   const cineTsx = readRepoFile("apps/web/canvas-editor/CinematographyPanel.tsx");
-  const proposalTsx = readRepoFile("apps/web/canvas-editor/ProposalDiffPreview.tsx");
   const h3InputsTsx = readRepoFile("apps/web/canvas-editor/H3Inputs.tsx");
   const overridesCss = readRepoFile("apps/web/canvas-editor/canvas-overrides.css");
 
   assert.equal(
     existsSync(join(repoRoot, "apps/web/canvas-editor/SkillEditorModal.tsx")),
     false,
-  );
-
-  // ProposalDiffPreview strips Skills button and raw DB enum suffixes
-  assert.doesNotMatch(proposalTsx, /onOpenSkills|BookOpen|\bSkills\b/);
-  assert.doesNotMatch(
-    proposalTsx,
-    /\(plan_only\)|\(propose_and_confirm\)|\(auto_within_budget\)/,
   );
 
   // CinematographyPanel supports floating popover with close button

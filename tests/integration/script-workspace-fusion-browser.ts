@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { chromium, expect, type Browser } from "@playwright/test";
-import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type Job, type Project } from "../../apps/web/canvas-editor/types.js";
 
 const externalOrigin = process.env.STUDIO_TEST_ORIGIN;
 const externalUser = process.env.STUDIO_TEST_USER ?? "admin";
@@ -25,7 +25,7 @@ try {
   } else {
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "tests/integration/smoke-studio-nest.ts", "--serve"],
+      ["--import", "tsx", "tests/integration/smoke-studio-nest.ts", "--serve", "--canvas-assistant"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     harness = child;
@@ -267,7 +267,7 @@ try {
       `doc workspace (${docWsBox.y}) must sit below switcher (${switcherBox.y + switcherBox.height}) at <=760px`,
     );
 
-    // 1a. Mobile 375x812 check: 2-row wrapped header vs switcher/doc, touch directory row buttons without hover, bottom .viewport-dock vs .fm-agent-orb, and docked/floating AI assistant bounds
+    // 1a. Mobile 375x812 check: 2-row wrapped header vs switcher/doc, touch directory row buttons without hover, bottom .viewport-dock vs .fm-agent-orb, and floating assistant bounds
     await page.setViewportSize({ width: 375, height: 812 });
     await page.waitForTimeout(120);
     const header375 = await page.locator(".canvas-header").boundingBox();
@@ -307,34 +307,21 @@ try {
       `375px .fm-agent-orb (${JSON.stringify(orbBox375)}) must not overlap .viewport-dock (${JSON.stringify(dockBox375)})`,
     );
 
-    // Open AI assistant at 375x812: check docked bounds, then floating bounds, then restore docked & close
-    await page.locator(".fm-agent-orb").click();
+    const launcher = page.getByRole("button", {name:"AI 创作助手", exact:true});
+    await expect(launcher).toHaveCount(1);
+    await expect(page.locator(".global-tools").getByRole("button", {name:/创作助手|提案箱/})).toHaveCount(0);
+    await launcher.click();
     const agentPanel = page.locator(".fm-floating-agent");
-    await expect(agentPanel).toBeVisible();
-    const dockedAgentBox = await agentPanel.boundingBox();
-    assert.ok(dockedAgentBox);
-    assert.ok(
-      dockedAgentBox.x >= -1 && dockedAgentBox.x + dockedAgentBox.width <= 376,
-      `375px docked AI assistant must fit viewport width: ${JSON.stringify(dockedAgentBox)}`,
-    );
-    assert.ok(
-      dockedAgentBox.y >= header375.y + header375.height - 2,
-      `375px docked AI assistant (${dockedAgentBox.y}) must sit below wrapped header (${header375.y + header375.height})`,
-    );
-    await agentPanel.getByRole("button", { name: "切换为悬浮" }).click();
-    const floatAgentBox = await agentPanel.boundingBox();
-    assert.ok(floatAgentBox);
-    assert.ok(
-      floatAgentBox.x >= 0 && floatAgentBox.x + floatAgentBox.width <= 376,
-      `375px floating AI assistant must fit viewport width: ${JSON.stringify(floatAgentBox)}`,
-    );
-    assert.ok(
-      floatAgentBox.y >= header375.y + header375.height - 4 &&
-        floatAgentBox.y + floatAgentBox.height <= 813,
-      `375px floating AI assistant must fit viewport height: ${JSON.stringify(floatAgentBox)}`,
-    );
-    await agentPanel.getByRole("button", { name: "停靠到右侧" }).click();
-    await agentPanel.getByRole("button", { name: "关闭 Agent 提案箱" }).click();
+    const initial = await agentPanel.boundingBox();
+    assert.ok(initial && initial.x >= 0 && initial.x + initial.width <= 375 && initial.y + initial.height <= 812);
+    await expect(agentPanel.getByRole("tab")).toHaveCount(0);
+    await agentPanel.getByRole("button", {name:"移动 AI 创作助手"}).press("ArrowUp");
+    await agentPanel.getByRole("button", {name:"调整助手窗口大小"}).press("ArrowLeft");
+    await agentPanel.getByRole("button", {name:"调整助手窗口大小"}).press("ArrowUp");
+    const adjusted = await agentPanel.boundingBox();
+    assert.ok(adjusted && adjusted.y < initial.y && adjusted.height < initial.height && adjusted.width < initial.width);
+    await agentPanel.getByRole("button", {name:"收起 AI 创作助手"}).click();
+    await expect(launcher).toBeFocused();
 
     await page.getByRole("tab", { name: "文档", exact: true }).click();
     await page.setViewportSize({ width: 1360, height: 860 });
@@ -717,7 +704,7 @@ try {
       "typing after 查看源剧本 must not reset cursor position",
     );
 
-    // Wait for auto-save of 01_EP01.md AND canvasA flush before testing delayed proposal approval + 409 conflict
+    // Wait for auto-save of 01_EP01.md AND canvasA flush before testing the script conflict
     await expect(page.getByText(/✓ 已保存/).first()).toBeVisible({
       timeout: 5000,
     });
@@ -728,87 +715,6 @@ try {
 
     await expect(page.getByRole("tab", { name: "导演台", exact: true })).toHaveCount(0);
 
-    // 3b. Proposal approval concurrency check:
-    // While POST /proposals/:id/apply response is in flight, User A edits canvasA locally.
-    // Pre-request snapshot must detect the concurrent edit, preserve local draft without doc.reload(), and restore draft across reopen!
-    const latestCanvasBeforeProp: Project = await (
-      await context.request.get(`/api/canvases/${canvasA.id}`, { headers })
-    ).json();
-    const createPropRes = await context.request.post(
-      `/api/canvases/${canvasA.id}/proposals`,
-      {
-        headers,
-        data: {
-          title: `提案并发测试_${runTag}`,
-          summary: "验证审批延迟响应期间画布编辑不被覆盖",
-          base_revision: latestCanvasBeforeProp.revision,
-          operations: [
-            {
-              op: "add_node",
-              temp_id: "prop_tmp_1",
-              type: "text",
-              title: "提案新增场记节点",
-              x: 680,
-              y: 120,
-              text: "由提案原子新增的内容",
-            },
-          ],
-        },
-      },
-    );
-    assert.equal(createPropRes.status(), 200, await createPropRes.text());
-
-    let releaseProposalApply: (() => void) | null = null;
-    await page.route(
-      `**/api/canvases/${canvasA.id}/proposals/*/apply`,
-      async (route) => {
-        const upstream = await route.fetch();
-        await new Promise<void>((resolve) => {
-          releaseProposalApply = resolve;
-        });
-        await route.fulfill({ response: upstream });
-      },
-    );
-
-    await page.getByRole("button", { name: "画布 Agent 提案箱" }).click();
-    await expect(page.getByText(`提案并发测试_${runTag}`)).toBeVisible();
-    await page.getByRole("button", { name: "批准落图" }).click();
-    await expect
-      .poll(() => Boolean(releaseProposalApply), { timeout: 5000 })
-      .toBe(true);
-
-    // Edit canvas title while proposal apply response is still held in flight!
-    const concurrentCanvasTitle = `${canvasA.title}_审批中本地修改`;
-    const canvasTitleInput = page.getByRole("textbox", { name: "画布名称" });
-    await canvasTitleInput.fill(concurrentCanvasTitle);
-    await canvasTitleInput.press("Enter");
-
-    releaseProposalApply!();
-    await expect(page.locator(".canvas-header")).toContainText("保存冲突", {
-      timeout: 5000,
-    });
-    await expect(canvasTitleInput).toHaveValue(concurrentCanvasTitle);
-    await expect(
-      page.getByText(/批准提案期间画布发生了修改|已保留本地草稿并标记冲突/).first(),
-    ).toBeVisible();
-
-    // Reopen editPath: persisted localStorage draft must restore concurrentCanvasTitle in conflict state (not wiped by doc.reload()!)
-    await page.goto(editPath);
-    await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(
-      concurrentCanvasTitle,
-    );
-    await expect(page.locator(".canvas-header")).toContainText("保存冲突");
-
-    // Resolve canvas conflict cleanly via "重新载入" before running step 4 script conflict tests
-    await page.getByRole("button", { name: "重新载入", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "重新载入画布？" })
-      .getByRole("button", { name: "重新载入", exact: true })
-      .click();
-    await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(
-      canvasA.title,
-      { timeout: 10000 },
-    );
     await page.getByRole("tab", { name: "文档" }).click();
     await page.getByRole("treeitem").filter({ hasText: fileAName }).dblclick();
     await page.getByRole("button", { name: "原文", exact: true }).click();
@@ -922,8 +828,8 @@ try {
     // 7. PR #223 Round 4 Items 5 & 6:
     //    - Item 5: 375x812 with single generatable node selected (data-composer-open="true"):
     //      .insert-toolbar clears .fm-surface-switcher AND .node-composer; both "添加文本" and .fm-surface-switcher tabs are genuinely clickable!
-    //    - Item 6: .multi-toolbar across 375x812, 1080x800, and 1440x900 (with docked Agent + widened docked Agent):
-    //      clears .canvas-header, .fm-surface-switcher, and .fm-floating-agent.is-docked; both "预检并批量生成" and "建工作流组" are genuinely clickable!
+    //    - Item 6: .multi-toolbar across 375x812, 1080x800, and 1440x900:
+    //      clears .canvas-header, .fm-surface-switcher; both "预检并批量生成" and "建工作流组" are genuinely clickable!
     const createLayoutRes = await context.request.post("/api/canvases", {
       headers,
       data: { title: `布局多选验收_${runTag}` },
@@ -1033,12 +939,12 @@ try {
       .click();
     await expect(page.locator(".content-node.kind-text")).toHaveCount(1);
 
-    // --- Item 6: Multi-select .multi-toolbar across 375x812, 1080x800, and 1440x900 (docked & widened Agent) ---
+    // --- Item 6: Multi-select .multi-toolbar across 375x812, 1080x800, and 1440x900 ---
     const verifyMultiToolbarAtViewport = async (
       label: string,
       vw: number,
       vh: number,
-      opts: { withDockedAgent?: boolean; widenAgent?: boolean } = {},
+
     ) => {
       await page.setViewportSize({ width: vw, height: vh });
       await page.waitForTimeout(80);
@@ -1051,24 +957,6 @@ try {
       await expect(multiBar).toBeVisible();
       await expect(multiBar).toContainText("已选 3 个节点");
       await expect(multiBar.getByRole("button", { name: /镜头列表/ })).toHaveCount(0);
-
-      if (opts.withDockedAgent) {
-        if (!(await page.locator(".fm-floating-agent.is-docked").isVisible())) {
-          await page.getByRole("button", { name: "AI 创作助手" }).first().click();
-        }
-        const dockedAgent = page.locator(".fm-floating-agent.is-docked");
-        await expect(dockedAgent).toBeVisible();
-        if (opts.widenAgent) {
-          const handle = page.locator(".fm-agent-resize-handle");
-          const hBox = await handle.boundingBox();
-          assert.ok(hBox, `${label}: expected .fm-agent-resize-handle`);
-          await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + 80);
-          await page.mouse.down();
-          await page.mouse.move(hBox.x - 130, hBox.y + 80, { steps: 5 });
-          await page.mouse.up();
-          await page.waitForTimeout(80);
-        }
-      }
 
       const hd = await page.locator(".canvas-header").boundingBox();
       const sw = await page.locator(".fm-surface-switcher").boundingBox();
@@ -1087,17 +975,6 @@ try {
         false,
         `${label}: .multi-toolbar (${JSON.stringify(mb)}) must NOT overlap .fm-surface-switcher (${JSON.stringify(sw)})`,
       );
-      if (opts.withDockedAgent) {
-        const ag = await page
-          .locator(".fm-floating-agent.is-docked")
-          .boundingBox();
-        assert.ok(ag);
-        assert.ok(
-          mb.x + mb.width <= ag.x - 2,
-          `${label}: .multi-toolbar right (${mb.x + mb.width}) must stay left of docked Agent (${ag.x})`,
-        );
-      }
-
       // Genuinely click "预检并批量生成" -> opens PrecheckCostModal -> close modal
       await multiBar
         .getByRole("button", { name: "预检并批量生成", exact: true })
@@ -1114,22 +991,16 @@ try {
 
     await verifyMultiToolbarAtViewport("375x812", 375, 812);
     await verifyMultiToolbarAtViewport("1080x800", 1080, 800);
-    await verifyMultiToolbarAtViewport("1440x900 docked-agent", 1440, 900, {
-      withDockedAgent: true,
-    });
-    await verifyMultiToolbarAtViewport("1440x900 widened-agent", 1440, 900, {
-      withDockedAgent: true,
-      widenAgent: true,
-    });
-
-    // Also genuinely click "建工作流组" at 1440x900 with widened docked Agent!
+    await verifyMultiToolbarAtViewport("1440x900", 1440, 900);
+    await launcher.click();
+    await expect(agentPanel.getByText("已选 3 个节点", { exact: true })).toBeVisible();
+    await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
     const multiBarFinal = page.getByRole("toolbar", { name: "多选批量操作" });
     await multiBarFinal
       .getByRole("button", { name: "建工作流组", exact: true })
       .click();
     await expect(page.locator(".fm-group-node")).toHaveCount(1);
 
-    await page.locator(".fm-floating-agent.is-docked").getByRole("button", { name: "关闭 Agent 提案箱" }).click();
     await page.getByRole("button", { name: "项目菜单", exact: true }).click();
     await page.getByRole("button", { name: "新建画布", exact: true }).click();
     await page.waitForURL((url) => /^\/canvas\/[^/]+$/.test(url.pathname) && url.pathname !== "/canvas/" + canvasLayout.id);
@@ -1145,6 +1016,108 @@ try {
       return saved.document.nodes.some((node) => node.type === "video" && node.extra_params?.script_doc_id === docB.id);
     }).toBe(true);
 
+    if (!externalOrigin) {
+      await launcher.click();
+      const input = agentPanel.getByRole("textbox", { name: "发送消息" });
+      await input.fill("给当前画布加一个灯塔镜头并生成视频");
+      await agentPanel
+        .getByRole("button", { name: "发送", exact: true })
+        .click();
+      await expect(
+        page.getByRole("textbox", { name: "节点名称 新灯塔镜头", exact: true }),
+      ).toHaveCount(1, { timeout: 20000 });
+      const job = agentPanel.getByRole("button", {
+        name: /^生成视频 · .* 积分$/,
+      });
+      await expect(job).toBeEnabled({ timeout: 20000 });
+      await job.click();
+      await expect(
+        agentPanel.getByText(/新灯塔镜头 · (已提交视频任务|视频已生成) #/),
+      ).toBeVisible();
+      const runs = async (): Promise<Job[]> => {
+        const response = await context.request.get(
+          `/api/canvases/${newCanvasId}/runs`,
+          { headers },
+        );
+        return (await response.json()).runs;
+      };
+      await expect
+        .poll(
+          async () =>
+            (await runs()).find((run) => run.status === "done")?.result,
+          { timeout: 30000 },
+        )
+        .toBeTruthy();
+      const video = (await runs()).find((run) => run.status === "done")!;
+      const media = await context.request.get("/media/" + video.result, {
+        headers: { ...headers, range: "bytes=0-15" },
+      });
+      expect(media.status()).toBe(206);
+      expect((await media.body()).subarray(4, 8).toString()).toBe("ftyp");
+      const preview = agentPanel.getByLabel("新灯塔镜头的视频");
+      await expect(preview).toHaveAttribute("src", "/media/" + video.result, {
+        timeout: 20000,
+      });
+      await page.reload();
+      await launcher.click();
+      await expect(
+        agentPanel.getByText(/新灯塔镜头 · (已提交视频任务|视频已生成) #/),
+      ).toBeVisible();
+      await expect(preview).toHaveAttribute("src", "/media/" + video.result);
+      await expect(
+        agentPanel.getByRole("button", { name: /^生成视频 · / }),
+      ).toHaveCount(0);
+
+      const title = page.getByRole("textbox", { name: "画布名称" });
+      const previousTitle = await title.inputValue();
+      const rename = async () => {
+        await input.fill("把画布改名为海岸片场");
+        await agentPanel
+          .getByRole("button", { name: "发送", exact: true })
+          .click();
+      };
+      await rename();
+      await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
+      await page.getByRole("button", { name: "撤销 ⌘Z" }).click();
+      await expect(title).toHaveValue(previousTitle);
+      await page.getByRole("button", { name: "重做 ⌘⇧Z" }).click();
+      await expect(title).toHaveValue("海岸片场");
+      await expect(page.locator(".save-state")).toHaveText("已保存");
+
+      // Hold the incoming assistant revision while the artist types a local change.
+      let releaseRevision: (() => void) | undefined;
+      const projectUrl = `/api/canvases/${newCanvasId}`;
+      await page.route(
+        "**" + projectUrl,
+        async (route) => {
+          const response = await route.fetch();
+          await new Promise<void>((resolve) => {
+            releaseRevision = resolve;
+          });
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      await rename();
+      await expect
+        .poll(() => Boolean(releaseRevision), { timeout: 20000 })
+        .toBe(true);
+      try {
+        await title.fill("正在编辑的海岸片场");
+      } finally {
+        releaseRevision!();
+      }
+      await expect(page.locator(".save-state")).toHaveText("保存冲突");
+      await expect(title).toHaveValue("正在编辑的海岸片场");
+      await page.reload();
+      await expect(title).toHaveValue("正在编辑的海岸片场");
+      await expect(page.locator(".save-state")).toHaveText("保存冲突");
+      const server = await context.request.get(projectUrl, { headers });
+      expect((await server.json()).title).toBe("海岸片场");
+      console.log(
+        "PASS canvas assistant: edited and restored the graph, streamed a Veo job to MP4, restored the chat preview, and retained a concurrent local draft",
+      );
+    }
     console.log(
       "PASS script-workspace-fusion-browser: <=760px layout, directory-rename child alignment, slow-search invalidation, draft-safe search/replace, rich+source jump, 2x close/reopen conflict retention, and document sync to a new canvas verified",
     );

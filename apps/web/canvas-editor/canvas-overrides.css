@@ -328,31 +328,13 @@
   color: var(--cv-text);
   cursor: pointer;
 }
-.fm-agent-trigger {
-  position: relative;
-}
-.fm-agent-badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--cv-accent);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 15px;
-  text-align: center;
-}
 .canvas-workspace .multi-toolbar {
   top: max(74px, calc(var(--fm-workspace-top, 60px) + 8px));
-  left: calc((100% - var(--fm-right-obstruction, var(--fm-agent-width, 0px))) / 2);
+  left: 50%;
   right: auto;
   transform: translateX(-50%);
   width: max-content;
-  max-width: calc(100% - var(--fm-right-obstruction, var(--fm-agent-width, 0px)) - 24px);
+  max-width: calc(100% - 24px);
   flex-wrap: wrap;
   justify-content: center;
   row-gap: 4px;
@@ -972,86 +954,11 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   color: var(--cv-accent);
   font-size: 13px;
 }
-/* Wave 4: Proposal-based Canvas Agent Dock (F018/F031) & Skills Modal (F017) */
-.fm-agent-dock {
-  position: fixed;
-  top: 56px;
-  right: 0;
-  bottom: 0;
-  width: min(400px, 92vw);
-  z-index: 38;
-  background: var(--cv-surface);
-  border-left: 1px solid var(--cv-line);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  overflow: auto;
-  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.22);
-}
-.fm-agent-head-btns {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.fm-policy-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--cv-line);
-  background: var(--cv-hover);
-  font-size: 12px;
-}
-.fm-policy-banner > div {
-  display: grid;
-  gap: 4px;
-  flex: 1;
-}
 .canvas-muted {
   margin: 0 0 8px;
   font-size: 13px;
   opacity: 0.75;
 }
-.fm-proposal-list {
-  display: grid;
-  gap: 10px;
-}
-.fm-proposal-card {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--cv-line);
-  background: var(--cv-surface);
-  font-size: 12px;
-}
-.fm-proposal-card header,
-.fm-proposal-card footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-.fm-proposal-status {
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: var(--cv-hover);
-  font-size: 11px;
-}
-.fm-proposal-ops {
-  margin: 0;
-  padding-left: 16px;
-  display: grid;
-  gap: 3px;
-  color: var(--cv-muted);
-}
-.fm-proposal-btns {
-  display: inline-flex;
-  gap: 6px;
-}
-
 .fm-chat-node .fm-chat-no-model {
   flex-wrap: wrap;
   gap: 6px 12px;

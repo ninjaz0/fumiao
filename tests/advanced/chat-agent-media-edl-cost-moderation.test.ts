@@ -1,3 +1,5 @@
+import { OriginalCanvasRuns } from "@fumiao/original-api/canvas-runs.js";
+import { OriginalBatchPrecheck } from "@fumiao/original-api/batch-precheck.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -27,7 +29,7 @@ import { OriginalBudgets } from "@fumiao/original-api/budgets-api.js";
 import { ChatExecution } from "@fumiao/original-api/chat-execution.js";
 import { ChatRuntime } from "@fumiao/original-api/chat-runtime.js";
 import { OriginalChats } from "@fumiao/original-api/chats.js";
-import { OriginalCanvasProposals } from "@fumiao/original-api/proposals.js";
+
 import { OriginalSkills } from "@fumiao/original-api/skills.js";
 import { OriginalStoryboardExports } from "@fumiao/original-api/storyboard-exports.js";
 import { canvasRunsFixture } from "../helpers/canvas-runs.js";
@@ -117,13 +119,13 @@ print(json.dumps(res))`,
   }
 }
 
-test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph via tool calls, rejects stale revision 409, creates pending proposal with credits, and human approval applies to canvas", async (t) => {
+test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph via tool calls, rejects stale revision 409, directly edits the graph and prepares a video with a replay-safe quote", async (t) => {
   const f = await canvasRunsFixture();
   t.after(() => f.cleanup());
 
   const wsPublicId = String(f.workspace.public_id);
   const skills = new OriginalSkills(f.p);
-  const proposals = new OriginalCanvasProposals(f.p);
+
   const chats = new OriginalChats(f.p);
   const chatExec = new ChatExecution(chats);
   const chatRuntime = new ChatRuntime(chatExec);
@@ -235,10 +237,8 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
               id: "call_stale_2",
               type: "function",
               function: {
-                name: "fm_propose_canvas_changes",
+                name: "fm_edit_canvas",
                 arguments: JSON.stringify({
-                  title: "过时版本提案",
-                  summary: "应该被 409 拒绝",
                   base_revision: 1,
                   operations_json: JSON.stringify([
                     {
@@ -271,10 +271,8 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
               id: "call_valid_3",
               type: "function",
               function: {
-                name: "fm_propose_canvas_changes",
+                name: "fm_edit_canvas",
                 arguments: JSON.stringify({
-                  title: "新增雨夜码头推镜分镜",
-                  summary: "遵循悬疑分镜镜头法则新增低角度推镜并连线文案",
                   base_revision: initialCanvas.revision,
                   operations_json: JSON.stringify([
                     {
@@ -302,9 +300,16 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
         return;
       }
       const lastToolMsg = req.messages.filter((m) => m.role === "tool").pop();
-      validToolResult = JSON.parse(String(lastToolMsg?.content || "{}"));
+      if (round === 4) {
+        const edit = JSON.parse(String(lastToolMsg?.content));
+        validToolResult = edit;
+        yield { text:"", toolCalls:[{index:0,id:"render",type:"function",function:{
+          name:"fm_generate_canvas_video", arguments:JSON.stringify({base_revision:edit.revision,node_id:edit.nodes.shot_rain}),
+        }}], reason:"tool_calls" };
+        return;
+      }
       yield {
-        text: "已为你生成画布变更提案，请在右侧「画布 Agent 提案箱」审核 Diff 与积分预估后点击批准落图。",
+        text: "已更新雨夜镜头，可在此生成视频。",
         reason: "stop",
       };
     },
@@ -352,6 +357,8 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
       node: "txt1",
       expected_revision: initialCanvas.revision,
       writeback: false,
+      canvas_assistant: true,
+      selected_node_ids: ["txt1", "no-longer-on-the-canvas"],
     },
   });
   const turnRow = (
@@ -367,16 +374,19 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
   await chatRuntime.execute(turnRow.id);
 
   // 5. Verify workspace skill was injected into system context AND built-in tools were provided!
-  assert.ok(seenRequests.length === 4, `Expected 4 rounds, got ${seenRequests.length}`);
+  assert.ok(seenRequests.length === 5, `Expected 5 rounds, got ${seenRequests.length}`);
   const sysText = seenRequests[0].messages
     .filter((m) => m.role === "system")
     .map((m) => m.content)
     .join("\n");
   assert.ok(sysText.includes("悬疑分镜镜头法则"), "Workspace SKILL.md must be injected into Agent chat context");
   assert.ok(sysText.includes("低角度推镜"));
+  const userMessage = seenRequests[0].messages.find((m) => m.role === "user")!;
+  assert.match(String(userMessage.content), /当前选中或引用的节点 ID：txt1/);
+  assert.doesNotMatch(String(userMessage.content), /no-longer-on-the-canvas/);
   const toolNames = (seenRequests[0].tools ?? []).map((tl) => tl.function.name);
   assert.ok(toolNames.includes("fm_read_canvas_graph"));
-  assert.ok(toolNames.includes("fm_propose_canvas_changes"));
+  assert.ok(toolNames.includes("fm_edit_canvas"));
 
   // 6. Verify stale base_revision=1 was rejected 409, and valid proposal is pending with credit estimate!
   const staleRes = staleToolResult as Record<string, unknown> | null;
@@ -384,19 +394,22 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
   assert.equal(staleRes?.ok, false);
   assert.equal(staleRes?.status, 409);
   assert.equal(validRes?.ok, true);
-  assert.equal(validRes?.status, "pending");
-  assert.ok(Number(validRes?.estimated_credits ?? 0) > 0);
-  const proposalId = String(validRes?.proposal_id);
-
-  // Canvas is STILL untouched before human approval!
-  const beforeApply = await f.canvases.get(f.admin, canvasId);
-  assert.equal(beforeApply.document.nodes.length, 1);
-
-  // 7. Human approves proposal -> atomically lands node + edge onto canvas!
-  const applied = await proposals.apply(f.admin, canvasId, proposalId, {
-    expected_revision: beforeApply.revision,
+  const messages = (await chats.get(f.admin, conv.conversation.id)).messages;
+  const actions = JSON.parse(messages.at(-1)!.context).canvas_actions;
+  const video = actions.at(-1).video;
+  assert.equal(video.node, actions[0].nodes.shot_rain);
+  const precheck = await new OriginalBatchPrecheck(f.p).precheckCanvas(f.admin, canvasId, {
+    expected_revision:3, node_ids:[video.node], stages:["video"],
   });
-  assert.equal(applied.proposal.status, "applied");
+  assert.equal(precheck.summary.runnable, 1);
+  const runs = new OriginalCanvasRuns(f.p);
+  const request = { expected_revision:3, price_revision:precheck.price_revision, expected_total_credits:precheck.summary.exact_total_credits,
+    precheck_token:precheck.precheck_token, node_ids:[video.node], stages:["video"], uid:video.uid };
+  const first = await runs.batchRun(f.admin, canvasId, request);
+  assert.equal(first.submitted.length,1, JSON.stringify(first));
+  assert.deepEqual(await runs.batchRun(f.admin, canvasId, request),first);
+  const reopened = (await chats.get(f.admin, conv.conversation.id)).messages.at(-1)!;
+  assert.equal(JSON.parse(reopened.context).canvas_actions.at(-1).video.job, first.submitted[0].job_id);
   const afterApply = await f.canvases.get(f.admin, canvasId);
   assert.equal(afterApply.document.nodes.length, 2);
   assert.equal(afterApply.document.edges.length, 1);

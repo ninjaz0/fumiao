@@ -618,13 +618,7 @@ test("CanvasWorkspace merges multi-select toolbars, auto-hides empty proposal do
     /className="cv-menu project-menu\b[^"]*"[\s\S]*?所有画布/,
   );
 
-  // 3. Fetch pending proposals badge, integrate FloatingCanvasAgent without legacy skills modal
-  assert.doesNotMatch(workspaceSource, /SkillEditorModal|skillsModal|onOpenSkills/);
-  assert.match(
-    workspaceSource,
-    /\/api\/canvases\/\$\{project\.id\}\/proposals\?workspace=\$\{project\.workspace\}/,
-  );
-  assert.match(workspaceSource, /pendingProposals\s*>\s*0/);
+  assert.doesNotMatch(workspaceSource, /pendingProposals|Agent 提案箱|\/proposals/);
   assert.match(workspaceSource, /<FloatingCanvasAgent/);
 
   // 4. No hardcoded "MiniMax H3" in CanvasWorkspace.tsx
@@ -1435,7 +1429,7 @@ test("PR #223 Round 4 Items 3 & 4: quoteCanvasSpeechPlan scopes voice packs to c
   assert.equal(indeterminatePlan.dialogue.unavailableReason, "");
 
   // 4) Items 5 & 6 CSS layout contracts: mobile .insert-toolbar & .selection-toolbar clear --fm-workspace-top,
-  //    and .canvas-workspace .multi-toolbar clears --fm-workspace-top & centers in unobstructed width (--fm-right-obstruction)
+  //    and .canvas-workspace .multi-toolbar clears --fm-workspace-top & stays centered in the canvas
   const root = process.cwd();
   const overridesCss = await readFile(
     join(root, "apps/web/canvas-editor/canvas-overrides.css"),
@@ -1451,9 +1445,8 @@ test("PR #223 Round 4 Items 3 & 4: quoteCanvasSpeechPlan scopes voice packs to c
   );
   assert.match(
     overridesCss,
-    /\.canvas-workspace \.multi-toolbar\s*\{[\s\S]*?top:\s*max\(74px,\s*calc\(var\(--fm-workspace-top,\s*60px\)\s*\+\s*8px\)\)[\s\S]*?--fm-right-obstruction/,
+    /\.canvas-workspace \.multi-toolbar\s*\{[\s\S]*?top:\s*max\(74px,\s*calc\(var\(--fm-workspace-top,\s*60px\)\s*\+\s*8px\)\)[\s\S]*?left:\s*50%/,
   );
-  assert.match(workspaceSource, /"--fm-right-obstruction":\s*`\$\{rightObstruction\}px`/);
 });
 
 test("historical speaker references keep the latest matching voice and quote", async () => {

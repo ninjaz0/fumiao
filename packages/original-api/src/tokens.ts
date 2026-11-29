@@ -127,8 +127,7 @@ export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   tokenRule("GET", "/api/storyboard-exports/:key/subtitles", "canvas:read", "Canvas", "导出画布分镜字幕 (SRT/VTT)"),
   tokenRule("POST", "/api/canvases/:key/batch-precheck", "canvas:read", "Canvas", "工作流组或选中节点的只读 Precheck 预检与积分确认"),
   // Canvas proposals (token may read & propose, NEVER self-apply/approve!)
-  tokenRule("GET", "/api/canvases/:key/proposals", "canvas:read", "Agent", "列出画布 Agent 变更提案"),
-  tokenRule("POST", "/api/canvases/:key/proposals", "canvas:propose", "Agent", "提交提案式画布变更集（不自动改图、不自动扣费）"),
+  tokenRule("GET", "/api/canvases/:key/proposals", "canvas:read", "Agent", "读取历史画布提案"),
   // Paid generation actions (require job:submit AND pass in-tx F031 Agent policy)
   tokenRule("POST", "/api/canvases/:key/batch-runs", "job:submit", "Canvas", "按环节提交工作流组局部重跑（受 F031 策略管控）", true),
   tokenRule("POST", "/api/canvases/:key/bgm", "job:submit", "Canvas", "提交画布项目级 AI 配乐生成任务（受 F031 策略与 F015 预算管控）", true),

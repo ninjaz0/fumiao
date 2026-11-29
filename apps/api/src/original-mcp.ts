@@ -55,22 +55,6 @@ const MCP_TOOLS = [
     },
   },
   {
-    name: "propose_canvas_patch",
-    description:
-      "向画布提交提案式变更集（新增/修改/删除节点、连线、镜头列表），自动估算未来渲染积分，等待用户在画布审批落图（绝不自动扣费）",
-    inputSchema: {
-      type: "object",
-      required: ["project_id", "operations"],
-      properties: {
-        project_id: { type: "string" },
-        title: { type: "string" },
-        summary: { type: "string" },
-        base_revision: { type: "integer" },
-        operations: { type: "array", items: { type: "object" } },
-      },
-    },
-  },
-  {
     name: "list_asset_packs",
     description: "读取工作区可访问的历史素材包及已保存的声线配置",
     inputSchema: { type: "object", properties: {} },
@@ -244,12 +228,7 @@ export class OriginalMcpController {
         requireTokenScope(ctx.tokenAuth, "canvas:propose");
         requireValue(typeof args.project_id === "string", 400, "缺少 project_id");
         await this.assertProjectInWorkspace(args.project_id, ctx.workspaceId);
-        return this.proposals.create(ctx.actor, args.project_id, {
-          title: args.title ?? "MCP Agent 画布变更提案",
-          summary: args.summary ?? "",
-          base_revision: args.base_revision ?? null,
-          operations: args.operations ?? [],
-        });
+        throw new DomainError(410, "画布提案箱已下线");
       }
       case "list_asset_packs": {
         requireTokenScope(ctx.tokenAuth, "pack:read");

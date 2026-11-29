@@ -386,33 +386,9 @@ class OriginalApi {
   ) {
     return this.proposals.list(req.actor, key);
   }
-  @Post("api/canvases/:key/proposals")
-  @HttpCode(200)
-  createCanvasProposal(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Body() body: unknown,
-  ) {
-    return this.proposals.create(req.actor, key, body);
-  }
-  @Post("api/canvases/:key/proposals/:pid/apply")
-  @HttpCode(200)
-  applyCanvasProposal(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Param("pid") pid: string,
-    @Body() body: unknown,
-  ) {
-    return this.proposals.apply(req.actor, key, pid, body);
-  }
-  @Post("api/canvases/:key/proposals/:pid/reject")
-  @HttpCode(200)
-  rejectCanvasProposal(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Param("pid") pid: string,
-  ) {
-    return this.proposals.reject(req.actor, key, pid);
+  @Post(["api/canvases/:key/proposals", "api/canvases/:key/proposals/:pid/apply", "api/canvases/:key/proposals/:pid/reject"])
+  retiredCanvasProposal(): never {
+    throw new DomainError(410, "画布提案箱已下线，请使用画布中的 AI 创作助手");
   }
   @Get("api/chat/config") chatConfig(@Req() req: AuthRequest) {
     return new OriginalChatSettings(this.identity.p).config(

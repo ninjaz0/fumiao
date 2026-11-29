@@ -273,15 +273,11 @@ test("F018 + F031 + F012 Proposal-based Canvas Agent, plan_only safety guardrail
 
     // 3. tools/list returns all 8 tools
     const toolsList = await mcpCall("tools/list", {}, { "mcp-session-id": sessionId! });
-    assert.equal(toolsList.body.result.tools.length, 8);
+    assert.equal(toolsList.body.result.tools.some((tool: {name:string}) => tool.name === "propose_canvas_patch"), false);
 
-    // 4. propose_canvas_patch via MCP creates a pending proposal (0 wallet charge, canvas untouched!)
-    const proposeRes = await mcpCall(
-      "tools/call",
-      {
-        name: "propose_canvas_patch",
-        arguments: {
-          project_id: project.id,
+    const retired = await mcpCall("tools/call", {name:"propose_canvas_patch", arguments:{project_id:project.id}}, {"mcp-session-id":sessionId!});
+    assert.equal(JSON.parse(retired.body.result.content[0].text).status, 410);
+    const createdProp = await proposals.create(f.admin, project.id, {
           title: "新增两镜开场",
           summary: "添加一个文案节点和一个视频镜头并连线",
           operations: [
@@ -306,12 +302,7 @@ test("F018 + F031 + F012 Proposal-based Canvas Agent, plan_only safety guardrail
             { op: "add_edge", source: "txt-1", target: "vid-1" },
             { op: "set_shots", shots: ["vid-1"] },
           ],
-        },
-      },
-      { "mcp-session-id": sessionId! },
-    );
-    assert.equal(proposeRes.body.result.isError, false);
-    const createdProp = proposeRes.body.result.structuredContent;
+        });
     assert.equal(createdProp.status, "pending");
     assert.ok(createdProp.estimated_credits >= 0);
 
