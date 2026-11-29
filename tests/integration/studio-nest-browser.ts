@@ -25,6 +25,8 @@ import { checkStorageScope } from "./studio-storage-browser.js";
 import { checkUploadedMediaPreview } from "./studio-uploaded-media-browser.js";
 
 const imagePrompt = "隔离工作台生成图片";
+const directorPreviewPrompt = "取景器生成验收";
+const compiledDirectorPreviewPrompt = directorPreviewPrompt + "\n\n【导演参数：景别:近景】";
 const draft = "重启后恢复创作草稿";
 const chatDraft = "重启后恢复未发对话";
 const chatReply = "隔离验收回复";
@@ -1353,7 +1355,7 @@ export async function studioBrowser(
     await camera.getByRole("button", { name: "导演参数-景别：不限定" }).click();
     await camera.getByRole("option", { name: "近景", exact: true }).click();
     await camera.getByRole("button", { name: "应用" }).click();
-    await composer.locator("textarea.composer-prompt").fill("取景器生成验收");
+    await composer.locator("textarea.composer-prompt").fill(directorPreviewPrompt);
     const [receipt] = await Promise.all([
       page.waitForResponse((res) => res.request().method() === "POST" && res.url().endsWith("/candidates")),
       composer.getByRole("button", { name: "生成", exact: true }).click(),
@@ -1362,7 +1364,7 @@ export async function studioBrowser(
     const { ids } = await receipt.json() as { ids: number[] };
     const shotRun = async () => (await read<{ runs: Job[] }>(canvasPath + "/runs", workspace)).runs.find(({ id }) => id === ids[0]);
     await expect.poll(async () => (await shotRun())?.status, { timeout: apiTimeout }).toBe("done");
-    assert.match((await shotRun())?.inputs?.prompt ?? "", /取景器生成验收[\s\S]*【导演参数：景别:近景】/);
+    assert.equal((await shotRun())?.inputs?.prompt, compiledDirectorPreviewPrompt);
     await page.getByRole("link", { name: "返回工作台" }).click();
     await expect(page).toHaveURL(web + studio);
     await expect(page.locator("#prompt")).toHaveText(draft);
@@ -1482,7 +1484,7 @@ export async function studioBrowser(
           (await context.cookies()).find(({ name }) => name === "fm_session"),
           session,
         );
-        assert.deepEqual(providerPrompts, [imagePrompt]);
+        assert.deepEqual(providerPrompts, [imagePrompt, compiledDirectorPreviewPrompt]);
         assert.deepEqual(providerErrors, []);
         assert.deepEqual(errors, []);
         console.log(
