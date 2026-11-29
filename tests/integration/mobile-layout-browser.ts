@@ -19,7 +19,16 @@ async function checkTabBar(page: Page) {
   const tabs = page.locator(".mobile-tabbar");
   await expect(page.locator(".side")).not.toBeInViewport();          // 收起时无常驻图标栏
   await expect(page.locator(".workspace")).toHaveCSS("margin-left", "0px");
-  await expect(tabs.locator("[data-tab]")).toHaveText(["创作", "画布", "对话", "资产", "队列"]);
+  await expect(tabs.locator("[data-tab]")).toHaveText(["创作", "画布", "AI工具", "资产", "队列"]);
+  const tools = tabs.locator('[data-tab="tools"]');
+  await tools.tap();
+  const catalog = page.getByRole("region", { name: "AI工具" });
+  await expect(catalog.getByRole("button")).toHaveCount(1);
+  await catalog.getByRole("button", { name: "AI 对话", exact: true }).tap();
+  await expect(page.locator("#chat-root")).toBeVisible();
+  await expect(tools).toHaveAttribute("aria-current", "page");
+  await tools.tap();
+  await expect(catalog).toBeVisible();
   await tabs.locator('[data-tab="library"]').tap();
   await expect(tabs.locator('[data-tab="library"]')).toHaveAttribute("aria-current", "page");
   await expect(tabs.locator('[data-tab="home"]')).not.toHaveAttribute("aria-current", "page");

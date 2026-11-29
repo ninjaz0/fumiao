@@ -16,6 +16,7 @@ const paths = {
   create: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z",
   library: "M3 7h7l2 2h9v10H3z M3 7V5h7l2 2",
   canvas: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  tools: "M4 4h6v6H4zM4 14h6v6H4zM14 14h6v6h-6zM17 3v8m-4-4h8",
   team: "M3 20v-2a5 5 0 0110 0v2 M17 13a4 4 0 014 4v3 M12 7a4 4 0 11-8 0 4 4 0 018 0z M16 4a3 3 0 010 6",
   plus: "M12 5v14 M5 12h14",
   arrow: "M12 19V5 M6 11l6-6 6 6",

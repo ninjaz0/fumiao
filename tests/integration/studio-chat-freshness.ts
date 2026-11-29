@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 const origin = process.env.STUDIO_ORIGIN!;
 assert.ok(origin && process.env.STUDIO_USER && process.env.STUDIO_PASSWORD,
@@ -29,7 +30,7 @@ try {
     await held;
     await route.fulfill({ response });
   });
-  await page.locator('nav [data-nav="chat"]').click();
+  await openStudioChat(page);
   await page.locator(`[data-conversation="${conversation.id}"] .fm-chat-conversation-open`).click();
   await ready;
   const title = "Fresh title from SSE";
