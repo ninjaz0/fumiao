@@ -12,8 +12,8 @@ export type GridCropInput = {
   sourceMime: string;
   workspaceId: string;
   ownerId: string;
-  rows: 2 | 3;
-  cols: 2 | 3;
+  rows: number;
+  cols: number;
   row: number;
   col: number;
 };
@@ -39,27 +39,35 @@ async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/**
- * Crops a single cell from a 2x2 or 3x3 storyboard contact sheet image and registers
- * it as a ready workspace `ref` asset cleanly within storage capacity.
- */
-export async function cropGridCell(
+type GridSource = Omit<GridCropInput, "row" | "col">;
+
+async function cropCells(
   p: Platform,
-  input: GridCropInput,
-): Promise<GridCropResult> {
+  input: GridSource,
+  cells: { row: number; col: number }[],
+): Promise<GridCropResult[]> {
+  const { rows, cols } = input;
   requireValue(
-    (input.rows === 2 || input.rows === 3) &&
-      (input.cols === 2 || input.cols === 3),
+    Number.isInteger(rows) &&
+      Number.isInteger(cols) &&
+      rows >= 1 &&
+      cols >= 1 &&
+      rows <= 5 &&
+      cols <= 5 &&
+      rows * cols >= 2,
     400,
-    "仅支持 2x2 或 3x3 宫格裁切",
+    "宫格行列应为 1 至 5，且至少包含两格",
   );
   requireValue(
-    Number.isInteger(input.row) &&
-      input.row >= 0 &&
-      input.row < input.rows &&
-      Number.isInteger(input.col) &&
-      input.col >= 0 &&
-      input.col < input.cols,
+    cells.every(
+      ({ row, col }) =>
+        Number.isInteger(row) &&
+        Number.isInteger(col) &&
+        row >= 0 &&
+        row < rows &&
+        col >= 0 &&
+        col < cols,
+    ),
     400,
     "宫格行列索引超出范围",
   );
@@ -69,84 +77,143 @@ export async function cropGridCell(
     "仅支持对图片素材执行宫格裁切",
   );
 
-  const stream = await p.storage.stream(input.sourceObjectKey);
-  const raw = await streamToBuffer(stream);
-  const meta = await sharp(raw).rotate().metadata();
-  const fullW = meta.width ?? 0;
-  const fullH = meta.height ?? 0;
+  const source = await streamToBuffer(
+    await p.storage.stream(input.sourceObjectKey),
+  );
+  // Decode and orient the source once. Every cell uses the same displayed pixel coordinates.
+  const { data, info } = await sharp(source)
+    .rotate()
+    .toColourspace("srgb")
+    .raw()
+    .toBuffer({ resolveWithObject: true });
   requireValue(
-    fullW >= input.cols * 4 && fullH >= input.rows * 4,
+    info.width >= cols * 4 && info.height >= rows * 4,
     400,
     "图片分辨率过小，无法进行宫格裁切",
   );
-
-  const cellW = Math.floor(fullW / input.cols);
-  const cellH = Math.floor(fullH / input.rows);
-  const left = input.col * cellW;
-  const top = input.row * cellH;
-  const extractW = input.col === input.cols - 1 ? fullW - left : cellW;
-  const extractH = input.row === input.rows - 1 ? fullH - top : cellH;
-
-  const isJpeg = input.sourceMime === "image/jpeg";
-  const outMime = isJpeg ? "image/jpeg" : "image/png";
-  const pipeline = sharp(raw)
-    .rotate()
-    .extract({ left, top, width: extractW, height: extractH });
-  const { data, info } = isJpeg
-    ? await pipeline.jpeg({ quality: 92 }).toBuffer({ resolveWithObject: true })
-    : await pipeline.png().toBuffer({ resolveWithObject: true });
-
-  await capacity(p.db, p.storage, data.length);
-  const id = randomUUID();
-  const publicId = randomUUID().replaceAll("-", "");
-  const objectKey = `crop-${publicId}`;
-
-  await p.storage.put(objectKey, data, outMime);
+  const cellWidth = Math.floor(info.width / cols);
+  const cellHeight = Math.floor(info.height / rows);
+  const mime = input.sourceMime === "image/jpeg" ? "image/jpeg" : "image/png";
+  const stored: {
+    asset: GridCropResult;
+    objectKey: string;
+    modified: number | undefined;
+  }[] = [];
+  const keys: string[] = [];
   try {
-    const stat = await p.storage.stat(objectKey);
-    await p.db.transaction(async (sql) => {
-      await sql.query(
-        `INSERT INTO assets(id, public_id, workspace_id, owner_id, object_key, mime, size, state, metadata, original_kind, object_modified)
-         VALUES($1, $2, $3, $4, $5, $6, $7, 'ready', $8, 'ref', $9)`,
-        [
+    let total = 0;
+    for (const { row, col } of cells) {
+      const left = col * cellWidth;
+      const top = row * cellHeight;
+      const width = col === cols - 1 ? info.width - left : cellWidth;
+      const height = row === rows - 1 ? info.height - top : cellHeight;
+      const cell = sharp(data, {
+        raw: {
+          width: info.width,
+          height: info.height,
+          channels: info.channels,
+        },
+      }).extract({ left, top, width, height });
+      const bytes = await (
+        mime === "image/jpeg" ? cell.jpeg({ quality: 92 }) : cell.png()
+      ).toBuffer();
+      total += bytes.length;
+      await capacity(p.db, p.storage, total);
+      const id = randomUUID();
+      const publicId = randomUUID().replaceAll("-", "");
+      const objectKey = "crop-" + publicId;
+      keys.push(objectKey);
+      await p.storage.put(objectKey, bytes, mime);
+      const stat = await p.storage.stat(objectKey);
+      stored.push({
+        objectKey,
+        modified: stat.modified,
+        asset: {
           id,
-          publicId,
-          input.workspaceId,
-          input.ownerId,
-          objectKey,
-          outMime,
-          data.length,
-          JSON.stringify({
-            width: info.width,
-            height: info.height,
-            grid_crop: {
-              source: input.sourcePublicId,
-              rows: input.rows,
-              cols: input.cols,
-              row: input.row,
-              col: input.col,
-            },
-          }),
-          stat.modified,
-        ],
-      );
-      await ensureDerivativeQueued(sql, id, outMime);
+          public_id: publicId,
+          mime,
+          width,
+          height,
+          size: bytes.length,
+          rows,
+          cols,
+          row,
+          col,
+        },
+      });
+    }
+    await p.db.transaction(async (sql) => {
+      for (const { asset, objectKey, modified } of stored) {
+        await sql.query(
+          `INSERT INTO assets(id, public_id, workspace_id, owner_id, object_key, mime, size, state, metadata, original_kind, object_modified)
+           VALUES($1,$2,$3,$4,$5,$6,$7,'ready',$8,'ref',$9)`,
+          [
+            asset.id,
+            asset.public_id,
+            input.workspaceId,
+            input.ownerId,
+            objectKey,
+            mime,
+            asset.size,
+            JSON.stringify({
+              width: asset.width,
+              height: asset.height,
+              grid_crop: {
+                source: input.sourcePublicId,
+                rows,
+                cols,
+                row: asset.row,
+                col: asset.col,
+              },
+            }),
+            modified,
+          ],
+        );
+        await ensureDerivativeQueued(sql, asset.id, mime);
+      }
     });
-  } catch (err) {
-    await p.storage.remove(objectKey).catch(() => {});
-    throw err;
+  } catch (error) {
+    await Promise.allSettled(keys.map((key) => p.storage.remove(key)));
+    throw error;
   }
+  return stored.map(({ asset }) => asset);
+}
 
-  return {
-    id,
-    public_id: publicId,
-    mime: outMime,
-    width: info.width,
-    height: info.height,
-    size: data.length,
-    row: input.row,
-    col: input.col,
-    rows: input.rows,
-    cols: input.cols,
-  };
+export async function cropGridCell(
+  p: Platform,
+  input: GridCropInput,
+): Promise<GridCropResult> {
+  requireValue(
+    [2, 3].includes(input.rows) && [2, 3].includes(input.cols),
+    400,
+    "仅支持 2x2 或 3x3 宫格裁切",
+  );
+  const [asset] = await cropCells(p, input, [
+    { row: input.row, col: input.col },
+  ]);
+  return asset;
+}
+
+export function splitGrid(
+  p: Platform,
+  input: GridSource,
+): Promise<GridCropResult[]> {
+  requireValue(
+    Number.isInteger(input.rows) &&
+      Number.isInteger(input.cols) &&
+      input.rows >= 1 &&
+      input.rows <= 5 &&
+      input.cols >= 1 &&
+      input.cols <= 5,
+    400,
+    "宫格行列应为 1 至 5",
+  );
+  return cropCells(
+    p,
+    input,
+    Array.from({ length: input.rows * input.cols }, (_, i) => ({
+      row: Math.floor(i / input.cols),
+      col: i % input.cols,
+    })),
+  );
 }

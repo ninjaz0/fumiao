@@ -29,6 +29,10 @@ export async function verifyCanvasSelection(
     draw.fillRect(0, 0, 160, 160);
     draw.fillStyle = "#fac233";
     draw.fillRect(160, 0, 160, 160);
+    draw.fillStyle = "#18c86a";
+    draw.fillRect(0, 80, 160, 80);
+    draw.fillStyle = "#962abe";
+    draw.fillRect(160, 80, 160, 80);
     return c.toDataURL("image/png").split(",")[1];
   });
   const upload = await api.post("/api/assets", {
@@ -246,6 +250,120 @@ export async function verifyCanvasSelection(
   exported.pixel.forEach((v, i) =>
     assert.ok(Math.abs(v - originalPixel[i]) < 15),
   );
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+1");
+  await picture.click({ position: { x: 22, y: 20 } });
+  await page.getByRole("button", { name: "角色设定", exact: true }).click();
+  await page.getByRole("button", { name: "角色三视图", exact: true }).click();
+  await expect
+    .poll(
+      async () =>
+        (await read()).document.nodes.find((n) => n.title === "角色三视图")
+          ?.prompt,
+    )
+    .toMatch(/正面、侧面和背面/);
+  const variation = (await read()).document;
+  assert.ok(
+    variation.edges.some(
+      (e) =>
+        e.source === image.id &&
+        e.target === variation.nodes.find((n) => n.title === "角色三视图")!.id,
+    ),
+  );
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+1");
+  await picture.click({ position: { x: 22, y: 20 } });
+  await page.getByRole("button", { name: "图片编辑", exact: true }).click();
+  await page.getByRole("button", { name: "宫格切分", exact: true }).click();
+  const grid = page.getByRole("dialog", { name: "宫格切分" });
+  await grid.getByLabel("行数").selectOption("2");
+  await grid.getByLabel("列数").selectOption("2");
+  await grid.getByRole("button", { name: "切分到画布" }).click();
+  await expect(grid).toHaveCount(0);
+  const cellsOf = async () =>
+    (await read()).document.nodes
+      .filter((n) => n.title.startsWith("双色参考 · 格#"))
+      .sort((a, b) => a.title.localeCompare(b.title));
+  await expect.poll(async () => (await cellsOf()).length).toBe(4);
+  const cells = await cellsOf();
+  assert.deepEqual(
+    cells.map((c) => [c.x === cells[0].x, c.y === cells[0].y]),
+    [
+      [true, true],
+      [false, true],
+      [true, false],
+      [false, false],
+    ],
+  );
+  const pixels = await page.evaluate(
+    async (ids) =>
+      Promise.all(
+        ids.map(async (id) => {
+          const im = new Image();
+          im.src = "/media/" + id;
+          await im.decode();
+          const cv = document.createElement("canvas");
+          cv.width = im.width;
+          cv.height = im.height;
+          const ctx = cv.getContext("2d")!;
+          ctx.drawImage(im, 0, 0);
+          return [
+            im.width,
+            im.height,
+            ...ctx.getImageData(4, 4, 1, 1).data.slice(0, 3),
+          ];
+        }),
+      ),
+    cells.map((c) => c.media_id),
+  );
+  assert.deepEqual(pixels, [
+    [160, 80, 37, 128, 211],
+    [160, 80, 250, 194, 51],
+    [160, 80, 24, 200, 106],
+    [160, 80, 150, 42, 190],
+  ]);
+  const savedCells = (await read()).document;
+  assert.ok(
+    cells.every((cell) =>
+      savedCells.edges.some(
+        (e) => e.source === image.id && e.target === cell.id,
+      ),
+    ),
+  );
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await cellsOf()).length).toBe(0);
+  await page.keyboard.press("Shift+1");
+  await picture.click({ position: { x: 22, y: 20 } });
+  await page.getByRole("button", { name: "图片编辑", exact: true }).click();
+  await page.getByRole("button", { name: "全景取景", exact: true }).click();
+  const pano = page.getByRole("dialog", { name: "全景取景" });
+  const visor = pano.getByLabel("全景取景器");
+  await expect(pano.getByRole("button", { name: "保存取景" })).toBeEnabled();
+  const sample = () =>
+    visor.evaluate((el) => {
+      const c = el as HTMLCanvasElement;
+      return c
+        .getContext("2d")!
+        .getImageData(c.width * 0.56, c.height * 0.45, 1, 1).data[0];
+    });
+  await expect.poll(sample).toBe(250);
+  await visor.focus();
+  for (let i = 0; i < 16; i++) await visor.press("ArrowLeft");
+  await expect.poll(sample).toBe(37);
+  await pano.getByLabel("画幅").selectOption("1:1");
+  await pano.getByRole("button", { name: "保存取景" }).click();
+  await expect(pano).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await read()).document.nodes.find(
+          (n) => n.title === "双色参考 · 全景取景",
+        )?.media_id,
+    )
+    .toBeTruthy();
   await page.getByRole("tab", { name: "文档", exact: true }).click();
   await expect(bar).toHaveCount(0);
   await page.getByRole("tab", { name: "画布", exact: true }).click();

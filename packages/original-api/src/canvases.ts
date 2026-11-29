@@ -7,7 +7,7 @@ import { CanvasModels } from "@fumiao/platform/canvas-models.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { createTailFrameAsset } from "@fumiao/platform/tail-frame.js";
-import { cropGridCell } from "@fumiao/platform/grid-crop.js";
+import { cropGridCell, splitGrid } from "@fumiao/platform/grid-crop.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   canvasConflict,
@@ -20,6 +20,7 @@ import { archiveEntry, nativeOutputIndex, OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import {
   canvasGridCropFields,
+  canvasGridSplitFields,
   canvasNewFields,
   canvasExactRevisionFields,
   parseCanvasDocument,
@@ -907,15 +908,8 @@ export class OriginalCanvases {
       };
     });
   }
-  /** F019: Crop a single cell from a 2x2 or 3x3 grid preview image node into a ready ref asset. */
-  async gridCrop(user: Actor, key: string, nodeId: string, value: unknown) {
-    const body = parseBody(value, canvasGridCropFields, true) as {
-      rows: 2 | 3;
-      cols: 2 | 3;
-      row: number;
-      col: number;
-    };
-    const source = await this.p.db.transaction(async (sql) => {
+  private async gridSource(user: Actor, key: string, nodeId: string) {
+    return this.p.db.transaction(async (sql) => {
       const project = await this.project(sql, user, key);
       const doc = parseCanvasDocument(canvasDocumentJson(project.document));
       const node = doc.nodes.find((n) => n.id === nodeId);
@@ -939,6 +933,7 @@ export class OriginalCanvases {
         project.workspace_id,
       );
       return {
+        ownerId: user.id,
         sourceAssetId: String(asset.id),
         sourcePublicId: String(asset.public_id),
         sourceObjectKey: String(asset.object_key),
@@ -946,9 +941,19 @@ export class OriginalCanvases {
         workspaceId: String(project.workspace_id),
       };
     });
+  }
+  async gridSplit(user: Actor, key: string, nodeId: string, value: unknown) {
+    const body = parseBody(value, canvasGridSplitFields, true) as {rows:number;cols:number;media_id:string};
+    const source = await this.gridSource(user,key,nodeId);
+    requireValue(source.sourcePublicId === body.media_id,409,"源图片已更换，请重新打开宫格切分");
+    const assets = await splitGrid(this.p,{...source,rows:body.rows,cols:body.cols});
+    return {cells:assets.map(({public_id:asset_id,width,height,row,col})=>({asset_id,width,height,row,col}))};
+  }
+  async gridCrop(user: Actor, key: string, nodeId: string, value: unknown) {
+    const body = parseBody(value, canvasGridCropFields, true) as {rows:2|3;cols:2|3;row:number;col:number};
+    const source = await this.gridSource(user,key,nodeId);
     const cropped = await cropGridCell(this.p, {
       ...source,
-      ownerId: user.id,
       rows: body.rows,
       cols: body.cols,
       row: body.row,

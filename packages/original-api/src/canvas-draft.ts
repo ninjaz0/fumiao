@@ -1,3 +1,4 @@
+import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits.js";
 import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import { mediaQuoteFields } from "./drafts.js";
 import {
@@ -159,7 +160,7 @@ export const canvasNodeFields: Fields = {
 };
 export const canvasDocumentFields: Fields = {
   schemaVersion: literal([1], 1),
-  nodes: list(object(canvasNodeFields), 400),
+  nodes: list(object(canvasNodeFields), canvasNodeLimit),
   edges: list(
     object({
       id: identifier,
@@ -168,7 +169,7 @@ export const canvasDocumentFields: Fields = {
       sourcePort: { ...text(32), optional: true },
       targetPort: { ...text(32), optional: true },
     }),
-    1200,
+    canvasEdgeLimit,
   ),
   shots: { ...list({ kind: "string" }, 200), nullable: true, default: null },
   director: {
@@ -335,6 +336,11 @@ export const canvasGridCropFields: Fields = {
   cols: literal([2, 3], 3),
   row: { ...integer(0), min: 0, max: 2 },
   col: { ...integer(0), min: 0, max: 2 },
+};
+export const canvasGridSplitFields: Fields = {
+  media_id: media,
+  rows: { ...integer(), min: 1, max: 5 },
+  cols: { ...integer(), min: 1, max: 5 },
 };
 export const batchQuoteItemFields: Fields = {
   refs: { kind: "list", item: media, max: 12, optional: true },

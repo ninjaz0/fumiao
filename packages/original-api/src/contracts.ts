@@ -21,6 +21,7 @@ import {
   canvasDialogueRunFields,
   canvasExactRevisionFields,
   canvasGridCropFields,
+  canvasGridSplitFields,
   canvasPluginRunFields,
   canvasNewFields,
   canvasRunFields,
@@ -62,6 +63,7 @@ export const identityBodies: Record<string, Fields> = {
   canvasBatchPrecheck: canvasBatchPrecheckFields,
   canvasBatchRun: canvasBatchRunFields,
   canvasGridCrop: canvasGridCropFields,
+  canvasGridSplit: canvasGridSplitFields,
   batchQuote: batchQuoteFields,
   tokenCreate: tokenCreateFields,
   skillCreate: skillCreateFields,
@@ -287,6 +289,11 @@ export const canvasContracts: Contract[] = [
     method: "POST",
     path: /^\/api\/canvases\/[^/]+\/nodes\/[^/]+\/grid-crop$/,
     body: "canvasGridCrop",
+  },
+  {
+    method: "POST",
+    path: /^\/api\/canvases\/[^/]+\/nodes\/[^/]+\/grid-split$/,
+    body: "canvasGridSplit",
   },
   {
     method: "POST",

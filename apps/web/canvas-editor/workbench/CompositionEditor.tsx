@@ -25,6 +25,8 @@ import {
   assetClip,
   splitClip,
 } from "./sequence";
+import { SubtitlePanel } from "./SubtitlePanel";
+import { drawSubtitles } from "./subtitles";
 import {ClipTimeline} from "./ClipTimeline";
 import { recordCanvas } from "./record-canvas";
 export type WorkAsset = {
@@ -77,7 +79,7 @@ export default function CompositionEditor({
       top: number;
     } | null>(null);
   const chosen = items.find((i) => i.id === selected),
-    duration = sequenceLayout(items).duration;
+    duration = Math.max(sequenceLayout(items).duration,...(data.subtitles??[]).map(c=>c.end));
   const [rw, rh] = ratio.split(":").map(Number);
   const w = rw >= rh ? 1280 : Math.round((1280 * rw) / rh),
     h = Math.round((w * rh) / rw);
@@ -187,19 +189,9 @@ export default function CompositionEditor({
         if (!(src instanceof HTMLVideoElement) || src.readyState < 2) continue;
       } else if (!src.complete || !src.naturalWidth) continue;
       paintFrame(ctx, src, item);
-      if (item.caption) {
-        ctx.save();
-        ctx.font = "600 " + Math.round(h * 0.052) + "px system-ui,sans-serif";
-        ctx.textAlign = "center";
-        ctx.lineJoin = "round";
-        ctx.lineWidth = Math.max(2, h * 0.006);
-        ctx.strokeStyle = "#151515";
-        ctx.fillStyle = "#fff";
-        ctx.strokeText(item.caption, w / 2, h * 0.9, w * 0.9);
-        ctx.fillText(item.caption, w / 2, h * 0.9, w * 0.9);
-        ctx.restore();
-      }
+      if (item.caption) drawSubtitles(ctx,[item.caption]);
     }
+    if (!layers) drawSubtitles(ctx,(live.current.subtitles??[]).filter(c=>t>=c.start && t<c.end && c.text).map(c=>c.text));
   }
   useEffect(() => {
     if (!operation.current && !playing) draw(time, false);
@@ -348,7 +340,7 @@ export default function CompositionEditor({
             ))}
           </select>
           <button
-            disabled={busy || !items.some((i) => !i.hidden)}
+            disabled={busy || (!items.some((i) => !i.hidden) && !data.subtitles?.length)}
             onClick={() => void publish()}
           >
             {busy ? "正在导出…" : "发送到画布"}
@@ -443,6 +435,8 @@ export default function CompositionEditor({
           />
         </main>
         <aside>
+          {!layers && <SubtitlePanel cues={data.subtitles??[]} selected={selected} time={time} disabled={busy}
+            select={(id,at)=>{select(id);play(false);setTime(at)}} change={subtitles=>{play(false);change({...live.current,subtitles})}}/>}
           <h3>{layers ? "图层" : "片段"}</h3>
           {items.map((i, n) => (
             <button
@@ -690,7 +684,7 @@ export default function CompositionEditor({
           )}
         </aside>
       </div>
-      {!layers && <ClipTimeline items={items} time={time} selected={selected} disabled={busy}
+      {!layers && <ClipTimeline items={items} subtitles={data.subtitles??[]} time={time} selected={selected} disabled={busy}
         select={select} seek={t=>{play(false);setTime(t);}} edit={(id,p)=>{play(false);patch(id,p);}}/>}
       {!layers && (
         <footer>

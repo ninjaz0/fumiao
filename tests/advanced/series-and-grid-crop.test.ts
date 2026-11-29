@@ -157,6 +157,12 @@ test("F019 + F030 + F016 3x3 grid single-cell crop extracts exact pixel region a
       .toBuffer({ resolveWithObject: true });
     assert.ok(data[0] > 220 && data[1] < 40 && data[2] > 220, "Center cell should be magenta");
 
+    const split=await f.canvases.gridSplit(f.admin,project.id,"grid-node",{rows:3,cols:3,media_id:assetKey});
+    assert.equal(split.cells.length,9);
+    assert.equal(new Set(split.cells.map(c=>c.asset_id)).size,9);
+    assert.ok(split.cells.every((c,i)=>c.row===Math.floor(i/3) && c.col===i%3 && c.width===120 && c.height===120));
+    await assert.rejects(()=>f.canvases.gridSplit(f.admin,project.id,"grid-node",{rows:3,cols:3,media_id:"f".repeat(32)}),{status:409});
+    await assert.rejects(()=>f.canvases.gridSplit(f.admin,project.id,"grid-node",{rows:1,cols:1,media_id:assetKey}),{status:400});
     // Out-of-bounds row rejected
     await assert.rejects(
       () =>

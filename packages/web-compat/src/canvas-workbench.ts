@@ -156,7 +156,9 @@ export type StageTake = {
   kind: "image" | "video";
   name: string;
 };
+export type SubtitleCue = {id:string;start:number;end:number;text:string};
 export type Workbench = {
+  subtitles?: SubtitleCue[];
   takes?: StageTake[];
   kind: WorkbenchKind;
   scene?: Stage;
@@ -168,7 +170,7 @@ export type Workbench = {
 export function emptyStage(): Stage {
   return {
     objects: [],
-    eye: [4, 3, 6],
+    eye: [4, 2.25, 7.5],
     target: [0, 0.9, 0],
     lens: 35,
     background: "#171717",
@@ -185,7 +187,7 @@ export function emptyStage(): Stage {
       {
         id: "camera_1",
         name: "机位",
-        eye: [0, 1.4, 6],
+        eye: [0, 2.1, 16],
         target: [0, 0.9, 0],
         lens: 35,
       },
@@ -234,6 +236,13 @@ export function validWorkbench(
     outputKinds[value.kind as WorkbenchKind] !== nodeType
   )
     return false;
+  if (value.subtitles !== undefined) {
+    const cues = value.subtitles;
+    if (value.kind!=="timeline" || !Array.isArray(cues) || cues.length>256 ||
+      !cues.every(c=>isRecord(c) && id(c.id) && bounded(c.start,0,7200) && bounded(c.end,0,7200) &&
+        Number(c.end)>Number(c.start) && typeof c.text==="string" && c.text.length<=500) ||
+      new Set(cues.map(c=>c.id)).size!==cues.length) return false;
+  }
   if (value.kind === "director") {
     const s = value.scene;
     return (

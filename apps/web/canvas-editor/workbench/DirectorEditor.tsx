@@ -66,6 +66,7 @@ import { StageTimeline } from "./StageTimeline";
 import { StageThumb, actorPresets } from "./StageThumb";
 import { recordCanvas } from "./record-canvas";
 
+import { StageEnvironment } from "./StageEnvironment";
 import type { WorkAsset } from "./CompositionEditor";
 type Shared = {
   takes: StageTake[];
@@ -1435,6 +1436,9 @@ function DirectorScene({
               <SlidersHorizontal />
               属性
             </h3>
+            <StageEnvironment stage={stage} patch={patch}/>
+            <details className="wb-stage-camera-options">
+              <summary>相机与全景</summary>
             <label>
               画幅
               <select
@@ -1456,52 +1460,6 @@ function DirectorScene({
                 max="150"
                 value={stage.lens}
                 onChange={(e) => patch({ lens: +e.target.value })}
-              />
-            </label>
-            <label>
-              环境预设
-              <select
-                aria-label="环境预设"
-                value=""
-                onChange={(e) => {
-                  if (e.target.value === "影棚")
-                    patch({
-                      background: "#171717",
-                      floor: "#242424",
-                      light: 3.4,
-                      fillPower: 2.1,
-                      rimPower: 1.1,
-                    });
-                  if (e.target.value === "日光")
-                    patch({
-                      background: "#b6d0e2",
-                      floor: "#939386",
-                      light: 3,
-                      fillPower: 2,
-                      rimPower: 0.5,
-                    });
-                  if (e.target.value === "白棚")
-                    patch({
-                      background: "#e6e7e9",
-                      floor: "#dddddf",
-                      light: 2.4,
-                      fillPower: 2.4,
-                      rimPower: 1,
-                    });
-                }}
-              >
-                <option value="">选择环境</option>
-                {["影棚", "白棚", "日光"].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              背景颜色
-              <input
-                type="color"
-                value={stage.background}
-                onChange={(e) => patch({ background: e.target.value })}
               />
             </label>
             <label>
@@ -1537,82 +1495,6 @@ function DirectorScene({
                 e.target.value = "";
               }}
             />
-            <label>
-              灯光
-              <input
-                type="range"
-                min="0"
-                max="5"
-                step=".1"
-                value={stage.light}
-                onChange={(e) => patch({ light: +e.target.value })}
-              />
-            </label>
-            <label>
-              显示网格
-              <input
-                type="checkbox"
-                checked={stage.grid}
-                onChange={(e) => patch({ grid: e.target.checked })}
-              />
-            </label>
-            <details>
-              <summary>地面与灯光</summary>
-              <label>
-                显示地面
-                <input
-                  type="checkbox"
-                  checked={stage.showFloor !== false}
-                  onChange={(e) => patch({ showFloor: e.target.checked })}
-                />
-              </label>
-              <label>
-                阴影
-                <input
-                  type="checkbox"
-                  checked={stage.shadows !== false}
-                  onChange={(e) => patch({ shadows: e.target.checked })}
-                />
-              </label>
-              {(
-                [
-                  ["floor", "地面颜色", "#242424"],
-                  ["keyColor", "主光颜色", "#ffffff"],
-                  ["fillColor", "补光颜色", "#ffffff"],
-                  ["rimColor", "轮廓光颜色", "#ffffff"],
-                ] as const
-              ).map(([k, label, def]) => (
-                <label key={k}>
-                  {label}
-                  <input
-                    type="color"
-                    value={stage[k] ?? def}
-                    onChange={(e) => patch({ [k]: e.target.value })}
-                  />
-                </label>
-              ))}
-              {(
-                [
-                  ["floorOpacity", "地面不透明度", 0, 1, 0.85],
-                  ["exposure", "曝光", 0.1, 3, 1.05],
-                  ["keyAngle", "水平角度", -180, 180, 35],
-                  ["keyHeight", "仰角", 0, 90, 52],
-                  ["fillPower", "补光强度", 0, 5, 1.6],
-                  ["rimPower", "轮廓光强度", 0, 5, 0.8],
-                ] as const
-              ).map(([k, label, min, max, def]) => (
-                <label key={k}>
-                  {label}
-                  <input
-                    type="range"
-                    min={min}
-                    max={max}
-                    step=".05"
-                    value={stage[k] ?? def}
-                    onChange={(e) => patch({ [k]: +e.target.value })}
-                  />
-                </label>
-              ))}
             </details>
             {object && (
               <>

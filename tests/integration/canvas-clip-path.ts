@@ -157,6 +157,33 @@ export async function verifyCanvasClip(
     const film = page.locator('[data-id="film"] .node-video');
     await film.click({ position: { x: 20, y: 20 } });
     await page.getByRole("button", { name: "视频剪辑" }).click();
+    await page.getByRole("button", { name: "拉片", exact: true }).click();
+    const study = page.getByRole("dialog", { name: "视频拉片" });
+    await study.getByLabel("采样帧数").selectOption("4");
+    await expect(study.locator(".wb-filmstrip button")).toHaveCount(4);
+    await study.locator(".wb-filmstrip button").last().click();
+    await expect
+      .poll(() =>
+        study
+          .locator("video")
+          .evaluate((el) => (el as HTMLVideoElement).currentTime),
+      )
+      .toBeGreaterThan(2.5);
+    await study.getByRole("button", { name: "保存拉片图" }).click();
+    await expect(study).toHaveCount(0);
+    await expect
+      .poll(
+        async () =>
+          (await read()).document.nodes.find(
+            (n) => n.title === "双色短片 · 拉片",
+          )?.media_id,
+      )
+      .toBeTruthy();
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Shift+1");
+    await film.click({ position: { x: 20, y: 20 } });
+    await page.getByRole("button", { name: "视频剪辑" }).click();
     await page.getByRole("button", { name: "音频分离", exact: true }).click();
     const edit = page.getByRole("dialog", { name: "编辑视频" });
     await edit.getByRole("button", { name: "保存到画布" }).click();
@@ -181,6 +208,22 @@ export async function verifyCanvasClip(
     await page
       .getByRole("spinbutton", { name: "时间线起点（秒）" })
       .fill("1.5");
+    await page.getByRole("button", { name: "添加字幕" }).click();
+    const panel = page.getByRole("region", { name: "字幕编辑" });
+    await panel.getByLabel("字幕文本").fill("海面上的晨光");
+    await panel.getByLabel("字幕开始（秒）").fill("0.2");
+    await panel.getByLabel("字幕开始（秒）").press("Enter");
+    await panel.getByLabel("字幕结束（秒）").fill("1.1");
+    await panel.getByLabel("字幕结束（秒）").press("Enter");
+    await tracks.getByRole("button", { name: "字幕 · 海面上的晨光" }).click();
+    const download = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "导出 SRT 字幕" }).click();
+    const local = await (await download).path();
+    assert.ok(local);
+    assert.match(
+      await readFile(local, "utf8"),
+      /00:00:00,200 --> 00:00:01,100/,
+    );
     await page.getByRole("button", { name: "返回画布", exact: true }).click();
     await expect
       .poll(async () => {
@@ -191,6 +234,11 @@ export async function verifyCanvasClip(
         return [item?.track, item?.at];
       })
       .toEqual([1, 1.5]);
+    const cues = (await read()).document.nodes.find(
+      (n) => n.workbench?.kind === "timeline",
+    )?.workbench?.subtitles;
+    assert.equal(cues?.[0].text, "海面上的晨光");
+    assert.equal(cues?.[0].end, 1.1);
     console.log(
       "PASS private video edits, multi-segment reverse, rotated pixels, speed, extracted audio, and positioned timeline tracks",
     );

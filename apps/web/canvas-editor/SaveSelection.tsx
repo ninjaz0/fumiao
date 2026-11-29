@@ -1,3 +1,4 @@
+import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
@@ -58,8 +59,10 @@ export function SaveSelection({
       }
       if (selection.nodes.some((n) => existing.has(n.id)))
         throw new Error("已保存的节点在目标画布中发生变更，请重新选择节点");
-      if (document.nodes.length + selection.nodes.length > 200)
-        throw new Error("目标画布最多容纳 200 个节点");
+      if (document.nodes.length + selection.nodes.length > canvasNodeLimit)
+        throw new Error(`目标画布最多容纳 ${canvasNodeLimit} 个节点`);
+      if (document.edges.length + selection.edges.length > canvasEdgeLimit)
+        throw new Error(`目标画布最多容纳 ${canvasEdgeLimit} 条连线`);
       const from = boundsOf(selection.nodes);
       const to = document.nodes.length ? boundsOf(document.nodes) : null;
       const dx = to ? to.x + to.width + 96 - from.x : 0;

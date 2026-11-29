@@ -358,6 +358,11 @@ class OriginalApi {
   ) {
     return this.canvases.gridCrop(req.actor, key, node, body);
   }
+  @Post("api/canvases/:key/nodes/:node/grid-split")
+  @HttpCode(200)
+  splitCanvasGrid(@Req() req:AuthRequest,@Param("key") key:string,@Param("node") node:string,@Body() body:unknown) {
+    return this.canvases.gridSplit(req.actor,key,node,body);
+  }
   @Post("api/canvases/:key/batch-precheck")
   @HttpCode(200)
   precheckCanvasBatch(
