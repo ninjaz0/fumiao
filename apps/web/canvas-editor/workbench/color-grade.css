@@ -1,0 +1,534 @@
+.wb-color-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.wb-color-preview {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin: 0;
+  max-width: 100%;
+}
+.wb-color-preview canvas {
+  display: block;
+  max-width: 100%;
+  max-height: clamp(72px, min(36.8dvh, 100dvh - 460px), 400px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.cv-dialog.wb-oncanvas:has(.wb-color-editor) {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 0 4px 6px;
+  max-height: calc(100dvh - 20px);
+}
+.wb-oncanvas:has(.wb-color-editor) > .dialog-head {
+  top: auto;
+  right: max(12px, calc((100% - 400px) / 2 + 12px));
+  bottom: 350px;
+}
+.wb-oncanvas:has(.wb-color-editor) > .dialog-head button {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  color: var(--cv-muted);
+}
+.wb-grade-panel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  height: 392px;
+  max-height: 72dvh;
+  padding: 16px;
+  border: 1px solid var(--cv-line);
+  border-radius: 16px;
+  background: var(--cv-surface, #fff);
+  box-shadow: 0 7px 32px #17171712;
+  font-size: 13px;
+  color: var(--cv-text);
+}
+.wb-grade-panel p {
+  margin: 8px 0 13px;
+  color: var(--cv-muted);
+}
+.wb-grade-slider input[type="range"]::-moz-range-thumb {
+  width: 9px;
+  height: 9px;
+  background: var(--cv-surface);
+  border: 2px solid var(--cv-text);
+  border-radius: 50%;
+}
+.wb-grade-slider input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+}
+.wb-grade-panel footer button,
+.wb-grade-import-button,
+.wb-grade-menu button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: inherit;
+}
+.wb-grade-panel footer button:first-child {
+  color: var(--cv-muted);
+}
+.wb-grade-panel button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.wb-grade-presets,
+.wb-grade-assets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 8px;
+  padding: 3px 2px 6px;
+}
+.wb-grade-presets button,
+.wb-grade-assets button {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  text-align: center;
+  padding: 0;
+  font-size: 12px;
+  color: inherit;
+}
+.wb-grade-presets button > span,
+.wb-grade-assets img {
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1.35;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--cv-soft);
+}
+.wb-grade-presets canvas,
+.wb-grade-assets img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wb-grade-content:has(.wb-grade-presets) {
+  display: flex;
+  flex-direction: column;
+}
+.wb-grade-content:has(.wb-grade-presets) > .wb-grade-slider {
+  flex: none;
+}
+.wb-grade-menu button {
+  justify-content: flex-start;
+  padding: 7px 8px;
+  border-radius: 5px;
+}
+.wb-grade-menu button:hover,
+.wb-grade-assets button:hover {
+  background: var(--cv-hover);
+}
+.wb-grade-swatch {
+  position: relative;
+}
+.wb-grade-swatch img {
+  display: block;
+  width: 62px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.wb-grade-swatch button {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  background: #0008;
+  color: white;
+  border-radius: 5px;
+}
+.wb-grade-assets span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-grade-lut {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 158px;
+}
+.wb-grade-lut small {
+  color: var(--cv-muted);
+}
+.wb-grade-panel p[role="alert"] {
+  margin: 3px 0;
+  color: var(--cv-error, #bd4848);
+  font-size: 12px;
+}
+.wb-grade-picking {
+  position: absolute;
+  left: 50%;
+  bottom: 65px;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--cv-surface);
+  color: var(--cv-text);
+  box-shadow: 0 5px 20px #0002;
+}
+.wb-grade-picking button {
+  color: inherit;
+  text-decoration: underline;
+}
+.canvas-workspace[data-grade-picking] .react-flow__node {
+  cursor: crosshair;
+}
+.canvas-workspace[data-grade-picking] .react-flow__node:hover {
+  outline: 2px solid var(--cv-text);
+  border-radius: 6px;
+}
+.wb-grade-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 31px;
+}
+.wb-grade-tabs {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  flex: none;
+  border-radius: 9px;
+  max-width: 100%;
+  padding: 0;
+  gap: 17px;
+  background: transparent;
+}
+.wb-grade-tabs button {
+  border-radius: 6px;
+  color: var(--cv-muted);
+  font-size: 13px;
+  white-space: nowrap;
+  position: relative;
+  padding: 3px 4px 8px;
+  background: transparent;
+}
+.wb-grade-tabs button[aria-selected="true"] {
+  color: var(--cv-text);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+}
+.wb-grade-tabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 1px;
+  left: 22%;
+  right: 22%;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.wb-grade-tabs button[data-edited]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #169bc5;
+}
+.wb-grade-reset {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-grade-slider {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 64px minmax(32px, 1fr) 52px;
+  gap: 16px;
+  min-height: 44px;
+  padding-inline: 4px;
+}
+.wb-grade-slider input[type="range"] {
+  appearance: none;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  cursor: pointer;
+  height: 12px;
+  border-radius: 5px;
+  background: linear-gradient(
+    to right,
+    var(--cv-soft) var(--range-start),
+    var(--cv-line) var(--range-start),
+    var(--cv-line) var(--range-end),
+    var(--cv-soft) var(--range-end)
+  );
+}
+.wb-grade-slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 5px;
+  height: 16px;
+  border: 1px solid var(--cv-line);
+  border-radius: 3px;
+  background: var(--cv-surface);
+  box-shadow: 0 0 2px #0002;
+}
+.wb-grade-slider input[type="number"] {
+  appearance: textfield;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 2px 3px;
+  text-align: center;
+  color: inherit;
+  border: 1px solid var(--cv-line);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--cv-surface);
+  font-size: 12px;
+}
+.wb-grade-panel footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  border-top: 1px solid var(--cv-line);
+  padding-top: 10px;
+  margin-top: 8px;
+  min-height: 38px;
+}
+.wb-grade-panel footer button.primary {
+  height: 32px;
+  padding: 0 14px;
+  background: var(--cv-text);
+  color: var(--cv-surface);
+  min-width: 58px;
+  border-radius: 6px;
+}
+.wb-grade-panel footer button.primary:disabled {
+  background: var(--cv-line);
+  color: var(--cv-surface);
+  opacity: 1;
+}
+.wb-grade-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 8px 0 4px;
+}
+.wb-grade-presets {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 0 1px 4px;
+  gap: 12px 8px;
+}
+.wb-grade-preset {
+  position: relative;
+  min-width: 0;
+}
+.wb-grade-preset button {
+  width: 100%;
+  gap: 8px;
+  color: var(--cv-muted);
+}
+.wb-grade-preset button[aria-pressed="true"] {
+  color: var(--cv-text);
+  font-weight: 600;
+}
+.wb-grade-presets button > span {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+}
+.wb-grade-presets button[aria-pressed="true"] > span {
+  outline: 2px solid var(--cv-text);
+  outline-offset: -2px;
+}
+.wb-grade-presets svg {
+  bottom: 3px;
+  right: 3px;
+  border-radius: 50%;
+  position: static;
+  display: block;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+.wb-preset-strength {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  right: 2px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 6px;
+  background: linear-gradient(
+    to right,
+    #1114 var(--strength),
+    transparent var(--strength)
+  );
+}
+.wb-preset-strength:before,
+.wb-preset-strength:after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: clamp(2px, var(--strength), calc(100% - 2px));
+  transform: translateX(-50%);
+  background: #fff;
+}
+.wb-preset-strength:before {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.wb-preset-strength:after {
+  top: 38%;
+  height: 24%;
+  width: 4px;
+  border-radius: 3px;
+}
+.wb-preset-strength input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+.wb-preset-strength:focus-within {
+  outline: 2px solid var(--cv-text);
+  outline-offset: -2px;
+}
+.wb-grade-import,
+.wb-grade-lut {
+  position: relative;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 0;
+  height: 100%;
+  border-radius: 8px;
+  background: var(--cv-soft);
+}
+.wb-grade-import-button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--cv-hover);
+}
+.wb-grade-import small,
+.wb-grade-lut small {
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-grade-import.has-reference,
+.wb-grade-content:has(.wb-grade-assets) .wb-grade-import,
+.wb-grade-content:has(.wb-grade-lut + .wb-grade-slider) .wb-grade-lut {
+  height: auto;
+  padding: 12px;
+}
+.wb-grade-menu {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  min-width: 138px;
+  padding: 4px;
+  border: 1px solid var(--cv-line);
+  border-radius: 9px;
+  background: var(--cv-surface);
+  box-shadow: 0 6px 18px #0002;
+  top: calc(50% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+.wb-color-preview:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  height: 24%;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(#0004, transparent);
+  pointer-events: none;
+}
+.wb-color-preview figcaption {
+  position: absolute;
+  line-height: 20px;
+  color: white;
+  border-radius: 5px;
+  top: 14px;
+  left: 16px;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+}
+.wb-grade-compare {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #fff;
+  background: #19191999;
+  touch-action: none;
+}
+.wb-oncanvas:has(.wb-color-editor) > .dialog-head:not(:focus-within) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+@media (max-height: 570px) {
+  .wb-grade-panel {
+    height: 300px;
+  }
+  .wb-oncanvas:has(.wb-color-editor) > .dialog-head {
+    bottom: 256px;
+  }
+  .wb-grade-slider {
+    min-height: 32px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wb-grade-panel {
+    animation: wb-angle-appear 150ms ease-out;
+  }
+}

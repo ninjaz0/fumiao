@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyColorGrade } from "./canvas-color-grade-path.js";
 import { expect, type Page } from "@playwright/test";
 import type {
   CanvasNode,
@@ -126,7 +127,7 @@ export async function verifyGuidedImage(
     "人像质感",
     "表情调节",
   ]);
-  await more.click();
+  await verifyColorGrade(page,source,toolbar,read);
   await toolbar.getByRole("button", { name: "全景", exact: true }).click();
   const panorama = page.getByRole("dialog", { name: "全景取景" });
   await expect(
