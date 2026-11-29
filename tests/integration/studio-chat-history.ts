@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { chromium, expect, type Page } from "@playwright/test";
 import { verifyChatEmptyGuidance } from "./studio-chat-empty-guidance.js";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 export async function verifyChatHistory(page: Page) {
   let fail = true;
@@ -23,8 +24,12 @@ export async function verifyChatHistory(page: Page) {
     const config = page.waitForResponse((response) =>
       response.url().endsWith("/api/chat/config"),
     );
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     expect((await config).status()).toBe(200);
+    const nav = page.getByRole("navigation", { name: "主导航" });
+    const tools = nav.getByRole("button", { name: "AI工具", exact: true });
+    await expect(tools).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("button", { name: "对话", exact: true })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "对话模型：DeepSeek Flash" }),
     ).toBeEnabled();
@@ -47,7 +52,7 @@ export async function verifyChatHistory(page: Page) {
     const heading = page.locator(".fm-chat-header h1");
     await expect(heading).toHaveText(title);
     await conversation.click();
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     await expect(draft).toHaveValue("保留当前对话的草稿");
     await expect(heading).toHaveText(title);
     const more = row.getByRole("button", { name: /的更多操作$/ });
@@ -73,7 +78,7 @@ export async function verifyChatHistory(page: Page) {
     hold = new Promise((resolve) => {
       release = resolve;
     });
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     await expect(history.getByRole("status")).toHaveText("正在载入对话历史…");
     await expect(history.getByText("暂无对话", { exact: true })).toBeHidden();
     hold = undefined;
@@ -84,7 +89,7 @@ export async function verifyChatHistory(page: Page) {
     await page.route("**/api/chat/config", (route) =>
       route.fulfill({ status: 503, json: { detail: "配置暂不可用" } }),
     );
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     await expect(page.locator(".fm-chat-error")).toContainText("配置暂不可用");
     await expect(history.getByText("暂无对话", { exact: true })).toBeVisible();
     console.log(

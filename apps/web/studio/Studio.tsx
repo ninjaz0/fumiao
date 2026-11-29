@@ -66,7 +66,6 @@ import { adminSettingsTabs, type SettingsTab } from "./settings-tabs";
 import {
   addImages,
   assignFrame,
-  changeCreation,
   checkImages,
   composerFeedback,
   estimateBody,
@@ -99,7 +98,6 @@ import {
   writeDraft,
   writeDraftBackup,
   type Asset,
-  type Draft,
   type DraftSession,
   type FrameSlot,
   type Pack,
@@ -113,7 +111,7 @@ import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
 
-type Page = Exclude<Destination, "canvas"> | "settings";
+type Page = Exclude<Destination, "canvas"> | "settings" | "chat";
 type Detail = { job: number } | { image: string };
 type StudioMenu = Menu | ComposerMenu;
 const stateReadTimeout = 20_000;
@@ -297,7 +295,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     } else {
       const requested = url.searchParams.get("page");
       const entry = active.current?.studio_pages?.find(p => p.key === requested);
-      if (requested === "tools") setPage("tools");
+      if (requested === "tools" || requested === "chat") setPage(requested);
       else if (entry) setPage(entry.key);
       return;
     }
@@ -719,7 +717,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     openCanvas(event.currentTarget.pathname);
   }
 
-  function navigate(destination: Destination | "settings") {
+  function navigate(destination: Page | "canvas") {
     const space = active.current;
     if (!space || leaving.current) return;
     // Closing the phone drawer returns focus to its opener for keyboard users,
@@ -747,7 +745,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
     const hasPageParam = (value: Page) =>
-      value === "tools" || value.startsWith("plugin:");
+      value === "tools" || value === "chat" || value.startsWith("plugin:");
     if (hasPageParam(destination) || hasPageParam(page)) {
       const url = new URL(location.href);
       if (hasPageParam(destination))
@@ -1110,24 +1108,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function openHomeComposer() {
     showDetail(null);
     setPage("home");
-    expandComposer();
-    scrollAfterRender.current = () => {
-      scrollTo(0, 0);
-      focusEditor();
-    };
-  }
-
-  function openCreationTool(kind: Draft["kind"]) {
-    const space = active.current;
-    const draft = currentDraft.current;
-    if (!space || !draft || leaving.current) return;
-    if (busy.current.has("upload")) {
-      notify("图片正在上传，请稍候切换");
-      return;
-    }
-    const next = changeCreation(space, draft, kind);
-    if (next !== draft) updateDraft(next, { keepSubmitId: true });
-    navigate("home");
     expandComposer();
     scrollAfterRender.current = () => {
       scrollTo(0, 0);
@@ -1834,6 +1814,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     </ComposerDock>
   );
   const favorite = (key: string, saved: boolean) => saveFavorites([key], saved);
+  const navigationPage = page === "chat" ? "tools" : page;
 
   if (expired) return <Auth loadingLogo={loadingLogo} expired />;
   return (
@@ -1846,7 +1827,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           >
             <Sidebar
               state={state}
-              page={page}
+              page={navigationPage}
               collapsed={collapsed}
               menu={menuShown && menu && !isComposerMenu(menu) ? menu : null}
               accountOpened={accountOpened}
@@ -1931,7 +1912,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     </section>
                   </div>
                 ) : page === "tools" ? (
-                  <ToolCatalog create={openCreationTool} navigate={navigate} />
+                  <ToolCatalog openChat={() => navigate("chat")} />
                 ) : page === "chat" ? (
                   <div id="chat-root">
                     <ChatWorkspace
@@ -2070,7 +2051,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             </div>
             {narrowScreen && (
               <MobileTabBar
-                page={page}
+                page={navigationPage}
                 hidden={!!detail || keyboardOpen || !!referencePicking || composerExpanded}
                 inert={mobileDrawerOpen}
                 navigate={navigate}
