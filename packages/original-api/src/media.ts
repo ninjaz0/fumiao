@@ -16,7 +16,10 @@ import {
   getReadyDerivative,
   type DerivativeVariant,
 } from "@fumiao/platform/derivatives.js";
-import { mediaDownloadFilename } from "@fumiao/plugin-sdk/media-filename.js";
+import {
+  mediaDownloadFilename,
+  normalizeMediaMime,
+} from "@fumiao/plugin-sdk/media-filename.js";
 import { canvasDialogueTakes, canvasDocumentJson } from "./canvas-values.js";
 import type { CanvasNode } from "./canvas-draft.js";
 import { sendFile } from "./files.js";
@@ -146,14 +149,24 @@ export class OriginalMedia {
         mime,
         usingDerivative ? undefined : asset.name,
       );
-    // Keep embedded S3 media on its stable same-origin URL across refreshes.
-    // Explicit downloads and API clients still receive a short-lived signed URL.
-    const embedded = ["image", "audio", "video"].includes(
-      req.get("Sec-Fetch-Dest") ?? "",
+    // The player can opt in. Editor reads keep their same-origin ranges and validators.
+    const destination = req.get("Sec-Fetch-Dest") ?? "";
+    const browserRead = ["image", "audio", "video", "empty"].includes(
+      destination,
     );
+    const accelerated =
+      this.p.storage.acceleratedPlayback &&
+      destination === "video" &&
+      normalizeMediaMime(mime).startsWith("video/") &&
+      req.query.playback === "accelerated";
     res.vary("Cookie");
     if (this.p.storage.downloadUrl) res.vary("Sec-Fetch-Dest");
-    if (this.p.storage.downloadUrl && (download || !embedded)) {
+    if (
+      this.p.storage.downloadUrl &&
+      req.method === "GET" &&
+      (download || !browserRead || accelerated)
+    ) {
+      res.set("Cache-Control", "private, no-store");
       res.status(307).setHeader(
         "Location",
         await this.p.storage.downloadUrl(objectKey, {

@@ -930,6 +930,29 @@ test("generated MP4 media serves .mp4 ASCII fallback and UTF-8 filename* for loc
     assert.equal(s3Embedded.status, 200);
     assert.equal(s3Embedded.headers.get("content-disposition"), expectedInline);
     await s3Embedded.arrayBuffer();
+
+    const playbackPath = `${base}/media/${key}?playback=accelerated`;
+    const videoHeaders = { ...cookie, "Sec-Fetch-Dest": "video", range: "bytes=0-3" };
+    const unconfigured = await fetch(playbackPath, { headers: videoHeaders, redirect: "manual" });
+    assert.equal(unconfigured.status, 206);
+    assert.deepEqual(Buffer.from(await unconfigured.arrayBuffer()), mp4Bytes.subarray(0, 4));
+
+    f.p.storage.acceleratedPlayback = true;
+    const accelerated = await fetch(playbackPath, { headers: videoHeaders, redirect: "manual" });
+    assert.equal(accelerated.status, 307);
+    assert.equal(accelerated.headers.get("cache-control"), "private, no-store");
+    assert.equal(new URL(accelerated.headers.get("location")!).searchParams.get("response-content-disposition"), expectedInline);
+    await accelerated.body?.cancel();
+
+    const editor = await fetch(`${base}/media/${key}`, {
+      headers: { ...cookie, "Sec-Fetch-Dest": "empty", range: "bytes=0-3" },
+      redirect: "manual",
+    });
+    assert.equal(editor.status, 206);
+    assert.deepEqual(Buffer.from(await editor.arrayBuffer()), mp4Bytes.subarray(0, 4));
+    const denied = await fetch(playbackPath, { headers: { "Sec-Fetch-Dest": "video" }, redirect: "manual" });
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.get("location"), null);
   } finally {
     s3.client.destroy();
     await app.close();

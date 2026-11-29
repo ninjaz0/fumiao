@@ -1012,8 +1012,13 @@ try {
     await page.waitForURL((url) => /^\/canvas\/[^/]+$/.test(url.pathname) && url.pathname !== "/canvas/" + canvasLayout.id);
     const newCanvasId = new URL(page.url()).pathname.split("/").pop();
     await page.getByRole("tab", { name: "文档", exact: true }).click();
+    // Let the workspace finish opening its first script before selecting file B.
+    const syncScript = page.getByRole("button", { name: "同步分镜到画布", exact: true });
+    await expect(syncScript).toBeVisible();
     await page.getByRole("treeitem").filter({ hasText: fileBName }).dblclick();
-    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await expect(page.getByRole("tab", { selected: true }).filter({ hasText: fileBName })).toBeVisible();
+    await syncScript.click();
+    await expect(syncDialog).toContainText(fileBName);
     await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
     await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect.poll(async () => {

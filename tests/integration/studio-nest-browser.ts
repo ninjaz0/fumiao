@@ -918,10 +918,27 @@ export async function studioBrowser(
       "图片生成",
       "语音生成",
     ]);
-    await expect.poll(async () => {
-      const [trigger, menu] = await Promise.all([composerCreation.boundingBox(),composerPopover.boundingBox()]);
-      return trigger && menu ? Math.max(Math.abs(menu.x-trigger.x),Math.abs(menu.width-trigger.width)) : Infinity;
-    }).toBeLessThanOrEqual(1);
+    // Returning from settings animates the rail and moves the composer.
+    // Wait for the rail and read the two rectangles in the same layout frame.
+    await expect
+      .poll(
+        () => composerCreation.evaluate((trigger) => {
+          const rail = trigger.ownerDocument.querySelector(".side");
+          const popover = trigger.ownerDocument.getElementById("popover");
+          if (
+            !popover || popover.hidden ||
+            rail?.getAnimations().some((animation) => animation.playState === "running")
+          ) return Number.POSITIVE_INFINITY;
+          const anchor = trigger.getBoundingClientRect();
+          const menu = popover.getBoundingClientRect();
+          return Math.max(
+            Math.abs(menu.x - anchor.x),
+            Math.abs(menu.width - anchor.width),
+          );
+        }),
+        { message: "Creation menu aligns with its trigger after returning from settings" },
+      )
+      .toBeLessThanOrEqual(1);
     await expect(composerPopover.locator('[aria-selected="true"]')).not.toBeFocused();
     await page.keyboard.press("Escape");
     await expect(composerCreation).toBeFocused();

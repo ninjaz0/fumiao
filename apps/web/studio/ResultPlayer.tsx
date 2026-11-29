@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { useVideoPlayback } from "./AssetMedia";
 import { Icon } from "./Icon";
 import { mediaURL, type Job } from "./state";
 
@@ -21,6 +22,7 @@ export function ResultPlayer({
   >([0, 0, false]);
   const [[muted, silent], setSound] = useState([false, false]);
   const src = mediaURL(job.result!);
+  const videoPlayback = useVideoPlayback(src);
   const subtitles = job.actual?.storyboard_export;
 
   function update() {
@@ -91,12 +93,13 @@ export function ResultPlayer({
         className="detail-video"
         playsInline
         preload="metadata"
-        src={src}
+        {...videoPlayback}
         aria-label="视频"
         ref={video}
         onClick={toggle}
         onTimeUpdate={update}
-        onLoadedMetadata={() => {
+        onLoadedMetadata={(event) => {
+          videoPlayback.onLoadedMetadata(event);
           update();
           fit();
         }}
