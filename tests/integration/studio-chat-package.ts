@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { expect, type Page } from "@playwright/test";
 import { chatProviderFixture } from "../helpers/chat-provider.js";
 import { request, settings, setTab } from "./studio-settings-browser.js";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 /** The caller has logged into a fresh, funded Studio and opened Settings → Plugins. */
 export async function verifyChatPackage(page: Page, p: Platform) {
@@ -87,7 +88,7 @@ export async function verifyChatPackage(page: Page, p: Platform) {
       raw: 'data: {"choices":[{"delta":{"content":"插件回复"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
     });
     await page.getByRole("button", { name: "关闭插件设置" }).click();
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     await page
       .getByRole("textbox", { name: "发送消息" })
       .fill("测试独立聊天插件");

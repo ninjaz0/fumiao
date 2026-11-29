@@ -11,6 +11,7 @@ import {
 } from "@playwright/test";
 import { newNode } from "../../apps/web/canvas-editor/types.js";
 import { resolveChatConfigTarget } from "../../apps/web/canvas-editor/chat/guidance.js";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 function headingForTarget(target: ReturnType<typeof resolveChatConfigTarget>) {
   if (target === "modelAccess") return "模型接入";
@@ -33,7 +34,7 @@ export async function verifyChatEmptyGuidance(page: Page) {
     route.fulfill({ json: emptyConfigPayload }),
   );
   try {
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     const newChatBtn = page.locator(".fm-chat-new");
     if (await newChatBtn.isVisible()) await newChatBtn.click();
 
@@ -62,7 +63,7 @@ export async function verifyChatEmptyGuidance(page: Page) {
       expectedHeading,
     );
 
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     await expect(composer).toHaveValue(draft);
     await composer.fill("");
 
@@ -107,7 +108,7 @@ export async function verifyChatEmptyGuidance(page: Page) {
       }),
     );
     try {
-      await page.locator('nav [data-nav="chat"]').click();
+      await openStudioChat(page);
       await page
         .locator(
           '[data-conversation="conv-empty-model-check"] .fm-chat-conversation-open',
@@ -152,7 +153,7 @@ export async function verifyMemberContextEmptyGuidance(
     );
     await memberPage.goto("/studio");
     await expect(memberPage.locator(".shell")).toBeVisible();
-    await memberPage.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(memberPage);
 
     const empty = memberPage.locator(".fm-chat-empty-unavailable");
     await expect(empty).toBeVisible();
@@ -467,7 +468,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     await verifyAdminCanvasEmptyGuidance(page, origin);
 
     // Verify #192 paste overflow alert on Studio chat composer
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     const chatInput = page.getByRole("textbox", { name: "发送消息" });
     await chatInput.fill("");
     await chatInput.click();

@@ -10,19 +10,16 @@ import styles from "./PluginImport.module.css";
 
 type Props = {
   entries?: ImporterEntry[];
-  target: ImporterEntry["target"];
   workspace: string;
   onImported: (result: ImportResult) => void | Promise<void>;
 };
 
 export function PluginImport({
   entries,
-  target,
   workspace,
   onImported,
 }: Props) {
-  const available = (entries ?? []).filter((item) => item.target === target);
-  const label = target === "assets" ? "导入素材" : "导入画布";
+  const available = (entries ?? []).filter((item) => item.target === "assets");
   const key = (item: ImporterEntry) =>
     [item.plugin, item.id, item.version].join("/");
   const [selected, setSelected] = useState("");
@@ -79,7 +76,7 @@ export function PluginImport({
         className="quiet-button secondary"
         onClick={() => dialog.current?.showModal()}
       >
-        {label}
+        导入素材
       </button>
       <dialog
         ref={dialog}
@@ -96,7 +93,7 @@ export function PluginImport({
             void submit();
           }}
         >
-          <h2 id={titleId}>{label}</h2>
+          <h2 id={titleId}>导入素材</h2>
           <label>
             导入方式
             <select
