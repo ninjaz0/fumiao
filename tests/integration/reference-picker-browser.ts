@@ -177,6 +177,7 @@ try {
     assert.deepEqual(packRequests, []);
     console.log("Studio references and Canvas MiniMax/Veo generation controls passed at 1440, 390 and 320px.");
   } finally {
+    await page.unrouteAll({ behavior: "wait" });
     await context.close();
   }
 } finally {
