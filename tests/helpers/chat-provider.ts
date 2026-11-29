@@ -33,7 +33,7 @@ export function normalizeChat(value: any): any {
     );
   return value;
 }
-export async function chatProviderFixture() {
+export async function chatProviderFixture(streamReply?: (body: any) => string | undefined) {
   let current: { kind: string; wire: ChatWire } = { kind: "stream", wire: {} };
   let stallNext = false;
   const requests: any[] = [];
@@ -50,7 +50,9 @@ export async function chatProviderFixture() {
         acceptEncoding: req.headers["accept-encoding"],
         body,
       });
-      const { wire, kind } = current;
+      const { kind } = current;
+      const reply = body?.stream && streamReply?.(body);
+      const wire = reply ? { ...current.wire, raw: reply } : current.wire;
       if (wire.disconnect) {
         req.socket.destroy();
         return;

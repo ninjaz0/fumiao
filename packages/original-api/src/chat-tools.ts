@@ -16,8 +16,7 @@ import { PluginMedia } from "@fumiao/platform/plugin-media.js";
 import { runProgram } from "@fumiao/platform/plugin-program.js";
 import type { Actor } from "@fumiao/platform/platform.js";
 import type { ChatExecution } from "./chat-execution.js";
-import type { OriginalActor } from "./identity.js";
-import { OriginalCanvasProposals } from "./proposals.js";
+import { canvasChatTools, runCanvasChatTool, type CanvasTool } from "./canvas-assistant.js";
 import {
   toolArguments,
   appendToolFragments,
@@ -43,7 +42,7 @@ export type FrozenTool = {
   plugin: string;
   version: string;
   grants?: ResolvedContributions;
-  builtin?: "read_canvas_graph" | "propose_canvas_changes";
+  builtin?: CanvasTool;
   boundProject?: string;
   declaration: ChatTool;
   model: ModelTool;
@@ -102,10 +101,12 @@ export async function turnTools(sql: Sql, id: string, project?: string | null) {
     GROUP BY t.plugin_id,t.package_version,r.id,r.version ORDER BY t.plugin_id`,
     [id],
   );
+  const source = await one(sql, "SELECT m.context FROM chat_turns t JOIN chat_messages m ON m.id=t.user_message WHERE t.id=$1", [id]);
+  const input = JSON.parse(source?.context || "{}");
   return buildTools(
-    sql,
     rows,
     project === undefined ? await detectBoundCanvasProject(sql, id) : project,
+    input.canvas_assistant === true,
   );
 }
 
@@ -113,6 +114,7 @@ export async function availableChatTools(
   sql: Sql,
   role: string,
   project: string | null,
+  editing = false,
 ) {
   const { rows } = await sql.query(
     `SELECT p.id AS plugin_id,p.version AS package_version,
@@ -123,7 +125,7 @@ export async function availableChatTools(
     GROUP BY p.id,p.version,r.id,r.version ORDER BY p.id`,
     [role],
   );
-  const tools = await buildTools(sql, rows, project);
+  const tools = buildTools(rows, project, editing);
   requireValue(
     tools.size <= 128,
     409,
@@ -132,10 +134,10 @@ export async function availableChatTools(
   return tools;
 }
 
-async function buildTools(
-  sql: Sql,
+function buildTools(
   rows: Record<string, any>[],
   boundProject: string | null,
+  editing: boolean,
 ) {
   const tools = new Map<string, FrozenTool>();
   for (const row of rows) {
@@ -164,100 +166,8 @@ async function buildTools(
     }
   }
 
-  // F018: Mount built-in canvas Agent proposal tools when the chat is bound to a canvas project.
-  const hasProposals = boundProject
-    ? Boolean(
-        (await one(sql, "SELECT to_regclass('canvas_proposals') AS ok"))?.ok,
-      )
-    : false;
-  if (boundProject && hasProposals) {
-    const readParams: ChatTool["parameters"] = {
-      type: "object",
-      properties: {
-        project_id: {
-          type: "string",
-          description:
-            "画布公开 ID（32位十六进制，缺省默认使用当前对话绑定的画布）",
-        },
-      },
-      additionalProperties: false,
-    };
-    const proposeParams: ChatTool["parameters"] = {
-      type: "object",
-      properties: {
-        project_id: {
-          type: "string",
-          description: "画布公开 ID（缺省默认使用当前对话绑定的画布）",
-        },
-        title: {
-          type: "string",
-          description: "变更提案标题（如：新增雨夜分镜）",
-        },
-        summary: {
-          type: "string",
-          description: "本次画布结构变更与镜头意图说明",
-        },
-        base_revision: {
-          type: "integer",
-          description: "基于的画布版本号（用于并发冲突保护，不匹配时返回 409）",
-        },
-        operations_json: {
-          type: "string",
-          description:
-            "JSON 数组字符串，元素支持 add_node / update_node / remove_node / add_edge / remove_edge / set_shots",
-        },
-      },
-      required: ["title", "operations_json"],
-      additionalProperties: false,
-    };
-    tools.set("fm_read_canvas_graph", {
-      plugin: "builtin-canvas-agent",
-      version: "1.0.0",
-      builtin: "read_canvas_graph",
-      boundProject,
-      declaration: {
-        id: "read-canvas-graph",
-        title: "读取画布图结构",
-        description:
-          "读取当前画布的节点、连线、镜头顺序与版本号，用于生成画布变更提案前获取上下文。",
-        audience: "member",
-        parameters: readParams,
-        program: "builtin",
-      },
-      model: {
-        type: "function",
-        function: {
-          name: "fm_read_canvas_graph",
-          description:
-            "读取当前画布的节点、连线、镜头顺序与版本号，用于生成画布变更提案前获取上下文。",
-          parameters: readParams,
-        },
-      },
-    });
-    tools.set("fm_propose_canvas_changes", {
-      plugin: "builtin-canvas-agent",
-      version: "1.0.0",
-      builtin: "propose_canvas_changes",
-      boundProject,
-      declaration: {
-        id: "propose-canvas-changes",
-        title: "生成画布变更提案",
-        description:
-          "创建待审批的画布节点/连线变更提案并返回积分预估（不直接修改画布或消耗积分，需人工审批落图）。",
-        audience: "member",
-        parameters: proposeParams,
-        program: "builtin",
-      },
-      model: {
-        type: "function",
-        function: {
-          name: "fm_propose_canvas_changes",
-          description:
-            "创建待审批的画布节点/连线变更提案并返回积分预估（不直接修改画布或消耗积分，需人工审批落图）。",
-          parameters: proposeParams,
-        },
-      },
-    });
+  if (boundProject) {
+    for (const tool of canvasChatTools(boundProject, editing)) tools.set(tool.model.function.name, tool);
   }
   return tools;
 }
@@ -307,113 +217,7 @@ export async function executeChatTool(
   signal: AbortSignal,
   validateToolOutput?: (value: unknown) => void,
 ) {
-  if (tool.builtin) {
-    // Validate live turn lease, active actor, and workspace membership before invoking built-in Agent tools.
-    const verified = await store.p.db.transaction(async (sql) => {
-      signal.throwIfAborted();
-      const turn = await one(
-        sql,
-        `SELECT t.owner_id,c.workspace_id,w.public_id AS workspace_number
-        FROM chat_turns t JOIN chat_conversations c ON c.id=t.conversation_id JOIN workspaces w ON w.id=c.workspace_id
-        WHERE t.id=$1 AND t.lease_token=$2 AND t.lease_until>$3 AND t.state='running' AND c.deleted_at IS NULL FOR UPDATE OF t`,
-        [id, lease, store.chats.clock()],
-      );
-      if (!turn) throw new ChatReplyError("这次对话已停止");
-      const actor = (await one(
-        sql,
-        "SELECT * FROM users WHERE id=$1 AND active AND deleted_at IS NULL FOR SHARE",
-        [turn.owner_id],
-      )) as OriginalActor | undefined;
-      if (!actor) throw new ChatReplyError("当前账号无法运行此对话工具");
-      await store.chats.identity.requireWorkspace(
-        sql,
-        actor,
-        turn.workspace_number,
-      );
-      return { actor, workspaceId: String(turn.workspace_id) };
-    });
-
-    const projectId =
-      typeof args.project_id === "string" && args.project_id.trim()
-        ? args.project_id.trim()
-        : tool.boundProject || "";
-    if (!projectId) {
-      return JSON.stringify({ ok: false, error: "缺少目标画布 project_id" });
-    }
-    const proposals = new OriginalCanvasProposals(store.p);
-    try {
-      if (tool.boundProject && projectId !== tool.boundProject) {
-        throw new DomainError(403, "当前对话仅允许操作绑定的画布");
-      }
-      const canvasRow = await one(
-        store.p.db,
-        "SELECT workspace_id FROM documents WHERE public_id=$1 AND kind='canvas' AND NOT deleted",
-        [projectId],
-      );
-      requireValue(canvasRow, 404, "画布不存在或已删除");
-      requireValue(
-        String(canvasRow.workspace_id) === verified.workspaceId,
-        403,
-        "目标画布不属于当前对话所在工作区",
-      );
-      if (tool.builtin === "read_canvas_graph") {
-        const graph = await proposals.readGraph(verified.actor, projectId);
-        return JSON.stringify({ ok: true, graph }).slice(0, 16000);
-      }
-      let ops: unknown;
-      try {
-        ops = JSON.parse(String(args.operations_json || "[]"));
-      } catch {
-        return JSON.stringify({
-          ok: false,
-          status: 400,
-          error: "operations_json 不是有效的 JSON 数组",
-        });
-      }
-      if (!Array.isArray(ops) || ops.length === 0) {
-        return JSON.stringify({
-          ok: false,
-          status: 400,
-          error: "operations_json 必须为非空操作数组",
-        });
-      }
-      const proposal = {
-        title: String(args.title || "画布助手变更提案").slice(0, 120),
-        summary: String(args.summary || "").slice(0, 1000),
-        ...(typeof args.base_revision === "number"
-          ? { base_revision: args.base_revision }
-          : {}),
-        operations: ops,
-      };
-      validateToolOutput?.({ project_id: projectId, ...proposal });
-      const created = await proposals.create(
-        verified.actor,
-        projectId,
-        proposal,
-        validateToolOutput,
-      );
-      return JSON.stringify({
-        ok: true,
-        proposal_id: created.id,
-        status: created.status,
-        base_revision: created.base_revision,
-        estimated_credits: created.estimated_credits,
-        exact_estimated_credits: created.exact_estimated_credits,
-        title: created.title,
-        summary: created.summary,
-        ops_count: ops.length,
-      }).slice(0, 16000);
-    } catch (error) {
-      if (error instanceof DomainError) {
-        return JSON.stringify({
-          ok: false,
-          status: error.status,
-          error: error.message,
-        });
-      }
-      throw new ChatReplyError("画布助手工具调用失败");
-    }
-  }
+  if (tool.builtin) return runCanvasChatTool(store, id, lease, tool, call.id, args, signal, validateToolOutput);
 
   const media = new PluginMedia(store.p.storage);
   let audit: ((sql: Sql, outcome: string) => Promise<unknown>) | undefined;

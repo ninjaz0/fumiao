@@ -1,5 +1,4 @@
 import { canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports";
-import type { DirectorProduction } from "@fumiao/web-compat/director.js";
 import {
   defaults,
   newNode,
@@ -76,32 +75,6 @@ export type ScriptSyncOptions = {
   runs?: Job[];
   runsKnown?: boolean;
 };
-
-export type ScriptSyncDestination = "document" | "canvas" | "director";
-
-export type DirectorSyncOptions = {
-  scriptRevision: number;
-  bindings?: Record<string, string | null>;
-  choices?: Record<string, Record<string, "preserve" | "script">>;
-  prompts?: Record<string, string>;
-  order?: string[];
-};
-
-export function directorSourceChanges(
-  base: Readonly<Record<string, string>>,
-  current: Readonly<Record<string, string>>,
-  incoming: Readonly<Record<string, string>>,
-): { takeScript: string[]; preserve: string[]; conflicts: string[] } {
-  const takeScript: string[] = [], preserve: string[] = [], conflicts: string[] = [];
-  for (const key of new Set([...Object.keys(current), ...Object.keys(incoming)])) {
-    if (current[key] === incoming[key]) continue;
-    if (!Object.hasOwn(base, key)) conflicts.push(key);
-    else if (current[key] === base[key]) takeScript.push(key);
-    else if (incoming[key] === base[key]) preserve.push(key);
-    else conflicts.push(key);
-  }
-  return { takeScript, preserve, conflicts };
-}
 
 export function scriptSourceJump(node: CanvasNode): {
   docId: string;
@@ -223,7 +196,6 @@ function normalizeSig(text: string): string {
 export function stampScriptShotIds(
   markdown: string,
   preferredLineByShotId: Record<string, number> = {},
-  recognizedShotLines?: ReadonlySet<number>,
 ): {
   markdown: string;
   changed: boolean;
@@ -247,7 +219,7 @@ export function stampScriptShotIds(
     const lineNum = i + 1;
     const trimmed = lines[i].trim();
     const match = trimmed.match(SHOT_COMMENT_SINGLE_RE);
-    const isShotStart = /^[△▲]/.test(trimmed) || recognizedShotLines?.has(lineNum);
+    const isShotStart = /^[△▲]/.test(trimmed);
 
     if (match && !isShotStart) {
       const id = match[1];
@@ -321,22 +293,6 @@ export function stampScriptShotIds(
     out.push(lines[i]);
   }
   return { markdown: out.join("\n"), changed };
-}
-
-export function stampDirectorScriptShotIds(
-  markdown: string,
-  breakdown: ScriptBreakdown,
-  preferredLineByShotId?: Record<string, number>,
-) {
-  return stampScriptShotIds(markdown, preferredLineByShotId, new Set(breakdown.shots.map((shot) => shot.lineStart)));
-}
-
-export function directorMemberForScriptShot(doc: Doc, docId: string, shotId: string): string | undefined {
-  if (!shotId || doc.director?.script_id !== docId) return undefined;
-  const members = doc.nodes.filter((node) => node.type === "video" &&
-    doc.director?.shot_ids.includes(node.id) && node.extra_params?.script_doc_id === docId &&
-    node.extra_params?.script_shot_id === shotId);
-  return members.length === 1 ? members[0].id : undefined;
 }
 
 export function resolvePreferredShotIdLines(
@@ -897,22 +853,16 @@ export function parseScriptBreakdown(
   };
 }
 
-type DirectorMerge = {
-  nodeId?: string;
-  write: ReadonlySet<string>;
-};
-
 export function syncScriptBreakdownToCanvas(
   doc: Doc,
   breakdown: ScriptBreakdown,
   options: ScriptSyncOptions = {},
-  directorMerge?: ReadonlyMap<string, DirectorMerge>,
 ): ScriptSyncResult {
   const includeAssets = options.includeAssets ?? true;
   const generationMode = options.generationMode ?? "first_last_frame";
   const isGridPreview = generationMode === "grid_preview";
   const gridLayout = options.gridLayout ?? "3x3";
-  const tailChain = !directorMerge && (options.tailChain ?? true);
+  const tailChain = options.tailChain ?? true;
   const ratio = options.ratio ?? "16:9";
   const videoModel = options.videoModel ?? "MiniMax H3";
   const imageModel = options.imageModel ?? "";
@@ -1094,9 +1044,7 @@ export function syncScriptBreakdownToCanvas(
   };
 
   // Compute binding plan across the full breakdown so partial selection never shifts scene positions
-  const bindingPlan = directorMerge ? {
-    anchorToVideoId: new Map([...directorMerge].flatMap(([anchor, entry]) => entry.nodeId ? [[anchor, entry.nodeId]] : [])),
-  } : computeShotBindingPlan(
+  const bindingPlan = computeShotBindingPlan(
     nextNodes,
     breakdown.docId,
     breakdown.shots,
@@ -1148,7 +1096,6 @@ export function syncScriptBreakdownToCanvas(
 
   // 2. Sync Shot Chains (Text Prompt Node + Optional Grid Image + Video Shot Node)
   activeShots.forEach((shot, index) => {
-    const merge = directorMerge?.get(shot.anchor);
     const dialogueLines: DialogueLine[] = shot.dialogues.map((d, dIdx) => ({
       id: `dlg_${sanitizeIdPart(shot.anchor)}_${dIdx + 1}`,
       speaker: d.speaker.slice(0, 40),
@@ -1181,48 +1128,6 @@ export function syncScriptBreakdownToCanvas(
           ? shot.shotId
           : prevShotId || shot.shotId;
       const effectiveShotId = allocateUniqueShotId(preferredShotId);
-
-      if (merge) {
-        const text = directorPromptNode(doc, existingVideo);
-        if (merge.write.has("prompt")) {
-          const existingPrompt = nextNodes.find((node) => node.id === text?.id);
-          if (existingPrompt && !existingVideo.prompt.trim()) {
-            existingPrompt.text = shot.prompt;
-            updatedNodeIds.push(existingPrompt.id);
-          } else existingVideo.prompt = shot.prompt;
-        }
-        if (merge.write.has("title")) existingVideo.title = shot.title;
-        if (merge.write.has("narration")) existingVideo.narration_text = shot.narration;
-        if (merge.write.has("seconds")) existingVideo.params.seconds = shot.seconds;
-        if (merge.write.has("dialogues")) existingVideo.dialogue_lines = mergeDirectorDialogue(existingVideo, dialogueLines, runs);
-        for (const key of directorCinematographyFields) {
-          if (merge.write.has(key)) {
-            existingVideo.cinematography = { ...existingVideo.cinematography, [key]: shot.cinematography[key] };
-          }
-        }
-        const source = {
-          script_doc_id: breakdown.docId,
-          script_doc_path: breakdown.docPath,
-          script_shot_id: effectiveShotId,
-          script_anchor: shot.anchor,
-          script_line: shot.lineStart,
-        };
-        existingVideo.extra_params = {
-          ...existingVideo.extra_params,
-          ...source,
-          script_fingerprint: shot.fingerprint,
-          script_action_sig: shot.actionSig,
-          script_scene_code: shot.sceneCode,
-        };
-        if (text) {
-          const nextText = nextNodes.find((node) => node.id === text.id)!;
-          nextText.extra_params = { ...nextText.extra_params, ...source };
-        }
-        updatedNodeIds.push(existingVideo.id);
-        shotNodeIds.push(existingVideo.id);
-        anchorToNodeId[shot.anchor] = existingVideo.id;
-        return;
-      }
 
       let existingText = nextNodes.find(
         (n) =>
@@ -1540,9 +1445,7 @@ export function syncScriptBreakdownToCanvas(
     videoNode.dialogue_lines = dialogueLines;
     videoNode.cinematography = shot.cinematography;
     videoNode.generation_mode = isGridPreview ? "first_frame" : generationMode;
-    if (directorMerge) {
-      videoNode.tail_inherited = false;
-    } else if (tailChain && index > 0) {
+    if (tailChain && index > 0) {
       videoNode.tail_inherited = true;
     }
     videoNode.params = {
@@ -1596,9 +1499,7 @@ export function syncScriptBreakdownToCanvas(
   // next to their script neighbors; full sync orders this script's shots in script sequence in-place.
   const isPartialSync = activeShots.length < breakdown.shots.length;
   let orderedShots: string[];
-  if (directorMerge) {
-    orderedShots = [...new Set([...nextShots, ...shotNodeIds])].slice(0, 200);
-  } else if (isPartialSync) {
+  if (isPartialSync) {
     const merged = [...nextShots];
     const resolveKnownVideoId = (anchor: string): string | undefined =>
       anchorToNodeId[anchor] ?? bindingPlan.anchorToVideoId.get(anchor);
@@ -1856,251 +1757,6 @@ function computeShotBindingPlan(
     (v) => !claimedVideoIds.has(v.id) && mayHaveOutputOrActiveRun(v),
   );
   return { anchorToVideoId, unmatchedMediaNodes };
-}
-
-const directorCinematographyFields = ["shot_size", "camera_angle", "camera_movement", "lighting", "lens", "mood"] as const;
-
-function directorPromptNode(doc: Doc, video: CanvasNode): CanvasNode | undefined {
-  const connected = new Set(doc.edges.filter((edge) => edge.target === video.id).map((edge) => edge.source));
-  for (const edge of doc.edges) {
-    if (connected.has(edge.target) && doc.nodes.some((node) =>
-      node.id === edge.target && node.extra_params?.script_role === "grid_preview",
-    )) connected.add(edge.source);
-  }
-  const source = scriptSourceJump(video);
-  return doc.nodes.find((node) => node.type === "text" && connected.has(node.id) &&
-    node.extra_params?.script_doc_id === source?.docId && Boolean(source?.docId) &&
-    (source?.shotId ? node.extra_params?.script_shot_id === source.shotId : node.extra_params?.script_anchor === source?.anchor),
-  );
-}
-
-function directorScriptFields(shot: ScriptExtractedShot): Record<string, string> {
-  return {
-    title: shot.title,
-    prompt: shot.prompt,
-    narration: shot.narration,
-    seconds: String(shot.seconds),
-    dialogues: JSON.stringify(shot.dialogues.map(({ speaker, text }) => [speaker.slice(0, 40), text.slice(0, 300)])),
-    ...Object.fromEntries(directorCinematographyFields.map((key) => [key, shot.cinematography[key] ?? ""])),
-  };
-}
-
-export function directorShotDescription(doc: Doc, video: CanvasNode): string {
-  return video.prompt.trim() ? video.prompt : directorPromptNode(doc, video)?.text ?? "";
-}
-
-function directorCanvasFields(doc: Doc, video: CanvasNode): Record<string, string> {
-  return {
-    title: video.title,
-    prompt: directorShotDescription(doc, video),
-    narration: video.narration_text ?? "",
-    seconds: String(video.params.seconds),
-    dialogues: JSON.stringify((video.dialogue_lines ?? []).map(({ speaker, text }) => [speaker, text])),
-    ...Object.fromEntries(directorCinematographyFields.map((key) => [key, video.cinematography?.[key] ?? ""])),
-  };
-}
-
-function sameDirectorDialogue(a: Pick<DialogueLine, "speaker" | "text">, b: Pick<DialogueLine, "speaker" | "text">): boolean {
-  return a.speaker === b.speaker && a.text === b.text;
-}
-
-function directorDialogueMatches(previous: DialogueLine[], incoming: Pick<DialogueLine, "speaker" | "text">[]) {
-  const matched = new Map<number, DialogueLine>();
-  const available = new Set(previous);
-  const match = (predicate: (old: DialogueLine, line: typeof incoming[number], index: number) => boolean) => {
-    incoming.forEach((line, index) => {
-      if (matched.has(index)) return;
-      const original = [...available].find((old) => predicate(old, line, index));
-      if (original) {
-        available.delete(original);
-        matched.set(index, original);
-      }
-    });
-  };
-  match(sameDirectorDialogue);
-  match((old, line) => old.speaker === line.speaker);
-  if (previous.length === incoming.length) match((old, _line, index) => old === previous[index]);
-  return matched;
-}
-
-function directorDialogueAudio(nodeId: string, line: DialogueLine, runs: Job[]) {
-  const associated = runs.filter((run) => run.canvas_node === `dialogue:${nodeId}:${line.id}` && run.prompt.trim() === line.text.trim());
-  return {
-    audio_job: line.audio_job ?? associated.find((run) => run.status === "done" && run.result)?.id,
-    audio_pending: line.audio_pending ?? associated.find((run) => ACTIVE_RUN_STATUSES.has(run.status))?.id,
-  };
-}
-
-function directorDialogueWouldReplaceAudio(video: CanvasNode, incoming: Pick<DialogueLine, "speaker" | "text">[], runs: Job[], runsKnown = true): boolean {
-  const previous = video.dialogue_lines ?? [];
-  const untouched = new Set([...directorDialogueMatches(previous, incoming)].flatMap(([index, line]) =>
-    sameDirectorDialogue(line, incoming[index]) ? [line] : [],
-  ));
-  return previous.some((line) => {
-    if (untouched.has(line)) return false;
-    const audio = directorDialogueAudio(video.id, line, runs);
-    return !runsKnown || Boolean(audio.audio_job || audio.audio_pending);
-  });
-}
-
-function mergeDirectorDialogue(video: CanvasNode, incoming: DialogueLine[], runs: Job[]): DialogueLine[] {
-  const matched = directorDialogueMatches(video.dialogue_lines ?? [], incoming);
-  return incoming.map((line, index) => {
-    const previous = matched.get(index);
-    if (!previous) return { ...line, id: `dlg_${crypto.randomUUID().slice(0, 12)}` };
-    if (sameDirectorDialogue(previous, line)) return previous;
-    const audio = directorDialogueAudio(video.id, previous, runs);
-    const stale = [audio.audio_job, audio.audio_pending].filter((id): id is number => id != null);
-    return { ...previous, speaker: line.speaker, text: line.text, ...audio, audio_stale: stale.length ? [...new Set(stale)] : undefined };
-  });
-}
-
-const directorFieldDigests = (fields: Record<string, string>) =>
-  Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, sha256HexUtf8(value)]));
-
-export function directorSyncPreview(
-  doc: Doc,
-  breakdown: ScriptBreakdown,
-  options: Pick<ScriptSyncOptions, "runs" | "runsKnown"> & Pick<DirectorSyncOptions, "bindings"> = {},
-) {
-  const videos = doc.nodes.filter((node) =>
-    node.type === "video" && node.extra_params?.script_doc_id === breakdown.docId,
-  );
-  const duplicateClaims = new Map(breakdown.shots.map((shot) => {
-    const candidates = videos.filter((node) => {
-      const stableId = node.extra_params?.script_shot_id;
-      if (shot.shotId && stableId === shot.shotId) return true;
-      // When a different stable ID occurs in the current script, the old anchor can
-      // simply be stale because the script changed positions.
-      const moved = stableId && breakdown.shots.some((item) => item.shotId === stableId);
-      return !moved && node.extra_params?.script_anchor === shot.anchor;
-    });
-    return [shot.anchor, candidates.length > 1 ? candidates : []];
-  }));
-  const disputedIds = new Set([...duplicateClaims.values()].flatMap((candidates) => candidates.map((node) => node.id)));
-  const eligible = doc.nodes.filter((node) => !disputedIds.has(node.id));
-  const { anchorToVideoId, unmatchedMediaNodes } = computeShotBindingPlan(
-    eligible, breakdown.docId, breakdown.shots, {}, options.runs, options.runsKnown,
-  );
-  const savedStates = doc.director?.script_id === breakdown.docId ? doc.director.shots : undefined;
-  return breakdown.shots.map((shot) => {
-    const automatic = anchorToVideoId.get(shot.anchor);
-    const direct = duplicateClaims.get(shot.anchor) ?? [];
-    const ambiguous = automatic ? [] : unmatchedMediaNodes.filter((node) =>
-      node.extra_params?.script_anchor === shot.anchor ||
-      node.extra_params?.script_scene_code === shot.sceneCode ||
-      scriptSourceJump(node)?.anchor?.split("-")[0] === shot.sceneCode,
-    );
-    const candidates = [...new Set([...direct, ...ambiguous])];
-    const binding = options.bindings?.[shot.anchor];
-    const chosen = candidates.find((node) => node.id === binding);
-    const node = chosen ?? (candidates.length ? undefined : videos.find((item) => item.id === automatic));
-    const base = savedStates?.find((entry) => entry.node_id === node?.id)?.source ?? {};
-    const incoming = directorScriptFields(shot);
-    const current = node ? directorCanvasFields(doc, node) : {};
-    const changes = node
-      ? directorSourceChanges(base, directorFieldDigests(current), directorFieldDigests(incoming))
-      : { takeScript: [], preserve: [], conflicts: [] };
-    const audioAffected = Boolean(node && (changes.takeScript.includes("dialogues") || changes.conflicts.includes("dialogues")) &&
-      directorDialogueWouldReplaceAudio(node, shot.dialogues, options.runs ?? [], options.runsKnown));
-    if (audioAffected && !changes.conflicts.includes("dialogues")) {
-      changes.takeScript = changes.takeScript.filter((key) => key !== "dialogues");
-      changes.conflicts.push("dialogues");
-    }
-    return {
-      anchor: shot.anchor,
-      nodeId: node?.id,
-      candidates,
-      duplicateClaims: direct.map((item) => item.id),
-      unresolved: candidates.length > 0 && binding !== null && !chosen,
-      current,
-      incoming,
-      changes,
-      audioAffected,
-      missingBaseline: changes.conflicts.filter((key) => !Object.hasOwn(base, key)),
-    };
-  });
-}
-
-// Preserve the occupied positions of excluded and unrelated shots.
-export function reorderDirectorShots(shots: readonly string[], order: readonly string[]): string[] {
-  const members = new Set(order);
-  let index = 0;
-  return shots.map((id) => members.has(id) ? order[index++] : id);
-}
-
-export function syncDirectorBreakdownToCanvas(
-  doc: Doc,
-  breakdown: ScriptBreakdown,
-  options: ScriptSyncOptions & DirectorSyncOptions,
-): ScriptSyncResult {
-  const preview = directorSyncPreview(doc, breakdown, options);
-  const selected = new Set(options.selectedAnchors ?? breakdown.shots.map((shot) => shot.anchor));
-  const selectedRows = preview.filter((row) => selected.has(row.anchor));
-  const matched = selectedRows.flatMap((row) => row.nodeId ? [row.nodeId] : []);
-  if (selectedRows.some((row) => row.unresolved) || new Set(matched).size !== matched.length) {
-    throw new Error("请先确认各镜头的归属，同一个节点只能绑定一镜。");
-  }
-  const merge = new Map(selectedRows.map((row) => {
-    const choices = options.choices?.[row.anchor];
-    if (row.audioAffected && !choices?.dialogues) {
-      throw new Error("请先确认如何处理已有的对白音轨或生成任务。");
-    }
-    if (row.missingBaseline.some((key) => !choices?.[key] && !(key === "prompt" && Object.hasOwn(options.prompts ?? {}, row.anchor)))) {
-      throw new Error("请先选择没有同步基线的差异如何处理。");
-    }
-    const write = new Set([...row.changes.takeScript, ...row.changes.conflicts.filter((key) => choices?.[key] === "script")]);
-    if (Object.hasOwn(options.prompts ?? {}, row.anchor)) write.add("prompt");
-    return [row.anchor, { nodeId: row.nodeId, write }];
-  }));
-  const detached = new Set(selectedRows.flatMap((row) => [
-    ...row.duplicateClaims,
-    ...(options.bindings?.[row.anchor] === null ? row.candidates.filter((node) =>
-      node.extra_params?.script_anchor === row.anchor,
-    ).map((node) => node.id) : []),
-  ]).filter((id) => !matched.includes(id)));
-  const result = syncScriptBreakdownToCanvas({
-    ...doc,
-    nodes: doc.nodes.map((node) => detached.has(node.id) ? detachScriptShotClaim(node) : node),
-  }, {
-    ...breakdown,
-    shots: breakdown.shots.map((shot) => ({ ...shot, prompt: options.prompts?.[shot.anchor] ?? shot.prompt })),
-  }, options, merge);
-  if (result.shotNodeIds.length !== selected.size || result.shotNodeIds.some((id) => !result.document.shots?.includes(id))) {
-    throw new Error("画布或镜头列表已达上限，请减少本次纳入的镜头。");
-  }
-  const previous = doc.director?.script_id === breakdown.docId ? doc.director : undefined;
-  const currentIds = new Set(result.shotNodeIds);
-  const manualMemberIds = (previous?.shot_ids ?? []).filter((id) => {
-    const node = doc.nodes.find((item) => item.id === id);
-    return node?.type === "video" && node.extra_params?.script_doc_id !== breakdown.docId && result.document.shots?.includes(id);
-  });
-  const memberIds = [...currentIds, ...manualMemberIds.filter((id) => !currentIds.has(id))];
-  const incomingByNode = new Map(selectedRows.map((row) => [result.anchorToNodeId[row.anchor], row]));
-  const production: DirectorProduction = {
-    script_id: breakdown.docId,
-    script_revision: options.scriptRevision,
-    shot_ids: memberIds,
-    shots: memberIds.map((id) => {
-      const row = incomingByNode.get(id);
-      const prior = previous?.shots?.find((item) => item.node_id === id);
-      if (!row) return prior ?? { node_id: id };
-      const source = directorFieldDigests(row.incoming);
-      return { ...prior, node_id: id, source };
-    }),
-  };
-  const order = result.document.shots ?? [];
-  const scopedBefore = order.filter((id) => memberIds.includes(id));
-  const requested = (options.order ?? []).map((anchor) => result.anchorToNodeId[anchor]).filter(Boolean);
-  const scriptedOrder = [...new Set([...requested, ...scopedBefore.filter((id) => currentIds.has(id))])];
-  const nextOrder = reorderDirectorShots(order, scriptedOrder);
-  const scopedAfter = nextOrder.filter((id) => memberIds.includes(id));
-  const priorOrder = (doc.shots ?? []).filter((id) => previous?.shot_ids.includes(id));
-  if (previous?.order_basis && JSON.stringify(priorOrder) === JSON.stringify(scopedAfter)) {
-    production.order_basis = previous.order_basis;
-  }
-  result.document = { ...result.document, shots: nextOrder, director: production };
-  return result;
 }
 
 export function detectAmbiguousShotMatches(

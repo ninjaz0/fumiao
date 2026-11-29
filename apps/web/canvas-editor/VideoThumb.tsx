@@ -4,6 +4,32 @@ import {
   type VideoThumbnailScheduler,
 } from "./videoThumbnails";
 
+export const PosterLoop = memo(function PosterLoop({ mediaId, title }: { mediaId: string; title: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = false;
+    const sync = () => {
+      if (visible && !document.hidden && !motion.matches) void video.play().catch(() => {});
+      else video.pause();
+    };
+    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
+    observer.observe(video);
+    motion.addEventListener("change", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      observer.disconnect();
+      motion.removeEventListener("change", sync);
+      document.removeEventListener("visibilitychange", sync);
+      video.pause();
+    };
+  }, [mediaId]);
+  const url = "/media/" + encodeURIComponent(mediaId);
+  return <video ref={ref} aria-label={title} src={url} poster={url + "?variant=poster"} muted loop playsInline preload="none" />;
+});
+
 export const VideoThumb = memo(function VideoThumb({
   mediaId,
   alt = "",

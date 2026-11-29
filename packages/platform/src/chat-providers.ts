@@ -1,5 +1,9 @@
 import type { Platform } from "./platform.js";
 import {
+  completionModels,
+  configuredChatModels,
+} from "@fumiao/plugin-sdk/chat.js";
+import {
   adoptedModels,
   studioPluginProfile,
   listedStudioCatalog,
@@ -18,6 +22,22 @@ export type ChatConnection = {
   configured: boolean;
   borrowedFrom?: string;
 };
+export function preferredOfficialChat(
+  providers: Map<string, ChatConnection>,
+  enabled: Record<string, unknown>,
+) {
+  const official = providers.get("openai");
+  if (!official?.configured || official.row?.enabled === false) return;
+  return official.provider.responsesModels?.find(
+    (id) => official.provider.models.includes(id) && !!enabled[id],
+  );
+}
+export function legacyOpenAIGrant(
+  provider: Pick<ChatConnection["provider"], "models" | "responsesModels">,
+) {
+  const models = completionModels(provider);
+  return models.length === 1 && models[0] === "gpt-4.1";
+}
 // Older Studio accounts share the image connection's credential with this exact
 // provider and these two endpoints. Sandbox manifests cannot create such grants.
 function inheritedKey(
@@ -35,8 +55,7 @@ function inheritedKey(
       provider.id !== "openai" ||
       defaultUrl !== "https://api.openai.com/v1/" ||
       target?.href !== defaultUrl ||
-      provider.models.length !== 1 ||
-      provider.models[0] !== "gpt-4.1"
+      !legacyOpenAIGrant(provider)
     )
       return;
     return {
@@ -45,6 +64,7 @@ function inheritedKey(
       endpoints: {
         probe: new URL("models", target).href,
         reply: new URL("chat/completions", target).href,
+        model: "gpt-4.1",
       },
     };
   }
@@ -196,10 +216,15 @@ export class ChatProviders {
           if (donor) {
             borrowedFrom = donor.id;
             config = plugin.chatConfigure!(config, donor.key);
-            if (fallback.endpoints)
+            if (fallback.endpoints) {
               config.inheritedChatEndpoints = fallback.endpoints;
+              provider.models = provider.models.filter(
+                (id) => id === fallback.endpoints.model,
+              );
+            }
           }
         }
+        provider.models = configuredChatModels(provider, config);
         result.set(provider.id, {
           plugin,
           provider,

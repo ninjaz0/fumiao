@@ -22,7 +22,6 @@ import {
   imageToVideoDraft,
   isH3,
   loadJob,
-  mergeAssetPackAssets,
   modelForm,
   normalizeParams,
   packReferences,
@@ -1056,28 +1055,6 @@ test("#90 seedError and normalizeParams enforce model seed minimum and maximum b
   assert.equal(seedError(unboundedForm, "0"), "");
   assert.equal(seedError(unboundedForm, "4294967296"), "");
   assert.equal(seedError(unboundedForm, "9007199254740992"), "请输入有效的非负整数");
-});
-
-test("#46 mergeAssetPackAssets preserves locally uploaded assets when a stale load finishes later", () => {
-  // Stale load returned empty list after local upload succeeded.
-  assert.deepEqual(
-    mergeAssetPackAssets([], [{ id: "uploaded-1" }]),
-    [{ id: "uploaded-1" }],
-  );
-
-  // Deduplicates by id while keeping newly uploaded items at the front.
-  assert.deepEqual(
-    mergeAssetPackAssets(
-      [{ id: "old-1" }, { id: "uploaded-1" }, { id: "old-2" }],
-      [{ id: "uploaded-2" }, { id: "uploaded-1" }],
-    ),
-    [
-      { id: "uploaded-2" },
-      { id: "uploaded-1" },
-      { id: "old-1" },
-      { id: "old-2" },
-    ],
-  );
 });
 
 test("#86 packReferences aligns prompt chips, @图片N conversion, and reindexing with backend expansion order", (t) => {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID, createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import sharp from "sharp";
 import express from "express";
 import { Readable } from "node:stream";
@@ -20,6 +21,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
 import { gpuReferences } from "@fumiao/plugin-gpu/references.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
+import { forward } from "@fumiao/web-compat/proxy.js";
 import type { ProviderPlugin } from "@fumiao/plugin-sdk/index.js";
 const password = "media-fixture-password";
 function deferred() {
@@ -91,7 +93,7 @@ test("original and Advanced deletion enforce ownership, live references and stor
     });
     await assert.rejects(f.media.remove(f.admin, a.public_id, "1"), {
       status: 409,
-      message: "素材正在素材包中使用，请先从素材包移除",
+      message: "历史素材包仍在引用这份素材，无法删除原文件",
     });
     assert.deepEqual(
       Buffer.from(await f.p.storage.read(a.object_key)),
@@ -644,6 +646,148 @@ test("private file streams stop reading when a client disconnects", async () => 
   } finally {
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+test("private animated posters download a complete looping GIF with the video's aspect ratio", async (t) => {
+  const f = await fixture();
+  const app = await createOriginalApp(f.p);
+  t.after(async () => { await app.close(); await f.cleanup(); });
+  await app.listen(0, "127.0.0.1");
+  const base = await app.getUrl();
+  const personal = await one(f.db, "SELECT public_id FROM workspaces WHERE kind='personal' AND owner_id=$1", [f.admin.id]);
+  const team = await one(f.db, "SELECT public_id FROM workspaces WHERE id=$1", [f.team]);
+  const headers = { cookie: "fm_session=" + f.token, "X-Workspace-Id": String(personal.public_id) };
+  const video = execFileSync("ffmpeg", [
+    "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=432x768:rate=10:duration=0.6",
+    "-f", "lavfi", "-i", "color=blue:size=432x768:rate=10:duration=0.6",
+    "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libx264", "-threads", "2",
+    "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+  ]);
+  async function upload(bytes: Buffer) {
+    const uploaded = await fetch(base + "/api/assets?kind=video", {
+      method: "POST", headers: { ...headers, "Content-Type": "video/mp4" }, body: new Uint8Array(bytes),
+    });
+    assert.equal(uploaded.status, 200);
+    return (await uploaded.json()).id as string;
+  }
+  const id = await upload(video);
+  const request = (body: unknown, auth = headers, key = id) => forward(new Request("http://studio.test/api/assets/" + key + "/clip", {
+    method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }), base);
+  const member = await f.identity.login({ name: "member", password }, "fixture");
+  assert.equal((await request({ output: "gif" }, { ...headers, cookie: "fm_session=" + member })).status, 403);
+  assert.equal((await request({ output: "gif" }, { ...headers, "X-Workspace-Id": String(team.public_id) })).status, 404);
+  const response = await request({ output: "gif" });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/gif");
+  assert.match(response.headers.get("cache-control") || "", /private.*no-store/);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(bytes.toString("ascii", 0, 6), "GIF89a");
+  assert.equal(bytes.at(-1), 0x3b);
+  const image = await sharp(bytes, { animated: true }).metadata();
+  assert.deepEqual([image.width, image.pageHeight, image.pages, image.loop], [432, 768, 12, 0]);
+  assert.equal(image.delay?.reduce((sum, delay) => sum + delay, 0), 1200);
+  const first = await sharp(bytes, { page: 0 }).raw().toBuffer();
+  const last = await sharp(bytes, { page: 11 }).raw().toBuffer();
+  assert.ok(first[0] > first[2] + 120 && last[2] > last[0] + 120);
+  const wide = execFileSync("ffmpeg", [
+    "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+    "color=red:size=1920x1080:rate=10:duration=0.4,drawbox=x=245:y=0:w=1430:h=1080:color=lime:t=fill",
+    "-c:v", "libx264", "-threads", "2", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+  ]);
+  const cropped = await request({ output: "gif", posterRatio: 420 / 320 }, headers, await upload(wide));
+  assert.equal(cropped.status, 200);
+  const crop = Buffer.from(await cropped.arrayBuffer());
+  const info = await sharp(crop, { animated: true }).metadata();
+  assert.equal(info.pageHeight, 1080);
+  assert.ok(Math.abs(info.width! - 1080 * 420 / 320) <= 1);
+  assert.deepEqual([info.pages, info.loop], [4, 0]);
+  const row = await sharp(crop).extract({ left: 0, top: 540, width: info.width!, height: 1 }).removeAlpha().raw().toBuffer();
+  for (const pixel of [row.subarray(0, 3), row.subarray(-3)]) assert.ok(pixel[1] > pixel[0] + 120);
+  assert.equal((await request({ output: "gif", end: 0.1 })).status, 400);
+  assert.equal((await request({ output: "gif", posterRatio: 0 })).status, 400);
+  const long = await upload(execFileSync("ffmpeg", [
+    "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=blue:size=32x32:rate=5:duration=16",
+    "-c:v", "libx264", "-threads", "2", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1",
+  ]));
+  assert.equal((await request({ output: "gif" }, headers, long)).status, 400);
+  const gates = [deferred(), deferred()], release = deferred();
+  const stream = f.p.storage.stream.bind(f.p.storage);
+  let reads = 0;
+  const blocked = t.mock.method(f.p.storage, "stream", async (...args: Parameters<typeof stream>) => {
+    const gate = gates[reads++];
+    if (gate) { gate.resolve(); await release.promise; }
+    return stream(...args);
+  });
+  const requests: Promise<Response>[] = [];
+  try {
+    for (const gate of gates) {
+      const response = request({ output: "gif", start: 15, end: 15.4 }, headers, long);
+      requests.push(response);
+      await Promise.race([gate.promise, response.then(() => assert.fail("剪辑应开始读取已授权素材"))]);
+    }
+    assert.equal((await request({ output: "gif" })).status, 429);
+  } finally {
+    release.resolve();
+    for (const response of await Promise.all(requests)) {
+      assert.equal(response.status, 200);
+      const result = await sharp(Buffer.from(await response.arrayBuffer()), { animated: true }).metadata();
+      assert.deepEqual([result.pages, result.loop], [4, 0]);
+    }
+    blocked.mock.restore();
+  }
+  const records = await one(f.db, "SELECT (SELECT count(*)::int FROM assets) AS assets,(SELECT count(*)::int FROM jobs) AS jobs");
+  assert.deepEqual(records, { assets: 3, jobs: 0 });
+});
+
+test("fusion exports accept large private PNGs through the gateway and preserve normal upload limits", async () => {
+  const f = await fixture();
+  const app = await createOriginalApp(f.p);
+  try {
+    await app.listen(0, "127.0.0.1");
+    const origin = await app.getUrl();
+    const workspace = await one(f.db, "SELECT public_id FROM workspaces WHERE kind='personal' AND owner_id=$1", [f.admin.id]);
+    const memberToken = await f.identity.login({ name: "member", password }, "fixture");
+    const send = (path: string, bytes: Buffer, token = f.token) => forward(
+      new Request("http://studio.test" + path, {
+        method: "POST",
+        headers: { cookie: "fm_session=" + token, "X-Workspace-Id": String(workspace.public_id), "Content-Type": "image/png" },
+        body: new Uint8Array(bytes),
+      }),
+      origin,
+    );
+    const width = 2500, height = 1800;
+    const raw = randomBytes(width * height * 4);
+    const bytes = await sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    assert.ok(bytes.length > 16 << 20);
+    const path = "/api/assets?kind=fusion-png";
+    const response = await send(path, bytes);
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.deepEqual([result.w, result.h, result.size, result.mime, result.converted], [width, height, bytes.length, "image/png", false]);
+    const image = await fetch(origin + "/media/" + result.id, { headers: { cookie: "fm_session=" + f.token } });
+    assert.equal(image.status, 200);
+    assert.ok(bytes.equals(Buffer.from(await image.arrayBuffer())));
+    const denied = await fetch(origin + "/media/" + result.id, { headers: { cookie: "fm_session=" + memberToken } });
+    assert.equal(denied.status, 404);
+    assert.equal((await send("/api/assets", bytes)).status, 413);
+    const captured = await send("/api/assets?kind=canvas-png", bytes);
+    assert.equal(captured.status, 200);
+    const largeFrame = await captured.json();
+    const frameFile = await fetch(origin + "/media/" + largeFrame.id, { headers: { cookie: "fm_session=" + f.token } });
+    assert.ok(bytes.equals(Buffer.from(await frameFile.arrayBuffer())));
+    assert.equal((await send(path, raw)).status, 400);
+    assert.equal((await send(path, Buffer.concat([f.bytes, Buffer.from("trailing bytes")]))).status, 400);
+    const oversized = await sharp({ create: { width: 8193, height: 16, channels: 3, background: "white" } }).png().toBuffer();
+    assert.equal((await send(path, oversized)).status, 400);
+    assert.equal((await send(path, f.bytes, memberToken)).status, 403);
+    await f.db.query("UPDATE storage_capacity SET quota=used");
+    assert.equal((await send(path, f.bytes)).status, 507);
+    assert.equal((await f.db.query("SELECT * FROM assets")).rows.length, 2);
+  } finally {
+    await app.close();
+    await f.cleanup();
   }
 });
 

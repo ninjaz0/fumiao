@@ -263,7 +263,6 @@ export function ComposerMenuContents({
   changeRefs,
   removePack,
   pickAssets,
-  openPacks,
   notify,
   reposition,
 }: {
@@ -278,7 +277,6 @@ export function ComposerMenuContents({
   changeRefs: (refs: string[], removed?: string) => void;
   removePack: (id: string) => void;
   pickAssets: () => void;
-  openPacks: () => void;
   notify: (message: string) => void;
   reposition: () => void;
 }) {
@@ -657,7 +655,7 @@ export function ComposerMenuContents({
                 const direct = refs.includes(id);
                 const asset = referenceAsset(state, id);
                 const refLabel = referenceLabel(state, id, selected);
-                const label = direct ? refLabel : `${refLabel} · 素材包`;
+                const label = direct ? refLabel : `${refLabel} · 历史参考`;
                 const options = h3Options(draft.h3);
                 return (
                   <Fragment key={id}>
@@ -767,12 +765,12 @@ export function ComposerMenuContents({
           {manage && !!packs.length && (
             <>
               <div className="popover-label" style={{ marginTop: 12 }}>
-                已导入素材包
+                历史参考
                 <span>{packs.length}</span>
               </div>
               <div className="reference-list">
                 {packs.map((pack) => {
-                  const packName = pack.name || "素材包";
+                  const packName = pack.name || "历史参考";
                   const cover = pack.media[0];
                   return (
                     <div
@@ -780,13 +778,7 @@ export function ComposerMenuContents({
                       className="reference-row"
                       data-pack={pack.id}
                     >
-                      <button
-                        type="button"
-                        className="ref-entry"
-                        data-act="asset-packs"
-                        title={packName}
-                        onClick={openPacks}
-                      >
+                      <span className="ref-entry" title={packName}>
                         {cover ? (
                           <ReferenceMedia
                             id={cover}
@@ -804,18 +796,18 @@ export function ComposerMenuContents({
                         >
                           {packName} · {pack.media.length} 张
                         </span>
-                      </button>
+                      </span>
                       <button
                         type="button"
                         className="quiet-button"
                         data-act="remove-pack"
                         data-key={pack.id}
-                        aria-label={`移除整包 ${packName}`}
-                        title="移除整包"
+                        aria-label={`移除历史参考 ${packName}`}
+                        title="移除这组参考"
                         style={{ whiteSpace: "nowrap", flex: "none" }}
                         onClick={() => removePack(pack.id)}
                       >
-                        移除整包
+                        移除
                       </button>
                     </div>
                   );
@@ -843,14 +835,6 @@ export function ComposerMenuContents({
               >
                 <Icon name="library" />
                 从资产选择
-              </button>
-              <button
-                className="menu-item"
-                data-act="asset-packs"
-                onClick={openPacks}
-              >
-                <Icon name="library" />
-                素材包{draft.packs?.length ? " · " + draft.packs.length : ""}
               </button>
               {form?.references.counts && (
                 <p className="h3-upload-note">

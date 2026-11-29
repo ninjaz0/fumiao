@@ -301,13 +301,149 @@ test("画布候选确认的是全部候选总价，分镜脚本文档信息不�
   assert.deepEqual((await f.db.query("SELECT input->'params' AS params FROM jobs WHERE catalog_id=$1", [f.model])).rows, [{ params: { n: 2 } }, { params: { n: 2 } }]);
 });
 
+test("画布多尺寸按接单时的目标像素交付，重试保持原价，输出尺寸不发送给提供方", async (t) => {
+  const f = await fixture(t);
+  const { OriginalCanvases } = await import("@fumiao/original-api/canvases.js");
+  const canvases = new OriginalCanvases(f.p);
+  const project = await canvases.create(f.member, { title: "多尺寸" });
+  const save = (revision: number, width: number, height: number) =>
+    canvases.save(f.member, project.id, {
+      expected_revision: revision,
+      title: "多尺寸",
+      document: {
+        nodes: [
+          {
+            id: "size",
+            type: "image",
+            x: 0,
+            y: 0,
+            prompt: "保留主体，重新构图",
+            params: { model: f.model },
+            output_size: { width, height },
+          },
+        ],
+        edges: [],
+      },
+    });
+  await assert.rejects(save(1, 3024, 3024));
+  await save(1, 1200, 1600);
+  const path = "/api/canvases/" + project.id;
+  const pre = await f.request(path + "/batch-precheck", {
+    expected_revision: 2,
+    node_ids: ["size"],
+    stages: ["image"],
+  });
+  assert.equal(pre.status, 200);
+  const submit = {
+    uid: randomUUID(),
+    expected_revision: 2,
+    price_revision: pre.body.price_revision,
+    expected_total_credits: pre.body.summary.exact_total_credits,
+    precheck_token: pre.body.precheck_token,
+    node_ids: ["size"],
+    stages: ["image"],
+  };
+  const batch = await f.request(path + "/batch-runs", submit);
+  assert.equal(batch.status, 200, JSON.stringify(batch.body));
+  const job = await one(f.db, "SELECT * FROM jobs WHERE public_id=$1", [
+    batch.body.submitted[0].job_id,
+  ]);
+  assert.deepEqual(job.input.canvasImageSize, { width: 1200, height: 1600 });
+  await save(2, 1920, 1080);
+  const png = await samplePng();
+  await new Executor(f.p, async (_url, init) => {
+    assert.doesNotMatch(String(init.body), /canvasImageSize|output_size/);
+    return imageResponse(png);
+  }).execute(job.id);
+  const asset = await one(
+    f.db,
+    "SELECT a.object_key,a.metadata,a.mime FROM assets a JOIN job_assets j ON j.asset_id=a.id WHERE j.job_id=$1 AND j.role='output'",
+    [job.id],
+  );
+  const delivered = await sharp(
+    await f.p.storage.read(asset.object_key),
+  ).metadata();
+  assert.deepEqual(
+    [
+      delivered.width,
+      delivered.height,
+      asset.metadata.width,
+      asset.metadata.height,
+    ],
+    [1200, 1600, 1200, 1600],
+  );
+  assert.equal(asset.mime, "image/png");
+  assert.deepEqual(
+    (await f.request(path + "/batch-runs", submit)).body,
+    batch.body,
+  );
+  assert.equal(
+    (
+      await one(
+        f.db,
+        "SELECT count(*)::int n FROM ledger WHERE job_id=$1 AND action='spend'",
+        [job.id],
+      )
+    ).n,
+    1,
+  );
+});
+
+test("商品套图的两种模板分别使用私有商品参考、独立提示词和已确认的像素交付", async (t) => {
+  const f = await fixture(t);
+  const { OriginalCanvases } = await import("@fumiao/original-api/canvases.js");
+  const canvases = new OriginalCanvases(f.p);
+  const project = await canvases.create(f.member, { title: "商品套图" });
+  const png = await samplePng();
+  const source = await f.p.upload(f.member, f.memberSpace.id, png, "image/png");
+  const { public_id } = await one(f.db, "SELECT public_id FROM assets WHERE id=$1", [source.id]);
+  const templates = ["白底图", "细节特写"];
+  const nodes = templates.map((name, i) => ({
+    id: "template-" + i, type: "image", x: 400, y: i * 400, title: name,
+    prompt: "为亚马逊商品制作" + name + "，文案使用英语。",
+    params: { model: f.model }, output_size: { width: 1728, height: 2304 },
+  }));
+  const saved = await canvases.save(f.member, project.id, { expected_revision: 1, title: project.title, document: {
+    nodes: [{ id: "product", type: "image", x: 0, y: 0, use_media: true, media_id: public_id }, ...nodes],
+    edges: nodes.map(n => ({ id: "ref-" + n.id, source: "product", target: n.id })),
+  } });
+  const path = "/api/canvases/" + project.id;
+  const selection = { expected_revision: saved.revision, stages: ["image"], node_ids: nodes.map(n => n.id) };
+  const pre = await f.request(path + "/batch-precheck", selection);
+  assert.equal(pre.status, 200);
+  assert.equal(pre.body.summary.exact_total_credits, "0.5");
+  const order = { ...selection, uid: randomUUID(), expected_total_credits: "0.5", price_revision: pre.body.price_revision,
+    precheck_token: pre.body.precheck_token, executable_keys: pre.body.executable_keys };
+  const accepted = await f.request(path + "/batch-runs", order);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.equal(accepted.body.submitted.length, 2);
+  const prompts = new Set<string>();
+  const executor = new Executor(f.p, async (url, init) => {
+    assert.equal(url.pathname, "/v1/images/edits");
+    const data = await new Response(Buffer.from(init.body!), { headers: init.headers }).formData();
+    prompts.add(String(data.get("prompt")));
+    assert.ok(png.equals(Buffer.from(await (data.get("image") as File).arrayBuffer())));
+    return imageResponse(png);
+  });
+  for (const task of accepted.body.submitted) {
+    const job = await one(f.db, "SELECT id FROM jobs WHERE public_id=$1", [task.job_id]);
+    await executor.execute(job.id);
+    const deliverable = await one(f.db, "SELECT a.object_key FROM assets a JOIN job_assets ja ON ja.asset_id=a.id WHERE ja.job_id=$1 AND ja.role='output'", [job.id]);
+    const info = await sharp(await f.p.storage.read(deliverable.object_key)).metadata();
+    assert.deepEqual([info.width, info.height], [1728, 2304]);
+    assert.equal((await one(f.db, "SELECT count(*)::int AS n FROM ledger WHERE job_id=$1 AND action='spend'", [job.id])).n, 1);
+  }
+  assert.deepEqual(prompts, new Set(nodes.map(n => n.prompt)));
+  assert.deepEqual((await f.request(path + "/batch-runs", order)).body, accepted.body);
+});
+
 test("原生画布提案的逐张报价、审批上限、预检与提交使用同一精确金额", async (t) => {
   const f = await fixture(t);
   const api = new OriginalModelAccess(f.identity);
   const { OriginalCanvases } = await import("@fumiao/original-api/canvases.js");
   const { OriginalCanvasRuns } =
     await import("@fumiao/original-api/canvas-runs.js");
-  const { OriginalAgentPolicies } =
+  const { OriginalAgentPolicies, OriginalCanvasProposals } =
     await import("@fumiao/original-api/proposals.js");
   await new OriginalAgentPolicies(f.p).set(f.member, {
     execution_policy: "propose_and_confirm",
@@ -355,7 +491,8 @@ test("原生画布提案的逐张报价、审批上限、预检与提交使用�
       },
     });
     const path = "/api/canvases/" + canvas.id;
-    const proposal = await f.request(path + "/proposals", {
+    const historical = new OriginalCanvasProposals(f.p);
+    const proposal = await historical.create(f.member, canvas.id, {
       title: "更新镜头",
       base_revision: 2,
       operations: [
@@ -363,19 +500,14 @@ test("原生画布提案的逐张报价、审批上限、预检与提交使用�
         { op: "update_node", id: "draw", patch: { title: "同一镜头" } },
       ],
     });
-    assert.equal(proposal.status, 200, JSON.stringify(proposal.body));
-    assert.equal(proposal.body.estimated_credits, Number(exact));
-    assert.equal(proposal.body.exact_estimated_credits, exact);
-    const applied = await f.request(
-      path + "/proposals/" + proposal.body.id + "/apply",
-      { expected_revision: 2 },
-    );
-    assert.equal(applied.status, 200, JSON.stringify(applied.body));
+    assert.equal(proposal.estimated_credits, Number(exact));
+    assert.equal(proposal.exact_estimated_credits, exact);
+    await historical.apply(f.member, canvas.id, proposal.id, { expected_revision: 2 });
     const scope = await one(
       f.db,
       `SELECT trim_scale(s.approved_credits)::text AS cap FROM agent_proposal_scopes s
       JOIN canvas_proposals p ON p.id=s.proposal_id WHERE p.public_id=$1`,
-      [proposal.body.id],
+      [proposal.id],
     );
     assert.equal(scope.cap, exact);
     const pre = await f.request(path + "/batch-precheck", {
@@ -388,7 +520,7 @@ test("原生画布提案的逐张报价、审批上限、预检与提交使用�
       ...f.member,
       agentAction: {
         source: "mcp" as const,
-        approvedProposalId: proposal.body.id,
+        approvedProposalId: proposal.id,
       },
     };
     const args = {
@@ -1707,3 +1839,144 @@ for (const scenario of [
     );
   });
 }
+
+test("融合画板继续编辑时，在途生成仍使用已报价的私有合成快照", async (t) => {
+  const f = await fixture(t);
+  const { OriginalCanvases } = await import("@fumiao/original-api/canvases.js");
+  const canvases = new OriginalCanvases(f.p);
+  const project = await canvases.create(f.member, { title: "融合样张" });
+  async function image(color: string) {
+    const bytes = await sharp({
+      create: { width: 96, height: 64, channels: 4, background: color },
+    })
+      .png()
+      .toBuffer();
+    const saved = await f.p.upload(
+      f.member,
+      f.memberSpace.id,
+      bytes,
+      "image/png",
+    );
+    const { public_id } = await one(
+      f.db,
+      "SELECT public_id FROM assets WHERE id=$1",
+      [saved.id],
+    );
+    return { bytes, id: public_id as string };
+  }
+  const photo = await image("#f09011");
+  const snapshot = await image("#51bb92");
+  const layer = {
+    id: "layer",
+    media: photo.id,
+    name: "原图",
+    kind: "image",
+    x: 0,
+    y: 0,
+    start: 0,
+    duration: 3,
+    volume: 1,
+    scale: 1,
+    opacity: 1,
+    hidden: false,
+  };
+  const result = {
+    id: "result",
+    type: "image",
+    x: 800,
+    y: 0,
+    prompt: "统一场景光影",
+    params: { model: f.model },
+  };
+  async function save(revision: number, preview: string) {
+    return canvases.save(f.member, project.id, {
+      expected_revision: revision,
+      title: "融合样张",
+      document: {
+        nodes: [
+          {
+            id: "board",
+            type: "image",
+            x: 0,
+            y: 0,
+            use_media: true,
+            media_id: preview,
+            workbench: {
+              kind: "layers",
+              fusion: { width: 96, height: 64, prompt: result.prompt },
+              ratio: "3:4",
+              items: [layer],
+            },
+          },
+          {
+            id: "snapshot",
+            type: "image",
+            x: 400,
+            y: 0,
+            use_media: true,
+            media_id: snapshot.id,
+          },
+          result,
+        ],
+        edges: [
+          { id: "e1", source: "board", target: "snapshot" },
+          { id: "e2", source: "snapshot", target: "result" },
+        ],
+      },
+    });
+  }
+  await save(1, snapshot.id);
+  const quote = await f.request("/api/quotes/batch", {
+    items: [
+      {
+        kind: "image",
+        model: f.model,
+        params: {},
+        count: 1,
+        refs: [snapshot.id],
+      },
+    ],
+  });
+  assert.equal(quote.status, 200);
+  const current = quote.body.items[0];
+  assert.ok(current.priced && current.allowed);
+  const candidate = {
+    uid: randomUUID(),
+    count: 1,
+    expected_revision: 2,
+    price_revision: quote.body.price_revision,
+    route_revision: current.route_revision,
+    price_revision_id: current.price_revision_id,
+    max_charge: current.exact_credits,
+  };
+  const path = "/api/canvases/" + project.id + "/nodes/result/candidates";
+  const stale = await f.request(path, { ...candidate, expected_refs: [photo.id] });
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  assert.equal((await one(f.db, "SELECT count(*)::int AS n FROM jobs WHERE catalog_id=$1", [f.model])).n, 0);
+  const accepted = await f.request(path, { ...candidate, expected_refs: [snapshot.id] });
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const job = await one(f.db, "SELECT id FROM jobs WHERE catalog_id=$1", [
+    f.model,
+  ]);
+  layer.x = 0.22;
+  await save(2, photo.id);
+  let calls = 0;
+  await new Executor(f.p, async (url, init) => {
+    calls++;
+    assert.equal(url.pathname, "/v1/images/edits");
+    const form = await new Response(Buffer.from(init.body!), {
+      headers: init.headers,
+    }).formData();
+    const file = form.get("image") as File;
+    assert.ok(snapshot.bytes.equals(Buffer.from(await file.arrayBuffer())));
+    return imageResponse(snapshot.bytes);
+  }).execute(job.id);
+  assert.equal(calls, 1);
+  assert.deepEqual((await f.request(path, candidate)).body, accepted.body);
+  const debit = await one(
+    f.db,
+    "SELECT count(*)::int AS n FROM ledger WHERE job_id=$1 AND action='spend'",
+    [job.id],
+  );
+  assert.equal(debit.n, 1);
+});

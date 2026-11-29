@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { canvasConflict } from "@fumiao/web-compat/director.js";
+import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
 import { api, ApiError } from "./api";
 import { draftEquals } from "./performance";
-import type { Draft, Project } from "./types";
+import { canvasResolution, type Draft, type Project } from "./types";
 const clone = <T>(v: T): T => structuredClone(v);
 type ScriptSaveGuard = { script_id: string; script_revision: number };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
@@ -32,6 +32,11 @@ export function useDocument(project: Project, userId: number) {
       const saved = JSON.parse(localStorage.getItem(key) || "null") as
         | { draft: Draft; revision: number; scriptGuard?: ScriptSaveGuard }
         | null;
+      // Older tabs could cache a provider's display label after switching models.
+      for (const node of saved?.draft?.document?.nodes ?? []) {
+        if (String(node.params?.resolution) === "原生")
+          node.params.resolution = canvasResolution(node.params.resolution);
+      }
       if (
         saved?.draft &&
         saved.draft.document.schemaVersion === 1 &&
@@ -53,6 +58,12 @@ export function useDocument(project: Project, userId: number) {
     serial = useRef(initial.current.dirty ? 1 : 0),
     ack = useRef(0);
   const hasUnsavedChanges = useCallback(() => serial.current !== ack.current, []);
+  // A pointer drag or inline text edit may hold unsaved input outside the document.
+  const localInteractions = useRef(0);
+  const deferRemoteRefresh = useCallback(() => {
+    localInteractions.current++;
+    return () => { localInteractions.current--; };
+  }, []);
   const [status, setStatus] = useState(
     initial.current.conflict
       ? "conflict"
@@ -150,13 +161,7 @@ export function useDocument(project: Project, userId: number) {
     },
     [apply, end],
   );
-  const flush = useCallback(async (expectedScriptRevision?: number): Promise<number> => {
-    if (expectedScriptRevision !== undefined && serial.current !== ack.current) {
-      const director = ref.current.document.director;
-      if (!director || director.script_revision !== expectedScriptRevision) throw new Error("本集剧本版本与同步预览不一致");
-      scriptGuard.current = { script_id: director.script_id, script_revision: expectedScriptRevision };
-      remember();
-    }
+  const flush = useCallback(async (): Promise<number> => {
     if (blocked.current) throw new Error("请先处理保存冲突");
     if (busy.current) {
       await busy.current;
@@ -198,11 +203,17 @@ export function useDocument(project: Project, userId: number) {
         return revision.current;
       })
       .catch((e) => {
-        const conflict =
-          e instanceof ApiError && e.status === 409 && e.message === canvasConflict;
-        const saveError = conflict
-          ? new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status)
-          : e;
+        let saveError = e;
+        let conflict = false;
+        if (e instanceof ApiError && e.status === 409) {
+          if (e.message === canvasConflict) {
+            conflict = true;
+            saveError = new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status);
+          } else if (guardMatchesDraft(guard, snapshot) && e.message === directorScriptConflict) {
+            conflict = true;
+            saveError = new ApiError("源剧本已更新，旧画布草稿保存在本机。可先下载本地副本，再重新载入画布。", e.status);
+          }
+        }
         if (alive.current) {
           if (conflict) {
             blocked.current = true;
@@ -227,6 +238,45 @@ export function useDocument(project: Project, userId: number) {
     }, 800);
     return () => clearTimeout(timer);
   }, [value, status, historyTick, flush]);
+  useEffect(() => {
+    let disposed = false, fetching = false;
+    function canReceive() {
+      return !disposed && !document.hidden && !blocked.current && !busy.current &&
+        !gesture.current && !localInteractions.current && serial.current === ack.current;
+    }
+    async function refresh() {
+      if (fetching || !canReceive()) return;
+      fetching = true;
+      const started = serial.current, version = revision.current;
+      try {
+        const update = await api<Project | {revision:number}>(
+          `/api/canvases/${project.id}/changes?since=${version}`,
+        );
+        if (!canReceive() || started !== serial.current || version !== revision.current ||
+            !("document" in update) || update.revision <= version) return;
+        ref.current = {title:update.title, document:update.document};
+        revision.current = update.revision;
+        // Restoring a whole snapshot from before this revision would erase another member's edits.
+        undo.current = []; redo.current = [];
+        setHistoryTick(n => n + 1);
+        setValue(ref.current);
+      } catch {
+        // Keep the last confirmed revision offline and resume on the next tick or focus.
+      } finally {
+        fetching = false;
+      }
+    }
+    const check = () => {void refresh();};
+    const interval = window.setInterval(check, 2500);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange",check);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange",check);
+    };
+  }, [project.id]);
   useEffect(() => {
     alive.current = true;
     const persistPending = () => {
@@ -261,6 +311,7 @@ export function useDocument(project: Project, userId: number) {
     };
   }, [remember]);
   const acceptRemote = (result: Project, expectedDraft: string, operation = "采用回答") => {
+    if (result.revision <= revision.current) return;
     if (JSON.stringify(ref.current) !== expectedDraft) {
       if (serial.current === ack.current) serial.current++;
       blocked.current = true; setStatus("conflict");
@@ -277,6 +328,20 @@ export function useDocument(project: Project, userId: number) {
     localStorage.removeItem(key);
     location.reload();
   };
+  const syncAssistantRevision = async (target: number) => {
+    if (target <= revision.current) return;
+    const before = JSON.stringify(ref.current);
+    const saved = await api<Project>(`/api/canvases/${project.id}`);
+    if (!alive.current || saved.revision <= revision.current) return;
+    if (hasUnsavedChanges() || blocked.current) {
+      blocked.current = true;
+      setStatus("conflict");
+      setError("助手已更新画布，本地修改已保留。");
+      remember();
+      throw new Error("助手已更新画布，本地修改已保留。");
+    }
+    acceptRemote(saved, before, "助手编辑");
+  };
   const leave = (url: string) => {
     allowUnload.current = true;
     location.assign(url);
@@ -285,6 +350,7 @@ export function useDocument(project: Project, userId: number) {
     value,
     ref,
     revision,
+    editVersion: serial,
     change,
     begin,
     end,
@@ -296,9 +362,11 @@ export function useDocument(project: Project, userId: number) {
     error,
     reload,
     acceptRemote,
+    syncAssistantRevision,
     canUndo: undo.current.length > 0,
     canRedo: redo.current.length > 0,
     dirty: hasUnsavedChanges(),
     hasUnsavedChanges,
+    deferRemoteRefresh,
   };
 }

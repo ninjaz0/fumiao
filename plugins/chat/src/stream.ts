@@ -72,6 +72,7 @@ export async function* parseChatStream(
       usage = record(truthy(item.usage) ? item.usage : {});
     yield {
       text: truthy(delta.content) ? delta.content : "",
+      ...(Array.isArray(delta.tool_calls) ? { toolCalls: delta.tool_calls } : {}),
       reason: Object.hasOwn(choice, "finish_reason")
         ? choice.finish_reason
         : null,
@@ -159,7 +160,10 @@ export const chatStreaming: ProviderPlugin = {
     const config = configFor(e),
       response = await chatHttp(new URL("chat/completions", config.baseUrl), {
         method: "POST",
-        body: chatPayload(e),
+        body: {
+          ...chatPayload(e),
+          ...(e.tools?.length ? { tools: e.tools } : {}),
+        },
         key: config.key,
         signal: e.signal,
         connectMs: 15000,

@@ -1,0 +1,1 @@
+../../../node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js

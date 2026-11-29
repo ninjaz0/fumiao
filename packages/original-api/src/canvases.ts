@@ -7,7 +7,7 @@ import { CanvasModels } from "@fumiao/platform/canvas-models.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { createTailFrameAsset } from "@fumiao/platform/tail-frame.js";
-import { cropGridCell } from "@fumiao/platform/grid-crop.js";
+import { cropGridCell, splitGrid } from "@fumiao/platform/grid-crop.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   canvasConflict,
@@ -20,6 +20,7 @@ import { archiveEntry, nativeOutputIndex, OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import {
   canvasGridCropFields,
+  canvasGridSplitFields,
   canvasNewFields,
   canvasExactRevisionFields,
   parseCanvasDocument,
@@ -174,6 +175,19 @@ export class OriginalCanvases {
       return this.publicProject(await this.project(sql, user, key), user);
     });
   }
+  async changes(user: Actor, key: string, since: string | null) {
+    requireValue(since !== null && /^\d{1,10}$/.test(since), 400, "画布版本无效");
+    requireValue(!key.includes("\0"), 404, "画布不存在或已删除");
+    return this.p.db.transaction(async (sql) => {
+      await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      const row = await one(sql,
+        "SELECT revision,workspace_id FROM documents WHERE public_id=$1 AND kind='canvas' AND NOT deleted", [key]);
+      requireValue(row, 404, "画布不存在或已删除");
+      await this.library.access(sql, user, {kind:"asset",row}, row.workspace_id);
+      if (row.revision === Number(since)) return {revision:row.revision};
+      return this.publicProject(await this.project(sql, user, key), user);
+    });
+  }
   private async limit(sql: Sql, wid: string) {
     await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       "canvas-space:" + wid,
@@ -226,20 +240,6 @@ export class OriginalCanvases {
         "INSERT INTO canvas_nodes(project_id,node) SELECT $1,unnest($2::text[])",
         [id, document.nodes.map((node) => node.id)],
       );
-  }
-  async importProject(
-    sql: Sql,
-    user: Actor,
-    workspace: string,
-    title: string,
-    raw: unknown,
-  ) {
-    await this.limit(sql, workspace);
-    const document = parseCanvasDocument(raw);
-    const row = await this.insert(sql, user, workspace, title, document);
-    await this.references(sql, user, row, document, null);
-    await this.nodes(sql, row.id, document);
-    return { id: String(row.public_id), title };
   }
   async create(user: Actor, value: unknown, selected?: string) {
     const body = parseBody(value, canvasNewFields, true),
@@ -525,6 +525,10 @@ export class OriginalCanvases {
         document.nodes
           .flatMap((n) => [
             n.media_id,
+            n.workbench?.scene?.panorama,
+            n.workbench?.rehearsal?.panorama,
+            ...(n.workbench?.items ?? []).map(i=>i.media),
+            ...(n.workbench?.takes ?? []).map(t=>t.media),
             ...(n.extension?.definition.outputs.flatMap((p) =>
               p.kind !== "text" && n.extension?.result
                 ? [n.extension.result[p.id]]
@@ -890,15 +894,8 @@ export class OriginalCanvases {
       };
     });
   }
-  /** F019: Crop a single cell from a 2x2 or 3x3 grid preview image node into a ready ref asset. */
-  async gridCrop(user: Actor, key: string, nodeId: string, value: unknown) {
-    const body = parseBody(value, canvasGridCropFields, true) as {
-      rows: 2 | 3;
-      cols: 2 | 3;
-      row: number;
-      col: number;
-    };
-    const source = await this.p.db.transaction(async (sql) => {
+  private async gridSource(user: Actor, key: string, nodeId: string) {
+    return this.p.db.transaction(async (sql) => {
       const project = await this.project(sql, user, key);
       const doc = parseCanvasDocument(canvasDocumentJson(project.document));
       const node = doc.nodes.find((n) => n.id === nodeId);
@@ -922,6 +919,7 @@ export class OriginalCanvases {
         project.workspace_id,
       );
       return {
+        ownerId: user.id,
         sourceAssetId: String(asset.id),
         sourcePublicId: String(asset.public_id),
         sourceObjectKey: String(asset.object_key),
@@ -929,9 +927,19 @@ export class OriginalCanvases {
         workspaceId: String(project.workspace_id),
       };
     });
+  }
+  async gridSplit(user: Actor, key: string, nodeId: string, value: unknown) {
+    const body = parseBody(value, canvasGridSplitFields, true) as {rows:number;cols:number;media_id:string};
+    const source = await this.gridSource(user,key,nodeId);
+    requireValue(source.sourcePublicId === body.media_id,409,"源图片已更换，请重新打开宫格切分");
+    const assets = await splitGrid(this.p,{...source,rows:body.rows,cols:body.cols});
+    return {cells:assets.map(({public_id:asset_id,width,height,row,col})=>({asset_id,width,height,row,col}))};
+  }
+  async gridCrop(user: Actor, key: string, nodeId: string, value: unknown) {
+    const body = parseBody(value, canvasGridCropFields, true) as {rows:2|3;cols:2|3;row:number;col:number};
+    const source = await this.gridSource(user,key,nodeId);
     const cropped = await cropGridCell(this.p, {
       ...source,
-      ownerId: user.id,
       rows: body.rows,
       cols: body.cols,
       row: body.row,

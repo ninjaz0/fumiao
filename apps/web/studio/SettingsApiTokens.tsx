@@ -19,13 +19,13 @@ type AgentPolicy = "plan_only" | "propose_and_confirm" | "auto_within_budget";
 
 const SCOPE_LABELS: Record<string, string> = {
   "canvas:read": "读取画布",
-  "canvas:propose": "提交画布提案",
+  "canvas:propose": "历史提案权限",
   "canvas:write": "修改画布/导出",
   "job:submit": "提交扣费生成任务",
   "job:read": "查询任务状态",
   "asset:read": "读取资产",
   "asset:write": "上传资产",
-  "pack:read": "读取素材包",
+  "pack:read": "读取历史素材包",
   "skill:read": "读取工作区技能",
   "skill:write": "编辑工作区技能",
   "mcp:use": "连接 MCP Server",
@@ -69,7 +69,6 @@ export function SettingsApiTokens({
   const [name, setName] = useState("Claude Code / Cursor MCP");
   const [selectedScopes, setSelectedScopes] = useState<string[]>([
     "canvas:read",
-    "canvas:propose",
     "pack:read",
     "job:read",
     "mcp:use",
@@ -206,7 +205,7 @@ export function SettingsApiTokens({
       <div className="ledger-card" style={cardStyle}>
         <h3>Agent 安全执行开关（防误烧费）</h3>
         <p className="console-description">
-          默认开启「只建图不烧费」，外部 MCP 与画布 Agent 仅可读取上下文与提交待审批提案，禁止直接扣费；用户本人在浏览器界面的主动生成不受影响。
+          这项策略控制外部工具提交付费生成任务的权限。使用画布 AI 创作助手时，视频报价会显示在对话中，由发起人确认生成。
         </p>
         <select
           aria-label="Agent 执行安全策略"
@@ -216,7 +215,7 @@ export function SettingsApiTokens({
           onChange={(e) => void savePolicy(e.target.value as AgentPolicy)}
         >
           <option value="plan_only">只建图不烧费（推荐）</option>
-          <option value="propose_and_confirm">提案人工批准后执行</option>
+          <option value="propose_and_confirm">仅执行历史已批准的提案</option>
           <option value="auto_within_budget">预算硬上限内自动执行</option>
         </select>
         {!hasActiveCapBudget && (

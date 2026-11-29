@@ -1,5 +1,11 @@
 import type { Asset, CanvasNode, Doc, H3Options } from "./types";
 
+export function initialVideoReferenceMode(ids: string[], hasLegacyPacks = false): H3Options {
+  return ids.length === 1 && !hasLegacyPacks
+    ? { mode: "frames", first_frame: ids[0], last_frame: null, video_audio: [] }
+    : { mode: "reference", video_audio: [] };
+}
+
 export function portableReferences(
   document: Doc,
   targetId: string,
@@ -78,7 +84,10 @@ export function portableReferences(
   };
 }
 
-export const h3MediaType=(id:string,assets:Asset[])=>assets.find(a=>a.id===id)?.kind==='ref_video'?'Video':assets.find(a=>a.id===id)?.kind==='ref_audio'?'Audio':'Picture';
+export const assetReferenceType=(a?:Asset)=>
+ a?.kind==='ref_video'||a?.kind==='video'||a?.mime?.startsWith('video/')?'Video':
+ a?.kind==='ref_audio'||a?.kind==='audio'||a?.mime?.startsWith('audio/')?'Audio':'Picture';
+export const h3MediaType=(id:string,assets:Asset[])=>assetReferenceType(assets.find(a=>a.id===id));
 export function h3TokenKey(type:string,index:number,ids:string[],assets:Asset[]) {return ids.filter(k=>h3MediaType(k,assets)===type)[index-1];}
 export function remapH3Prompt(prompt:string,before:string[],after:string[],assets:Asset[],frames?:H3Options) {
  return prompt.replace(/<(Picture|Video|Audio) (\d+)>/g,(_,type,n)=>{

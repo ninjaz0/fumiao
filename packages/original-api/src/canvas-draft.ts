@@ -1,3 +1,7 @@
+import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits.js";
+import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
+import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
+import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import { mediaQuoteFields } from "./drafts.js";
 import {
   canvasExtensionSchema,
@@ -115,6 +119,12 @@ export const canvasNodeFields: Fields = {
   tail_inherited: { kind: "boolean", strict: false, optional: true },
   dialogue_lines: { ...list(object(dialogueLineFields), 20), optional: true },
   parent_id: { ...identifier, nullable: true, optional: true },
+  edit_template: { kind: "boolean", strict: true, optional: true },
+  panoramic: { kind: "boolean", strict: true, optional: true },
+  animated_poster: { kind: "boolean", strict: true, optional: true },
+  poster_ratio: { kind: "float", strict: true, min: Number.MIN_VALUE, optional: true },
+  output_size: { kind: "dictionary", optional: true },
+  stack_collapsed: { kind: "boolean", strict: true, optional: true },
   generation_mode: {
     ...literal(["first_frame", "first_last_frame", "omni_ref", "grid_preview"]),
     optional: true,
@@ -125,13 +135,16 @@ export const canvasNodeFields: Fields = {
     nullable: true,
     optional: true,
   },
+  workbench: { kind: "dictionary", optional: true },
+  reference_order: { ...list(media,12), optional:true },
+  tags:{...list(literal(["mint","blue","purple","orange","yellow"]),5),optional:true},
   extra_params: { kind: "dictionary", nullable: true, optional: true },
   asset_packs: list(
     object({ id: media, revision: { ...integer(), min: 1 } }),
     9,
   ),
   id: identifier,
-  type: literal(["text", "image", "video", "sticky", "plugin", "group"]),
+  type: literal(["text", "image", "video", "audio", "sticky", "plugin", "group"]),
   extension: { kind: "dictionary", optional: true },
   title: text(80, ""),
   x: { kind: "float", min: -100000, max: 100000 },
@@ -154,7 +167,7 @@ export const canvasNodeFields: Fields = {
 };
 export const canvasDocumentFields: Fields = {
   schemaVersion: literal([1], 1),
-  nodes: list(object(canvasNodeFields), 400),
+  nodes: list(object(canvasNodeFields), canvasNodeLimit),
   edges: list(
     object({
       id: identifier,
@@ -163,7 +176,7 @@ export const canvasDocumentFields: Fields = {
       sourcePort: { ...text(32), optional: true },
       targetPort: { ...text(32), optional: true },
     }),
-    1200,
+    canvasEdgeLimit,
   ),
   shots: { ...list({ kind: "string" }, 200), nullable: true, default: null },
   director: {
@@ -274,6 +287,7 @@ export const canvasRunFields: Fields = {
 export const canvasCandidatesFields: Fields = {
   ...canvasRunFields,
   count: literal([1, 2], 1),
+  expected_refs: { kind: "list", item: media, max: 12, optional: true },
 };
 const batchStageField = literal(["image", "video", "narration", "dialogue"]);
 const directorBatchFields: Fields = {
@@ -330,6 +344,11 @@ export const canvasGridCropFields: Fields = {
   cols: literal([2, 3], 3),
   row: { ...integer(0), min: 0, max: 2 },
   col: { ...integer(0), min: 0, max: 2 },
+};
+export const canvasGridSplitFields: Fields = {
+  media_id: media,
+  rows: { ...integer(), min: 1, max: maxCanvasGridAxis },
+  cols: { ...integer(), min: 1, max: maxCanvasGridAxis },
 };
 export const batchQuoteItemFields: Fields = {
   refs: { kind: "list", item: media, max: 12, optional: true },
@@ -412,13 +431,22 @@ export type CanvasNode = {
   tail_inherited?: boolean;
   dialogue_lines?: DialogueLine[];
   parent_id?: string | null;
+  stack_collapsed?: boolean;
+  edit_template?: boolean;
+  panoramic?: boolean;
+  animated_poster?: boolean;
+  poster_ratio?: number;
+  output_size?: CanvasImageSize;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;
+  workbench?: Workbench;
+  reference_order?: string[];
+  tags?: string[];
   extra_params?: Record<string, unknown> | null;
   asset_packs: { id: string; revision: number }[];
   id: string;
-  type: "text" | "image" | "video" | "sticky" | "plugin" | "group";
+  type: "text" | "image" | "video" | "audio" | "sticky" | "plugin" | "group";
   extension?: CanvasExtension;
   title: string;
   x: number;
@@ -455,11 +483,25 @@ export function canvasDocumentValue(
 ): CanvasDocument {
   const result = { ...value };
   for (const node of result.nodes) {
+    requireValue(node.animated_poster === undefined || node.type === "video", 422, "动态海报须保存在视频节点上");
+    requireValue(node.poster_ratio === undefined || node.animated_poster === true, 422, "原图比例须保存在动态海报上");
+    if (node.output_size !== undefined) {
+      requireValue(
+        node.type === "image" && validCanvasImageSize(node.output_size),
+        422,
+        "图片输出尺寸无效",
+      );
+      node.output_size = {
+        width: node.output_size.width,
+        height: node.output_size.height,
+      };
+    }
     requireValue(
       (node.type === "plugin") === (node.extension !== undefined),
       422,
       "插件节点声明无效",
     );
+    if (node.workbench) requireValue(validWorkbench(node.workbench, node.type), 422, "画布工具参数无效");
     if (node.extension) {
       const parsed = canvasExtensionSchema.safeParse(node.extension);
       requireValue(parsed.success, 422, "插件节点参数无效");

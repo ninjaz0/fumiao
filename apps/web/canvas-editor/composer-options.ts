@@ -20,15 +20,6 @@ export const GRID_LAYOUT_OPTIONS: readonly SelectChoice<"2x2" | "3x3">[] = [
   { value: "3x3", label: "3×3" },
 ];
 
-export const TURNAROUND_VIEW_OPTIONS: readonly SelectChoice<
-  "sheet" | "front" | "side" | "back"
->[] = [
-  { value: "sheet", label: "三视图总表" },
-  { value: "front", label: "正面定妆" },
-  { value: "side", label: "侧面定妆" },
-  { value: "back", label: "背面定妆" },
-];
-
 export const CINEMATOGRAPHY_DIMENSIONS: readonly {
   key: keyof CinematographySpec;
   label: string;

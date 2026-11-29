@@ -1479,7 +1479,7 @@ test("原生画布建议在写入前校验业务对象，拒绝时没有提案�
   const canvas = (
     await f.request("POST", "/api/canvases", { title: "建议校验" })
   ).body;
-  const context = { project: canvas.id, expected_revision: canvas.revision };
+  const context = { project: canvas.id, expected_revision: canvas.revision, canvas_assistant:true };
   const { turnTools, executeChatTool } =
     await import("@fumiao/original-api/chat-tools.js");
   const spec = { model: f.model, text: "提议添加文字", context };
@@ -1496,7 +1496,7 @@ test("原生画布建议在写入前校验业务对象，拒绝时没有提案�
     store = new ChatExecution(f.chats),
     claim = await store.claim(turn.id);
   const tool = (await turnTools(f.db, turn.id, canvas.id)).get(
-    "fm_propose_canvas_changes",
+    "fm_edit_canvas",
   )!;
   const operation = {
     op: "add_node",
@@ -1505,15 +1505,14 @@ test("原生画布建议在写入前校验业务对象，拒绝时没有提案�
     text: "普通合成文字",
   };
   const args = {
-    title: "测试建议",
-    summary: "测试摘要",
+    base_revision: canvas.revision,
     operations_json: JSON.stringify([operation]),
   };
   const call = {
     type: "function" as const,
     id: "test",
     function: {
-      name: "fm_propose_canvas_changes",
+      name: "fm_edit_canvas",
       arguments: JSON.stringify(args),
     },
   };
@@ -1538,8 +1537,6 @@ test("原生画布建议在写入前校验业务对象，拒绝时没有提案�
   );
   assert.deepEqual(checked, {
     project_id: canvas.id,
-    title: args.title,
-    summary: args.summary,
     operations: [operation],
   });
   assert.equal(
@@ -1562,8 +1559,9 @@ test("原生画布建议在写入前校验业务对象，拒绝时没有提案�
   assert.equal(JSON.parse(accepted).ok, true);
   assert.equal(
     (await one(f.db, "SELECT count(*)::int AS n FROM canvas_proposals")).n,
-    1,
+    0,
   );
+  assert.equal((await f.request("GET", "/api/canvases/" + canvas.id)).body.revision, canvas.revision + 1);
 });
 
 test("原生执行器把同一凭据校验带入正规化后的提案，普通提案可正常交付", async (t) => {
@@ -1582,6 +1580,7 @@ test("原生执行器把同一凭据校验带入正规化后的提案，普通�
       ).body;
       const context = {
         project: canvas.id,
+        canvas_assistant: true,
         expected_revision: canvas.revision,
       };
       const spec = { model: f.model, text: "生成建议", context };
@@ -1605,9 +1604,9 @@ test("原生执行器把同一凭据校验带入正规化后的提案，普通�
                     type: "function",
                     id: "suggest",
                     function: {
-                      name: "fm_propose_canvas_changes",
+                      name: "fm_edit_canvas",
                       arguments: JSON.stringify({
-                        title: "正常建议",
+                        base_revision: canvas.revision,
                         operations_json: JSON.stringify([
                           { op: "add_node", type: "text", temp_id: "draft" },
                         ]),
@@ -1640,11 +1639,11 @@ test("原生执行器把同一凭据校验带入正规化后的提案，普通�
       );
       assert.equal(
         (await one(f.db, "SELECT count(*)::int AS n FROM canvas_proposals")).n,
-        guarded ? 0 : 1,
+        0,
       );
       assert.equal(
         (await f.request("GET", "/api/canvases/" + canvas.id)).body.revision,
-        canvas.revision,
+        guarded ? canvas.revision : canvas.revision + 1,
       );
     });
 });

@@ -391,7 +391,7 @@ export function parseBody(
       });
     } else {
       if (field.kind === "float") {
-        const n = floating(value);
+        const n = field.strict && typeof value !== "number" ? null : floating(value);
         if (n === null)
           issue(
             key,

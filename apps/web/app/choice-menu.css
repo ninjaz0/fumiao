@@ -7,7 +7,9 @@ html .fm-choice-trigger.fm-choice-trigger-wide {
 }
 
 html .fm-choice-trigger.fm-choice-trigger-chip {
-  min-width: 136px;
+  min-width: 0;
+  padding-inline: 8px;
+  gap: 4px;
 }
 
 html .fm-choice-trigger.fm-choice-trigger-count {

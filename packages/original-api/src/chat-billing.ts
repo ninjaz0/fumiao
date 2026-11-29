@@ -121,7 +121,12 @@ export async function prepareNativeChat(
   const messages = chatContext(rows, skills);
   const tools =
     (route.capabilities.tools ?? route.capabilities.names?.includes("tools"))
-      ? await availableChatTools(sql, actor.role, project)
+      ? await availableChatTools(
+          sql,
+          actor.role,
+          project,
+          JSON.parse(rows.at(-1)?.context || "{}").canvas_assistant === true,
+        )
       : new Map<string, FrozenTool>();
   const definitions = [...tools.values()].map((t) => t.model);
   const limits = chatLimit(

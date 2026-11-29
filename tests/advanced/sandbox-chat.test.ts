@@ -183,3 +183,28 @@ test("mapping receives only request fields and cannot redirect connection authen
   await assert.rejects(sandboxChat(m, wire.send), /其他连接的密钥/);
   assert.equal(wire.calls.length, 1);
 });
+
+test("Responses 未完成时不执行半截工具，官方工具模型不会向自定义地址发送请求", async () => {
+  const model = "gpt-6.2-sol";
+  const incomplete = {
+    type: "response.incomplete",
+    response: {
+      status: "incomplete",
+      incomplete_details: { reason: "max_output_tokens" },
+      output: [{ type: "function_call", call_id: "c1", name: "fm_edit_canvas", arguments: "{" }],
+      usage: { input_tokens: 12, output_tokens: 7 },
+    },
+  };
+  const wire = fixture("data: " + JSON.stringify(incomplete) + "\n\n");
+  const plugin = await sandboxChat(await published(), wire.send);
+  const request = { model, messages: [], signal, config: { provider: "openai", apiKey: "synthetic-only" } };
+  const chunks = await collect(plugin.chatStream!(request));
+  assert.equal(chunks.at(-1)?.reason, "length");
+  assert.equal(chunks.at(-1)?.toolCalls, undefined);
+  assert.deepEqual(chunks.at(-1)?.usage, { prompt_tokens: 12, completion_tokens: 7 });
+  await assert.rejects(
+    collect(plugin.chatStream!({ ...request, config: { ...request.config, baseUrl: "https://gateway.example/v1" } })),
+    /模型与服务连接不匹配/,
+  );
+  assert.equal(wire.calls.length, 1);
+});

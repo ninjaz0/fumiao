@@ -98,7 +98,8 @@ test(
         exact: true,
       });
       await expect(modeBtn).toBeVisible();
-      const initialWidth = (await modeBtn.boundingBox())?.width;
+      const initialBox = await modeBtn.boundingBox();
+      assert.ok(initialBox && initialBox.width < 120 && initialBox.height >= 32);
       await expect(modeBtn).toHaveAttribute("aria-expanded", "false");
       await modeBtn.click();
       const modeMenu = page.getByRole("listbox", { name: "分镜生成链路" });
@@ -114,7 +115,8 @@ test(
         exact: true,
       });
       await expect(modeGridBtn).toBeVisible();
-      assert.equal((await modeGridBtn.boundingBox())?.width, initialWidth);
+      const gridBox = await modeGridBtn.boundingBox();
+      assert.ok(gridBox && gridBox.width > initialBox.width && gridBox.height === initialBox.height);
       await expect(modeGridBtn).toHaveAttribute("aria-expanded", "false");
       await modeGridBtn.click();
       await expect(modeOptions).toHaveText(order);

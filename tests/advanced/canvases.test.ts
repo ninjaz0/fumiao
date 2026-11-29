@@ -726,10 +726,12 @@ test("Team editing retains personal privacy and concurrent revisions have one wi
   const f = await canvasesFixture();
   try {
     const privateCanvas = await f.canvases.create(f.member, {});
+    await assert.rejects(f.canvases.changes(f.admin, privateCanvas.id, "1"), {status:404});
     await assert.rejects(f.canvases.get(f.admin, privateCanvas.id), {
       status: 404,
     });
     const p = await f.canvases.create(f.admin, {}, String(f.team.public_id));
+    assert.deepEqual(await f.canvases.changes(f.member, p.id, "1"), {revision:1});
     const results = await Promise.allSettled(
       [f.admin, f.member].map((u, i) =>
         f.canvases.save(u, p.id, {

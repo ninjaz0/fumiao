@@ -25,6 +25,7 @@ import {
   type DialogContent,
 } from "./AssetDialog";
 import { PluginImport } from "./PluginImport";
+import { ToolCatalog } from "./ToolCatalog";
 import { Library, isOwner, useLibrary, type LibraryFilter } from "./Library";
 import { deleteAssetPrompt } from "./media-metadata";
 import type {
@@ -65,7 +66,6 @@ import { adminSettingsTabs, type SettingsTab } from "./settings-tabs";
 import {
   addImages,
   assignFrame,
-  checkImages,
   composerFeedback,
   estimateBody,
   ensureModel,
@@ -110,7 +110,7 @@ import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
 
-type Page = Exclude<Destination, "canvas"> | "settings";
+type Page = Exclude<Destination, "canvas"> | "settings" | "chat";
 type Detail = { job: number } | { image: string };
 type StudioMenu = Menu | ComposerMenu;
 const stateReadTimeout = 20_000;
@@ -294,7 +294,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     } else {
       const requested = url.searchParams.get("page");
       const entry = active.current?.studio_pages?.find(p => p.key === requested);
-      if (entry) setPage(entry.key);
+      if (requested === "tools" || requested === "chat") setPage(requested);
+      else if (entry) setPage(entry.key);
       return;
     }
     setPage("settings");
@@ -715,7 +716,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     openCanvas(event.currentTarget.pathname);
   }
 
-  function navigate(destination: Destination | "settings") {
+  function navigate(destination: Page | "canvas") {
     const space = active.current;
     if (!space || leaving.current) return;
     // Closing the phone drawer returns focus to its opener for keyboard users,
@@ -742,9 +743,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (destination === "library") library.redrawLibrary();
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
-    if (destination.startsWith("plugin:") || page.startsWith("plugin:")) {
+    const hasPageParam = (value: Page) =>
+      value === "tools" || value === "chat" || value.startsWith("plugin:");
+    if (hasPageParam(destination) || hasPageParam(page)) {
       const url = new URL(location.href);
-      if (destination.startsWith("plugin:"))
+      if (hasPageParam(destination))
         url.searchParams.set("page", destination);
       else url.searchParams.delete("page");
       history.replaceState(history.state, "", url);
@@ -1188,35 +1191,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     scrollAfterRender.current = () => scrollTo(0, referencePicking.scroll);
   }
 
-  async function changePacks(
-    action: (space: StudioState, session: DraftSession) => DraftSession,
-    reload = true,
-    close = true,
-  ) {
-    const before = active.current;
-    if (!before || busy.current.has("upload"))
-      throw new Error("图片正在上传，请稍候切换");
-    if (reload) await refresh();
-    const space = active.current;
-    const session = currentDraft.current;
-    if (!space || !session || !sameSpace(before, space) || leaving.current)
-      return;
-    const next = action(space, session);
-    if (next !== session)
-      updateDraft(
-        syncDraftReferences(
-          space,
-          space,
-          session,
-          next,
-          editor.current
-            ? (nextRefs) => editor.current!.reindex(nextRefs)
-            : undefined,
-        ),
-      );
-    if (close) setDialog(null);
-  }
-
   function removePack(id: string) {
     const space = active.current;
     const session = currentDraft.current;
@@ -1227,53 +1201,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         : undefined,
     });
     if (next !== session) updateDraft(next);
-  }
-
-  function openPacks() {
-    showDialog({
-      kind: "packs",
-      importImages: (ids) =>
-        changePacks((space, session) => addImages(space, session, ids)),
-      importPack: (pack: Pack) =>
-        changePacks((space, session) => {
-          if (frames(session.draft))
-            throw new Error("首尾帧模式请从素材包中选择图片");
-          const packs = [
-            ...(session.draft.packs || []).filter(({ id }) => id !== pack.id),
-            pack,
-          ];
-          checkImages(
-            space,
-            session,
-            packs.flatMap(({ media }) => media),
-            session.refs,
-          );
-          return { ...session, draft: { ...session.draft, packs } };
-        }),
-      removePack: (id) =>
-        changePacks(
-          (_, session) => ({
-            ...session,
-            draft: {
-              ...session.draft,
-              packs: session.draft.packs?.filter((pack) => pack.id !== id),
-            },
-          }),
-          false,
-        ),
-      deletePack: async (id) => {
-        const space = active.current;
-        const session = currentDraft.current;
-        if (!space || !session || leaving.current) return;
-        const next = removeDraftPack(space, session, id, {
-          allSnapshots: true,
-          reindexActive: editor.current
-            ? (nextRefs) => editor.current!.reindex(nextRefs)
-            : undefined,
-        });
-        if (next !== session) updateDraft(next);
-      },
-    });
   }
 
   function assetAction(
@@ -1810,6 +1737,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     </ComposerDock>
   );
   const favorite = (key: string, saved: boolean) => saveFavorites([key], saved);
+  const navigationPage = page === "chat" ? "tools" : page;
 
   if (expired) return <Auth loadingLogo={loadingLogo} expired />;
   return (
@@ -1822,7 +1750,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           >
             <Sidebar
               state={state}
-              page={page}
+              page={navigationPage}
               collapsed={collapsed}
               menu={menuShown && menu && !isComposerMenu(menu) ? menu : null}
               accountOpened={accountOpened}
@@ -1906,6 +1834,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       </div>
                     </section>
                   </div>
+                ) : page === "tools" ? (
+                  <ToolCatalog openChat={() => navigate("chat")} />
                 ) : page === "chat" ? (
                   <div id="chat-root">
                     <ChatWorkspace
@@ -1979,7 +1909,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       <PluginImport
                         key={state.workspace_id}
                         entries={state.plugin_importers}
-                        target="assets"
                         workspace={String(state.workspace_id)}
                         onImported={async ({ assets }) => {
                           const tabs = {
@@ -2044,7 +1973,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             </div>
             {narrowScreen && (
               <MobileTabBar
-                page={page}
+                page={navigationPage}
                 hidden={!!detail || keyboardOpen || !!referencePicking || composerExpanded}
                 inert={mobileDrawerOpen}
                 navigate={navigate}
@@ -2100,7 +2029,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         onClose={() => setDialog(null)}
         notify={notify}
         state={state}
-        session={session}
         onFavorite={favorite}
         onUse={useAsset}
         onDelete={deleteAsset}
@@ -2229,7 +2157,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             changeRefs={changeRefs}
             removePack={removePack}
             pickAssets={startPicking}
-            openPacks={openPacks}
             notify={notify}
             reposition={positionMenu}
           />

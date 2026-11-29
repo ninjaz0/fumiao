@@ -21,6 +21,7 @@ import {
   canvasDialogueRunFields,
   canvasExactRevisionFields,
   canvasGridCropFields,
+  canvasGridSplitFields,
   canvasPluginRunFields,
   canvasNewFields,
   canvasRunFields,
@@ -62,6 +63,7 @@ export const identityBodies: Record<string, Fields> = {
   canvasBatchPrecheck: canvasBatchPrecheckFields,
   canvasBatchRun: canvasBatchRunFields,
   canvasGridCrop: canvasGridCropFields,
+  canvasGridSplit: canvasGridSplitFields,
   batchQuote: batchQuoteFields,
   tokenCreate: tokenCreateFields,
   skillCreate: skillCreateFields,
@@ -225,6 +227,7 @@ export const canvasContracts: Contract[] = [
   { method: "GET", path: /^\/api\/canvases$/ },
   { method: "POST", path: /^\/api\/canvases$/, body: "canvasNew" },
   { method: "GET", path: /^\/api\/canvases\/[^/]+$/ },
+  { method: "GET", path: /^\/api\/canvases\/[^/]+\/changes$/ },
   { method: "PUT", path: /^\/api\/canvases\/[^/]+\/archive$/ },
   { method: "DELETE", path: /^\/api\/canvases\/[^/]+\/archive$/ },
   {
@@ -289,6 +292,11 @@ export const canvasContracts: Contract[] = [
   },
   {
     method: "POST",
+    path: /^\/api\/canvases\/[^/]+\/nodes\/[^/]+\/grid-split$/,
+    body: "canvasGridSplit",
+  },
+  {
+    method: "POST",
     path: /^\/api\/canvases\/[^/]+\/batch-precheck$/,
     body: "canvasBatchPrecheck",
   },
@@ -319,6 +327,7 @@ export const canvasContracts: Contract[] = [
   },
 ];
 export const identityContracts: Contract[] = [
+  { method: "POST", path: /^\/api\/assets\/[^/]+\/clip$/ },
   { method: "GET", path: /^\/api\/v1\/openapi\.json$/, public: true },
   { method: "GET", path: /^\/api\/tokens$/ },
   { method: "POST", path: /^\/api\/tokens$/, body: "tokenCreate" },
@@ -352,21 +361,13 @@ export const identityContracts: Contract[] = [
     literalQuery: { kind: { choices: ["video", "audio"] } },
   },
   { method: "GET", path: /^\/api\/asset-packs$/ },
-  { method: "POST", path: /^\/api\/asset-packs$/, body: "packDraft" },
-  { method: "PUT", path: /^\/api\/asset-packs\/([^/]+)$/, body: "packDraft" },
+  { method: "POST", path: /^\/api\/asset-packs$/ },
+  { method: "PUT", path: /^\/api\/asset-packs\/([^/]+)$/ },
   { method: "DELETE", path: /^\/api\/asset-packs\/([^/]+)$/ },
   { method: "POST", path: /^\/api\/asset-packs\/([^/]+)\/lock$/ },
   { method: "POST", path: /^\/api\/asset-packs\/([^/]+)\/unlock$/ },
-  {
-    method: "PUT",
-    path: /^\/api\/asset-packs\/([^/]+)\/scope$/,
-    body: "packScope",
-  },
-  {
-    method: "POST",
-    path: /^\/api\/asset-packs\/([^/]+)\/turnaround$/,
-    body: "packTurnaround",
-  },
+  { method: "PUT", path: /^\/api\/asset-packs\/([^/]+)\/scope$/ },
+  { method: "POST", path: /^\/api\/asset-packs\/([^/]+)\/turnaround$/ },
   { method: "GET", path: /^\/api\/workspace\/scripts$/ },
   {
     method: "POST",
@@ -542,9 +543,6 @@ export function validateIdentityRequest(
         [
           "createInvite",
           "updateInvite",
-          "packDraft",
-          "packScope",
-          "packTurnaround",
           "canvasNew",
           "canvasSave",
           "canvasRun",

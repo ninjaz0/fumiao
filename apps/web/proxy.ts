@@ -120,7 +120,7 @@ export async function proxy(request: NextRequest) {
     .get("content-security-policy")!
     .replace(
       "script-src 'self'",
-      `script-src 'self' 'nonce-${nonce}'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+      `script-src 'self' 'nonce-${nonce}'${editor ? " 'wasm-unsafe-eval'" : ""}${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
     );
   const headers = new Headers(request.headers);
   headers.set("x-nonce", nonce);

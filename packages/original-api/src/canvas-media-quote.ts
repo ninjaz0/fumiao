@@ -106,7 +106,8 @@ export async function canvasMediaQuotes(
         } else {
           connectedTexts.push(txt);
         }
-      } else if (srcKind === "image") {
+      } else if (srcKind === "image" || srcKind === "audio" || srcKind === "video") {
+        if (src.workbench?.kind === "subject" && pythonStrip(src.prompt)) connectedTexts.push(pythonStrip(src.prompt));
         const media = src.extension
           ? src.extension.result?.[edge.sourcePort ?? ""]
           : await canvases.mediaForNode(sql, projectId, src);

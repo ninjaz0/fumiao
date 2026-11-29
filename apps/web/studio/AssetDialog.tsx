@@ -11,25 +11,13 @@ import { Icon } from "./Icon";
 import { isOwner } from "./Library";
 import { PREVIEW_LABELS, assetMetadataItems } from "./media-metadata";
 import type { SettingsDialogPresentation } from "./settings-admin";
-import "./asset-packs.css";
-import { AssetPacks } from "../canvas-editor/AssetPacks";
 import {
   assetDownloadFilename,
-  packReferences,
   type Asset,
-  type DraftSession,
-  type Pack,
   type StudioState,
 } from "./state";
 
 export type DialogContent =
-  | {
-      kind: "packs";
-      importImages: (ids: string[]) => Promise<void>;
-      importPack: (pack: Pack) => Promise<void>;
-      removePack: (id: string) => Promise<void>;
-      deletePack?: (id: string) => Promise<void>;
-    }
   | {
       kind: "plugin-action";
       entry: MenuEntry;
@@ -104,7 +92,6 @@ export function AssetDialog({
   onClose,
   notify,
   state,
-  session,
   onFavorite,
   onUse,
   onDelete,
@@ -114,7 +101,6 @@ export function AssetDialog({
   onClose: () => void;
   notify: (message: string) => void;
   state: StudioState | null;
-  session: DraftSession | null;
   onFavorite?: (key: string, saved: boolean) => void;
   onUse?: (id: string) => string | null | undefined;
   onDelete?: (id: string, button: HTMLButtonElement) => void;
@@ -271,26 +257,6 @@ export function AssetDialog({
       <div id="dialog-body">
         {content?.kind === "settings" && (
           <Fragment key={content.version}>{content.body}</Fragment>
-        )}
-        {content?.kind === "packs" && state && session && (
-          <>
-            <h2 id="modal-heading">素材包</h2>
-            <div id="asset-packs-host">
-              {dialog && (
-                <AssetPacks
-                  workspace={state.workspace_id}
-                  userId={state.me.id}
-                  admin={state.me.role === "admin"}
-                  selected={session.draft.packs}
-                  imageRefs={packReferences(session)}
-                  onImportImages={content.importImages}
-                  onImportPack={content.importPack}
-                  onRemovePack={content.removePack}
-                  onDeletePack={content.deletePack}
-                />
-              )}
-            </div>
-          </>
         )}
         {dialog?.content.kind === "preview" &&
           (() => {

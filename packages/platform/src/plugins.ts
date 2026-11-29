@@ -1,4 +1,5 @@
 import { sandboxRequest } from "./sandbox-request.js";
+import { configuredChatModels } from "@fumiao/plugin-sdk/chat.js";
 import type { chatHttp } from "@fumiao/plugin-sdk/chat-transport.js";
 import { sandboxChat } from "./sandbox-chat.js";
 import { nodeStudioPlugin } from "./node-studio-policy.js";
@@ -789,9 +790,8 @@ export function connectionModels(
     400,
     "连接配置不符合插件要求",
   );
-  return plugin.manifest.models.filter(
-    (m) => !provider || provider.models.includes(m.id),
-  );
+  const allowed = provider && configuredChatModels(provider, config);
+  return plugin.manifest.models.filter((m) => !allowed || allowed.includes(m.id));
 }
 export function canonical(value: any): string {
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";

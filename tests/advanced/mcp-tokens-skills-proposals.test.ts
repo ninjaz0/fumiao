@@ -12,11 +12,53 @@ import {
   parseSkillMarkdown,
 } from "@fumiao/original-api/skills.js";
 import {
+  applyCanvasProposalOps,
   OriginalAgentPolicies,
   OriginalCanvasProposals,
 } from "@fumiao/original-api/proposals.js";
+import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { canvasRunsFixture } from "../helpers/canvas-runs.js";
+
+test("partial assistant edits retain script bindings, shot settings and the current soundtrack", () => {
+  const source = parseCanvasDocument({
+    nodes: [
+      {
+        id: "shot",
+        type: "video",
+        x: 0,
+        y: 0,
+        cinematography: { shot_size: "中景", lighting: "日光" },
+        extra_params: {
+          script_doc_id: "script1",
+          effects: { bloom: 2, grain: 10 },
+        },
+      },
+    ],
+    edges: [],
+    bgm: { asset_id: "a".repeat(32), volume: 0.7, ducking: false, loop: true },
+  });
+  const { document } = applyCanvasProposalOps(source, [
+    {
+      op: "update_node",
+      id: "shot",
+      patch: {
+        cinematography: { lighting: "月光" },
+        extra_params: { effects: { grain: 2 } },
+      },
+    },
+    { op: "set_canvas", bgm: { volume: 0.25 } },
+  ]);
+  assert.deepEqual(document.nodes[0].cinematography, {
+    shot_size: "中景",
+    lighting: "月光",
+  });
+  assert.deepEqual(document.nodes[0].extra_params, {
+    script_doc_id: "script1",
+    effects: { bloom: 2, grain: 2 },
+  });
+  assert.deepEqual(document.bgm, { ...source.bgm, volume: 0.25 });
+});
 
 /** Builds a minimal valid single-file ZIP archive in memory (supports stored or deflated). */
 function makeZip(entries: { name: string; content: Buffer; deflate?: boolean }[]): Buffer {
@@ -273,15 +315,11 @@ test("F018 + F031 + F012 Proposal-based Canvas Agent, plan_only safety guardrail
 
     // 3. tools/list returns all 8 tools
     const toolsList = await mcpCall("tools/list", {}, { "mcp-session-id": sessionId! });
-    assert.equal(toolsList.body.result.tools.length, 8);
+    assert.equal(toolsList.body.result.tools.some((tool: {name:string}) => tool.name === "propose_canvas_patch"), false);
 
-    // 4. propose_canvas_patch via MCP creates a pending proposal (0 wallet charge, canvas untouched!)
-    const proposeRes = await mcpCall(
-      "tools/call",
-      {
-        name: "propose_canvas_patch",
-        arguments: {
-          project_id: project.id,
+    const retired = await mcpCall("tools/call", {name:"propose_canvas_patch", arguments:{project_id:project.id}}, {"mcp-session-id":sessionId!});
+    assert.equal(JSON.parse(retired.body.result.content[0].text).status, 410);
+    const createdProp = await proposals.create(f.admin, project.id, {
           title: "新增两镜开场",
           summary: "添加一个文案节点和一个视频镜头并连线",
           operations: [
@@ -306,12 +344,7 @@ test("F018 + F031 + F012 Proposal-based Canvas Agent, plan_only safety guardrail
             { op: "add_edge", source: "txt-1", target: "vid-1" },
             { op: "set_shots", shots: ["vid-1"] },
           ],
-        },
-      },
-      { "mcp-session-id": sessionId! },
-    );
-    assert.equal(proposeRes.body.result.isError, false);
-    const createdProp = proposeRes.body.result.structuredContent;
+        });
     assert.equal(createdProp.status, "pending");
     assert.ok(createdProp.estimated_credits >= 0);
 

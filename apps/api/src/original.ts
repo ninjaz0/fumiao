@@ -196,6 +196,11 @@ class OriginalApi {
   getCanvas(@Req() req: AuthRequest, @Param("key") key: string) {
     return this.canvases.get(req.actor, key);
   }
+  @Get("api/canvases/:key/changes")
+  canvasChanges(@Req() req: AuthRequest, @Param("key") key: string) {
+    const since = new URL(req.originalUrl, "http://localhost").searchParams.get("since");
+    return this.canvases.changes(req.actor, key, since);
+  }
   @Put("api/canvases/:key/archive")
   archiveCanvas(@Req() req: AuthRequest, @Param("key") key: string) {
     return this.setCanvasArchived(req, key, true);
@@ -353,6 +358,11 @@ class OriginalApi {
   ) {
     return this.canvases.gridCrop(req.actor, key, node, body);
   }
+  @Post("api/canvases/:key/nodes/:node/grid-split")
+  @HttpCode(200)
+  splitCanvasGrid(@Req() req:AuthRequest,@Param("key") key:string,@Param("node") node:string,@Body() body:unknown) {
+    return this.canvases.gridSplit(req.actor,key,node,body);
+  }
   @Post("api/canvases/:key/batch-precheck")
   @HttpCode(200)
   precheckCanvasBatch(
@@ -386,33 +396,9 @@ class OriginalApi {
   ) {
     return this.proposals.list(req.actor, key);
   }
-  @Post("api/canvases/:key/proposals")
-  @HttpCode(200)
-  createCanvasProposal(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Body() body: unknown,
-  ) {
-    return this.proposals.create(req.actor, key, body);
-  }
-  @Post("api/canvases/:key/proposals/:pid/apply")
-  @HttpCode(200)
-  applyCanvasProposal(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Param("pid") pid: string,
-    @Body() body: unknown,
-  ) {
-    return this.proposals.apply(req.actor, key, pid, body);
-  }
-  @Post("api/canvases/:key/proposals/:pid/reject")
-  @HttpCode(200)
-  rejectCanvasProposal(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Param("pid") pid: string,
-  ) {
-    return this.proposals.reject(req.actor, key, pid);
+  @Post(["api/canvases/:key/proposals", "api/canvases/:key/proposals/:pid/apply", "api/canvases/:key/proposals/:pid/reject"])
+  retiredCanvasProposal(): never {
+    throw new DomainError(410, "画布提案箱已下线，请使用画布中的 AI 创作助手");
   }
   @Get("api/chat/config") chatConfig(@Req() req: AuthRequest) {
     return new OriginalChatSettings(this.identity.p).config(
@@ -607,9 +593,17 @@ class OriginalApi {
   setAgentPolicy(@Req() req: AuthRequest, @Body() body: unknown) {
     return this.agentPolicies.set(req.actor, body, this.selected(req));
   }
+  @Post("api/assets/:key/clip")
+  editClip(@Req() req: AuthRequest, @Param("key") key:string, @Body() body:unknown, @Res() res:Response) {
+    return this.media.editClip(req.actor,key,this.selected(req),body,req,res);
+  }
   @Post("api/assets")
   @HttpCode(200)
   upload(@Req() req: AuthRequest, @Res({ passthrough: true }) res: Response) {
+    const kind=new URL(req.originalUrl,"http://localhost").searchParams.get("kind");
+    if (kind === "edited-audio" || kind === "edited-video")
+      return new OriginalReferences(this.identity.p).upload(req.actor, req, res, kind === "edited-audio" ? "audio" : "video", "canvas-edit");
+    if (kind==="audio" || kind==="video") return new OriginalReferences(this.identity.p).upload(req.actor,req,res,kind,"canvas");
     return this.uploads.asset(req.actor, req, res);
   }
   @Put("api/me/avatar")
@@ -625,49 +619,17 @@ class OriginalApi {
   @Get("api/asset-packs") listPacks(@Req() req: AuthRequest) {
     return this.packs.list(req.actor, this.selected(req));
   }
-  @Post("api/asset-packs")
-  @HttpCode(200)
-  createPack(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.packs.save(req.actor, body, this.selected(req));
+  @Post(["api/asset-packs", "api/asset-packs/:key/lock", "api/asset-packs/:key/unlock", "api/asset-packs/:key/turnaround"])
+  retiredPackAction(): never {
+    throw new DomainError(410, "素材包功能已下线，可直接上传或选择参考素材");
   }
-  @Put("api/asset-packs/:key")
-  updatePack(
-    @Req() req: AuthRequest,
-    @Body() body: unknown,
-    @Param("key") key: string,
-  ) {
-    return this.packs.save(req.actor, body, this.selected(req), key);
+  @Put(["api/asset-packs/:key", "api/asset-packs/:key/scope"])
+  updateRetiredPack(): never {
+    return this.retiredPackAction();
   }
   @Delete("api/asset-packs/:key")
-  deletePack(@Req() req: AuthRequest, @Param("key") key: string) {
-    return this.packs.remove(req.actor, key, this.selected(req));
-  }
-  @Post("api/asset-packs/:key/lock")
-  @HttpCode(200)
-  lockPack(@Req() req: AuthRequest, @Param("key") key: string) {
-    return this.packs.setLock(req.actor, key, true, this.selected(req));
-  }
-  @Post("api/asset-packs/:key/unlock")
-  @HttpCode(200)
-  unlockPack(@Req() req: AuthRequest, @Param("key") key: string) {
-    return this.packs.setLock(req.actor, key, false, this.selected(req));
-  }
-  @Put("api/asset-packs/:key/scope")
-  setPackScope(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Body() body: unknown,
-  ) {
-    return this.packs.setScope(req.actor, key, body, this.selected(req));
-  }
-  @Post("api/asset-packs/:key/turnaround")
-  @HttpCode(200)
-  packTurnaround(
-    @Req() req: AuthRequest,
-    @Param("key") key: string,
-    @Body() body: unknown,
-  ) {
-    return this.packs.turnaround(req.actor, key, body, this.selected(req));
+  deleteRetiredPack(): never {
+    return this.retiredPackAction();
   }
   @Get("api/workspace/scripts")
   listWorkspaceScripts(@Req() req: AuthRequest) {

@@ -19,7 +19,6 @@ import {
 } from "@fumiao/platform/plugin-import-files.js";
 import { hash, DomainError, requireValue } from "@fumiao/platform/security.js";
 import { OriginalIdentity } from "./identity.js";
-import { OriginalCanvases } from "./canvases.js";
 
 const available = `FROM studio_packages p JOIN studio_package_releases r USING(id,version)
  WHERE p.installed AND p.enabled AND NOT p.removing AND r.package->'contributes' ? 'importers'`;
@@ -36,7 +35,11 @@ export async function importersFor(
     importerSchema
       .array()
       .parse(row.items)
-      .filter((d) => d.audience === "member" || actor.role === "admin")
+      .filter(
+        (d) =>
+          d.target === "assets" &&
+          (d.audience === "member" || actor.role === "admin"),
+      )
       .map(({ program, ...item }) => ({
         ...item,
         plugin: row.id,
@@ -69,6 +72,7 @@ async function definition(
     403,
     "无权使用此导入器",
   );
+  requireValue(item.target === "assets", 410, "导入画布功能已下线");
   return { item, grants };
 }
 export class PluginImports {
@@ -151,7 +155,7 @@ export class PluginImports {
       const origins = grants.hostCapabilities.includes("http")
         ? (grants.http?.origins ?? [])
         : [];
-      const plan = parseImportPlan(item.target, raw, origins);
+      const plan = parseImportPlan("assets", raw, origins);
       const result = await prepareImportFiles(
         plan.assets,
         origins,
@@ -184,29 +188,6 @@ export class PluginImports {
               signal,
             );
             const output: ImportResult = { assets };
-            if (plan.target === "canvas") {
-              const ids = new Map(assets.map((a) => [a.key, a.id]));
-              const nodes = plan.canvas.nodes.map(
-                ({ image, references, ...node }) => ({
-                  ...node,
-                  ...(image && { media_id: ids.get(image), use_media: true }),
-                  ...(references && {
-                    params: { h3_refs: references.map((ref) => ids.get(ref)) },
-                  }),
-                }),
-              );
-              output.canvas = await new OriginalCanvases(this.p).importProject(
-                sql,
-                actor,
-                space.id,
-                plan.canvas.title,
-                {
-                  nodes,
-                  edges: plan.canvas.edges,
-                  shots: plan.canvas.shots ?? null,
-                },
-              );
-            }
             await sql.query(
               "INSERT INTO studio_action_receipts(plugin_id,workspace_id,actor_id,request_id,fingerprint,response) VALUES($1,$2,$3,$4,$5,$6)",
               [...key, fingerprint, JSON.stringify(output)],
@@ -238,7 +219,7 @@ export class PluginImports {
       if (error instanceof DomainError) throw error;
       if (["P1001", "P1002"].includes((error as { code?: string }).code ?? ""))
         throw new DomainError(507, "空间不足，请先清理素材或作品");
-      throw new DomainError(422, "导入失败，请检查来源内容、素材和画布结构");
+      throw new DomainError(422, "导入失败，请检查来源内容和素材");
     }
   }
 }

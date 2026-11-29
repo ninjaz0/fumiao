@@ -244,8 +244,8 @@ test("CanvasWorkspace background audio promotion passes history=false and gates 
   );
   assert.match(
     src,
-    /directorAudioPromotion[\s\S]{0,160}changeDirectorDocument\([^,]+,\s*false\)/,
-    "directorAudioPromotion effect must pass history=false to changeDirectorDocument",
+    /directorAudioPromotion[\s\S]{0,160}changeCanvasDocument\([^,]+,\s*false\)/,
+    "directorAudioPromotion effect must pass history=false to changeCanvasDocument",
   );
   assert.match(
     src,

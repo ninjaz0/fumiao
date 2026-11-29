@@ -1,0 +1,322 @@
+.cv-dialog.wb-oncanvas:has(.wb-portrait-editor) {
+  overflow: visible;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+}
+.wb-oncanvas:has(.wb-portrait-editor) > .dialog-head:not(:focus-within) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.wb-portrait-editor {
+  --panel-height: 348px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  color: var(--cv-text);
+}
+.wb-portrait-editor.is-texture {
+  --panel-height: 548px;
+}
+.wb-portrait-source {
+  display: block;
+  height: clamp(32px, min(31dvh, 100dvh - var(--panel-height) - 64px), 350px);
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 5px;
+}
+.wb-portrait-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  position: relative;
+  box-sizing: border-box;
+  width: min(600px, 100%);
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--cv-surface, white);
+  box-shadow: 0 8px 32px #17171710;
+  font-size: 13px;
+}
+.is-texture .wb-portrait-panel {
+  width: min(720px, 100%);
+  gap: 16px;
+}
+.wb-portrait-panel h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+.wb-portrait-panel header p {
+  margin: 2px 0 0;
+  color: var(--cv-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.wb-portrait-body {
+  display: grid;
+  grid-template-columns: minmax(0, 240fr) minmax(0, 304fr);
+  gap: 24px;
+}
+.is-texture .wb-portrait-body {
+  grid-template-columns: minmax(0, 320fr) minmax(0, 344fr);
+}
+.wb-portrait-figure {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--cv-soft, #f3f3f3);
+}
+.is-texture .wb-portrait-figure {
+  aspect-ratio: 320/460;
+}
+.wb-portrait-example {
+  width: 100%;
+  height: 100%;
+  background-repeat: no-repeat;
+}
+.is-texture .wb-portrait-example {
+  background-size: 600% 200%;
+}
+.is-expression .wb-portrait-example {
+  background-size: 500% 500%;
+}
+.wb-portrait-strength {
+  display: flex;
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #251f1faa;
+  backdrop-filter: blur(10px);
+}
+.wb-portrait-strength button {
+  flex: 1;
+  height: 36px;
+  border-radius: 7px;
+  color: white;
+  font-size: 12px;
+}
+.wb-portrait-strength button[aria-pressed="true"] {
+  background: #ffffff2d;
+}
+.wb-portrait-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-self: start;
+  min-width: 0;
+}
+.wb-portrait-presets button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 64px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  text-align: left;
+  color: inherit;
+}
+.wb-portrait-presets button small {
+  display: block;
+  margin-top: 3px;
+  color: var(--cv-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.wb-portrait-presets button:hover,
+.wb-portrait-presets button[aria-pressed="true"] {
+  background: var(--cv-hover, #eee);
+}
+.wb-emotions {
+  display: grid;
+  grid-template-rows: repeat(5, 1fr) 24px;
+  min-width: 0;
+}
+.wb-emotion-row,
+.wb-emotion-scale {
+  display: grid;
+  grid-template-columns: 36px repeat(5, minmax(0, 1fr));
+  align-items: start;
+}
+.wb-emotion-row button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  color: inherit;
+}
+.wb-emotion-row .wb-emotion-label {
+  justify-content: start;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-emotion-dot::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cv-text);
+  opacity: 0.34;
+  transition:
+    transform 0.13s ease,
+    opacity 0.13s ease;
+}
+.wb-emotion-row[data-active] .wb-emotion-dot::before,
+.wb-emotion-dot:nth-child(2)::before {
+  opacity: 1;
+}
+.wb-emotion-dot:hover::before {
+  transform: scale(1.4);
+  opacity: 1;
+}
+.wb-emotion-dot[aria-pressed="true"]::before {
+  width: 24px;
+  height: 24px;
+  background: var(--cv-soft, #f5f5f5);
+  border: 1px solid var(--cv-line);
+}
+.wb-emotion-scale {
+  color: var(--cv-muted);
+  font-size: 12px;
+  text-align: center;
+  align-items: end;
+  padding-bottom: 7px;
+}
+.wb-emotion-scale span:first-child {
+  grid-column: 2;
+}
+.wb-emotion-scale span:last-child {
+  grid-column: -2;
+}
+.wb-portrait-panel footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+.is-texture .wb-portrait-panel footer {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  max-width: calc(50% - 8px);
+  z-index: 1;
+}
+.wb-portrait-panel footer select {
+  min-width: 0;
+  max-width: 130px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  background: var(--cv-surface);
+  cursor: pointer;
+}
+.wb-portrait-panel footer button {
+  min-height: 32px;
+  padding: 0 10px;
+  color: inherit;
+  border-radius: 8px;
+}
+.wb-portrait-panel footer .primary {
+  min-width: 58px;
+  color: var(--cv-surface, white);
+  background: var(--cv-text, #181818);
+}
+.wb-portrait-panel footer button:disabled {
+  opacity: 0.4;
+}
+.wb-portrait-panel footer [role="alert"],
+.wb-portrait-price {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--cv-muted);
+}
+@media (min-width: 761px) and (min-height: 650px) {
+  .cv-dialog.wb-oncanvas:has(.wb-portrait-editor.is-expression) {
+    transform: translateY(12px);
+  }
+  .cv-dialog.wb-oncanvas:has(.wb-portrait-editor.is-texture) {
+    margin-block: auto 16px;
+  }
+  .is-texture .wb-portrait-source {
+    transform: translateY(min(90px, 9dvh));
+  }
+}
+@media (max-width: 760px), (max-height: 649px) {
+  .cv-dialog.wb-oncanvas:has(.wb-portrait-editor) {
+    overflow-y: auto;
+  }
+  .wb-portrait-panel {
+    border-radius: 14px;
+  }
+  .wb-portrait-body {
+    gap: 12px;
+  }
+  .is-texture .wb-portrait-panel footer {
+    position: static;
+    max-width: 100%;
+  }
+}
+@media (max-width: 520px) {
+  .wb-portrait-editor {
+    gap: 8px;
+  }
+  .wb-portrait-source {
+    max-height: 18dvh;
+  }
+  .wb-portrait-panel,
+  .is-texture .wb-portrait-panel {
+    padding: 12px;
+    gap: 10px;
+  }
+  .wb-portrait-body,
+  .is-texture .wb-portrait-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .wb-portrait-figure {
+    height: min(22dvh, 155px);
+    justify-self: center;
+  }
+  .is-texture .wb-portrait-figure {
+    height: min(26dvh, 185px);
+  }
+  .wb-portrait-strength button {
+    height: 25px;
+  }
+  .wb-portrait-presets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wb-portrait-presets button {
+    height: auto;
+    min-height: 42px;
+    padding: 5px 7px;
+  }
+  .wb-portrait-presets small {
+    line-height: 1.2;
+  }
+  .wb-emotions {
+    grid-template-rows: repeat(5, 28px) 20px;
+  }
+  .wb-emotion-row button {
+    height: 27px;
+  }
+  .wb-emotion-scale {
+    padding-bottom: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-emotion-dot::before {
+    transition: none;
+  }
+}
