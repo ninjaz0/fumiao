@@ -127,7 +127,40 @@ export async function verifyGuidedImage(
     "人像质感",
     "表情调节",
   ]);
-  await verifyColorGrade(page,source,toolbar,read);
+  await verifyColorGrade(page, source, toolbar, read);
+  await toolbar.getByRole("button", { name: "超清", exact: true }).click();
+  const upscale = page.getByRole("dialog", { name: "超清", exact: true });
+  await upscale.getByRole("button", { name: "超清模式" }).click();
+  await upscale.getByRole("button", { name: /基础超清/ }).click();
+  await expect(upscale.getByText("✦ 0", { exact: true })).toBeVisible();
+  await upscale.getByRole("button", { name: "确认", exact: true }).click();
+  await expect
+    .poll(async () =>
+      (await read()).document.nodes.some(
+        (n) => n.title.endsWith(" · 超清") && n.media_id,
+      ),
+    )
+    .toBeTruthy();
+  const basicGraph = (await read()).document;
+  const basicNode = basicGraph.nodes.find((n) => n.title.endsWith(" · 超清"))!;
+  assert.ok(
+    basicGraph.edges.some(
+      (e) => e.source === source.id && e.target === basicNode.id,
+    ),
+  );
+  assert.deepEqual(
+    await page.evaluate(async (id) => {
+      const im = new Image();
+      im.src = "/media/" + id;
+      await im.decode();
+      return [im.naturalWidth, im.naturalHeight];
+    }, basicNode.media_id!),
+    [840, 640],
+  );
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await picture.click({ position: { x: 20, y: 20 } });
+
   await toolbar.getByRole("button", { name: "全景", exact: true }).click();
   const panorama = page.getByRole("dialog", { name: "全景取景" });
   await expect(
@@ -507,6 +540,50 @@ export async function verifyGuidedImage(
         postedGraph!.document.edges.some(
           (e) => e.source === source.id && e.target === panoNode.id,
         ),
+    );
+    await routed.locator(".canvas-workspace").focus();
+    await routed.keyboard.press("Escape");
+    await routed.keyboard.press("Shift+1");
+    await routed
+      .locator('.react-flow__node[data-id="' + source.id + '"]')
+      .click({ position: { x: 20, y: 20 } });
+    await routed.getByRole("button", { name: "超清", exact: true }).click();
+    const upscale = routed.getByRole("dialog", { name: "超清", exact: true });
+    await expect(
+      upscale.getByRole("button", { name: "超清分辨率 2K" }),
+    ).toBeVisible();
+    await upscale.getByRole("button", { name: "细节生成程度" }).click();
+    const detail = upscale.getByRole("slider", { name: "细节生成程度" });
+    await expect(detail).toHaveValue("50");
+    await detail.fill("78");
+    await upscale.getByRole("button", { name: "细节生成程度" }).click();
+    await upscale.getByRole("button", { name: "超清分辨率 2K" }).click();
+    await expect(
+      upscale.getByRole("button", { name: "8K", exact: true }),
+    ).toBeDisabled();
+    await upscale.getByRole("button", { name: "2K", exact: true }).click();
+    await expect(upscale.getByText("✦ 2.5", { exact: true })).toBeVisible();
+    const next = routed.waitForRequest(
+      (r) =>
+        new URL(r.url()).pathname.endsWith("/candidates") &&
+        r.method() === "POST",
+    );
+    await upscale.getByRole("button", { name: "生成", exact: true }).click();
+    const smart = await next;
+    const enhanced = postedGraph!.document.nodes.find(
+      (n) => n.id === new URL(smart.url()).pathname.split("/").at(-2),
+    );
+    assert.ok(
+      enhanced?.prompt.includes("78/100") &&
+        enhanced.params.resolution === "2K" &&
+        postedGraph!.document.edges.some(
+          (e) => e.source === source.id && e.target === enhanced.id,
+        ),
+    );
+    assert.equal(smart.postDataJSON().max_charge, "2.5");
+    assert.equal(smart.postDataJSON().expected_revision, postedGraph!.revision);
+    console.log(
+      "PASS free 2× image upscale, requested detail and exact provider resolution, priced and revision-bound smart generation",
     );
     console.log(
       "PASS flat image converted into a referenced, quoted 720-degree panorama job",
