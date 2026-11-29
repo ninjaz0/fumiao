@@ -29,6 +29,7 @@ export function useImageEditGeneration(
   width: number,
   height: number,
   enabled: boolean,
+  preferredSizes?: readonly string[],
 ) {
   const [selection, setSelection] = useState<string | undefined>(undefined);
   const [size, setSize] = useState("");
@@ -48,14 +49,19 @@ export function useImageEditGeneration(
     (best, r) => (distance(r) < distance(best) ? r : best),
     ratios[0] || "1:1",
   );
+  const field = form?.fields.resolution;
+  const effectiveSize =
+    size ||
+    (!form?.nativeResolution &&
+      preferredSizes?.find((option) => field?.enum?.includes(option))) ||
+    "";
   const params = form
     ? normalizeForm(
         form,
-        size ? { ratio, resolution: size } : { ratio },
-        size ? "resolution" : undefined,
+        effectiveSize ? { ratio, resolution: effectiveSize } : { ratio },
+        effectiveSize ? "resolution" : undefined,
       )
     : { ratio };
-  const field = form?.fields.resolution;
   const rules = form && evaluateFormConstraints(form, params);
   const resolutions =
     !form?.nativeResolution && rules?.fields.resolution?.visible

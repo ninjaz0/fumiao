@@ -28,6 +28,15 @@ export async function verifyColorGrade(
       Array.from(el.getContext("2d")!.getImageData(15, 15, 1, 1).data),
     );
   await expect.poll(async () => (await pixel())[3]).toBe(255);
+  const sourceCard = page.locator(
+    '.react-flow__node[data-id="' + source.id + '"]',
+  );
+  await expect(sourceCard).toHaveCSS("opacity", "0");
+  const track = panel.getByRole("slider", { name: "色温", exact: true });
+  assert.notEqual(
+    await track.evaluate((el) => getComputedStyle(el).backgroundImage),
+    "none",
+  );
   const original = await pixel();
   await panel.getByRole("spinbutton", { name: "色温数值" }).fill("60");
   await expect.poll(pixel).not.toEqual(original);

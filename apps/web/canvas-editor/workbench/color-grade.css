@@ -111,7 +111,7 @@
   aspect-ratio: 1.35;
   overflow: hidden;
   border-radius: 7px;
-  background: var(--cv-soft);
+  background: var(--cv-soft, #f3f3f3);
 }
 .wb-grade-presets canvas,
 .wb-grade-assets img {
@@ -279,10 +279,10 @@
   border-radius: 5px;
   background: linear-gradient(
     to right,
-    var(--cv-soft) var(--range-start),
+    var(--cv-soft, #f3f3f3) var(--range-start),
     var(--cv-line) var(--range-start),
     var(--cv-line) var(--range-end),
-    var(--cv-soft) var(--range-end)
+    var(--cv-soft, #f3f3f3) var(--range-end)
   );
 }
 .wb-grade-slider input[type="range"]::-webkit-slider-thumb {
@@ -439,7 +439,7 @@
   min-height: 0;
   height: 100%;
   border-radius: 8px;
-  background: var(--cv-soft);
+  background: var(--cv-soft, #f3f3f3);
 }
 .wb-grade-import-button {
   max-width: 100%;
@@ -530,5 +530,14 @@
 @media (prefers-reduced-motion: no-preference) {
   .wb-grade-panel {
     animation: wb-angle-appear 150ms ease-out;
+  }
+}
+
+.wb-grade-slider > span {
+  white-space: nowrap;
+}
+@media (min-height: 800px) {
+  .cv-dialog.wb-oncanvas:has(.wb-color-editor) {
+    transform: translateY(clamp(0px, calc((100dvh - 800px) / 6), 16px));
   }
 }

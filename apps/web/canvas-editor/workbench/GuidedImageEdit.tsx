@@ -20,7 +20,7 @@ import {
 } from "./image-guidance";
 
 export type GuidedTool =
-  "智能改图" | "消除笔" | "扩图" | "智能多尺寸" | "超清";
+  "智能改图" | "消除笔" | "扩图" | "智能多尺寸";
 const markTools = [
   ["标记", MapPin],
   ["画笔", Brush],
@@ -68,7 +68,7 @@ export function GuidedImageEdit({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [ratio, setRatio] = useState("原比例"),
-    [factor, setFactor] = useState(tool === "超清" ? 2 : 1.5);
+    [factor, setFactor] = useState(1.5);
   const [dimensions, setDimensions] = useState({ w: 1.5, h: 1.5 }),
     [anchor, setAnchor] = useState({ x: 0.5, y: 0.5 });
   const [strokes, setStrokes] = useState<GuideMark[]>([]),
@@ -120,9 +120,6 @@ export function GuidedImageEdit({
       height = Math.max(sh, sw / aspect) * (expand ? factor : 1);
       width = height * aspect;
     }
-  } else if (tool === "超清") {
-    width *= factor;
-    height *= factor;
   }
   const cap = Math.min(
     1,
@@ -496,18 +493,6 @@ export function GuidedImageEdit({
             </label>
           ))}
         </div>
-      )}
-      {tool === "超清" && (
-        <label>
-          放大倍率
-          <select value={factor} onChange={(e) => setFactor(+e.target.value)}>
-            {[1.5, 2, 3, 4].map((n) => (
-              <option key={n} value={n}>
-                {n}x
-              </option>
-            ))}
-          </select>
-        </label>
       )}
       {error && <p role="alert">{error}</p>}
       <div className="dialog-actions wb-guided-prompt">

@@ -1,0 +1,181 @@
+.cv-dialog.wb-oncanvas:has(.wb-upscale-editor) {
+  overflow: visible;
+  max-height: none;
+  padding: 0;
+  transform: translateY(clamp(-98px, -10dvh, -38px));
+}
+.wb-oncanvas:has(.wb-upscale-editor) > .dialog-head:not(:focus-within) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.wb-upscale-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.wb-upscale-source {
+  display: block;
+  height: min(36.8dvh, 440px);
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 5px;
+}
+.wb-upscale-bar {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--cv-line);
+  background: var(--cv-surface);
+  border-radius: 12px;
+  color: var(--cv-text);
+  box-shadow: 0 5px 20px #0001;
+  font-size: 13px;
+}
+.wb-upscale-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-align: left;
+  white-space: nowrap;
+  color: inherit;
+}
+.wb-upscale-bar button:is(:hover, [aria-expanded="true"]) {
+  background: var(--cv-hover);
+}
+.wb-upscale-bar button:disabled {
+  opacity: 0.43;
+  cursor: default;
+}
+.wb-upscale-bar .primary {
+  min-width: 80px;
+  height: 32px;
+  background: var(--cv-text);
+  color: var(--cv-surface);
+}
+.wb-upscale-entry {
+  position: relative;
+}
+.wb-upscale-entry + .wb-upscale-entry:before,
+.wb-upscale-note:before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: 30%;
+  height: 40%;
+  width: 1px;
+  background: var(--cv-line);
+}
+.wb-upscale-note,
+.wb-upscale-price {
+  position: relative;
+  padding: 0 8px;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-upscale-note {
+  min-width: 135px;
+}
+.wb-upscale-pop {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 8px);
+  left: 0;
+  box-sizing: border-box;
+  min-width: 132px;
+  max-width: min(280px, 85vw);
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--cv-surface);
+  box-shadow: 0 4px 24px #0002;
+  border: 1px solid var(--cv-line);
+}
+.wb-upscale-pop strong,
+.wb-upscale-pop label {
+  display: block;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.wb-upscale-pop.modes {
+  width: 270px;
+}
+.wb-upscale-pop.modes button,
+.wb-upscale-pop.sizes button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+}
+.wb-upscale-pop.modes button > span {
+  flex: 1;
+  min-width: 0;
+}
+.wb-upscale-pop button[aria-pressed="true"] {
+  background: var(--cv-hover);
+}
+.wb-upscale-pop small {
+  display: block;
+  color: var(--cv-muted);
+  font-size: 12px;
+  white-space: normal;
+}
+.wb-upscale-pop select {
+  margin: 5px 8px;
+  max-width: calc(100% - 16px);
+}
+.wb-upscale-pop.detail {
+  width: 235px;
+}
+.wb-upscale-pop.detail > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+}
+.wb-upscale-pop input {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--cv-text);
+}
+.wb-upscale-pop output {
+  min-width: 24px;
+  text-align: center;
+}
+.wb-upscale-editor > p {
+  font-size: 12px;
+  color: var(--cv-text);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--cv-surface);
+}
+@media (max-width: 650px) {
+  .wb-upscale-bar {
+    flex-wrap: wrap;
+  }
+  .wb-upscale-note {
+    min-width: 0;
+  }
+  .wb-upscale-pop.detail,
+  .wb-upscale-pop.sizes {
+    left: auto;
+    right: 0;
+  }
+  .wb-upscale-pop {
+    max-width: 75vw;
+  }
+  .wb-upscale-source {
+    max-height: 35dvh;
+  }
+}

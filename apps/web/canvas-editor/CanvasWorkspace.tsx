@@ -201,6 +201,7 @@ import {
   studioFingerprint,
 } from "./performance";
 
+const UpscaleEdit=dynamic(()=>import("./workbench/UpscaleEdit").then(m=>m.UpscaleEdit),{ssr:false});
 const ColorGradeEdit=dynamic(()=>import("./workbench/ColorGradeEdit").then(m=>m.ColorGradeEdit),{ssr:false});
 const MultiAngleEdit=dynamic(()=>import("./workbench/MultiAngleEdit").then(m=>m.MultiAngleEdit),{ssr:false});
 const GuidedImageEdit=dynamic(()=>import("./workbench/GuidedImageEdit").then(m=>m.GuidedImageEdit),{ssr:false});
@@ -2200,7 +2201,7 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
-  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool|"多角度"|"全景"|"图片调色";viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool|"多角度"|"全景"|"图片调色"|"超清";viewport:{x:number;y:number;zoom:number}}|null>(null);
   const colorSessions=useRef(new Map<string,ColorGradeSession>());
   const [gradePicker,setGradePicker]=useState<{accept:(media:string)=>void;viewport:{x:number;y:number;zoom:number}}|null>(null);
   function beginGradePick(accept:(media:string)=>void) {
@@ -2222,25 +2223,38 @@ export function CanvasWorkspace({
   const activeGuide=useRef(guided);
   activeGuide.current=guided;
   useEffect(() => {
-    if (guided?.tool !== "多角度" || windowSize.w <= 760) return;
-    const root = workspaceRef.current;
-    const dialog = root?.querySelector<HTMLDialogElement>('dialog[aria-label="多角度编辑"]');
+    if (!guided || gradePicker || !["多角度","图片调色","超清"].includes(guided.tool)) return;
+    const orbit=guided.tool==="多角度";
+    if (orbit && windowSize.w<=760) return;
+    const root=workspaceRef.current;
+    const dialog=root?.querySelector<HTMLDialogElement>('dialog[aria-label="'+(orbit?"多角度编辑":guided.tool)+'"]');
     if (!root || !dialog) return;
-    const node = guided.source;
-    const align = () => {
-      const box = dialog.getBoundingClientRect(), screen = root.getBoundingClientRect();
-      if (!dialog.open || box.height < 200 || activeGuide.current !== guided) return;
-      const zoom = Math.max(0.15, Math.min(1, 120 / node.height, (screen.width - managerInset - 96) / node.width));
-      void flow.setViewport({
-        zoom,
-        x: box.left - screen.left + box.width / 2 - (node.x + node.width / 2) * zoom,
-        y: box.top - screen.top - 16 - (node.y + node.height) * zoom,
-      }, cameraMotion());
+    const {source}=guided;
+    const selector=guided.tool==="超清"?".wb-upscale-source":".wb-color-preview canvas";
+    let preview:Element|null=null;
+    const align=()=>{
+      if(!dialog.open || activeGuide.current!==guided)return;
+      const screen=root.getBoundingClientRect();
+      const box=(orbit?dialog:preview)?.getBoundingClientRect();
+      if(!box || box.width<1 || box.height<(orbit?200:1))return;
+      const zoom=orbit?Math.max(.15,Math.min(1,120/source.height,(screen.width-managerInset-96)/source.width)):
+        Math.max(.15,Math.min(4,box.width/source.width,box.height/source.height));
+      const centerY=orbit?box.top-16-source.height*zoom/2:box.top+box.height/2;
+      void flow.setViewport({zoom,
+        x:box.left-screen.left+box.width/2-(source.x+source.width/2)*zoom,
+        y:centerY-screen.top-(source.y+source.height/2)*zoom,
+      },cameraMotion());
     };
-    const observer = new ResizeObserver(align);
+    const observer=new ResizeObserver(align);
     observer.observe(dialog);
-    return () => observer.disconnect();
-  }, [guided, flow, managerInset, windowSize.w, windowSize.h]);
+    const findPreview=()=>{
+      const next=dialog.querySelector(selector);
+      if(next && next!==preview){if(preview)observer.unobserve(preview);preview=next;observer.observe(next)}
+    };
+    const children=new MutationObserver(findPreview);
+    if(!orbit){findPreview();children.observe(dialog,{childList:true,subtree:true})}
+    return ()=>{observer.disconnect();children.disconnect()};
+  }, [guided, gradePicker, flow, managerInset, windowSize.w, windowSize.h]);
   const [poseInput,setPoseInput]=useState<{source:CanvasNode;media:string}|null>(null);
   const [suggestion,setSuggestion]=useState<{id:string;text:string}>();
   const visualReading=useRef<AbortController|null>(null);
@@ -2662,10 +2676,10 @@ export function CanvasWorkspace({
       setGuided({
         source,
         media,
-        tool: label as GuidedTool | "多角度" | "全景" | "图片调色",
+        tool: label as GuidedTool | "多角度" | "全景" | "图片调色" | "超清",
         viewport: flow.getViewport(),
       });
-      if (label === "多角度" || label === "全景") return;
+      if (["多角度","全景","图片调色","超清"].includes(label)) return;
       const zoom = Math.min(
         2,
         ((windowSize.w - managerInset) * 0.78) / source.width,
@@ -3702,7 +3716,7 @@ export function CanvasWorkspace({
       className="canvas-workspace"
       data-surface={surface}
       data-manager-open={managerInset > 0 || undefined}
-      data-image-editing={guided && !gradePicker ? "" : undefined}
+      data-image-editing={guided && !gradePicker && guided.tool!=="多角度" && guided.tool!=="全景" ? "" : undefined}
       data-grade-picking={gradePicker ? "" : undefined}
       data-arranging={arranging || undefined}
       data-graph-hidden={!graphVisible || undefined}
@@ -5163,6 +5177,7 @@ export function CanvasWorkspace({
         setGuided(null);
       }}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          guided.tool === "超清" ? <UpscaleEdit media={guided.media} title={guided.source.title} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "图片调色" ? <ColorGradeEdit key={guided.media} media={guided.media} title={guided.source.title} assets={assetItems} pickCanvas={beginGradePick} save={saveGuided}
             initial={colorSessions.current.get(guided.source.id)} remember={settings=>colorSessions.current.set(guided.source.id,settings)}/> :
           guided.tool === "多角度" ? <MultiAngleEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :

@@ -1871,7 +1871,7 @@ span.fm-grid-cell {pointer-events:none;}
 .wb-expand-handle.at-e,.wb-expand-handle.at-ne,.wb-expand-handle.at-se{left:100%;}
 .wb-expand-handle.at-ne,.wb-expand-handle.at-sw{cursor:nesw-resize;}
 .wb-expand-handle.at-nw,.wb-expand-handle.at-se{cursor:nwse-resize;}
-.canvas-workspace[data-image-editing] .react-flow__node.selected {visibility:hidden;}
+.canvas-workspace[data-image-editing] .react-flow__node.selected {opacity:0;pointer-events:none;}
 .cv-dialog.wb-oncanvas {
   width:min(850px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 64px);
   padding:12px;border:0;background:transparent;box-shadow:none;overflow-y:auto;
