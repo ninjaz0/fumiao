@@ -25,6 +25,7 @@ import {
   type DialogContent,
 } from "./AssetDialog";
 import { PluginImport } from "./PluginImport";
+import { ToolCatalog } from "./ToolCatalog";
 import { Library, isOwner, useLibrary, type LibraryFilter } from "./Library";
 import { deleteAssetPrompt } from "./media-metadata";
 import type {
@@ -65,6 +66,7 @@ import { adminSettingsTabs, type SettingsTab } from "./settings-tabs";
 import {
   addImages,
   assignFrame,
+  changeCreation,
   checkImages,
   composerFeedback,
   estimateBody,
@@ -97,6 +99,7 @@ import {
   writeDraft,
   writeDraftBackup,
   type Asset,
+  type Draft,
   type DraftSession,
   type FrameSlot,
   type Pack,
@@ -294,7 +297,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     } else {
       const requested = url.searchParams.get("page");
       const entry = active.current?.studio_pages?.find(p => p.key === requested);
-      if (entry) setPage(entry.key);
+      if (requested === "tools") setPage("tools");
+      else if (entry) setPage(entry.key);
       return;
     }
     setPage("settings");
@@ -742,9 +746,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (destination === "library") library.redrawLibrary();
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
-    if (destination.startsWith("plugin:") || page.startsWith("plugin:")) {
+    const hasPageParam = (value: Page) =>
+      value === "tools" || value.startsWith("plugin:");
+    if (hasPageParam(destination) || hasPageParam(page)) {
       const url = new URL(location.href);
-      if (destination.startsWith("plugin:"))
+      if (hasPageParam(destination))
         url.searchParams.set("page", destination);
       else url.searchParams.delete("page");
       history.replaceState(history.state, "", url);
@@ -1104,6 +1110,24 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function openHomeComposer() {
     showDetail(null);
     setPage("home");
+    expandComposer();
+    scrollAfterRender.current = () => {
+      scrollTo(0, 0);
+      focusEditor();
+    };
+  }
+
+  function openCreationTool(kind: Draft["kind"]) {
+    const space = active.current;
+    const draft = currentDraft.current;
+    if (!space || !draft || leaving.current) return;
+    if (busy.current.has("upload")) {
+      notify("图片正在上传，请稍候切换");
+      return;
+    }
+    const next = changeCreation(space, draft, kind);
+    if (next !== draft) updateDraft(next, { keepSubmitId: true });
+    navigate("home");
     expandComposer();
     scrollAfterRender.current = () => {
       scrollTo(0, 0);
@@ -1906,6 +1930,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       </div>
                     </section>
                   </div>
+                ) : page === "tools" ? (
+                  <ToolCatalog create={openCreationTool} navigate={navigate} />
                 ) : page === "chat" ? (
                   <div id="chat-root">
                     <ChatWorkspace
