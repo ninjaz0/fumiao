@@ -104,6 +104,9 @@ for (const { id, archive, archiveDigest, sandboxBuild } of releases) {
     const bytes = await readFile(join(root, "package/legacy-2.0.0.fmplugin.json"));
     if (hash(bytes) !== "2472ea9dae334bf15e9fee4c105bb2f2cbab8ed22913abad7ccf1b633932bd4d")
       throw Error("Published sandbox package digest mismatch: " + id);
+    const prior = await readFile(join(root, "package/legacy-2.1.0.fmplugin.json"));
+    if (hash(prior) !== "cae5f4d784006df49b0472a660b27c77e82ee5fe407d676f025c4c5980962e4c")
+      throw Error("Published 2.1.0 chat package digest mismatch");
   }
   if (id === "muse") {
     const bytes = await readFile(join(root, "package/legacy-2.0.0.fmplugin.json"));
@@ -140,7 +143,7 @@ for (const { id, archive, archiveDigest, sandboxBuild } of releases) {
       version: file.version,
       notes:
         id === "compatible-chat"
-          ? "创作对话支持调用已启用的插件工具"
+          ? "OpenAI 官方 GPT-6.2 Sol 以高思考强度调用画布工具"
           : id === "gpu"
             ? "节点池协议升级，排空任务后重新接入实例"
             : id === "muse"

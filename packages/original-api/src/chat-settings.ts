@@ -1,7 +1,7 @@
 import { publishedRouteAccessSql } from "@fumiao/platform/model-access/published-routes.js";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { hasModelAccess } from "@fumiao/platform/studio-plugin-profile.js";
-import { ChatProviders } from "@fumiao/platform/chat-providers.js";
+import { ChatProviders, preferredOfficialChat } from "@fumiao/platform/chat-providers.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { requireValue, DomainError } from "@fumiao/platform/security.js";
 import {
@@ -51,8 +51,10 @@ export class OriginalChatSettings {
             };
           }
       }
+      const preferred = preferredOfficialChat(providers, models);
       return {
         models,
+        ...(preferred ? { default_model: preferred } : {}),
         pricing: await catalog.prices(sql),
         credits: await new OriginalCredits(this.p).wallet(
           sql,

@@ -110,7 +110,7 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
  const stopPending=useRef(false);
  const [applying,setApplying]=useState(false);
  const req=(path:string,body?:unknown)=>chatRequest(workspace,path,body);
- const updateConfig=(c:any)=>{setConfig(c);setModel(m=>m in c.models?m:Object.keys(c.models)[0]||'')};
+ const updateConfig=(c:any)=>{setConfig(c);setModel(m=>m in c.models?m:c.default_model||Object.keys(c.models)[0]||'')};
  useEffect(()=>{let active=true;const refresh=()=>req('/api/chat/config').then(c=>{if(active)updateConfig(c)}).catch(e=>{if(active)setError(e.message)});void refresh();const timer=setInterval(()=>void refresh(),10000);try{pending.current=JSON.parse(localStorage.getItem(key+'-pending')||'null')}catch{}return()=>{active=false;clearInterval(timer)}},[workspace]);
  useEffect(()=>{
   if(!cid)return;let closed=false;
