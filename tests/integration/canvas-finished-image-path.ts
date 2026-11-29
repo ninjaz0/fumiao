@@ -72,6 +72,7 @@ export async function verifyGuidedImage(
   await more.click();
   await toolbar.getByRole("button", { name: "智能改图", exact: true }).click();
   const smart = page.getByRole("dialog", { name: "智能改图", exact: true });
+  await expect(smart.getByLabel("描述你想如何调整图片")).toBeVisible();
   if (await smart.getByLabel("编辑模型").count())
     await smart.getByLabel("编辑模型").selectOption("");
   await expect(
@@ -101,6 +102,7 @@ export async function verifyGuidedImage(
   await picture.click({ position: { x: 30, y: 20 } });
   await toolbar.getByRole("button", { name: "扩图", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "扩图", exact: true });
+  await expect(panel.getByLabel("扩图倍率")).toBeVisible();
   if (await panel.getByLabel("编辑模型").count())
     await panel.getByLabel("编辑模型").selectOption("");
   await panel.getByRole("button", { name: "1:1", exact: true }).click();
@@ -340,6 +342,7 @@ export async function verifyGuidedImage(
       "PASS prompt-only full-image edit, direct one-click generation request and price/revision enforcement",
     );
   } finally {
+    await routed.unrouteAll({ behavior: "wait" });
     await routed.close();
   }
 }
