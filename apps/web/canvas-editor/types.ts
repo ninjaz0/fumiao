@@ -1,3 +1,4 @@
+import type { Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import type { CanvasExtension, CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import {acceptsCanvasEdge,canvasSourceKind} from "@fumiao/plugin-sdk/canvas-ports";
 import {
@@ -12,7 +13,7 @@ import {
   type SpeechPackCandidate,
 } from "@fumiao/plugin-sdk/speech-routing";
 import { matchChoiceMenuRect } from "./choice-menu-position";
-export type Kind = "text" | "image" | "video" | "sticky" | "plugin" | "group";
+export type Kind = "text" | "image" | "video" | "audio" | "sticky" | "plugin" | "group";
 export type CanvasGenerationMode =
   | "first_frame"
   | "first_last_frame"
@@ -109,6 +110,9 @@ export type CanvasNode = {
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;
+  workbench?: Workbench;
+  reference_order?: string[];
+  tags?: string[];
   extra_params?: Record<string, unknown> | null;
   asset_packs?: {id:string;revision:number;name?:string}[];
   id: string;
@@ -239,6 +243,7 @@ export const names: Record<Kind, string> = {
   text: "文本",
   image: "图片",
   video: "视频",
+  audio: "音频",
   sticky: "便签",
   plugin: "插件",
   group: "工作流组",
@@ -322,7 +327,7 @@ export function connectionError(
           doc.nodes.find((n) => n.id === e.source)!,
           e.sourcePort,
         ) === "image",
-    ).length >= 9
+    ).length >= (["layers","timeline"].includes(b.workbench?.kind??"") ? 64 : 9)
   )
     return "最多连接 9 张参考图片";
   const seen = new Set<string>();

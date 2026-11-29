@@ -11,12 +11,17 @@
     "@fumiao/original-api": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*",
     "@fumiao/web-compat": "workspace:*",
+    "@mediapipe/tasks-vision": "catalog:",
     "@xyflow/react": "catalog:",
     "dompurify": "catalog:",
     "lucide-react": "catalog:",
     "marked": "catalog:",
     "next": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@types/three": "catalog:"
   }
 }

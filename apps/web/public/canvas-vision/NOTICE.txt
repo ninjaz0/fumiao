@@ -1,0 +1,5 @@
+EfficientDet-Lite0 (int8), MediaPipe Object Detector. Copyright The TensorFlow Authors.
+Distributed unmodified under the Apache License, Version 2.0 (LICENSE.txt).
+https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite
+SHA-256 0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb
+The WebAssembly runtime is provided by the pinned @mediapipe/tasks-vision npm package.

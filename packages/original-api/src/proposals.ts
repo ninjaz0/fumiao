@@ -35,7 +35,7 @@ export type { AgentExecutionPolicy };
 export { agentPolicyFields, proposalApplyFields, proposalCreateFields };
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
-const NODE_TYPES = new Set(["text", "image", "video", "sticky", "group", "plugin"]);
+const NODE_TYPES = new Set(["text", "image", "video", "audio", "sticky", "group", "plugin"]);
 const COLORS = new Set(["none", "mint", "blue", "purple", "orange", "yellow"]);
 const GEN_MODES = new Set([
   "first_frame",

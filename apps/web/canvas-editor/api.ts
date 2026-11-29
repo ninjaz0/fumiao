@@ -80,8 +80,8 @@ export function downloadJSON(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function uploadH3(file:File):Promise<any> {
+export async function uploadH3(file:File, canvasMedia=false):Promise<any> {
   const kind=file.type.startsWith('video/')?'video':file.type.startsWith('audio/')?'audio':'image';
-  const response=await fetch(kind==='image'?'/api/assets':'/api/h3/references?kind='+kind,{method:'POST',credentials:'same-origin',headers:{...(workspaceId?{'X-Workspace-Id':workspaceId}:{}),'X-File-Name':encodeURIComponent(file.name)},body:file});
+  const response=await fetch(kind==='image'?'/api/assets':(canvasMedia?'/api/assets?kind=':'/api/h3/references?kind=')+kind,{method:'POST',credentials:'same-origin',headers:{...(workspaceId?{'X-Workspace-Id':workspaceId}:{}),'X-File-Name':encodeURIComponent(file.name)},body:file});
   const result=await response.json();if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'上传失败，请重试');return result;
 }

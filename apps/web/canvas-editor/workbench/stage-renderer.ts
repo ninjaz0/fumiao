@@ -1,0 +1,642 @@
+import * as T from "three";
+import { attachRig, poseRig } from "./stage-rig";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { SVGRenderer } from "three/addons/renderers/SVGRenderer.js";
+import type {
+  Stage,
+  StageCamera,
+  StageObject,
+  Vec3,
+} from "@fumiao/web-compat/canvas-workbench";
+export type TransformMode = "select" | "translate" | "rotate" | "scale";
+type Callbacks = {
+  select(id: string | null): void;
+  move(
+    id: string,
+    coordinates: Pick<StageObject, "position" | "rotation" | "scale">,
+  ): void;
+  camera(eye: Vec3, target: Vec3): void;
+};
+const tuple = (v: T.Vector3): Vec3 =>
+  [v.x, v.y, v.z].map((n) => Number(n.toFixed(4))) as Vec3;
+
+function geometry(item: StageObject) {
+  const root = new T.Group();
+  const paint = new T.MeshLambertMaterial({ color: item.color });
+  function part(shape: T.BufferGeometry, x: number, y: number, z: number) {
+    const mesh = new T.Mesh(shape, paint);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mesh.receiveShadow = true;
+    root.add(mesh);
+    return mesh;
+  }
+  function box(
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+  ) {
+    return part(new T.BoxGeometry(w, h, d), x, y, z);
+  }
+  function oval(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+  ) {
+    const m = part(new T.SphereGeometry(1, 16, 12), x, y, z);
+    m.scale.set(w, h, d);
+    return m;
+  }
+  function limb(a: Vec3, b: Vec3, r: number) {
+    const start = new T.Vector3(...a),
+      end = new T.Vector3(...b),
+      vector = end.clone().sub(start);
+    const mid = start.clone().lerp(end, 0.5);
+    const segment = part(
+      new T.CapsuleGeometry(r, Math.max(0.015, vector.length() - 2 * r), 4, 10),
+      mid.x,
+      mid.y,
+      mid.z,
+    );
+    segment.quaternion.setFromUnitVectors(
+      new T.Vector3(0, 1, 0),
+      vector.normalize(),
+    );
+  }
+  switch (item.kind) {
+    case "person": {
+      const seated = item.pose === "seated",
+        walk = item.pose === "walking",
+        hip = seated ? 0.55 : 0.92;
+      const head = oval(0, hip + 0.67, 0, 0.14, 0.18, 0.15);
+      const graphite = new T.MeshLambertMaterial({ color: "#33363a" });
+      const bearing = (v: Vec3, radius: number) => {
+        const m = oval(v[0], v[1], v[2], radius, radius, radius);
+        m.material = graphite;
+      };
+      bearing([0, hip + 0.5, 0], 0.066);
+      const headTurn = T.MathUtils.degToRad(item.joints?.head ?? 0);
+      head.rotation.y = headTurn;
+      oval(
+        Math.sin(headTurn) * 0.14,
+        hip + 0.66,
+        Math.cos(headTurn) * 0.14,
+        0.035,
+        0.042,
+        0.042,
+      );
+      const bend = (v: Vec3, anchor: Vec3, deg: number): Vec3 => {
+        const a = T.MathUtils.degToRad(deg),
+          y = v[1] - anchor[1],
+          z = v[2] - anchor[2];
+        return [
+          v[0],
+          anchor[1] + y * Math.cos(a) - z * Math.sin(a),
+          anchor[2] + y * Math.sin(a) + z * Math.cos(a),
+        ];
+      };
+      oval(0, hip + 0.36, 0, 0.235, 0.22, 0.145);
+      const core = oval(0, hip + 0.19, 0, 0.14, 0.105, 0.11);
+      core.material = graphite;
+      oval(0, hip + 0.01, 0, 0.18, 0.15, 0.14);
+      for (const side of [-1, 1]) {
+        const x = side * 0.11,
+          step = walk ? side * 0.22 : 0;
+        const pelvis: Vec3 = [x, hip, 0],
+          shoulder: Vec3 = [side * 0.19, hip + 0.49, 0],
+          prefix = side < 0 ? ("left" as const) : ("right" as const);
+        const angles = item.joints ?? {},
+          leg = angles[`${prefix}Leg`] ?? 0,
+          arm = angles[`${prefix}Arm`] ?? 0;
+        const knee = bend(
+          [x, seated ? 0.5 : 0.48, seated ? 0.41 : step],
+          pelvis,
+          leg,
+        );
+        const ankle = bend(
+          bend([x, 0.09, seated ? 0.41 : step * 1.6], pelvis, leg),
+          knee,
+          angles[`${prefix}Knee`] ?? 0,
+        );
+        limb([x, hip, 0], knee, 0.095);
+        bearing(knee, 0.074);
+        limb(knee, ankle, 0.07);
+        oval(x, ankle[1] - 0.015, ankle[2] + 0.07, 0.078, 0.065, 0.14);
+        const elbow = bend(
+          [side * 0.29, hip + 0.22, walk ? -step : 0.01],
+          shoulder,
+          arm,
+        );
+        limb(shoulder, elbow, 0.07);
+        bearing(shoulder, 0.073);
+        bearing(elbow, 0.053);
+        const wrist = bend(
+          bend(
+            [
+              side * 0.29,
+              hip + (seated ? 0.17 : -0.02),
+              seated ? 0.3 : walk ? -step * 1.5 : 0.06,
+            ],
+            shoulder,
+            arm,
+          ),
+          elbow,
+          angles[`${prefix}Elbow`] ?? 0,
+        );
+        limb(elbow, wrist, 0.056);
+        oval(wrist[0], wrist[1] - 0.04, wrist[2], 0.046, 0.072, 0.038);
+      }
+      break;
+    }
+    case "cube":
+      box(1, 1, 1, 0, 0.5, 0);
+      break;
+    case "wall":
+      box(2.8, 2.4, 0.12, 0, 1.2, 0);
+      break;
+    case "sphere":
+      oval(0, 0.55, 0, 0.55, 0.55, 0.55);
+      break;
+    case "cylinder":
+      part(new T.CylinderGeometry(0.48, 0.48, 1.1, 32), 0, 0.55, 0);
+      break;
+    case "chair":
+    case "table": {
+      const table = item.kind === "table",
+        w = table ? 1.75 : 0.55,
+        d = table ? 0.88 : 0.54,
+        h = table ? 0.77 : 0.48;
+      box(w, 0.08, d, 0, h, 0);
+      for (const sx of [-1, 1])
+        for (const sz of [-1, 1])
+          box(
+            0.055,
+            h,
+            0.055,
+            sx * (w / 2 - 0.055),
+            h / 2,
+            sz * (d / 2 - 0.055),
+          );
+      if (!table) box(w, 0.52, 0.065, 0, 0.78, -d / 2 + 0.025);
+      break;
+    }
+    case "model": {
+      if (!item.mesh) break;
+      const str = atob(item.mesh),
+        bytes = Uint8Array.from(str, (c) => c.charCodeAt(0)),
+        view = new DataView(bytes.buffer);
+      const vertices = new Float32Array(bytes.length / 2);
+      for (let i = 0; i < vertices.length; i++)
+        vertices[i] = view.getInt16(i * 2, true) / 8000;
+      const shape = new T.BufferGeometry();
+      shape.setAttribute("position", new T.BufferAttribute(vertices, 3));
+      shape.computeVertexNormals();
+      if (item.rig) root.add(attachRig(shape, paint, item.rig));
+      else part(shape, 0, 0, 0);
+      break;
+    }
+    case "tree":
+      part(new T.CylinderGeometry(0.1, 0.14, 0.95, 12), 0, 0.47, 0);
+      oval(0, 1.5, 0, 0.76, 0.86, 0.76);
+      break;
+  }
+  root.userData.id = item.id;
+  return root;
+}
+function disposeObject(object: T.Object3D) {
+  const materials = new Set<T.Material>();
+  object.traverse((child) => {
+    const mesh = child as T.Mesh;
+    if (child instanceof T.SkinnedMesh) child.skeleton.dispose();
+    mesh.geometry?.dispose();
+    if (mesh.material)
+      for (const m of Array.isArray(mesh.material)
+        ? mesh.material
+        : [mesh.material])
+        materials.add(m);
+  });
+  materials.forEach((m) => m.dispose());
+}
+
+export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(43, 1, 0.03, 400);
+  let renderer: T.WebGLRenderer | SVGRenderer;
+  try {
+    renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = T.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
+  } catch {
+    renderer = new SVGRenderer();
+  }
+  host.appendChild(renderer.domElement);
+  const orbit = new OrbitControls(camera, host);
+  orbit.minDistance = 0.3;
+  orbit.maxDistance = 60;
+  orbit.maxPolarAngle = Math.PI * 0.495;
+  const gizmo = new TransformControls(camera, host);
+  gizmo.setSize(0.85);
+  const helper = gizmo.getHelper();
+  scene.add(helper);
+  const ambient = new T.HemisphereLight(0xffffff, 0x858994, 1.8);
+  const key = new T.DirectionalLight(0xfff7eb, 2.2);
+  key.position.set(5, 9, 4);
+  key.castShadow = true;
+  Object.assign(key.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
+  key.shadow.mapSize.set(1024, 1024);
+  const rim = new T.DirectionalLight(0xffffff, 0.8);
+  rim.position.set(-4, 3, -6);
+  scene.add(rim);
+  const ground = new T.Mesh(
+    new T.PlaneGeometry(140, 140),
+    new T.MeshLambertMaterial({ color: "#242424", transparent: true }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  const grid = new T.GridHelper(100, 100, 0x66666a, 0x414145);
+  grid.position.y = 0.005;
+  scene.add(ambient, key, ground, grid);
+  let pano: string | undefined,
+    texture: T.Texture | undefined,
+    disposed = false,
+    bgColor = "#e6e7e9";
+  const textureLoader = new T.TextureLoader();
+  const items = new Map<string, { mesh: T.Group; key: string }>();
+  const labels = new Map<string, HTMLSpanElement>(),
+    mark = new T.Vector3();
+  const labelLayer = document.createElement("div");
+  labelLayer.className = "wb-viewport-labels";
+  labelLayer.ariaHidden = "true";
+  host.appendChild(labelLayer);
+  let width = 1,
+    height = 1,
+    interacting = false,
+    selectedId: string | null = null;
+  const render = () => {
+    renderer.render(scene, camera);
+    for (const [id, label] of labels) {
+      const obj = items.get(id)?.mesh;
+      if (!obj) continue;
+      mark.copy(obj.position);
+      mark.y += obj.scale.y * Number(obj.userData.labelHeight ?? 2.1);
+      mark.project(camera);
+      label.hidden =
+        !obj.visible ||
+        Math.abs(mark.z) > 1 ||
+        Math.abs(mark.x) > 1.1 ||
+        Math.abs(mark.y) > 1.1;
+      if (!label.hidden) {
+        label.style.left = (mark.x + 1) * 50 + "%";
+        label.style.top = (1 - mark.y) * 50 + "%";
+      }
+    }
+  };
+  const resize = () => {
+    const nextWidth = Math.max(1, host.clientWidth),
+      nextHeight = Math.max(1, host.clientHeight);
+    camera.aspect = nextWidth / nextHeight;
+    camera.updateProjectionMatrix();
+    if (width !== nextWidth || height !== nextHeight) {
+      width = nextWidth;
+      height = nextHeight;
+      renderer.setSize(width, height);
+    }
+    render();
+  };
+  const observer = new ResizeObserver(resize);
+  observer.observe(host);
+  orbit.addEventListener("change", render);
+  orbit.addEventListener("end", () =>
+    callbacks.camera(tuple(camera.position), tuple(orbit.target)),
+  );
+  gizmo.addEventListener("change", render);
+  gizmo.addEventListener("dragging-changed", (e) => {
+    orbit.enabled = !e.value;
+    if (e.value) interacting = true;
+    else if (gizmo.object && selectedId) {
+      const o = gizmo.object;
+      callbacks.move(selectedId, {
+        position: tuple(o.position),
+        rotation: [o.rotation.x, o.rotation.y, o.rotation.z],
+        scale: tuple(o.scale.clampScalar(0.01, 100)),
+      });
+    }
+  });
+  let downX = 0,
+    downY = 0;
+  const down = (e: PointerEvent) => {
+    if (!orbit.enabled && !gizmo.enabled) return;
+    downX = e.clientX;
+    downY = e.clientY;
+    interacting = false;
+  };
+  const up = (e: PointerEvent) => {
+    if (
+      (!orbit.enabled && !gizmo.enabled) ||
+      interacting ||
+      gizmo.axis ||
+      e.button !== 0 ||
+      Math.hypot(e.clientX - downX, e.clientY - downY) > 4
+    )
+      return;
+    const rect = host.getBoundingClientRect(),
+      ray = new T.Raycaster();
+    ray.setFromCamera(
+      new T.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        1 - ((e.clientY - rect.top) / rect.height) * 2,
+      ),
+      camera,
+    );
+    let hit: T.Object3D | null =
+      ray.intersectObjects(
+        [...items.values()].map((i) => i.mesh),
+        true,
+      )[0]?.object ?? null;
+    while (hit && !hit.userData.id) hit = hit.parent;
+    callbacks.select(hit?.userData.id ?? null);
+  };
+  host.addEventListener("pointerdown", down, true);
+  host.addEventListener("pointerup", up);
+  return {
+    groundPoint(x: number, y: number, elevation: number): Vec3 | null {
+      const ray = new T.Raycaster();
+      ray.setFromCamera(new T.Vector2(x * 2 - 1, 1 - y * 2), camera);
+      const hit = ray.ray.intersectPlane(
+        new T.Plane(new T.Vector3(0, 1, 0), -elevation),
+        new T.Vector3(),
+      );
+      return hit && hit.length() < 100 ? tuple(hit) : null;
+    },
+    trace(enabled: boolean) {
+      orbit.enabled = !enabled;
+      gizmo.enabled = !enabled;
+    },
+    update(data: Stage, selected: string | null, mode: TransformMode) {
+      bgColor = data.background;
+      if (pano !== data.panorama) {
+        pano = data.panorama;
+        texture?.dispose();
+        texture = undefined;
+        if (pano) {
+          const loading = pano;
+          textureLoader.load("/media/" + pano, (t) => {
+            if (disposed || pano !== loading) {
+              t.dispose();
+              return;
+            }
+            t.colorSpace = T.SRGBColorSpace;
+            t.mapping = T.EquirectangularReflectionMapping;
+            texture = t;
+            scene.background = t;
+            render();
+          });
+        }
+      }
+      scene.background = texture ?? new T.Color(bgColor);
+      ground.visible = !pano && data.showFloor !== false;
+      ground.material.color.set(data.floor ?? data.background);
+      ground.material.opacity = data.floorOpacity ?? 1;
+      key.color.set(data.keyColor ?? "#ffffff");
+      key.castShadow = data.shadows !== false;
+      const angle = ((data.keyAngle ?? 35) * Math.PI) / 180,
+        height = ((data.keyHeight ?? 52) * Math.PI) / 180;
+      key.position.set(
+        10 * Math.cos(height) * Math.sin(angle),
+        10 * Math.sin(height),
+        10 * Math.cos(height) * Math.cos(angle),
+      );
+      ambient.color.set(data.fillColor ?? "#ffffff");
+      ambient.intensity = data.fillPower ?? 1.6;
+      rim.color.set(data.rimColor ?? "#ffffff");
+      rim.intensity = data.rimPower ?? 0.8;
+      if (renderer instanceof T.WebGLRenderer)
+        renderer.toneMappingExposure = data.exposure ?? 1.05;
+      grid.visible = data.grid;
+      key.intensity = data.light;
+      selectedId = selected;
+      for (const [id, entry] of items)
+        if (!data.objects.some((obj) => obj.id === id)) {
+          if (gizmo.object === entry.mesh) gizmo.detach();
+          scene.remove(entry.mesh);
+          disposeObject(entry.mesh);
+          items.delete(id);
+          labels.get(id)?.remove();
+          labels.delete(id);
+        }
+      for (const obj of data.objects) {
+        const key = [
+          obj.kind,
+          obj.color,
+          obj.rig ? JSON.stringify(obj.rig.pivots) : obj.pose,
+          obj.rig ? obj.rig.weights : JSON.stringify(obj.joints),
+          obj.mesh,
+        ].join("/");
+        let entry = items.get(obj.id);
+        if (!entry || entry.key !== key) {
+          if (entry) {
+            if (gizmo.object === entry.mesh) gizmo.detach();
+            scene.remove(entry.mesh);
+            disposeObject(entry.mesh);
+          }
+          entry = { mesh: geometry(obj), key };
+          items.set(obj.id, entry);
+          scene.add(entry.mesh);
+        }
+        entry.mesh.visible = !obj.hidden;
+        let label = labels.get(obj.id);
+        if (!label) {
+          label = document.createElement("span");
+          labelLayer.appendChild(label);
+          labels.set(obj.id, label);
+        }
+        if (label.textContent !== obj.name) label.textContent = obj.name;
+        entry.mesh.userData.labelHeight =
+          obj.kind === "person" || obj.kind === "model"
+            ? 2.05
+            : obj.kind === "wall"
+              ? 2.6
+              : obj.kind === "tree"
+                ? 2.65
+                : 1.3;
+        const rig = entry.mesh.children[0];
+        if (rig instanceof T.SkinnedMesh) poseRig(rig, obj);
+        entry.mesh.userData.locked = obj.locked;
+        entry.mesh.position.fromArray(obj.position);
+        entry.mesh.rotation.set(...obj.rotation);
+        entry.mesh.scale.fromArray(obj.scale);
+      }
+      camera.position.fromArray(data.eye);
+      orbit.target.fromArray(data.target);
+      camera.setFocalLength(data.lens);
+      orbit.update();
+      const target = selected ? items.get(selected)?.mesh : undefined;
+      if (
+        mode !== "select" &&
+        target &&
+        target.visible &&
+        !target.userData.locked
+      )
+        gizmo.attach(target);
+      else gizmo.detach();
+      if (mode !== "select") gizmo.setMode(mode);
+      resize();
+    },
+    preview(target: HTMLCanvasElement, shot: StageCamera, ratio: string) {
+      if (!(renderer instanceof T.WebGLRenderer)) return;
+      const [w, h] = ratio.split(":").map(Number),
+        cam = new T.PerspectiveCamera(45, w / h, 0.03, 400);
+      cam.position.fromArray(shot.eye);
+      cam.lookAt(new T.Vector3(...shot.target));
+      cam.setFocalLength(shot.lens);
+      cam.updateProjectionMatrix();
+      const seen = helper.visible;
+      helper.visible = false;
+      renderer.render(scene, cam);
+      target.width = 264;
+      target.height = Math.round((264 * h) / w);
+      target
+        .getContext("2d")
+        ?.drawImage(renderer.domElement, 0, 0, target.width, target.height);
+      helper.visible = seen;
+      render();
+    },
+    recordFrame(canvas: HTMLCanvasElement) {
+      if (!(renderer instanceof T.WebGLRenderer))
+        throw new Error("视频录制需要启用浏览器图形加速");
+      const cam = camera.clone();
+      cam.aspect = canvas.width / canvas.height;
+      cam.updateProjectionMatrix();
+      renderer.render(scene, cam);
+      canvas
+        .getContext("2d")
+        ?.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height);
+    },
+    async capture(ratio: string) {
+      const [w, h] = ratio.split(":").map(Number),
+        targetWidth = w >= h ? 1280 : Math.round((1280 * w) / h),
+        targetHeight = Math.round((targetWidth * h) / w);
+      const frame = document.createElement("canvas");
+      frame.width = targetWidth;
+      frame.height = targetHeight;
+      const ctx = frame.getContext("2d");
+      if (!ctx) throw new Error("无法创建取景图");
+      const visible = helper.visible;
+      try {
+        helper.visible = false;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(targetWidth, targetHeight);
+        render();
+        if (renderer.domElement instanceof HTMLCanvasElement)
+          ctx.drawImage(renderer.domElement, 0, 0, targetWidth, targetHeight);
+        else {
+          const svg = renderer.domElement.cloneNode(true) as SVGSVGElement;
+          svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+          const url = URL.createObjectURL(
+            new Blob([new XMLSerializer().serializeToString(svg)], {
+              type: "image/svg+xml",
+            }),
+          );
+          try {
+            const img = new Image();
+            img.src = url;
+            await img.decode();
+            ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        }
+      } finally {
+        helper.visible = visible;
+        width = 0;
+        resize();
+      }
+      return new Promise<Blob>((resolve, reject) =>
+        frame.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error("取景图导出失败"))),
+          "image/png",
+        ),
+      );
+    },
+    dispose() {
+      disposed = true;
+      texture?.dispose();
+      observer.disconnect();
+      host.removeEventListener("pointerdown", down, true);
+      host.removeEventListener("pointerup", up);
+      gizmo.detach();
+      scene.remove(helper);
+      gizmo.dispose();
+      orbit.dispose();
+      disposeObject(scene);
+      key.shadow.dispose();
+      if (renderer instanceof T.WebGLRenderer) {
+        renderer.dispose();
+        renderer.forceContextLoss();
+      }
+      renderer.domElement.remove();
+      labelLayer.remove();
+    },
+  };
+}
+
+export function renderThumbnails(
+  assets: { id: string; kind: StageObject["kind"]; scale: Vec3 }[],
+) {
+  const result = new Map<string, string>();
+  let renderer: T.WebGLRenderer;
+  try {
+    renderer = new T.WebGLRenderer({ antialias: true });
+  } catch {
+    return result;
+  }
+  const scene = new T.Scene(),
+    cam = new T.PerspectiveCamera(31, 1.32, 0.02, 20);
+  scene.background = new T.Color("#111111");
+  const hemi = new T.HemisphereLight(0xffffff, 0x818184, 2);
+  const lamp = new T.DirectionalLight(0xffffff, 3);
+  lamp.position.set(2, 4, 3);
+  scene.add(hemi, lamp);
+  renderer.setSize(132, 100);
+  try {
+    for (const asset of assets) {
+      const obj = geometry({
+        id: asset.id,
+        kind: asset.kind,
+        name: "",
+        color: "#c8c9ca",
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        scale: asset.scale,
+        pose: "standing",
+      });
+      obj.scale.fromArray(asset.scale);
+      scene.add(obj);
+      const bounds = new T.Box3().setFromObject(obj),
+        center = bounds.getCenter(new T.Vector3());
+      const extent = bounds.getSize(new T.Vector3());
+      const distance = 2.3 * Math.max(extent.y, extent.x, extent.z, 0.5);
+      cam.position
+        .copy(center)
+        .add(new T.Vector3(0.32, 0.17, 1).normalize().multiplyScalar(distance));
+      cam.lookAt(center);
+      renderer.render(scene, cam);
+      result.set(asset.id, renderer.domElement.toDataURL("image/png"));
+      scene.remove(obj);
+      disposeObject(obj);
+    }
+  } finally {
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+  return result;
+}

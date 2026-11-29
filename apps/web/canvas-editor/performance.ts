@@ -43,7 +43,7 @@ export function buildNodeHandles(
       });
     }
   }
-  if (node.type === "image" || node.type === "video") {
+  if (node.type === "image" || node.type === "video" || node.type === "audio") {
     handles.push({
       type: "target",
       position: Position.Left,
@@ -56,7 +56,7 @@ export function buildNodeHandles(
   if (
     node.type === "text" ||
     node.type === "image" ||
-    (node.type === "video" && videoPort)
+    node.type === "audio" || (node.type === "video" && videoPort)
   ) {
     handles.push({
       type: "source",

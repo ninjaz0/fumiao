@@ -1,3 +1,4 @@
+import { orderedCanvasRefs } from "@fumiao/web-compat/canvas-references.js";
 import { canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
@@ -118,14 +119,15 @@ export async function resolveCanvasSources(
   const nodes = new Map(document.nodes.map((node) => [node.id, node]));
   const sources: {
     node: CanvasNode;
-    kind: "text" | "image";
+    kind: "text" | "image" | "audio" | "video";
     value: string | null;
   }[] = [];
   for (const edge of document.edges) {
     if (edge.target !== nodeId) continue;
     const node = nodes.get(edge.source);
     if (!node) continue;
-    const kind = canvasSourceKind(node, edge.sourcePort) === "text" ? "text" : "image";
+    const kind = canvasSourceKind(node, edge.sourcePort);
+    if (!kind) continue;
     const output = edge.sourcePort && node.extension?.result?.[edge.sourcePort];
     const value = kind === "text"
       ? pythonStrip(node.extension ? output || "" : node.text)
@@ -170,6 +172,7 @@ export async function resolveCanvasVisualBase(
       sources.push({ node: source.id, text: value });
     } else {
       requireValue(value, 409, `参考图片“${source.title || "图片"}”尚未就绪`);
+      if (source.workbench?.kind === "subject" && pythonStrip(source.prompt)) text.push(pythonStrip(source.prompt));
       if (!refs.includes(value)) refs.push(value);
       sources.push({ node: source.id, media: value });
     }
@@ -225,6 +228,8 @@ export function canvasVisualPayload(node: CanvasNode, base: CanvasVisualBase, se
       400, "请先移除 H3 参考素材后切换模型生成",
     );
   }
+  if (native?.mode === "reference" || node.generation_mode === "omni_ref")
+    refs = orderedCanvasRefs(refs,node.reference_order);
   const rawExtra =
     node.extra_params &&
     typeof node.extra_params === "object" &&

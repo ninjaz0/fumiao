@@ -267,9 +267,9 @@ export class OriginalCanvasRuns {
     const doc = parseCanvasDocument(canvasDocumentJson(p.document));
     const node = doc.nodes.find((item) => item.id === nid);
     requireValue(
-      node && (node.type === "image" || node.type === "video"),
+      node && (node.type === "image" || node.type === "video" || node.type === "audio"),
       400,
-      "请选择图片或视频节点",
+      "请选择可生成的媒体节点",
     );
     if (user.tokenId || user.agentAction) {
       await enforceAgentPolicyInTx(sql, String(p.workspace_id), {
@@ -284,6 +284,24 @@ export class OriginalCanvasRuns {
       409,
       "这个节点还有生成任务，请等待完成",
     );
+    if (node.type === "audio") {
+      requireValue(!allowBusy && !seedOffset, 400, "音频节点只支持单次生成");
+      const catalog = await new StudioCatalog(this.p.db).catalog(sql);
+      requireValue(catalog[node.params.model]?.kind === "audio", 400, "请选择已启用的音频模型");
+      const text = doc.edges.filter(e => e.target === nid).map(e => doc.nodes.find(n => n.id === e.source)?.text?.trim()).filter(Boolean);
+      const prompt = [...text, node.prompt.trim()].filter(Boolean).join("\n\n");
+      const draft = parseDraft("audio", {
+        uid: uuid5(namespaceUrl, `fumiao:canvas:${p.public_id}:${nid}:${body.uid}`),
+        model: node.params.model, prompt, instruction: node.narration_instruction,
+        ...(node.extra_params && {params: node.extra_params}), price_revision: body.price_revision,
+        ...(body.route_revision && {route_revision: body.route_revision, price_revision_id: body.price_revision_id, max_charge: body.max_charge}),
+      }, catalog);
+      const result = await this.generation.submitOn(sql,user,draft,String(p.workspace_number),body.price_revision,{
+        projectId:String(p.id),nodeId:nid,executionKey:`canvas-run:${p.id}:${nid}:${body.uid}`,
+      });
+      await this.link(sql,p,user,nid,body.uid,result.id,{revision:p.revision,prompt,model:node.params.model,instruction:node.narration_instruction});
+      return result;
+    }
     const params = node.params;
     const base = await resolveCanvasVisualBase(sql, p.id, doc, node);
     let { refs, native } = base;

@@ -87,3 +87,5 @@ export async function inspectMedia(
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+export { canvasMediaImporter } from "@fumiao/media-runtime/references.js";

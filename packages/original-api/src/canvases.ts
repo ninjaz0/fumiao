@@ -525,6 +525,10 @@ export class OriginalCanvases {
         document.nodes
           .flatMap((n) => [
             n.media_id,
+            n.workbench?.scene?.panorama,
+            n.workbench?.rehearsal?.panorama,
+            ...(n.workbench?.items ?? []).map(i=>i.media),
+            ...(n.workbench?.takes ?? []).map(t=>t.media),
             ...(n.extension?.definition.outputs.flatMap((p) =>
               p.kind !== "text" && n.extension?.result
                 ? [n.extension.result[p.id]]

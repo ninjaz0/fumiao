@@ -58,12 +58,12 @@ export function canvasChatTools(
   const read = tool(
     "read_canvas_graph",
     "读取画布",
-    "读取当前画布名称、版本、节点、连线、镜序和音轨。用 query 按标题、正文或提示词查找节点及相连的边，用 node_id 读全部字段。用 model_kind 查询工作区开放的图片或视频模型 ID，用 offset 继续读取列表。",
+    "读取当前画布名称、版本、节点、连线、镜序和音轨。用 query 按标题、正文或提示词查找节点及相连的边，用 node_id 读全部字段。用 model_kind 查询工作区开放的图片、视频或音频模型 ID，用 offset 继续读取列表。",
     {
       project_id: { type: "string" },
       node_id: { type: "string" },
       query: { type: "string" },
-      model_kind: { type: "string", enum: ["video", "image"] },
+      model_kind: { type: "string", enum: ["video", "image","audio"] },
       offset: { type: "integer" },
     },
   );
@@ -73,7 +73,7 @@ export function canvasChatTools(
     tool(
       "edit_canvas",
       "编辑画布",
-      "立即按顺序原子修改当前画布。operations_json 是操作数组。add_node 用 temp_id,type,title,x,y,text/prompt，其他属性放 fields。update_node 用 id 和 patch（支持尺寸、分组、素材、模型 params 等），对象只更新指定字段，数组整体替换。remove_node/remove_edge 用 id。add_edge 用 source,target 和可选端口。update_edge 用 id,patch。set_shots 用 shots 数组。set_canvas 可改 title,bgm,loudnorm。本批可引用 temp_id，返回的 nodes 映射给出实际 ID。版本冲突时告知用户。",
+      "立即按顺序原子修改当前画布。音频节点用 audio。读取已有节点的 workbench 字段，可用 update_node 编辑导演台场景对象、机位、图层、时间线素材和导演工具参数。operations_json 是操作数组。add_node 用 temp_id,type,title,x,y,text/prompt，其他属性放 fields。update_node 用 id 和 patch（支持尺寸、分组、素材、模型 params 等），对象只更新指定字段，数组整体替换。remove_node/remove_edge 用 id。add_edge 用 source,target 和可选端口。update_edge 用 id,patch。set_shots 用 shots 数组。set_canvas 可改 title,bgm,loudnorm。本批可引用 temp_id，返回的 nodes 映射给出实际 ID。版本冲突时告知用户。",
       {
         base_revision: { type: "integer" },
         operations_json: { type: "string" },

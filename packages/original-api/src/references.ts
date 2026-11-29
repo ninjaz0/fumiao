@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import type { Request, Response } from "express";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
+import {canvasMediaImporter} from "@fumiao/platform/media.js";
 import { capacity } from "@fumiao/platform/capacity.js";
 import {
   ReferenceImportError,
@@ -24,11 +25,12 @@ export class OriginalReferences {
     kind: ReferenceKind,
     adapter = "h3",
   ) {
-    const { plugin, capability } = await this.p.registry.referenceImporter(
-      this.p.db,
-      adapter,
-    );
-    requireValue(capability.kinds.includes(kind), 400, "参考素材类型不受支持");
+    const source = adapter === "canvas" ? null : await this.p.registry.referenceImporter(this.p.db,adapter);
+    requireValue((source?.capability.kinds ?? ["video","audio"]).includes(kind),400,"参考素材类型不受支持");
+    const selected=req.headers["x-workspace-id"] ? String(req.headers["x-workspace-id"]) :
+      new URL(req.originalUrl,"http://localhost").searchParams.getAll("workspace").at(-1);
+    const identity=new OriginalIdentity(this.p);
+    await identity.activeWorkspace(this.p.db,user,selected);
     const directory = await mkdtemp(join(tmpdir(), "fumiao-reference-")),
       controller = new AbortController();
     const abort = () => {
@@ -39,13 +41,13 @@ export class OriginalReferences {
     res.once("close", abort);
     let object: string | undefined;
     try {
-      const input = await receive(req, directory, capability.maxBytes),
+      const input = await receive(req, directory, source?.capability.maxBytes ?? (64 << 20)),
         output = join(
           directory,
           kind === "video" ? "reference.mp4" : "reference.wav",
         );
       const info = referenceResultSchema.parse(
-        await plugin.importReference!(input, output, kind, controller.signal),
+        source ? await source.plugin.importReference!(input,output,kind,controller.signal) : await canvasMediaImporter.import(input,output,kind,controller.signal),
       );
       requireValue(
         (await stat(output)).size === info.size &&
@@ -54,13 +56,6 @@ export class OriginalReferences {
         "参考素材转换结果无效",
       );
       controller.signal.throwIfAborted();
-      const identity = new OriginalIdentity(this.p),
-        selected = req.headers["x-workspace-id"]
-          ? String(req.headers["x-workspace-id"])
-          : new URL(req.originalUrl, "http://localhost").searchParams
-              .getAll("workspace")
-              .at(-1);
-      await identity.activeWorkspace(this.p.db, user, selected);
       await capacity(this.p.db, this.p.storage, info.size);
       const key = randomUUID().replaceAll("-", ""),
         id = randomUUID();
@@ -105,8 +100,8 @@ export class OriginalReferences {
           "INSERT INTO asset_reference_media(asset_id,plugin_id,plugin_version,seconds,fps,has_audio,name) VALUES($1,$2,$3,$4,$5,$6,$7)",
           [
             id,
-            plugin.manifest.id,
-            plugin.manifest.version,
+            source?.plugin.manifest.id ?? null,
+            source?.plugin.manifest.version ?? null,
             info.seconds,
             info.fps,
             info.has_audio,

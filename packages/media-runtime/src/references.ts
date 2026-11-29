@@ -115,10 +115,13 @@ export async function normalizeReference(
   kind: ReferenceKind,
   signal: AbortSignal,
   command: Command = mediaCommand,
+  profile: "reference" | "canvas" = "reference",
 ): Promise<ReferenceResult> {
   const meta = await probe(input, signal, command);
-  if (meta.seconds < 1.99 || meta.seconds > 15.05)
-    throw new ReferenceImportError("参考视频和音频的时长需为 2–15 秒");
+  const reference=profile==="reference", min=reference?1.99:.08, max=reference?15.05:300.05;
+  // Browser recordings can omit the duration header. Verify the transcoded output before storage.
+  if ((reference || meta.seconds > 0) && (meta.seconds < min || meta.seconds > max))
+    throw new ReferenceImportError(reference?"参考视频和音频的时长需为 2–15 秒":"画布素材的时长需在 5 分钟以内");
   if (kind === "video" && !meta.video)
     throw new ReferenceImportError("请选择包含画面的视频文件");
   if (kind === "audio" && !meta.audio)
@@ -140,7 +143,7 @@ export async function normalizeReference(
     "-i",
     input,
     "-t",
-    "15.5",
+    String(max+.5),
     "-map_metadata",
     "-1",
     "-map_chapters",
@@ -187,14 +190,14 @@ export async function normalizeReference(
     );
   try {
     try {
-      await command("ffmpeg", [...args, output], 90000, signal);
+      await command("ffmpeg", [...args, output], reference ? 90000 : 180000, signal);
     } catch (e) {
       signal.throwIfAborted();
       throw new ReferenceImportError("素材转换失败，请更换文件后重试");
     }
     const result = await probe(output, signal, command),
       size = (await stat(output)).size;
-    if (result.seconds < 1.99 || result.seconds > 15.05 || size > 64 << 20)
+    if (result.seconds < min || result.seconds > max || size > 64 << 20)
       throw new ReferenceImportError(
         "参考素材超过时长或大小限制，请先裁短后上传",
       );
@@ -287,3 +290,5 @@ export class ReferenceImporter {
   }
 }
 export const referenceImporter = new ReferenceImporter();
+
+export const canvasMediaImporter = new ReferenceImporter(2, 16, (input, output, kind, signal) => normalizeReference(input, output, kind, signal, mediaCommand, "canvas"));

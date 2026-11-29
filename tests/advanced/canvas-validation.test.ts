@@ -322,3 +322,25 @@ test("Partial canvas model catalog allows manual sticky/text/blank nodes while p
     { status: 404, message: "内容不存在或无权访问" },
   );
 });
+
+test("workbench edits validate before saving and authorize every layer, clip and panorama in the project workspace", async () => {
+  const {emptyStage}=await import("@fumiao/web-compat/canvas-workbench.js");
+  const imageKey="a".repeat(32),audioKey="b".repeat(32);
+  const clip={id:"clip",name:"声音",kind:"audio",media:audioKey,start:0,duration:3,volume:1,x:0,y:0,scale:1,opacity:1,hidden:false};
+  const stage={...emptyStage(),panorama:imageKey};
+  const document=parseCanvasDocument({nodes:[node("d","image",{workbench:{kind:"director",scene:stage}}),
+    node("t","video",{workbench:{kind:"timeline",ratio:"16:9",items:[clip]}}),node("a","audio",{media_id:audioKey})]});
+  const visited:string[]=[];
+  const lookup:CanvasValidationResources={...resources,async media(key){return {
+    kind:key===audioKey?"ref_audio":"ref",mime:key===audioKey?"audio/wav":"image/jpeg",async authorize(){visited.push(key)}};
+  }};
+  await validateCanvasDocument(document,models,lookup);
+  assert.deepEqual(visited,[imageKey,audioKey,audioKey]);
+  const director=parseCanvasDocument({nodes:[node("d","image",{media_id:imageKey,workbench:{kind:"director",scene:stage,rehearsal:stage,takes:[{media:imageKey,name:"取景图",kind:"image"}]}})]});
+  assert.deepEqual(await validateCanvasDocument(director,models,lookup),[{node:"d",media:imageKey}]);
+
+  await assert.rejects(validateCanvasDocument(document,models,{...lookup,async media(){return {kind:"ref",mime:"image/jpeg",async authorize(){throw new DomainError(404,"无权访问")}}}}),{status:404});
+  assert.throws(()=>parseCanvasDocument({nodes:[node("bad","text",{workbench:{kind:"director",scene:stage}})]}));
+  assert.throws(()=>parseCanvasDocument({nodes:[node("bad","image",{workbench:{kind:"layers",ratio:"16:9",items:[clip]}})]}));
+  assert.throws(()=>parseCanvasDocument({nodes:[node("bad","image",{workbench:{kind:"director",scene:{...stage,lens:10000}}})]}));
+});

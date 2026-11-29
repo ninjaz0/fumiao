@@ -1,3 +1,4 @@
+import {createPortal} from "react-dom";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AtSign, FileText, Layers, MessageSquare, Grip, X } from "lucide-react";
 import {
@@ -32,6 +33,7 @@ function fitWindow(rect?: WindowRect): WindowRect {
 }
 
 export function FloatingCanvasAgent({
+  portalHost,
   visible,
   onClose,
   workspace,
@@ -51,6 +53,7 @@ export function FloatingCanvasAgent({
   onApplyChatToCanvas,
   onNotify,
 }: {
+  portalHost?:HTMLElement|null;
   visible: boolean;
   onClose: () => void;
   workspace: number;
@@ -175,7 +178,7 @@ export function FloatingCanvasAgent({
     onNotify(`已挂载 @${label} 正文至对话上下文（提问时将由服务端授权注入）`);
   };
 
-  return (
+  const panel = (
     <aside
       className="fm-floating-agent"
       aria-label="AI 创作助手"
@@ -365,4 +368,5 @@ export function FloatingCanvasAgent({
       </button>
     </aside>
   );
+  return portalHost ? createPortal(panel,portalHost) : panel;
 }

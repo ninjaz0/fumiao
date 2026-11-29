@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  emptyStage,
+  validWorkbench,
+  type StageObject,
+} from "@fumiao/web-compat/canvas-workbench.js";
+import {
+  sampleStage,
+  stageFrame,
+} from "../../apps/web/canvas-editor/workbench/stage-animation.js";
+import {
+  activeClips,
+  assetClip,
+  sequenceLayout,
+  splitClip,
+} from "../../apps/web/canvas-editor/workbench/sequence.js";
+test("imported rigs retain skin weights by vertex and validate against the rehearsal length", () => {
+  const scene = emptyStage();
+  const actor: StageObject = {
+    id: "imported",
+    name: "角色",
+    kind: "model",
+    mesh: "A".repeat(24),
+    rig: {
+      pivots: { leftArm: [0, 1, 0], leftElbow: [0, 0.5, 0] },
+      weights: "A".repeat(16),
+    },
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    color: "#ffffff",
+    pose: "standing",
+  };
+  scene.objects = [actor];
+  scene.fps = 24;
+  scene.duration = 20;
+  scene.frames = [stageFrame(scene, 19.5)];
+  assert.ok(validWorkbench({ kind: "director", scene }, "image"));
+  assert.equal(
+    validWorkbench(
+      { kind: "director", scene: { ...scene, duration: 18 } },
+      "image",
+    ),
+    false,
+  );
+  actor.rig!.weights = "A".repeat(12);
+  assert.equal(validWorkbench({ kind: "director", scene }, "image"), false);
+});
+test("director frames interpolate camera and object transforms across a saved scene", () => {
+  const actor: StageObject = {
+    id: "a",
+    kind: "person",
+    name: "人物",
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    color: "#dddddd",
+    pose: "standing",
+    joints: { leftElbow: 20 },
+  };
+  const start = { ...emptyStage(), objects: [actor] };
+  const end = {
+    ...start,
+    lens: 85,
+    objects: [
+      {
+        ...actor,
+        position: [4, 0, -2] as [number, number, number],
+        pose: "walking" as const,
+        joints: { leftElbow: 80, rightArm: -30 },
+      },
+    ],
+  };
+  const shot = { ...end, frames: [stageFrame(start, 0), stageFrame(end, 4)] };
+  const middle = sampleStage(shot, 2);
+  assert.equal(middle.lens, 60);
+  assert.deepEqual(middle.objects[0].joints, { leftElbow: 50, rightArm: -15 });
+  assert.deepEqual(middle.objects[0].position, [2, 0, -1]);
+  assert.deepEqual(sampleStage(shot, 20).objects[0].position, [4, 0, -2]);
+  assert.deepEqual(start.objects[0].position, [0, 0, 0]);
+});
+test("timeline sound and picture play together and hidden clips do not consume time", () => {
+  const a = assetClip({ id: "a", kind: "image", title: "开场", seconds: 2 }),
+    b = assetClip({ id: "b", kind: "video", title: "场景", seconds: 3 });
+  const sound = assetClip({
+    id: "c",
+    kind: "audio",
+    title: "音乐",
+    seconds: 4,
+  });
+  const clips = [a, { ...b, id: "hidden", hidden: true }, b, sound];
+  assert.equal(sequenceLayout(clips).duration, 5);
+  assert.deepEqual(
+    activeClips(clips, 2.5).map((c) => [c.item.media, c.at]),
+    [
+      ["b", 2],
+      ["c", 0],
+    ],
+  );
+  assert.deepEqual(activeClips(clips, 5), []);
+});
+
+test("drawing an actor's path and applying an action preserve camera keys, joint animation and unrelated actors", async () => {
+  const { motionKeys, actorAction } =
+    await import("../../apps/web/canvas-editor/workbench/stage-animation.js");
+  const { validWorkbench } =
+    await import("@fumiao/web-compat/canvas-workbench.js");
+  const person: StageObject = {
+    id: "p",
+    kind: "person",
+    name: "演员",
+    color: "#889099",
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    pose: "standing",
+  };
+  const stage = {
+    ...emptyStage(),
+    objects: [person, { ...person, id: "other" }],
+  };
+  const animated = {
+    ...stage,
+    frames: actorAction(stage, person, "wave", 0, 4),
+  };
+  const paths = {
+    ...animated,
+    frames: motionKeys(
+      animated,
+      person.id,
+      [
+        [1, 0, 1],
+        [5, 0, 3],
+      ],
+      0,
+      4,
+    ),
+  };
+  const mid = sampleStage(paths, 2);
+  assert.deepEqual(mid.eye, stage.eye);
+  assert.deepEqual(mid.objects[0].position, [3, 0, 2]);
+  assert.equal(mid.objects[0].joints?.rightArm, -115);
+  assert.deepEqual(mid.objects[1].position, [0, 0, 0]);
+  assert.equal(
+    validWorkbench({ kind: "director", scene: paths }, "image"),
+    true,
+  );
+  assert.equal(
+    validWorkbench(
+      {
+        kind: "director",
+        scene: { ...paths, frames: [...paths.frames].reverse() },
+      },
+      "image",
+    ),
+    false,
+  );
+});
+test("native reference order keeps linked and uploaded items together through deletion and refresh", async () => {
+  const { orderedCanvasRefs } =
+    await import("@fumiao/web-compat/canvas-references.js");
+  assert.deepEqual(
+    orderedCanvasRefs(
+      ["upstream", null, "attached", "fresh", "attached"],
+      ["missing", "attached", "upstream", "attached"],
+    ),
+    ["attached", "upstream", "fresh"],
+  );
+});
+
+test("splitting a trimmed, accelerated video preserves its source span and leaves the audio track intact", () => {
+  const picture = {
+    ...assetClip({ id: "f", kind: "video", title: "片段", seconds: 4 }),
+    speed: 2,
+    start: 1,
+  };
+  const audio = assetClip({
+    id: "a",
+    kind: "audio",
+    title: "配音",
+    seconds: 4,
+  });
+  const clips = splitClip([picture, audio], picture.id, 1.5);
+  assert.deepEqual(
+    clips.map((c) => [c.media, c.start, c.duration]),
+    [
+      ["f", 1, 1.5],
+      ["f", 4, 2.5],
+      ["a", 0, 4],
+    ],
+  );
+  assert.equal(sequenceLayout(clips).duration, 4);
+  assert.deepEqual(splitClip(clips, clips[0].id, 0), clips);
+});
+
+test("retiming an actor key leaves the camera and other tracks at their authored times", async () => {
+  const { setTrackKey } =
+    await import("../../apps/web/canvas-editor/workbench/stage-animation.js");
+  const obj: StageObject = {
+    id: "actor",
+    kind: "cube",
+    name: "箱子",
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    pose: "standing",
+    color: "#bbbbbb",
+  };
+  const start = { ...emptyStage(), objects: [obj] },
+    end = {
+      ...start,
+      lens: 85,
+      objects: [{ ...obj, position: [6, 0, 0] as [number, number, number] }],
+    };
+  const scene = {
+    ...start,
+    frames: [stageFrame(start, 0), stageFrame(end, 6)],
+  };
+  const edited = { ...scene, frames: setTrackKey(scene, obj.id, 3, 6) };
+  assert.equal(edited.frames.find((f) => f.time === 3)?.camera, false);
+  assert.deepEqual(sampleStage(edited, 3).objects[0].position, [6, 0, 0]);
+  assert.equal(sampleStage(edited, 3).lens, 60);
+  assert.equal(sampleStage(edited, 6).lens, 85);
+});

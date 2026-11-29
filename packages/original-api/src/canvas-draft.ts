@@ -1,3 +1,4 @@
+import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import { mediaQuoteFields } from "./drafts.js";
 import {
   canvasExtensionSchema,
@@ -125,13 +126,16 @@ export const canvasNodeFields: Fields = {
     nullable: true,
     optional: true,
   },
+  workbench: { kind: "dictionary", optional: true },
+  reference_order: { ...list(media,12), optional:true },
+  tags:{...list(literal(["mint","blue","purple","orange","yellow"]),5),optional:true},
   extra_params: { kind: "dictionary", nullable: true, optional: true },
   asset_packs: list(
     object({ id: media, revision: { ...integer(), min: 1 } }),
     9,
   ),
   id: identifier,
-  type: literal(["text", "image", "video", "sticky", "plugin", "group"]),
+  type: literal(["text", "image", "video", "audio", "sticky", "plugin", "group"]),
   extension: { kind: "dictionary", optional: true },
   title: text(80, ""),
   x: { kind: "float", min: -100000, max: 100000 },
@@ -415,10 +419,13 @@ export type CanvasNode = {
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;
+  workbench?: Workbench;
+  reference_order?: string[];
+  tags?: string[];
   extra_params?: Record<string, unknown> | null;
   asset_packs: { id: string; revision: number }[];
   id: string;
-  type: "text" | "image" | "video" | "sticky" | "plugin" | "group";
+  type: "text" | "image" | "video" | "audio" | "sticky" | "plugin" | "group";
   extension?: CanvasExtension;
   title: string;
   x: number;
@@ -460,6 +467,7 @@ export function canvasDocumentValue(
       422,
       "插件节点声明无效",
     );
+    if (node.workbench) requireValue(validWorkbench(node.workbench, node.type), 422, "画布工具参数无效");
     if (node.extension) {
       const parsed = canvasExtensionSchema.safeParse(node.extension);
       requireValue(parsed.success, 422, "插件节点参数无效");

@@ -393,3 +393,19 @@ test("Listing canvas runs succeeds on blank canvases and partial canvasSubmissio
     await v3.cleanup();
   }
 });
+
+test("native audio nodes use the project's enabled model, incoming text, original receipt and retry scope",async()=>{
+  const f=await canvasRunsFixture();
+  try{
+    const id=await f.project([{id:"script",type:"text",x:0,y:0,text:"节拍"},
+      {id:"sound",type:"audio",x:240,y:0,prompt:"旁白",params:{model:"breeze-tts-2"}}],[{id:"e",source:"script",target:"sound"}]);
+    const body=f.body();
+    await assert.rejects(f.runs.generate(f.member,id,"sound",body),{status:404});
+    const accepted=await f.runs.generate(f.admin,id,"sound",body);
+    const job=await one(f.db,"SELECT kind,input FROM jobs WHERE public_id=$1",[accepted.id]);
+    assert.equal(job.kind,"audio");assert.equal(job.input.prompt,"节拍\n\n旁白");
+    assert.deepEqual(await f.runs.generate(f.admin,id,"sound",body),{id:accepted.id});
+    const links=(await f.runs.list(f.admin,id)).runs;
+    assert.equal(links.length,1);assert.equal(links[0].canvas_node,"sound");
+  }finally{await f.cleanup()}
+});
