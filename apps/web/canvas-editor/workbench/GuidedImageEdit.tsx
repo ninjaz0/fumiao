@@ -20,7 +20,7 @@ import {
 } from "./image-guidance";
 
 export type GuidedTool =
-  "智能改图" | "消除笔" | "扩图" | "智能多尺寸";
+  "智能改图" | "消除笔" | "扩图";
 const markTools = [
   ["标记", MapPin],
   ["画笔", Brush],
@@ -91,8 +91,7 @@ export function GuidedImageEdit({
     box: DOMRect;
   } | null>(null);
   const brush = tool === "智能改图" || tool === "消除笔",
-    expand = tool === "扩图",
-    resize = tool === "智能多尺寸";
+    expand = tool === "扩图";
   useEffect(() => {
     let active = true;
     void loadRaster(media)
@@ -112,12 +111,12 @@ export function GuidedImageEdit({
     aspect = rw && rh ? rw / rh : sw / sh;
   let width = sw,
     height = sh;
-  if (expand || resize) {
+  if (expand) {
     if (ratio === "自定义") {
       width = sw * dimensions.w;
       height = sh * dimensions.h;
     } else {
-      height = Math.max(sh, sw / aspect) * (expand ? factor : 1);
+      height = Math.max(sh, sw / aspect) * factor;
       width = height * aspect;
     }
   }
@@ -136,11 +135,7 @@ export function GuidedImageEdit({
     : brush || expand
       ? "创建生成节点"
       : "保存到画布";
-  const fit = resize
-    ? Math.min(width / sw, height / sh)
-    : expand
-      ? 1
-      : width / sw;
+  const fit = expand ? 1 : width / sw;
   function render(limit: number, preview: boolean) {
     const scale = Math.min(1, limit / Math.max(ow, oh));
     const cv = createCanvas(ow * scale, oh * scale),
@@ -293,7 +288,7 @@ export function GuidedImageEdit({
   }
   return (
     <div className="wb-guided-edit">
-      {(expand || resize) && (
+      {expand && (
         <div className="wb-raster-bar" role="toolbar" aria-label="扩图设置">
           {expand && (
             <select
@@ -399,7 +394,7 @@ export function GuidedImageEdit({
             onPointerDown={(e) => {
               if (!source || busy) return;
               if (!brush) {
-                if (expand || resize) beginDrag(e, "move");
+                if (expand) beginDrag(e, "move");
                 return;
               }
               if (mode === "文字" && !annotation.trim()) {
@@ -454,7 +449,7 @@ export function GuidedImageEdit({
               drawing.current = false;
             }}
           />
-          {(expand || resize) &&
+          {expand &&
             handles.map((h) => (
               <button
                 key={h}
@@ -472,7 +467,7 @@ export function GuidedImageEdit({
             ))}
         </div>
       </div>
-      {(expand || resize) && ratio === "自定义" && (
+      {expand && ratio === "自定义" && (
         <div className="wb-raster-bar">
           {(["w", "h"] as const).map((axis, i) => (
             <label key={axis}>

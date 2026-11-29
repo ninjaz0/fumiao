@@ -183,6 +183,7 @@ import { legacyImageRecipes, type ImageRecipe } from "./workbench/ImageCreationT
 import { FinishedMediaTools, imageRecipes, type FinishedMenu } from "./workbench/FinishedMediaTools";
 import type { GuidedTool } from "./workbench/GuidedImageEdit";
 import type { PortraitTool } from "./workbench/PortraitEdit";
+import type {SizeBatch} from "./workbench/multi-size";
 import type { ColorGradeSession } from "./workbench/ColorGradeEdit";
 import type { PreparedImage } from "./workbench/useImageEditGeneration";
 import { loadRaster, copyRaster, png } from "./workbench/raster-edit";
@@ -202,13 +203,15 @@ import {
   studioFingerprint,
 } from "./performance";
 
-type ImageEditTool = GuidedTool | PortraitTool | "多角度" | "全景" | "图片调色" | "超清";
+type ImageEditTool = GuidedTool | PortraitTool | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸";
 const sourcePreviews: Partial<Record<ImageEditTool, string>> = {
   图片调色: ".wb-color-preview canvas",
   超清: ".wb-upscale-source",
   人像质感: ".wb-portrait-source",
   表情调节: ".wb-portrait-source",
+  智能多尺寸: ".wb-size-source",
 };
+const MultiSizeEdit=dynamic(()=>import("./workbench/MultiSizeEdit").then(m=>m.MultiSizeEdit),{ssr:false});
 const PortraitEdit=dynamic(()=>import("./workbench/PortraitEdit").then(m=>m.PortraitEdit),{ssr:false});
 const UpscaleEdit=dynamic(()=>import("./workbench/UpscaleEdit").then(m=>m.UpscaleEdit),{ssr:false});
 const ColorGradeEdit=dynamic(()=>import("./workbench/ColorGradeEdit").then(m=>m.ColorGradeEdit),{ssr:false});
@@ -2373,6 +2376,169 @@ export function CanvasWorkspace({
       throw new Error("画布容量不足，请先整理节点或连线");
     return graph;
   }
+  function setImageModelParams(
+    target: CanvasNode,
+    model: string,
+    fields?: FormValues,
+  ) {
+    target.params.model = model;
+    const ratio = String(fields?.ratio ?? target.params.ratio);
+    if (["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"].includes(ratio))
+      target.params.ratio = ratio;
+    else if (/^\d+:\d+$/.test(ratio)) {
+      const [w, h] = ratio.split(":").map(Number);
+      target.params.ratio = w > h ? "4:3" : w < h ? "3:4" : "1:1";
+    }
+    if (fields?.resolution)
+      target.params.resolution = canvasResolution(fields.resolution);
+    if (
+      fields?.image_quality === "low" ||
+      fields?.image_quality === "medium" ||
+      fields?.image_quality === "high"
+    )
+      target.params.image_quality = fields.image_quality;
+    const form = studio.model_forms[model];
+    if (published(model) && form) {
+      const { seconds: _duration, ...params } = normalizeForm(
+        form,
+        fields ?? { ratio: target.params.ratio },
+      );
+      target.extra_params = params;
+    }
+  }
+  async function saveSizeBatch(batch: SizeBatch) {
+    if (!guided || activeGuide.current !== guided) return;
+    const { source, media } = guided;
+    const validate = () => {
+      const graph = ensureDerivedRoom(
+        source.id,
+        batch.outputs.length,
+        batch.outputs.length,
+      );
+      const live = graph.nodes.find((n) => n.id === source.id)!;
+      if (resolveNode(live, runsRef.current).media !== media)
+        throw new Error("来源图片已更换，请重新打开编辑器");
+      return graph;
+    };
+    validate();
+    const { cropAttention, renderSizedImage, submitSizedJobs } =
+      await import("./workbench/multi-size");
+    const assets = new Map<string, WorkAsset>();
+    if (batch.local) {
+      const attention = cropAttention(batch.image);
+      for (const { preset } of batch.outputs) {
+        if (!aliveRef.current || activeGuide.current !== guided) return;
+        assets.set(
+          preset.id,
+          await importWorkbenchFile(
+            await renderSizedImage(batch.image, preset, attention),
+          ),
+        );
+      }
+    }
+    if (!aliveRef.current || activeGuide.current !== guided) return;
+    const graph = validate();
+    const created: CanvasNode[] = [];
+    for (const { preset, params } of batch.outputs) {
+      const target = newNode(
+        "image",
+        0,
+        0,
+        graph.nodes.length + created.length + 1,
+      );
+      const scale = Math.min(360 / preset.width, 360 / preset.height);
+      target.width = Math.max(160, Math.round(preset.width * scale));
+      target.height = Math.max(100, Math.round(preset.height * scale));
+      Object.assign(
+        target,
+        freePosition(
+          [...graph.nodes, ...created],
+          source.x + source.width + 100,
+          source.y,
+          target.width,
+          target.height,
+        ),
+      );
+      target.title = Array.from(source.title + " · " + preset.name)
+        .slice(0, 80)
+        .join("");
+      const asset = assets.get(preset.id);
+      if (asset) {
+        target.use_media = true;
+        target.media_id = asset.id;
+      } else {
+        setImageModelParams(target, batch.model, params);
+        target.output_size = { width: preset.width, height: preset.height };
+        target.prompt =
+          "将参考图重新排版为「" +
+          preset.name +
+          "」，输出 " +
+          preset.width +
+          "×" +
+          preset.height +
+          " 像素。保留主体、文字、标识与配色，按新画幅自然扩展背景，避免拉伸、切断主体或添加边框。";
+      }
+      created.push(target);
+    }
+    doc.change((d) => ({
+      ...d,
+      document: {
+        ...d.document,
+        nodes: [...d.document.nodes, ...created],
+        edges: [
+          ...d.document.edges,
+          ...created.map((n) => ({
+            id: crypto.randomUUID(),
+            source: source.id,
+            target: n.id,
+          })),
+        ],
+      },
+    }));
+    const ids = created.map((n) => n.id);
+    setGuided(null);
+    setSelected(ids);
+    setSelectedEdges([]);
+    requestAnimationFrame(() => focusNodes([source.id, ...ids]));
+    let revision: number;
+    try {
+      revision = await doc.flush();
+    } catch (error) {
+      if (aliveRef.current)
+        notify("多尺寸节点尚未保存。" + (error as Error).message);
+      return;
+    }
+    if (!aliveRef.current) return;
+    if (batch.local) {
+      notify(`已生成 ${ids.length} 个尺寸`);
+      return;
+    }
+    try {
+      const jobs = await submitSizedJobs(
+        project.id,
+        studio.workspace_id,
+        revision,
+        ids,
+        batch,
+      );
+      if (!aliveRef.current) return;
+      const message = `已提交 ${jobs.submitted.length} 个尺寸`;
+      notify(
+        jobs.skipped.length ? message + "。" + jobs.skipped[0].reason : message,
+      );
+    } catch (error) {
+      if (aliveRef.current) {
+        notify((error as Error).message);
+        setPrecheckTarget({
+          nodeIds: ids,
+          title: "多尺寸生成",
+          stages: ["image"],
+        });
+      }
+      return;
+    }
+    await fetchRuns();
+  }
   async function saveGuided(prepared: PreparedImage) {
     if (!guided || activeGuide.current !== guided) return;
     const { source, tool } = guided;
@@ -2427,17 +2593,7 @@ export function CanvasWorkspace({
     target.title = source.title.slice(0, 60) + " · " + (prepared.label ?? tool);
     if (prepared.panoramic) { target.panoramic = true; target.height = h; }
     target.prompt = prepared.prompt;
-    target.params.model = model;
-    const form = studio.model_forms[model];
-    const fields = prepared.params;
-    if (fields?.ratio) target.params.ratio = String(fields.ratio);
-    if (fields?.resolution) target.params.resolution = canvasResolution(fields.resolution);
-    if (fields?.image_quality === "low" || fields?.image_quality === "medium" || fields?.image_quality === "high")
-      target.params.image_quality = fields.image_quality;
-    if (published(model) && form) {
-      const { seconds: _duration, ...params } = normalizeForm(form, fields ?? { ratio: target.params.ratio });
-      target.extra_params = params;
-    }
+    setImageModelParams(target,model,prepared.params);
     doc.change((d) => ({
       ...d,
       document: {
@@ -2679,7 +2835,7 @@ export function CanvasWorkspace({
       return;
     }
     if (
-      Object.hasOwn(sourcePreviews, label) || ["智能改图", "消除笔", "扩图", "智能多尺寸", "多角度", "全景"].includes(label)
+      Object.hasOwn(sourcePreviews, label) || ["智能改图", "消除笔", "扩图", "多角度", "全景"].includes(label)
     ) {
       setGuided({
         source,
@@ -5185,6 +5341,7 @@ export function CanvasWorkspace({
         setGuided(null);
       }}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          guided.tool === "智能多尺寸" ? <MultiSizeEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveSizeBatch}/> :
           guided.tool === "人像质感" || guided.tool === "表情调节" ? <PortraitEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "超清" ? <UpscaleEdit media={guided.media} title={guided.source.title} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "图片调色" ? <ColorGradeEdit key={guided.media} media={guided.media} title={guided.source.title} assets={assetItems} pickCanvas={beginGradePick} save={saveGuided}

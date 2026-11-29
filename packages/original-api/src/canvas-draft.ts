@@ -1,4 +1,5 @@
 import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits.js";
+import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import { mediaQuoteFields } from "./drafts.js";
 import {
@@ -119,6 +120,7 @@ export const canvasNodeFields: Fields = {
   parent_id: { ...identifier, nullable: true, optional: true },
   edit_template: { kind: "boolean", strict: true, optional: true },
   panoramic: { kind: "boolean", strict: true, optional: true },
+  output_size: { kind: "dictionary", optional: true },
   stack_collapsed: { kind: "boolean", strict: true, optional: true },
   generation_mode: {
     ...literal(["first_frame", "first_last_frame", "omni_ref", "grid_preview"]),
@@ -428,6 +430,7 @@ export type CanvasNode = {
   stack_collapsed?: boolean;
   edit_template?: boolean;
   panoramic?: boolean;
+  output_size?: CanvasImageSize;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;
@@ -474,6 +477,17 @@ export function canvasDocumentValue(
 ): CanvasDocument {
   const result = { ...value };
   for (const node of result.nodes) {
+    if (node.output_size !== undefined) {
+      requireValue(
+        node.type === "image" && validCanvasImageSize(node.output_size),
+        422,
+        "图片输出尺寸无效",
+      );
+      node.output_size = {
+        width: node.output_size.width,
+        height: node.output_size.height,
+      };
+    }
     requireValue(
       (node.type === "plugin") === (node.extension !== undefined),
       422,

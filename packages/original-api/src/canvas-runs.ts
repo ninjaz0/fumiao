@@ -361,6 +361,7 @@ export class OriginalCanvasRuns {
         nodeId: nid,
         executionKey: `canvas-run:${p.id}:${nid}:${body.uid}`,
         tailParentJobId: pendingTailParentJobId,
+        canvasImageSize: node.output_size,
       },
     ).catch((error: unknown) => {
       if (builtin && error instanceof DomainError && error.status === 400)

@@ -1,0 +1,299 @@
+.cv-dialog.wb-oncanvas:has(.wb-size-editor) {
+  overflow: visible;
+  padding: 0;
+  max-height: calc(100dvh - 20px);
+  transform: translateY(12px);
+}
+.wb-oncanvas:has(.wb-size-editor) > .dialog-head:not(:focus-within) {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.wb-size-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--cv-text);
+}
+.wb-size-source {
+  display: block;
+  max-width: 100%;
+  height: clamp(48px, min(31dvh, 100dvh - 410px), 350px);
+  width: auto;
+  object-fit: contain;
+  border-radius: 5px;
+}
+.wb-size-panel {
+  position: relative;
+  box-sizing: border-box;
+  width: min(410px, 100%);
+  padding: 16px 8px 15px;
+  border-radius: 16px;
+  background: var(--cv-surface, #fff);
+  box-shadow: 0 6px 28px #18181812;
+}
+.wb-size-panel h3 {
+  margin: 0 12px 8px;
+  font-size: 13px;
+  line-height: 24px;
+}
+.wb-size-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 236px;
+  max-height: 38dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.wb-size-row {
+  position: relative;
+  flex: none;
+  border-radius: 8px;
+}
+.wb-size-row:hover,
+.wb-size-row[data-selected] {
+  background: var(--cv-hover, #f4f4f4);
+}
+.wb-size-row > button,
+.wb-size-panel footer > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+  min-width: 0;
+}
+.wb-size-row > button {
+  width: 100%;
+  min-height: 36px;
+  text-align: left;
+  padding: 4px 12px;
+}
+.wb-size-row > button > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-size-icon {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  flex: none;
+}
+.wb-size-icon i {
+  display: block;
+  border: 1.5px solid currentColor;
+  min-width: 3px;
+  min-height: 3px;
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+.wb-size-row small {
+  color: var(--cv-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.wb-size-row > button > svg {
+  margin-left: auto;
+  flex: none;
+}
+.wb-size-actions {
+  display: none;
+  align-items: center;
+  position: absolute;
+  right: 30px;
+  top: 3px;
+  bottom: 3px;
+  padding: 0 4px;
+  background: var(--cv-hover, #f4f4f4);
+}
+.wb-size-row:is(:hover, :focus-within) .wb-size-actions {
+  display: flex;
+}
+.wb-size-actions button {
+  width: 24px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: inherit;
+}
+.wb-size-panel footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 8px 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--cv-line);
+}
+.wb-size-panel footer > button {
+  min-height: 32px;
+  justify-content: center;
+  border-radius: 7px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.wb-size-panel footer .wb-add-size {
+  margin-right: auto;
+  padding-left: 2px;
+}
+.wb-size-panel footer .wb-size-price {
+  color: var(--cv-muted);
+  max-width: 40%;
+  overflow: hidden;
+}
+.wb-size-panel footer > .primary,
+.wb-size-form-actions button[type="submit"]:enabled {
+  background: var(--cv-text, #151515);
+  color: var(--cv-surface, white);
+}
+.wb-size-panel footer > .primary {
+  min-width: 80px;
+}
+.wb-size-panel footer > button:disabled,
+.wb-size-form-actions button:disabled {
+  opacity: 0.35;
+}
+.wb-size-method,
+.wb-size-form {
+  z-index: 5;
+  position: absolute;
+  bottom: calc(100% + 2px);
+  padding: 12px;
+  background: var(--cv-surface, #fff);
+  color: inherit;
+  border-radius: 16px;
+  box-shadow: 0 6px 32px #0002;
+  border: 1px solid var(--cv-line);
+}
+.wb-size-method {
+  display: grid;
+  gap: 4px;
+  right: 0;
+  min-width: 150px;
+}
+.wb-size-method button,
+.wb-size-method select {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  text-align: left;
+  min-height: 31px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  max-width: 220px;
+}
+.wb-size-method button[aria-pressed="true"] {
+  background: var(--cv-hover, #f1f1f1);
+}
+.wb-size-form {
+  left: max(-122px, calc((100vw - 100%) / -2 + 10px));
+  width: min(360px, calc(100vw - 36px));
+  padding: 16px;
+  box-sizing: border-box;
+  font-size: 12px;
+}
+.wb-size-form > label,
+.wb-size-form > span {
+  color: var(--cv-muted);
+}
+.wb-size-form > label {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.wb-size-form input {
+  min-width: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--cv-text);
+  outline-offset: 2px;
+}
+.wb-size-form > label input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 6px 9px;
+  border: 1px solid var(--cv-line);
+  border-radius: 8px;
+}
+.wb-size-inputs,
+.wb-size-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.wb-size-inputs label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  background: var(--cv-soft, #f5f5f5);
+  border-radius: 8px;
+}
+.wb-size-inputs input {
+  flex: 1;
+  width: 100%;
+  text-align: right;
+  border: 0;
+  appearance: textfield;
+}
+.wb-size-inputs input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.wb-size-inputs button {
+  display: grid;
+  place-items: center;
+  color: var(--cv-muted);
+}
+.wb-size-inputs button[aria-pressed="true"] {
+  color: var(--cv-text);
+}
+.wb-size-form-actions {
+  margin-top: 22px;
+}
+.wb-size-form-actions button {
+  flex: 1;
+  min-height: 36px;
+  background: var(--cv-hover, #f1f1f1);
+  color: inherit;
+  border-radius: 8px;
+}
+.wb-size-panel > p {
+  margin: 8px;
+  font-size: 12px;
+  color: var(--cv-muted);
+}
+@media (max-width: 600px) {
+  .wb-size-form {
+    left: 0;
+    width: 100%;
+  }
+  .wb-size-panel footer > .primary {
+    min-width: 54px;
+  }
+  .wb-size-actions {
+    display: flex;
+  }
+  .cv-dialog.wb-oncanvas:has(.wb-size-editor) {
+    transform: none;
+  }
+}
+@media (max-height: 530px) {
+  .wb-size-source {
+    max-height: 20dvh;
+  }
+  .wb-size-list {
+    max-height: 29dvh;
+  }
+  .wb-size-form {
+    max-height: 82dvh;
+    overflow: auto;
+  }
+}

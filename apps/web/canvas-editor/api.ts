@@ -12,6 +12,31 @@ export function setWorkspace(id: number) {
 export function workspaceURL(path: string) {
   return canvasURL(path, workspaceId);
 }
+export function canvasBatchKey(
+  workspace: number,
+  project: string,
+  ids: string[],
+  stages: string[],
+) {
+  return [
+    "fm-batch-uid",
+    workspace,
+    project,
+    [...new Set(ids)].sort().join(","),
+    [...new Set(stages)].sort().join(","),
+  ].join(":");
+}
+export function canvasBatchUid(key: string) {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && /^[0-9a-f-]{36}$/i.test(saved)) return saved;
+  } catch {}
+  const uid = crypto.randomUUID();
+  try {
+    localStorage.setItem(key, uid);
+  } catch {}
+  return uid;
+}
 export class ApiError extends Error {
   constructor(
     message: string,

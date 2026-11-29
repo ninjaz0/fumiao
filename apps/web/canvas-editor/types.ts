@@ -29,6 +29,8 @@ export type CinematographySpec = {
 };
 export type PrecheckStage = "image" | "video" | "narration" | "dialogue";
 export type PrecheckItem = {
+  route_revision?: string;
+  price_revision_id?: string;
   node_id: string;
   line_id?: string;
   title: string;
@@ -110,6 +112,7 @@ export type CanvasNode = {
   stack_collapsed?: boolean;
   edit_template?: boolean;
   panoramic?: boolean;
+  output_size?: import("@fumiao/plugin-sdk/canvas-image-size.js").CanvasImageSize;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;

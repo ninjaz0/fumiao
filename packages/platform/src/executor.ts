@@ -28,7 +28,7 @@ import {
 } from "@fumiao/plugin-sdk/index.js";
 import { requireValue } from "./security.js";
 import { inspectProviderOutput } from "./provider-output.js";
-import { inspectMedia } from "./media.js";
+import { fitCanvasImage, inspectMedia } from "./media.js";
 import { artifactCapacity } from "./capacity.js";
 import { JobTiming } from "./timing.js";
 import {
@@ -1294,6 +1294,9 @@ export class Executor {
         metadata = verified.metadata;
       } else
         metadata = await inspectMedia(bytes, job.kind, Boolean(outputPolicy));
+      if (job.kind === "image" && job.input.canvasImageSize) {
+        ({ bytes, metadata } = await fitCanvasImage(bytes, metadata, job.input.canvasImageSize));
+      }
       metadata.outputIndex = index;
       await artifactCapacity(p.db, p.storage, job.id, bytes.length);
       const id = randomUUID(),

@@ -552,6 +552,7 @@ export class OriginalGeneration {
           projectId: meta?.projectId ?? null,
           nodeId: meta?.nodeId ?? null,
           executionKey: meta?.executionKey ?? uid,
+          canvasImageSize: meta?.canvasImageSize,
         },
       );
       const row = await one(
