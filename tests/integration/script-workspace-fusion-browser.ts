@@ -916,6 +916,8 @@ try {
     ).json();
     assert.match(serverDocAfter2Reopens.body_md, /> 协作者远端备注/);
     assert.doesNotMatch(serverDocAfter2Reopens.body_md, new RegExp(conflictMarker));
+    await page.getByRole("button", { name: "读取服务器最新版" }).click();
+    await expect(sourceEditor).toHaveValue(serverDocAfter2Reopens.body_md);
 
     // 7. PR #223 Round 4 Items 5 & 6:
     //    - Item 5: 375x812 with single generatable node selected (data-composer-open="true"):
