@@ -22,7 +22,7 @@ import {
   type NativeChatSnapshot,
 } from "./chat-billing.js";
 import { snapshotTurnSkills } from "./skills.js";
-import { ChatProviders } from "@fumiao/platform/chat-providers.js";
+import { ChatProviders, preferredOfficialChat } from "@fumiao/platform/chat-providers.js";
 import { chatBytes, chatText, chatJson } from "@fumiao/platform/chat-values.js";
 import {
   pythonStrip,
@@ -249,17 +249,19 @@ export class OriginalChats {
   ) {
     const body = parseBody(value, chatCreateFields, true);
     const create = async (sql: Sql) => {
-      const models = await this.models(sql),
-        model = body.model ?? models[0]?.id;
+      const models = await this.models(sql);
+      const workspace = await this.identity.activeWorkspace(sql, actor, selected);
+      const preferred = !body.model && models.some((m) => m.descriptor.default_agent)
+        ? preferredOfficialChat(
+            await new ChatProviders(this.p).read(sql),
+            await new StudioCatalog(this.p.db).effective(sql, workspace.id),
+          )
+        : undefined;
+      const model = body.model ?? preferred ?? models[0]?.id;
       requireValue(
         models.some((m) => m.id === model),
         400,
         "未知对话模型",
-      );
-      const workspace = await this.identity.activeWorkspace(
-        sql,
-        actor,
-        selected,
       );
       await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
         "chat-create:" + workspace.id,
