@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake} from "@fumiao/web-compat/canvas-workbench";
+import {emptyStage,stageRatios,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {directorTools,toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -174,7 +174,8 @@ import {
 } from "./script-fusion";
 import { boundsOf, cloneSelection, collapsedStackOwners, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { SelectionOverlay } from "./SelectionOverlay";
-import { ClipEditor, videoTools, audioTools, type ClipEdit } from "./workbench/ClipEditor";
+import { ClipTools, type ClipMenuName } from "./workbench/ClipTools";
+import { ClipEditor, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
 import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
 import { ImageCreationTools, type ImageRecipe, type ImageToolGroup } from "./workbench/ImageCreationTools";
@@ -195,6 +196,7 @@ import {
   studioFingerprint,
 } from "./performance";
 
+const CutoutEditor = dynamic(()=>import("./workbench/CutoutEditor"),{ssr:false});
 const Filmstrip = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.Filmstrip),{ssr:false});
 const PanoramaView = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.PanoramaView),{ssr:false});
 const DirectorEditor = dynamic(() => import("./workbench/DirectorEditor"), {ssr:false});
@@ -255,7 +257,7 @@ const BGM_ACTIVE_STATUSES = new Set([
 const colors = ["none", "mint", "blue", "purple", "orange", "yellow"];
 const colorNames = ["无标签", "青绿", "蓝色", "紫色", "橙色", "黄色"];
 const mediaURL = (id: string) => "/media/" + id;
-type Preview = { node: CanvasNode; media: string; run?: Job };
+type Preview = { node: CanvasNode; media: string; run?: Job; tail?:boolean };
 function IconButton({
   icon: Icon,
   label,
@@ -906,7 +908,7 @@ export function CanvasWorkspace({
     } | null>(null);
   const [menu, setMenu] = useState<
       | "project"
-      | ImageToolGroup | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools" | "clip-tools"
+      | ClipMenuName | ImageToolGroup | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools"
       | "zoom" | "toolbox" | "more" | "summary" | "info" | "share"
       | "format"
       | "model"
@@ -1173,6 +1175,8 @@ export function CanvasWorkspace({
       : Object.keys(studio.images.models || {}).find(availableModel)) || "";
   const defaultVideoModel =
     Object.keys(studio.video_models || {}).find(availableModel) || "";
+  const videoReferenceModel = Object.keys(studio.video_models || {}).find(id=>availableModel(id) &&
+    (studio.model_forms[id]?.references?.counts?.video??0)>0);
   const imagesEnabled = Object.keys(studio.images.models || {}).some(availableModel);
   const rawModelChoices = Object.entries(single?.type==='image' ? studio.images.models || {} : studio.video_models || {}).filter(([model])=>availableModel(model));
   const requestedModel = single?.params.model || (single?.type === 'image' ? (defaultImageModel || 'gpt-image-2.6-sunburst') : defaultVideoModel);
@@ -2173,6 +2177,11 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
+  const [cutout,setCutout] = useState<{source:CanvasNode;media:string;layers:boolean}|null>(null);
+  function openCutout(layers:boolean) {
+    if(single && current?.media)setCutout({source:single,media:current.media,layers});
+    setMenu(null);
+  }
   const [frameStudy,setFrameStudy] = useState<{source:CanvasNode;media:string;kind:"panorama"|"filmstrip"}|null>(null);
   const [clipEdit,setClipEdit]=useState<ClipEdit|null>(null);
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
@@ -2198,6 +2207,67 @@ export function CanvasWorkspace({
     doc.change(d => ({...d, document:{...d.document, nodes:[...d.document.nodes,node], edges:[...d.document.edges,...edge]}}));
     selectOne(node.id);
     requestAnimationFrame(() => reveal(node));
+  }
+  async function publishCutout(subject:File,background:File|undefined,size:{width:number;height:number}) {
+    if(!cutout)return;
+    const {source}=cutout;
+    const checkRoom=()=>{
+      const g=doc.ref.current.document;
+      if(g.nodes.length+(background?3:1)>canvasNodeLimit || g.edges.length+(background?4:1)>canvasEdgeLimit)
+        throw new Error("画布容量不足，请先整理节点或连线");
+    };
+    checkRoom();
+    const fg=await importWorkbenchFile(subject);
+    const bg=background ? await importWorkbenchFile(background) : null;
+    if(!aliveRef.current)return;
+    checkRoom();
+    if(!bg){
+      placeDerived(source,fg,size,source.title.slice(0,70)+" · 主体");
+    } else {
+      const graph=doc.ref.current.document;
+      const scale=Math.min(320/size.width,260/size.height),w=Math.max(80,Math.round(size.width*scale)),h=Math.max(80,Math.round(size.height*scale));
+      const origin=freePosition(graph.nodes,source.x+source.width+100,source.y,w*2+120,h*2+50);
+      const images=[bg,fg].map((a,i)=>({...newNode("image",origin.x,origin.y+i*(h+50),1),
+        title:source.title.slice(0,70)+(i===0?" · 背景":" · 主体"),media_id:a.id,use_media:true,width:w,height:h}));
+      const tool=newNode("image",origin.x+w+120,origin.y,1);
+      tool.title=source.title.slice(0,70)+" · 图层";
+      tool.workbench={kind:"layers",ratio:stageRatios.reduce((best,r)=>{
+        const delta=(v:string)=>{const [rw,rh]=v.split(":").map(Number);return Math.abs(Math.log((rw/rh)/(size.width/size.height)))};
+        return delta(r)<delta(best)?r:best;
+      }),items:[assetClip({...bg,title:"背景"}),assetClip({...fg,title:"主体"})]};
+      const edges=images.flatMap(n=>[
+        ...(graph.nodes.some(s=>s.id===source.id)?[{id:crypto.randomUUID(),source:source.id,target:n.id}]:[]),
+        {id:crypto.randomUUID(),source:n.id,target:tool.id},
+      ]);
+      doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,...images,tool],edges:[...d.document.edges,...edges]}}));
+      selectOne(tool.id);setWorkbenchId(tool.id);
+    }
+    setCutout(null);
+  }
+  async function createReshoot(source:CanvasNode,file:File,request:{prompt:string;start:number;end:number}) {
+    if(!videoReferenceModel)throw new Error("当前工作区没有支持视频参考的模型");
+    const check=()=>{
+      const graph=doc.ref.current.document;
+      if(graph.nodes.length+2>canvasNodeLimit || graph.edges.length+2>canvasEdgeLimit)throw new Error("画布容量不足，请先整理节点或连线");
+      if(!graph.nodes.some(n=>n.id===source.id))throw new Error("源视频节点已移除");
+      return graph;
+    };
+    check();
+    const asset=await importWorkbenchFile(file);
+    if(!aliveRef.current)return;
+    const graph=check();
+    const reference=newNode("video",0,0,1);
+    const placement=freePosition(graph.nodes,source.x+source.width+90,source.y,760,240);
+    Object.assign(reference,placement,{title:source.title.slice(0,50)+" · "+request.start.toFixed(1)+"–"+request.end.toFixed(1)+" 秒",media_id:asset.id,use_media:true,generation_mode:"omni_ref"});
+    const target=newNode("video",reference.x+reference.width+100,reference.y,1);
+    target.title=source.title.slice(0,70)+" · 重拍";target.prompt=request.prompt;target.generation_mode="omni_ref";
+    target.params.model=videoReferenceModel;
+    const form=studio.model_forms[videoReferenceModel];
+    target.params.seconds=Number(form?.fields.seconds?.default??target.params.seconds);
+    if(published(videoReferenceModel)&&form){const {seconds:_,...defaults}=normalizeForm(form,{});target.extra_params=defaults}
+    doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,reference,target],edges:[...d.document.edges,
+      {id:crypto.randomUUID(),source:source.id,target:reference.id},{id:crypto.randomUUID(),source:reference.id,target:target.id}]}}));
+    setClipEdit(null);selectOne(target.id);requestAnimationFrame(()=>reveal(target));
   }
   async function splitImageGrid(rows: number, cols: number) {
     if (!gridCropTarget || splittingGrid.current) return;
@@ -3675,6 +3745,15 @@ export function CanvasWorkspace({
       )}
       {single && !editing && (
         <div className="selection-toolbar" ref={measureToolbar} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
+          {(single.type==="video" || single.type==="audio") && current?.media && <ClipTools video={single.type==="video"} menu={menu} toggle={setMenu}
+            reshoot={!!videoReferenceModel} continuation={single.type==="video" && !!resolveNodeTailContinuation(single,current.run)} action={a=>{
+              setMenu(null);
+              if(a==="抽帧"){contextValue.preview(single);return}
+              if(a==="拉片"){setFrameStudy({source:single,media:current.media!,kind:"filmstrip"});return}
+              if(a==="向后延长"){setFrameError("");setPreview({node:single,media:current.media!,run:current.run,tail:true});return}
+              if(a==="在多轨编辑器中打开"){addTool("timeline",undefined,[single]);return}
+              setClipEdit({nodeId:single.id,title:single.title,media:current.media!,kind:single.type==="video"?"video":"audio",tool:a});
+            }}/>}
           {single.type === "image" && current?.media && <ImageCreationTools menu={menu} toggle={setMenu}
             apply={recipe=>add("image",single.id,undefined,undefined,undefined,undefined,[single.id],recipe)}/>}
           <IconButton
@@ -3712,17 +3791,6 @@ export function CanvasWorkspace({
           {single.type === "image" && current?.media && shots.length > 0 && (
             <IconButton icon={Link2} label="应用参考图到镜头" onClick={() => openSharedReference(single.id)} />
           )}
-          {(single.type==="video" || single.type==="audio") && current?.media && <span className="menu-trigger wb-image-trigger">
-            <button aria-label={single.type==="video"?"视频剪辑":"音频剪辑"} aria-expanded={menu==="clip-tools"} onClick={()=>setMenu(menu==="clip-tools"?null:"clip-tools")}><Film size={16}/>剪辑<ChevronDown size={12}/></button>
-            {menu==="clip-tools" && <div className="cv-menu wb-image-menu">
-              {single.type === "video" && <button onClick={()=>{contextValue.preview(single);setMenu(null)}}><SquarePlay size={15}/>抽帧</button>}
-              {single.type === "video" && <button onClick={()=>{setFrameStudy({source:single,media:current.media!,kind:"filmstrip"});setMenu(null)}}><Film size={15}/>拉片</button>}
-              {(single.type==="video"?videoTools:audioTools).map(tool=><button key={tool} onClick={()=>{
-                setClipEdit({nodeId:single.id,title:single.title,media:current.media!,kind:single.type==="video"?"video":"audio",tool});setMenu(null);
-              }}>{tool}</button>)}
-              <button onClick={()=>addTool("timeline",undefined,[single])}><Film size={15}/>在多轨编辑器中打开</button>
-            </div>}
-          </span>}
           {single.type === "image" && current?.media && <span className="menu-trigger wb-image-trigger">
             <button aria-label="图片编辑" aria-expanded={menu==="image-tools"} onClick={() => setMenu(menu==="image-tools"?null:"image-tools")}><Crop size={16}/>编辑<ChevronDown size={12}/></button>
             {menu === "image-tools" && <div className="cv-menu wb-image-menu">
@@ -3730,6 +3798,8 @@ export function CanvasWorkspace({
               <button onClick={() => openImageEdit("draw")}><Pencil size={16}/>标注</button>
               <button onClick={() => openImageEdit("rotate")}><RotateCw size={16}/>旋转</button>
               <button onClick={() => {setGridCropTarget({nodeId:single.id,mediaId:current.media!,layout:"3x3",independent:true});setMenu(null);}}><LayoutGrid size={16}/>宫格切分</button>
+              <button onClick={()=>openCutout(false)}><Crop size={15}/>抠图</button>
+              <button onClick={()=>openCutout(true)}><Layers size={15}/>图层分离</button>
               <button onClick={()=>{setFrameStudy({source:single,media:current.media!,kind:"panorama"});setMenu(null)}}><Maximize size={15}/>全景取景</button>
               <button onClick={()=>addTool("layers",undefined,[single])}><Layers size={15}/>在图层编辑器中打开</button>
               <button onClick={()=>addTool("timeline",undefined,[single])}><Film size={15}/>在多轨编辑器中打开</button>
@@ -4631,6 +4701,9 @@ export function CanvasWorkspace({
           <div className="dialog-actions"><button onClick={()=>{edit(stackGallery,{stack_collapsed:false});setStackGallery(null);}}>展开堆叠到画布</button></div>
         </Modal>;
       })()}
+      {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
+        <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
+      </Modal>}
       {frameStudy && (() => {
         const View=frameStudy.kind==="panorama"?PanoramaView:Filmstrip;
         return <Modal title={frameStudy.kind==="panorama"?"全景取景":"视频拉片"} wide onClose={()=>setFrameStudy(null)}>
@@ -4643,11 +4716,11 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal title={clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>setClipEdit(null)}>
-        <ClipEditor clip={clipEdit} publish={(file,size)=>{
+      {clipEdit && <Modal title={clipEdit.tool==="片段重拍"?"片段重拍":clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>setClipEdit(null)}>
+        <ClipEditor clip={clipEdit} publish={(file,size,reshoot)=>{
           const source=doc.ref.current.document.nodes.find(n=>n.id===clipEdit.nodeId);
           if(!source) return Promise.reject(new Error("源节点已删除，请重新选择素材"));
-          return publishDerived(source,file,size);
+          return reshoot ? createReshoot(source,file,reshoot) : publishDerived(source,file,size);
         }}/>
       </Modal>}
       {imageEdit && <Modal title="编辑图片" wide onClose={() => setImageEdit(null)}>
@@ -5124,7 +5197,8 @@ export function CanvasWorkspace({
                 ref={previewPlayer}
                 src={mediaURL(preview.media)}
                 controls
-                autoPlay
+                autoPlay={!preview.tail}
+                onLoadedMetadata={e=>{const v=e.currentTarget;if(preview.tail&&Number.isFinite(v.duration)){v.pause();v.currentTime=Math.max(0,v.duration-.05)}}}
                 playsInline
               />
             ) : (

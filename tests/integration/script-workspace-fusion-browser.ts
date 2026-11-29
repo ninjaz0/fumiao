@@ -1,3 +1,4 @@
+import {verifyCanvasCutout} from "./canvas-cutout-path.js";
 import assert from "node:assert/strict";
 import {verifyCanvasClip} from "./canvas-clip-path.js";
 import {verifyCanvasCollaboration} from "./canvas-collaboration-path.js";
@@ -1131,6 +1132,7 @@ try {
     }
     await verifyCanvasSelection(context,page,origin,workspace);
     await verifyCanvasClip(context,page,origin,workspace);
+    await verifyCanvasCutout(context,page,origin,workspace);
     await verifyCanvasCollaboration(context,page,origin,workspace);
     console.log(
       "PASS script-workspace-fusion-browser: <=760px layout, directory-rename child alignment, slow-search invalidation, draft-safe search/replace, rich+source jump, 2x close/reopen conflict retention, and document sync to a new canvas verified",

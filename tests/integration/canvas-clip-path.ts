@@ -148,6 +148,7 @@ export async function verifyCanvasClip(
     assert.equal(save.status(), 200);
     const read = async (): Promise<Project> =>
       (await api.get("/api/canvases/" + project.id, { headers })).json();
+    await page.setViewportSize({ width: 1494, height: 900 });
     await page.goto("/studio");
     await page.locator('nav [data-nav="canvas"]').click();
     await page
@@ -156,7 +157,105 @@ export async function verifyCanvasClip(
       .click();
     const film = page.locator('[data-id="film"] .node-video');
     await film.click({ position: { x: 20, y: 20 } });
-    await page.getByRole("button", { name: "视频剪辑" }).click();
+    async function pickFilm() {
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Shift+1");
+      await film.click({ position: { x: 20, y: 20 } });
+    }
+    await page.getByRole("button", { name: "画面优化", exact: true }).click();
+    await page.getByRole("button", { name: "光效", exact: true }).click();
+    const colour = page.getByRole("dialog", { name: "编辑视频" });
+    await colour.getByLabel("饱和度").fill("0");
+    await colour
+      .getByRole("button", { name: "保存到画布", exact: true })
+      .click();
+    await expect(colour).toHaveCount(0, { timeout: 30000 });
+    const grey = async () =>
+      (await read()).document.nodes.find(
+        (n) => n.type === "video" && n.title.endsWith(" · 编辑"),
+      )?.media_id;
+    await expect.poll(grey).toBeTruthy();
+    const grayFile = join(temp, "desaturated.mp4");
+    await writeFile(
+      grayFile,
+      await (await api.get("/media/" + (await grey()))).body(),
+    );
+    const rgb = execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-ss",
+      "0.2",
+      "-i",
+      grayFile,
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=1:1",
+      "-pix_fmt",
+      "rgb24",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ]);
+    assert.ok(rgb.length === 3 && Math.max(...rgb) - Math.min(...rgb) < 6);
+    await pickFilm();
+    await page.getByRole("button", { name: "片段创作", exact: true }).click();
+    const extend = page.getByRole("button", { name: "向后延长", exact: true });
+    if (await extend.isEnabled()) {
+      await extend.click();
+      const player = page.locator(".cv-dialog video").last();
+      await expect
+        .poll(() =>
+          player.evaluate(
+            (e: HTMLVideoElement) =>
+              e.duration > 0 && e.currentTime > e.duration - 0.13 && e.paused,
+          ),
+        )
+        .toBe(true);
+      await page.keyboard.press("Escape");
+      await pickFilm();
+      await page.getByRole("button", { name: "片段创作", exact: true }).click();
+    }
+    const reshootButton = page.getByRole("button", {
+      name: "片段重拍",
+      exact: true,
+    });
+    if (await reshootButton.isEnabled()) {
+      await reshootButton.click();
+      const retake = page.getByRole("dialog", {
+        name: "片段重拍",
+        exact: true,
+      });
+      await retake.getByLabel("开始（秒）").fill("0.4");
+      await retake.getByLabel("结束（秒）").fill("1.5");
+      await retake
+        .getByLabel("重拍要求")
+        .fill("镜头缓缓向右，保留海边的灯光。");
+      await retake
+        .getByRole("button", { name: "创建重拍节点", exact: true })
+        .click();
+      await expect(retake).toHaveCount(0, { timeout: 30000 });
+      const findDraft = async () =>
+        (await read()).document.nodes.find((n) => n.title.endsWith(" · 重拍"));
+      await expect.poll(findDraft).toBeTruthy();
+      const draft = (await findDraft())!,
+        g = (await read()).document,
+        ref = g.nodes.find((n) =>
+          g.edges.some((e) => e.source === n.id && e.target === draft.id),
+        )!;
+      assert.ok(
+        ref.media_id &&
+          ref.media_id !== id &&
+          draft.generation_mode === "omni_ref" &&
+          draft.prompt.includes("灯光"),
+      );
+      assert.ok(
+        g.edges.some((e) => e.source === node.id && e.target === ref.id),
+      );
+    }
+    await pickFilm();
+    await page.getByRole("button", { name: "素材拆解", exact: true }).click();
     await page.getByRole("button", { name: "拉片", exact: true }).click();
     const study = page.getByRole("dialog", { name: "视频拉片" });
     await study.getByLabel("采样帧数").selectOption("4");
@@ -183,7 +282,7 @@ export async function verifyCanvasClip(
     await page.keyboard.press("Escape");
     await page.keyboard.press("Shift+1");
     await film.click({ position: { x: 20, y: 20 } });
-    await page.getByRole("button", { name: "视频剪辑" }).click();
+    await page.getByRole("button", { name: "音频编辑", exact: true }).click();
     await page.getByRole("button", { name: "音频分离", exact: true }).click();
     const edit = page.getByRole("dialog", { name: "编辑视频" });
     await edit.getByRole("button", { name: "保存到画布" }).click();
@@ -199,7 +298,7 @@ export async function verifyCanvasClip(
     await page.keyboard.press("Escape");
     await page.keyboard.press("Shift+1");
     await film.click({ position: { x: 20, y: 20 } });
-    await page.getByRole("button", { name: "视频剪辑" }).click();
+    await page.getByRole("button", { name: "专业剪辑", exact: true }).click();
     await page.getByRole("button", { name: "在多轨编辑器中打开" }).click();
     const tracks = page.getByRole("region", { name: "多轨时间线" });
     const clip = tracks.getByRole("button", { name: /双色短片/ });
@@ -224,7 +323,51 @@ export async function verifyCanvasClip(
       await readFile(local, "utf8"),
       /00:00:00,200 --> 00:00:01,100/,
     );
-    await page.getByRole("button", { name: "返回画布", exact: true }).click();
+    const beforeRender = new Set(
+      (await read()).document.nodes.map((n) => n.id),
+    );
+    await page.getByRole("button", { name: "发送到画布", exact: true }).click();
+    await expect(
+      page.getByRole("dialog", { name: "时间线", exact: true }),
+    ).toHaveCount(0, { timeout: 45000 });
+    const rendered = async () =>
+      (await read()).document.nodes.find(
+        (n) =>
+          n.type === "video" &&
+          !beforeRender.has(n.id) &&
+          !n.workbench &&
+          n.media_id,
+      )?.media_id;
+    await expect.poll(rendered).toBeTruthy();
+    const artifact = join(temp, "subtitled.mp4");
+    await writeFile(
+      artifact,
+      await (await api.get("/media/" + (await rendered()))).body(),
+    );
+    function brightPixels(time: string) {
+      const pixels = execFileSync("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        artifact,
+        "-ss",
+        time,
+        "-frames:v",
+        "1",
+        "-vf",
+        "crop=iw:ih/3:0:ih*2/3,scale=320:60",
+        "-pix_fmt",
+        "gray",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ]);
+      assert.equal(pixels.length, 320 * 60);
+      return pixels.filter((v) => v > 165).length;
+    }
+    assert.equal(brightPixels("0.1"), 0);
+    assert.ok(brightPixels("0.65") > 10, "导出视频在字幕时段显示文字");
+    assert.equal(brightPixels("1.3"), 0);
     await expect
       .poll(async () => {
         const tool = (await read()).document.nodes.find(
@@ -240,7 +383,7 @@ export async function verifyCanvasClip(
     assert.equal(cues?.[0].text, "海面上的晨光");
     assert.equal(cues?.[0].end, 1.1);
     console.log(
-      "PASS private video edits, multi-segment reverse, rotated pixels, speed, extracted audio, and positioned timeline tracks",
+      "PASS private video edits, multi-segment reverse, rotated pixels, speed, extracted audio, positioned timeline tracks and timed subtitles in the rendered MP4",
     );
   } finally {
     await rm(temp, { recursive: true, force: true });
