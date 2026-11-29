@@ -233,6 +233,45 @@ export function useDocument(project: Project, userId: number) {
     return () => clearTimeout(timer);
   }, [value, status, historyTick, flush]);
   useEffect(() => {
+    let disposed = false, fetching = false;
+    function canReceive() {
+      return !disposed && !document.hidden && !blocked.current && !busy.current &&
+        !gesture.current && serial.current === ack.current;
+    }
+    async function refresh() {
+      if (fetching || !canReceive()) return;
+      fetching = true;
+      const started = serial.current, version = revision.current;
+      try {
+        const update = await api<Project | {revision:number}>(
+          `/api/canvases/${project.id}/changes?since=${version}`,
+        );
+        if (!canReceive() || started !== serial.current || version !== revision.current ||
+            !("document" in update) || update.revision <= version) return;
+        ref.current = {title:update.title, document:update.document};
+        revision.current = update.revision;
+        // Restoring a whole snapshot from before this revision would erase another member's edits.
+        undo.current = []; redo.current = [];
+        setHistoryTick(n => n + 1);
+        setValue(ref.current);
+      } catch {
+        // Keep the last confirmed revision offline and resume on the next tick or focus.
+      } finally {
+        fetching = false;
+      }
+    }
+    const check = () => {void refresh();};
+    const interval = window.setInterval(check, 2500);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange",check);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange",check);
+    };
+  }, [project.id]);
+  useEffect(() => {
     alive.current = true;
     const persistPending = () => {
       if (serial.current !== ack.current) remember();
@@ -266,6 +305,7 @@ export function useDocument(project: Project, userId: number) {
     };
   }, [remember]);
   const acceptRemote = (result: Project, expectedDraft: string, operation = "采用回答") => {
+    if (result.revision <= revision.current) return;
     if (JSON.stringify(ref.current) !== expectedDraft) {
       if (serial.current === ack.current) serial.current++;
       blocked.current = true; setStatus("conflict");

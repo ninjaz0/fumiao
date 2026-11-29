@@ -53,44 +53,39 @@ function geometry(item: StageObject) {
     m.scale.set(w, h, d);
     return m;
   }
-  function limb(a: Vec3, b: Vec3, r: number) {
-    const start = new T.Vector3(...a),
-      end = new T.Vector3(...b),
-      vector = end.clone().sub(start);
-    const mid = start.clone().lerp(end, 0.5);
-    const segment = part(
-      new T.CapsuleGeometry(r, Math.max(0.015, vector.length() - 2 * r), 4, 10),
-      mid.x,
-      mid.y,
-      mid.z,
-    );
-    segment.quaternion.setFromUnitVectors(
-      new T.Vector3(0, 1, 0),
-      vector.normalize(),
-    );
+  // Lathed shells define the changes in silhouette between joints.
+  function shell(rings: [number,number][], x:number, y:number, z:number, depth=1) {
+    const shape=new T.LatheGeometry(rings.map(([height,radius])=>new T.Vector2(radius,height)),14);
+    const mesh=part(shape,x,y,z);
+    mesh.scale.z=depth;
+    return mesh;
+  }
+  function limb(a: Vec3, b: Vec3, radius: number) {
+    const vector=new T.Vector3(...b).sub(new T.Vector3(...a));
+    const h=vector.length();
+    const section = shell([[h*.04,0],[h*.08,radius*.65],[h*.22,radius],[h*.42,radius*.97],
+      [h*.68,radius*.7],[h*.9,radius*.54],[h*.96,0]],...a,.88);
+    section.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),vector.normalize());
   }
   switch (item.kind) {
     case "person": {
       const seated = item.pose === "seated",
         walk = item.pose === "walking",
         hip = seated ? 0.55 : 0.92;
-      const head = oval(0, hip + 0.67, 0, 0.14, 0.18, 0.15);
+      const female=item.figure?.frame==="female", age=item.figure?.age;
+      const shoulderWidth=female?.176:.202, pelvisWidth=female?.177:.157;
+      const headScale=age==="child"?1.26:age==="youth"?1.1:1;
+      const head=shell([[-.142,0],[-.133,.05],[-.095,female?.069:.077],[-.06,.088],
+        [.003,.102],[.066,.105],[.106,.089],[.137,.059],[.15,0]],0,hip+.69,.005,1.13);
+      head.scale.multiplyScalar(headScale);
       const graphite = new T.MeshLambertMaterial({ color: "#33363a" });
       const bearing = (v: Vec3, radius: number) => {
         const m = oval(v[0], v[1], v[2], radius, radius, radius);
         m.material = graphite;
       };
-      bearing([0, hip + 0.5, 0], 0.066);
+      bearing([0, hip + 0.531, 0], 0.055);
       const headTurn = T.MathUtils.degToRad(item.joints?.head ?? 0);
       head.rotation.y = headTurn;
-      oval(
-        Math.sin(headTurn) * 0.14,
-        hip + 0.66,
-        Math.cos(headTurn) * 0.14,
-        0.035,
-        0.042,
-        0.042,
-      );
       const bend = (v: Vec3, anchor: Vec3, deg: number): Vec3 => {
         const a = T.MathUtils.degToRad(deg),
           y = v[1] - anchor[1],
@@ -101,15 +96,16 @@ function geometry(item: StageObject) {
           anchor[2] + y * Math.sin(a) + z * Math.cos(a),
         ];
       };
-      oval(0, hip + 0.36, 0, 0.235, 0.22, 0.145);
-      const core = oval(0, hip + 0.19, 0, 0.14, 0.105, 0.11);
+      shell([[.205,0],[.22,.128],[.29,.15],[.365,shoulderWidth],[.43,shoulderWidth*1.04],
+        [.473,shoulderWidth*.93],[.512,.085],[.52,0]],0,hip,0,.66);
+      const core = oval(0, hip + 0.168, 0, .123, .08, .092);
       core.material = graphite;
-      oval(0, hip + 0.01, 0, 0.18, 0.15, 0.14);
+      shell([[-.09,0],[-.08,.09],[-.032,pelvisWidth],[.048,pelvisWidth*1.03],[.115,pelvisWidth*.86],[.13,0]],0,hip,0,.71);
       for (const side of [-1, 1]) {
         const x = side * 0.11,
           step = walk ? side * 0.22 : 0;
         const pelvis: Vec3 = [x, hip, 0],
-          shoulder: Vec3 = [side * 0.19, hip + 0.49, 0],
+          shoulder: Vec3 = [side * shoulderWidth, hip + 0.445, 0],
           prefix = side < 0 ? ("left" as const) : ("right" as const);
         const angles = item.joints ?? {},
           leg = angles[`${prefix}Leg`] ?? 0,
@@ -120,14 +116,14 @@ function geometry(item: StageObject) {
           leg,
         );
         const ankle = bend(
-          bend([x, 0.09, seated ? 0.41 : step * 1.6], pelvis, leg),
+          bend([x+side*.03, 0.09, seated ? 0.41 : step * 1.6], pelvis, leg),
           knee,
           angles[`${prefix}Knee`] ?? 0,
         );
         limb([x, hip, 0], knee, 0.095);
         bearing(knee, 0.074);
         limb(knee, ankle, 0.07);
-        oval(x, ankle[1] - 0.015, ankle[2] + 0.07, 0.078, 0.065, 0.14);
+        oval(ankle[0], ankle[1] - 0.024, ankle[2] + 0.055, 0.055, 0.056, 0.126);
         const elbow = bend(
           [side * 0.29, hip + 0.22, walk ? -step : 0.01],
           shoulder,
@@ -435,7 +431,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
       for (const obj of data.objects) {
         const key = [
           obj.kind,
-          obj.color,
+          obj.color, obj.figure?.frame, obj.figure?.age,
           obj.rig ? JSON.stringify(obj.rig.pivots) : obj.pose,
           obj.rig ? obj.rig.weights : JSON.stringify(obj.joints),
           obj.mesh,
@@ -590,7 +586,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
 }
 
 export function renderThumbnails(
-  assets: { id: string; kind: StageObject["kind"]; scale: Vec3 }[],
+  assets: { id: string; kind: StageObject["kind"]; scale: Vec3; figure?:StageObject["figure"] }[],
 ) {
   const result = new Map<string, string>();
   let renderer: T.WebGLRenderer;
@@ -601,18 +597,21 @@ export function renderThumbnails(
   }
   const scene = new T.Scene(),
     cam = new T.PerspectiveCamera(31, 1.32, 0.02, 20);
-  scene.background = new T.Color("#111111");
+  scene.background = new T.Color("#0b0b0c");
   const hemi = new T.HemisphereLight(0xffffff, 0x818184, 2);
   const lamp = new T.DirectionalLight(0xffffff, 3);
   lamp.position.set(2, 4, 3);
   scene.add(hemi, lamp);
-  renderer.setSize(132, 100);
+  const ground=new T.Mesh(new T.PlaneGeometry(30,30),new T.MeshLambertMaterial({color:0x323234}));
+  ground.rotation.x=-Math.PI/2;
+  scene.add(ground);
+  renderer.setSize(176, 132);
   try {
     for (const asset of assets) {
       const obj = geometry({
         id: asset.id,
         kind: asset.kind,
-        name: "",
+        name: "",figure:asset.figure,
         color: "#c8c9ca",
         position: [0, 0, 0],
         rotation: [0, 0, 0],
@@ -635,6 +634,7 @@ export function renderThumbnails(
       disposeObject(obj);
     }
   } finally {
+    ground.geometry.dispose();ground.material.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
   }

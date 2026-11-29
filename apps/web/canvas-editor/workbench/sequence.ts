@@ -1,22 +1,22 @@
 import type { TrackItem } from "@fumiao/web-compat/canvas-workbench";
 export function sequenceLayout(items: TrackItem[]) {
-  let video = 0,
-    audio = 0;
+  const ends = new Map<string, number>();
   const clips = items
     .filter((i) => !i.hidden)
     .map((item) => {
-      const sound = item.kind === "audio",
-        at = sound ? audio : video;
-      if (sound) audio += item.duration;
-      else video += item.duration;
-      return { item, at, end: at + item.duration };
+      const track = item.track ?? 0;
+      const lane = (item.kind === "audio" ? "audio" : "video") + track;
+      const at = item.at ?? ends.get(lane) ?? 0;
+      const end = at + item.duration;
+      ends.set(lane, Math.max(end, ends.get(lane) ?? 0));
+      return {item, at, end, track};
     });
-  return { clips, duration: Math.max(video, audio) };
+  return {clips, duration: Math.max(0, ...ends.values())};
 }
 export function activeClips(items: TrackItem[], time: number) {
   return sequenceLayout(items).clips.filter(
     (c) => time >= c.at && time < c.end,
-  );
+  ).sort((a,b) => a.track - b.track);
 }
 export function paintFrame(
   ctx: CanvasRenderingContext2D,
@@ -95,6 +95,7 @@ export function splitClip(
             ...item,
             id: crypto.randomUUID(),
             start: nextStart,
+            ...(item.at === undefined ? {} : {at: playhead}),
             duration: second,
           },
         ]

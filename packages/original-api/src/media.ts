@@ -1,4 +1,7 @@
 import { stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { renderCanvasMedia } from "@fumiao/platform/canvas-media-edit.js";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { Request, Response } from "express";
@@ -91,6 +94,27 @@ export class OriginalMedia {
     }
     requireValue(false, 404, "内容不存在或无权访问");
     return asset;
+  }
+  async editClip(user:Actor, key:string, selected:string|undefined, body:unknown, req:Request, res:Response) {
+    const workspace=await this.identity.activeWorkspace(this.p.db,user,selected);
+    const asset=await this.resource(this.p.db,user,key,workspace.id);
+    requireValue(/^(audio|video)\//.test(asset.mime),400,"请选择音频或视频素材");
+    const controller=new AbortController();
+    const cancel=()=>{if(!res.writableEnded)controller.abort();};
+    req.once("aborted",cancel);
+    res.once("close",cancel);
+    try {
+      await renderCanvasMedia(this.p.storage,{object_key:asset.object_key,size:Number(asset.size)},body,
+        AbortSignal.any([controller.signal,AbortSignal.timeout(180000)]),async(path,mime,size)=>{
+          await this.identity.activeWorkspace(this.p.db,user,selected);
+          await this.resource(this.p.db,user,key,workspace.id);
+          res.status(200).set({"Content-Type":mime,"Content-Length":String(size),"Cache-Control":"private, no-store"});
+          await pipeline(createReadStream(path),res,{signal:controller.signal});
+        });
+    } finally {
+      req.off("aborted",cancel);
+      res.off("close",cancel);
+    }
   }
   async serve(
     user: Actor,

@@ -1,6 +1,6 @@
 import {createPortal} from "react-dom";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AtSign, FileText, Layers, MessageSquare, Grip, X } from "lucide-react";
+import { AtSign, FileText, Layers, MessageSquare, Grip, X, Maximize2, Minimize2 } from "lucide-react";
 import {
   ChatWorkspace,
   type ApplyOptions,
@@ -82,7 +82,27 @@ export function FloatingCanvasAgent({
 }) {
   const selectedNode =
     selectedNodes.length === 1 ? selectedNodes[0] : undefined;
-  const [rect, setRect] = useState(() => fitWindow());
+  const [canvasRect, setCanvasRect] = useState(() => fitWindow());
+  const [stageRect, setStageRect] = useState(() => fitWindow());
+  const [stageExpanded, setStageExpanded] = useState(false);
+  const stageMoved = useRef(false);
+  const rect = portalHost ? stageRect : canvasRect;
+  const setRect = portalHost ? setStageRect : setCanvasRect;
+  useLayoutEffect(() => {
+    if (!portalHost) {stageMoved.current=false;return;}
+    const align = () => {
+      if (stageMoved.current && !stageExpanded) {setStageRect(r=>fitWindow(r));return;}
+      const area = portalHost.getBoundingClientRect();
+      const width = Math.max(1,Math.min(area.width-16,stageExpanded?720:400));
+      const height = Math.max(1,Math.min(area.height-24,stageExpanded?720:480));
+      setStageRect(fitWindow({width,height,left:area.left+(area.width-width)/2,top:area.bottom-height-16}));
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(portalHost);
+    window.addEventListener("resize",align);
+    return () => {observer.disconnect();window.removeEventListener("resize",align);};
+  }, [portalHost,stageExpanded]);
   const gesture = useRef<{
     x: number;
     y: number;
@@ -91,7 +111,7 @@ export function FloatingCanvasAgent({
   } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    const fit = () => setRect((current) => fitWindow(current));
+    const fit = () => setCanvasRect((current) => fitWindow(current));
     fit();
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
@@ -126,6 +146,7 @@ export function FloatingCanvasAgent({
     onPointerDown(e: React.PointerEvent<HTMLElement>) {
       if (e.button !== 0) return;
       e.preventDefault();
+      if (portalHost) stageMoved.current = true;
       e.currentTarget.setPointerCapture(e.pointerId);
       gesture.current = { x: e.clientX, y: e.clientY, rect, resize };
     },
@@ -181,6 +202,7 @@ export function FloatingCanvasAgent({
   const panel = (
     <aside
       className="fm-floating-agent"
+      data-stage={portalHost ? true : undefined}
       aria-label="AI 创作助手"
       hidden={!visible}
       style={rect}
@@ -192,8 +214,11 @@ export function FloatingCanvasAgent({
           aria-label="移动 AI 创作助手"
           {...windowHandle(false)}
         >
-          <MessageSquare size={16} /> AI 创作助手
+          <MessageSquare size={16} /> {portalHost?"导演台对话":"AI 创作助手"}
         </button>
+        {portalHost && <button className="icon-button" aria-label={stageExpanded?"还原导演台对话尺寸":"放大导演台对话"} onClick={()=>{stageMoved.current=false;setStageExpanded(v=>!v);}}>
+          {stageExpanded?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
+        </button>}
         <button
           ref={closeBtn}
           type="button"
@@ -307,6 +332,7 @@ export function FloatingCanvasAgent({
         <div className="fm-agent-chat-host">
           <ChatWorkspace
             compact
+            stage={Boolean(portalHost)}
             canvasRuns={runs}
             onCanvasRevision={onCanvasRevision}
             workspace={workspace}

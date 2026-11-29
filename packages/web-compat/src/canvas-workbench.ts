@@ -62,7 +62,9 @@ export type StageCamera = {
   target: Vec3;
   lens: number;
 };
+export type Figure = {frame:"male"|"female"; age:"adult"|"youth"|"child"};
 export type StageObject = {
+  figure?: Figure;
   id: string;
   kind: keyof typeof stageItems;
   name: string;
@@ -133,6 +135,8 @@ export type TrackItem = {
   name: string;
   kind: "image" | "video" | "audio";
   start: number;
+  at?: number;
+  track?: number;
   duration: number;
   volume: number;
   speed?: number;
@@ -339,6 +343,9 @@ export function validWorkbench(
           vector(o.position) &&
           (o.hidden === undefined || typeof o.hidden === "boolean") &&
           (o.locked === undefined || typeof o.locked === "boolean") &&
+          (o.figure === undefined || o.kind==="person" && isRecord(o.figure) &&
+            (o.figure.frame==="male" || o.figure.frame==="female") &&
+            (o.figure.age==="adult" || o.figure.age==="youth" || o.figure.age==="child")) &&
           validJoints(o.joints) &&
           vector(o.rotation) &&
           vector(o.scale, 0.01, 100) &&
@@ -366,6 +373,8 @@ export function validWorkbench(
             ? i.kind === "image"
             : ["image", "video", "audio"].some((k) => k === i.kind)) &&
           bounded(i.start, 0, 3600) &&
+          (i.at === undefined || bounded(i.at, 0, 3600)) &&
+          (i.track === undefined || (bounded(i.track, 0, 7) && Number.isInteger(i.track))) &&
           bounded(i.duration, 0.1, 3600) &&
           bounded(i.volume, 0, 1) &&
           (i.speed === undefined || bounded(i.speed, 0.25, 4)) &&

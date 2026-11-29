@@ -4,6 +4,7 @@ import {
   stageItems,
   type StageObject,
   type Vec3,
+  type Figure,
 } from "@fumiao/web-compat/canvas-workbench";
 import { renderThumbnails } from "./stage-renderer";
 const bodyTypes: [string, Vec3][] = [
@@ -17,6 +18,7 @@ const bodyTypes: [string, Vec3][] = [
 export const actorPresets = bodyTypes.flatMap(([type, scale]) =>
   ["男性", "女性"].map((gender, index) => ({
     name: gender + " · " + type,
+    figure: {frame:index===0?"male":"female",age:type==="儿童"?"child":type==="少年"?"youth":"adult"} as Figure,
     scale: scale.map(
       (v, axis) => v * (index === 0 ? 1 : axis === 1 ? 0.94 : 0.87),
     ) as Vec3,
@@ -38,7 +40,7 @@ export function StageThumb({
       const all = [
         ...actorPresets.map((a) => ({
           kind: "person" as const,
-          scale: a.scale,
+          scale: a.scale,figure:a.figure,
         })),
         ...(Object.keys(stageItems) as StageObject["kind"][])
           .filter((k) => k !== "model" && k !== "person")

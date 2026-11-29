@@ -99,7 +99,7 @@ import {
   Layers,
   Crop,
   Clapperboard,
-  BookOpen,
+  BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, upload, uploadH3, downloadJSON, ApiError, workspaceURL } from "./api";
@@ -168,10 +168,15 @@ import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
 import {
   buildCanvasLocalBackup,
   createCanvasRunsTracker,
-  detachScriptShotClaim,
   resolveChatReplaceTarget,
   scriptSourceJump,
 } from "./script-fusion";
+import { boundsOf, cloneSelection, collapsedStackOwners, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
+import { SelectionOverlay } from "./SelectionOverlay";
+import { ClipEditor, videoTools, audioTools, type ClipEdit } from "./workbench/ClipEditor";
+import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
+import { copyRaster } from "./workbench/raster-edit";
+import { SaveSelection } from "./SaveSelection";
 import { captureFrame } from "./videoFrame";
 import { AssetManager, type AssetAction } from "./workbench/AssetManager";
 import { VideoThumb } from "./VideoThumb";
@@ -206,6 +211,7 @@ function freePosition(
   y: number,
   width = 360,
   height = 280,
+  direction: 1 | -1 = 1,
 ) {
   const start = x;
   for (let i = 0; i < 200; i++) {
@@ -219,7 +225,7 @@ function freePosition(
       )
     )
       return { x, y };
-    x += width + 100;
+    x += direction * (width + 100);
     if (i % 3 === 2) {
       x = start;
       y += height + 90;
@@ -364,7 +370,7 @@ function useTheme() {
 
 const EDGE_STYLE = { stroke: "var(--cv-edge)", strokeWidth: 1.4 } as const;
 const FLOW_GRID_STYLE: React.CSSProperties = {
-  backgroundImage: "radial-gradient(circle, var(--cv-dot) 1px, transparent 1px)",
+  backgroundImage: "radial-gradient(circle, var(--cv-dot) .65px, transparent .8px)",
   backgroundSize: "var(--cv-grid-gap, 24px) var(--cv-grid-gap, 24px)",
   backgroundPosition: "var(--cv-grid-x, 200px) var(--cv-grid-y, 140px)",
 };
@@ -392,12 +398,14 @@ const CanvasViewportEffects = memo(function CanvasViewportEffects({
   workspaceRef,
   anchorNode,
   hasDownstream,
+  fromInput,
   panelHeight,
   windowSize,
 }: {
   workspaceRef: React.RefObject<HTMLDivElement | null>;
   anchorNode: Pick<CanvasNode, "x" | "y" | "width" | "height" | "type"> | null;
   hasDownstream: boolean;
+  fromInput: boolean;
   panelHeight: number;
   windowSize: { w: number; h: number };
 }) {
@@ -424,6 +432,7 @@ const CanvasViewportEffects = memo(function CanvasViewportEffects({
         windowSize,
         node: anchorNode,
         panelHeight,
+        fromInput,
       });
       if (positions.toolbar) {
         el.style.setProperty("--cv-toolbar-left", `${positions.toolbar.left}px`);
@@ -461,6 +470,7 @@ const CanvasViewportEffects = memo(function CanvasViewportEffects({
     anchorNode?.height,
     anchorNode?.type,
     hasDownstream,
+    fromInput,
     panelHeight,
     windowSize.w,
     windowSize.h,
@@ -555,8 +565,10 @@ type ContextValue = {
   end: () => void;
   downstream: (id:string) => void;
   upstream:(id:string) => void;
+  tags:(id:string) => void;
   selectMedia: (id: string) => void;
   openTool: (id:string) => void;
+  openStack: (id:string) => void;
   preview: (node: CanvasNode) => void;
   beginEditing: (id: string) => void;
   setEditing: (id: string | null) => void;
@@ -566,11 +578,13 @@ type ContextValue = {
 const NodeContext = createContext<ContextValue>(null!);
 type NodeData = {
   videoPort: boolean;
+  controls: boolean;
   editing: boolean;
   item: CanvasNode;
   media: string | null;
   run?: Job;
   childCount?: number;
+  cover?: string;
 };
 type RFNode = FlowNode<NodeData, "content">;
 const ContentNode = memo(function ContentNode({
@@ -579,9 +593,17 @@ const ContentNode = memo(function ContentNode({
 }: NodeProps<RFNode>) {
   const { item: n, media, run, editing, childCount } = data,
     ctx = useContext(NodeContext),
+    solo = selected && data.controls,
     Icon = n.workbench ? toolIcons[n.workbench.kind] : icons[n.type],
     isText = n.type === "text" || n.type === "sticky",
     isGroup = n.type === "group";
+  if (isGroup && n.stack_collapsed) return <div className="content-node wb-stack" onDoubleClick={() => ctx.openStack(n.id)}>
+    <div className="node-title"><Images size={14}/>{n.title}</div>
+    <div className="wb-stack-cover">{data.cover ? <img src={mediaURL(data.cover)} alt="堆叠封面" draggable={false}/> : <Images size={36}/>}</div>
+    <button className="nodrag wb-stack-open" aria-label="打开堆叠图库" onClick={() => ctx.openStack(n.id)}><Images size={15}/>堆叠 · {childCount ?? 0} 节点</button>
+    <Handle type="target" position={Position.Left} isConnectable={false} className="wb-stack-handle"/>
+    <Handle type="source" position={Position.Right} isConnectable={false} className="wb-stack-handle"/>
+  </div>;
   if (isGroup) {
     return (
       <div
@@ -593,7 +615,7 @@ const ContentNode = memo(function ContentNode({
         }
       >
         <NodeResizer
-          isVisible={selected}
+          isVisible={solo}
           minWidth={260}
           minHeight={180}
           maxWidth={3200}
@@ -613,6 +635,7 @@ const ContentNode = memo(function ContentNode({
             onBlur={ctx.end}
           />
           <span className="fm-group-badge">{childCount ?? 0} 节点</span>
+          {n.stack_collapsed === false && <button className="nodrag fm-group-btn" onClick={() => ctx.edit(n.id,{stack_collapsed:true})}>收起堆叠</button>}
           <button
             type="button"
             className="nodrag fm-group-btn"
@@ -651,7 +674,7 @@ const ContentNode = memo(function ContentNode({
       }
     >
       <NodeResizer
-        isVisible={selected && isText && !editing}
+        isVisible={solo && isText && !editing}
         minWidth={200}
         minHeight={140}
         maxWidth={1000}
@@ -670,9 +693,10 @@ const ContentNode = memo(function ContentNode({
           onChange={(e) => ctx.edit(n.id, { title: e.target.value }, false)}
           onBlur={ctx.end}
         />
-        {n.color !== "none" && <span className={"tag-dot " + n.color} />}
+        {n.color !== "none" && !n.tags?.length && <span className={"tag-dot " + n.color} />}
         {!!n.tags?.length && <span className="wb-tags">{n.tags.map(c=><i key={c} className={"color-choice "+c} title={colorNames[colors.indexOf(c)]}/>)}</span>}
       </div>
+      {solo && <button className="wb-node-tag menu-trigger nodrag" aria-label={"为 "+n.title+" 添加标签"} onClick={() => ctx.tags(n.id)}><Tags size={14}/></button>}
       <div
         className="node-content"
         onDoubleClick={() => {
@@ -760,7 +784,7 @@ const ContentNode = memo(function ContentNode({
             ) : (
               <>
                 <Icon size={28} />
-                {selected && n.type === "image" && (
+                {solo && n.type === "image" && (
                   <button
                     className="nodrag"
                     onClick={() => ctx.selectMedia(n.id)}
@@ -774,36 +798,19 @@ const ContentNode = memo(function ContentNode({
         )}
       </div>
       {n.workbench&&media&&<button className="wb-open-node nodrag" onClick={()=>ctx.openTool(n.id)}>打开{workbenchNames[n.workbench.kind]}</button>}
-      {selected&&["image","video","audio"].includes(n.type)&&<button className="node-add wb-upstream nodrag" aria-label={"为 "+n.title+" 添加输入"} onClick={()=>ctx.upstream(n.id)}><Plus size={14}/></button>}
       {n.extension && <PluginNodePorts definition={n.extension.definition}/>}
-      {["image", "video","audio"].includes(n.type) && (
-        <Handle
-          type="target"
-          position={Position.Left}
-          className="reference-handle"
-          aria-label={"连接到 " + n.title}
-        />
-      )}
-      {(["text", "image","audio"].includes(n.type)||(n.type==="video"&&data.videoPort)) && (
-        <>
-          <Handle
-            type="source"
-            position={Position.Right}
-            className="reference-handle"
-            aria-label={"从 " + n.title + " 连接"}
-          />
-          {selected && (
-            <button
-              className="node-add nodrag"
-              aria-label={"从 " + n.title + " 新建连接"}
-              title="新建连接"
-              onClick={() => ctx.downstream(n.id)}
-            >
-              <Plus size={14} />
-            </button>
-          )}
-        </>
-      )}
+      {["image","video","audio"].includes(n.type) && <Handle
+        type="target" position={Position.Left} className="reference-handle"
+        aria-label={"连接到 " + n.title}>
+        {solo && <button type="button" className="wb-port-button nodrag" aria-label={"为 "+n.title+" 添加输入"}
+          onClick={event => {event.stopPropagation();ctx.upstream(n.id);}}><Plus size={14}/></button>}
+      </Handle>}
+      {(["text","image","audio"].includes(n.type)||(n.type==="video"&&data.videoPort)) && <Handle
+        type="source" position={Position.Right} className="reference-handle"
+        aria-label={"从 " + n.title + " 连接"}>
+        {solo && <button type="button" className="wb-port-button nodrag" aria-label={"从 "+n.title+" 新建连接"} title="新建连接"
+          onClick={event => {event.stopPropagation();ctx.downstream(n.id);}}><Plus size={14}/></button>}
+      </Handle>}
     </div>
   );
 });
@@ -840,8 +847,10 @@ export function CanvasWorkspace({
   const [searchKind,setSearchKind]=useState("all"),[historyKind,setHistoryKind]=useState("all");
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
   const [expandedComposer,setExpandedComposer]=useState(false);
+  const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [fromInput,setFromInput]=useState(false),[connectPoint,setConnectPoint]=useState<{x:number;y:number}|null>(null);
   const [workbenchId,setWorkbenchId]=useState<string|null>(null);
+  const [stackGallery,setStackGallery]=useState<string|null>(null);
   const [archived, setArchived] = useState(project.archived_at != null);
   const [archivePending, setArchivePending] = useState(false);
   const archiveLock = useRef(false);
@@ -880,6 +889,7 @@ export function CanvasWorkspace({
     } | null>(null);
   const [menu, setMenu] = useState<
       | "project"
+      | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools" | "clip-tools"
       | "zoom" | "toolbox" | "more" | "summary" | "info" | "share"
       | "format"
       | "model"
@@ -936,6 +946,7 @@ export function CanvasWorkspace({
     nodeId: string;
     mediaId: string;
     layout: "2x2" | "3x3";
+    independent?: boolean;
   } | null>(null);
   const [showCinePanel, setShowCinePanel] = useState(false);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
@@ -1456,9 +1467,11 @@ export function CanvasWorkspace({
       edit,
       begin: doc.begin,
       end: doc.end,
-      downstream: (id:string)=>{setFromInput(false);setConnectPoint(null);setDownstream(id)},
-      upstream: (id:string)=>{setFromInput(true);setConnectPoint(null);setDownstream(id)},
+      tags: (id:string)=>{setSelected([id]);setMenu("colors");},
+      downstream: (id:string)=>{setSourceIds([]);setFromInput(false);setConnectPoint(null);setDownstream(id)},
+      upstream: (id:string)=>{setSourceIds([]);setFromInput(true);setConnectPoint(null);setDownstream(id)},
       openTool: setWorkbenchId,
+      openStack: setStackGallery,
       selectMedia: (id: string) => {
         setPickerTarget(id);
         const kind=doc.ref.current.document.nodes.find(n=>n.id===id)?.type;
@@ -1503,7 +1516,8 @@ export function CanvasWorkspace({
     }),
     [edit, doc.begin, doc.end, beginEditing, doc.ref, doc.flush, doc.change],
   );
-  const createGroupFromSelection = useCallback(() => {
+  const createGroupFromSelection = useCallback((stack = false) => {
+    setMenu(null);
     const picked = doc.ref.current.document.nodes.filter(
       (n) => selected.includes(n.id) && n.type !== "group",
     );
@@ -1511,14 +1525,17 @@ export function CanvasWorkspace({
       notify("请先框选或 Shift 多选至少 2 个节点");
       return;
     }
+    if (doc.ref.current.document.nodes.length >= 200) {notify("每张画布最多 200 个节点"); return;}
     const pad = 44;
     const minX = Math.min(...picked.map((n) => n.x)) - pad;
     const minY = Math.min(...picked.map((n) => n.y)) - pad - 24;
     const maxX = Math.max(...picked.map((n) => n.x + n.width)) + pad;
     const maxY = Math.max(...picked.map((n) => n.y + n.height)) + pad;
+    if (maxX - minX > 3200 || maxY - minY > 3200) {notify("选区超出工作流组尺寸，请将节点移近后重试");return;}
     const groupCount =
       doc.ref.current.document.nodes.filter((n) => n.type === "group").length + 1;
     const group = newNode("group", minX, minY, groupCount);
+    if (stack) {group.stack_collapsed = true; group.title = "堆叠 " + groupCount;}
     group.width = Math.min(3200, Math.max(260, Math.round(maxX - minX)));
     group.height = Math.min(3200, Math.max(180, Math.round(maxY - minY)));
     const pickedIds = new Set(picked.map((n) => n.id));
@@ -1538,13 +1555,20 @@ export function CanvasWorkspace({
     notify(`已创建「${group.title}」（包含 ${picked.length} 个节点）`);
   }, [doc, selected]);
   const videoPort = true; // Timelines always accept video inputs.
+  const stackOwners = useMemo(() => collapsedStackOwners(doc.value.document.nodes), [doc.value.document.nodes]);
   const { nodes, hasLoadedImage } = useMemo(() => {
     const prevCache = rfNodeCacheRef.current;
     const nextCache = new Map<string, RFNode>();
     let loadedImage = false;
     const childCounts = new Map<string, number>();
+    const covers = new Map<string,string>();
     for (const node of doc.value.document.nodes) {
       if (node.parent_id) {
+        const owner = stackOwners.get(node.id);
+        if (owner && node.type === "image" && !covers.has(owner)) {
+          const cover = resolveNodeFromIndex(node,runsByNode).media;
+          if(cover) covers.set(owner,cover);
+        }
         childCounts.set(node.parent_id, (childCounts.get(node.parent_id) ?? 0) + 1);
       }
     }
@@ -1562,30 +1586,33 @@ export function CanvasWorkspace({
         prev.data.run === resolved.run &&
         prev.data.videoPort === videoPort &&
         prev.data.editing === isEditing &&
+        prev.data.controls === (isSelected && selectedSet.size === 1) &&
         prev.data.childCount === childCount &&
+        prev.data.cover === covers.get(n.id) &&
+        Boolean(prev.hidden) === stackOwners.has(n.id) &&
         prev.selected === isSelected
       ) {
         nextCache.set(n.id, prev);
         return prev;
       }
+      const collapsed = n.type === "group" && n.stack_collapsed;
+      const size = collapsed ? {width:300,height:220} : {width:n.width,height:n.height};
       const next: RFNode = {
         id: n.id,
         type: "content" as const,
         position: { x: n.x, y: n.y },
-        zIndex: n.type === "group" ? -1 : 0,
+        zIndex: n.type === "group" && !collapsed ? -1 : isSelected ? 1 : 0,
+        hidden: stackOwners.has(n.id),
         data: {
           item: n,
           videoPort,
-          editing: isEditing,
+          editing: isEditing, controls:isSelected && selectedSet.size === 1,
           media: resolved.media,
           run: resolved.run,
-          childCount,
+          childCount, cover:covers.get(n.id),
         },
-        handles: buildNodeHandles(n, videoPort),
-        measured: { width: n.width, height: n.height },
-        width: n.width,
-        height: n.height,
-        style: { width: n.width, height: n.height },
+        handles: buildNodeHandles(collapsed ? {...n,...size,type:"image"} : n, videoPort),
+        measured: size, ...size, style:size,
         selected: isSelected,
         ariaLabel:
           names[n.type] + "节点 " + n.title +
@@ -1596,21 +1623,23 @@ export function CanvasWorkspace({
     });
     rfNodeCacheRef.current = nextCache;
     return { nodes: list, hasLoadedImage: loadedImage };
-  }, [doc.value.document.nodes, runsByNode, selectedSet, videoPort, editing]);
+  }, [doc.value.document.nodes, runsByNode, selectedSet, videoPort, editing, stackOwners]);
   const selectedEdgeSet = useMemo(() => new Set(selectedEdges), [selectedEdges]);
   const edges = useMemo(() => {
     const prevCache = rfEdgeCacheRef.current;
     const nextCache = new Map<string, FlowEdge>();
     const list = doc.value.document.edges.map((e) => {
       const isSelected = selectedEdgeSet.has(e.id);
-      const hidden = !showEdges;
+      const source = stackOwners.get(e.source) ?? e.source, target = stackOwners.get(e.target) ?? e.target;
+      const sourceHandle = source === e.source ? e.sourcePort : undefined, targetHandle = target === e.target ? e.targetPort : undefined;
+      const hidden = !showEdges || source === target;
       const prev = prevCache.get(e.id);
       if (
         prev &&
-        prev.source === e.source &&
-        prev.target === e.target &&
-        prev.sourceHandle === e.sourcePort &&
-        prev.targetHandle === e.targetPort &&
+        prev.source === source &&
+        prev.target === target &&
+        prev.sourceHandle === sourceHandle &&
+        prev.targetHandle === targetHandle &&
         prev.selected === isSelected &&
         prev.hidden === hidden
       ) {
@@ -1619,8 +1648,7 @@ export function CanvasWorkspace({
       }
       const next: FlowEdge = {
         ...e,
-        sourceHandle: e.sourcePort,
-        targetHandle: e.targetPort,
+        source, target, sourceHandle, targetHandle,
         type: "default",
         selected: isSelected,
         hidden,
@@ -1633,7 +1661,7 @@ export function CanvasWorkspace({
     });
     rfEdgeCacheRef.current = nextCache;
     return list;
-  }, [doc.value.document.edges, showEdges, selectedEdgeSet]);
+  }, [doc.value.document.edges, showEdges, selectedEdgeSet, stackOwners]);
   const onNodesChange = useCallback(
     (changes: NodeChange<RFNode>[]) => {
       const select = changes.filter((c) => c.type === "select");
@@ -1666,38 +1694,19 @@ export function CanvasWorkspace({
       if (mutations.length)
         doc.change(
           (d) => {
-            let changed = false;
-            const nextNodes = d.document.nodes.map((n) => {
-              let v = n;
-              for (const c of mutations) {
-                if (!("id" in c) || c.id !== n.id) continue;
-                if (
-                  c.type === "position" &&
-                  c.position &&
-                  (v.x !== c.position.x || v.y !== c.position.y)
-                ) {
-                  v = { ...v, x: c.position.x, y: c.position.y };
-                  changed = true;
-                }
-                if (
-                  c.type === "dimensions" &&
-                  c.dimensions &&
-                  (v.width !== c.dimensions.width ||
-                    v.height !== c.dimensions.height)
-                ) {
-                  v = {
-                    ...v,
-                    width: c.dimensions.width,
-                    height: c.dimensions.height,
-                  };
-                  changed = true;
-                }
-              }
-              return v;
-            });
-            return changed
-              ? { ...d, document: { ...d.document, nodes: nextNodes } }
-              : d;
+            const positions = new Map<string, {x: number; y: number}>();
+            const sizes = new Map<string, {width: number; height: number}>();
+            for (const c of mutations) {
+              if (c.type === "position" && c.position) positions.set(c.id, c.position);
+              if (c.type === "dimensions" && c.dimensions) sizes.set(c.id, c.dimensions);
+            }
+            const moved = moveNodes(d.document.nodes, positions, sizes.size ? new Set(sizes.keys()) : undefined);
+            const nextNodes = sizes.size ? moved.map(n => {
+              const size = sizes.get(n.id);
+              return size && (size.width !== n.width || size.height !== n.height) ? {...n, ...size} : n;
+            }) : moved;
+            return nextNodes.some((n, i) => n !== d.document.nodes[i])
+              ? { ...d, document: { ...d.document, nodes: nextNodes } } : d;
           },
           false,
         );
@@ -1845,6 +1854,7 @@ export function CanvasWorkspace({
     definition?: CanvasNodeEntry,
     tool?: WorkbenchKind,
     destination?:string,
+    sources: string[] = source ? [source] : [],
   ) => {
     if (doc.ref.current.document.nodes.length >= 200) {
       notify("每张画布最多 200 个节点");
@@ -1869,12 +1879,17 @@ export function CanvasWorkspace({
       node.height = 320;
       node.width = type === "video" && !tool ? Math.round(320 * 16 / 9) : 320;
     }
-    const initialX = parent ? parent.x + parent.width + 180 : center.x - node.width / 2;
-    const initialY = parent ? parent.y : center.y - node.height / 2;
-    const {x, y} = freePosition(doc.ref.current.document.nodes, initialX, initialY, node.width, node.height);
-    node.x = x;
-    node.y = y;
-    if (parent && (parent.type==="video" || parent.type==="audio") && type==="video") node.generation_mode="omni_ref";
+    const target = destination ? doc.ref.current.document.nodes.find(n => n.id === destination) : null;
+    if (point) {
+      node.x = point.x - node.width / 2;
+      node.y = point.y - node.height / 2;
+    } else {
+      const anchor = sources.length > 1 ? boundsOf(doc.ref.current.document.nodes.filter(n => sources.includes(n.id))) : parent;
+      const x = target ? target.x - node.width - 120 : anchor ? anchor.x + anchor.width + 180 : center.x - node.width / 2;
+      const y = (target ?? anchor)?.y ?? center.y - node.height / 2;
+      Object.assign(node, freePosition(doc.ref.current.document.nodes, x, y, node.width, node.height, target ? -1 : 1));
+    }
+    if (type === "video" && (sources.length > 1 || parent?.type === "video" || parent?.type === "audio")) node.generation_mode="omni_ref";
     if (definition) {
       node.title = definition.title;
       node.extension = {
@@ -1893,34 +1908,23 @@ export function CanvasWorkspace({
         node.extra_params = defaults;
       }
     }
-    if(destination){const target=doc.ref.current.document.nodes.find(n=>n.id===destination);if(target&&!point)({x:node.x,y:node.y}=freePosition(doc.ref.current.document.nodes,target.x-node.width-120,target.y,node.width,node.height))}
     if (tool) {
       node.title=workbenchNames[tool]+" "+(doc.ref.current.document.nodes.filter(n=>n.workbench?.kind===tool).length+1);
       node.workbench=tool==="director"?{kind:tool,scene:emptyStage()}:tool==="layers"||tool==="timeline"?{kind:tool,items:[],ratio:"16:9"}:{kind:tool};
     }
     if(type==="audio") node.params.model=canvasAudioModels(studio)[0]?.[0]??"";
-    if(parent||destination) {
-      const trial={...doc.ref.current.document,nodes:[...doc.ref.current.document.nodes,node]};
-      const problem=connectionError(trial,parent?.id??node.id,destination??node.id);
-      if(problem){notify(problem);return}
+    const trial = {...doc.ref.current.document, nodes:[...doc.ref.current.document.nodes,node], edges:[...doc.ref.current.document.edges]};
+    const connections = destination ? [{source: node.id, target: destination}] : sources.map(id => ({source:id, target:node.id}));
+    for (const edge of connections) {
+      const problem = connectionError(trial,edge.source,edge.target);
+      if (problem) {notify(problem); return;}
+      trial.edges.push({...edge, id: crypto.randomUUID()});
     }
-    doc.change((d) => ({
-      ...d,
-      document: {
-        ...d.document,
-        nodes: [...d.document.nodes, node],
-        edges: source||destination
-          ? [
-              ...d.document.edges,
-              { id: crypto.randomUUID(), source:source??node.id, target:destination??node.id },
-            ]
-          : d.document.edges,
-      },
-    }));
+    doc.change(d => ({...d, document: trial}));
     selectOne(node.id);
     setDownstream(null);
     setContext(null);
-    requestAnimationFrame(() => reveal(node));
+    if (!point) requestAnimationFrame(() => reveal(node));
     return node;
   };
   const dragTool=(event:React.DragEvent,kind:string)=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-fumiao-tool",kind)};
@@ -2103,61 +2107,63 @@ export function CanvasWorkspace({
       clipboard.current.pasteCount = nextPasteCount;
       clipboard.current.anchor = nextAnchor;
     }
-    const mapping = new Map(
-      source.nodes.map((n) => [n.id, crypto.randomUUID()]),
-    );
-    const copied = source.nodes.map((n) => ({
-      ...detachScriptShotClaim(structuredClone(n)),
-      id: mapping.get(n.id)!,
-      x: n.x + dx,
-      y: n.y + dy,
-      media_id: resolveNode(n, runs).media,
-      active_job: null,
-      use_media: true,
-    }));
-    doc.change((d) => ({
-      ...d,
-      document: {
-        ...d.document,
-        nodes: [...d.document.nodes, ...copied],
-        edges: [
-          ...d.document.edges,
-          ...source.edges.map((e) => ({
-            ...e,
-            id: crypto.randomUUID(),
-            source: mapping.get(e.source)!,
-            target: mapping.get(e.target)!,
-          })),
-        ],
-      },
-    }));
-    setSelected(copied.map((n) => n.id));
+    const copied = cloneSelection(source, runs, {x: dx, y: dy});
+    const existing = new Set(doc.ref.current.document.nodes.map(n => n.id));
+    const copiedIds = new Set(copied.nodes.map(n => n.id));
+    const pasted = copied.nodes.map(n => n.parent_id && !existing.has(n.parent_id) && !copiedIds.has(n.parent_id) ? {...n, parent_id: null} : n);
+    doc.change(d => ({...d, document: {...d.document,
+      nodes: [...d.document.nodes, ...pasted], edges: [...d.document.edges, ...copied.edges]}}));
+    setSelected(pasted.filter(n => !n.parent_id || !copiedIds.has(n.parent_id)).map(n => n.id));
     setContext(null);
   };
-  const arrange = () => {
-    const chosen = doc.ref.current.document.nodes.filter((n) =>
-      selected.includes(n.id),
-    );
-    if (chosen.length < 2) return;
-    const x = Math.min(...chosen.map((n) => n.x)),
-      y = Math.min(...chosen.map((n) => n.y)),
-      cols = Math.ceil(Math.sqrt(chosen.length));
-    const w = Math.max(...chosen.map((n) => n.width)) + 60,
-      h = Math.max(...chosen.map((n) => n.height)) + 80;
-    const positions = new Map(
-      chosen.map((n, i) => [
-        n.id,
-        { x: x + (i % cols) * w, y: y + Math.floor(i / cols) * h },
-      ]),
-    );
-    doc.change((d) => ({
-      ...d,
-      document: {
-        ...d.document,
-        nodes: d.document.nodes.map((n) => ({ ...n, ...positions.get(n.id) })),
-      },
-    }));
-  };
+  const [arranging, setArranging] = useState(0);
+  useEffect(() => {
+    if (!arranging) return;
+    const timer = setTimeout(() => setArranging(0), 260);
+    return () => clearTimeout(timer);
+  }, [arranging]);
+  function arrange(layout: Layout) {
+    setArranging(n => n+1);
+    doc.change(d => ({...d, document: {...d.document, nodes: layoutSelection(d.document.nodes, selected, layout)}}));
+    setMenu(null);
+  }
+  const [imageEdit, setImageEdit] = useState<{node: CanvasNode; media: string; tool: RasterTool} | null>(null);
+  function openImageEdit(tool: RasterTool) {
+    if (single && current?.media) setImageEdit({node:single, media:current.media, tool});
+    setMenu(null);
+    setContext(null);
+  }
+  const [clipEdit,setClipEdit]=useState<ClipEdit|null>(null);
+  async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
+    const asset = await importWorkbenchFile(file);
+    if (!aliveRef.current) return;
+    placeDerived(source,asset,size,source.title.slice(0,73)+" · 编辑");
+    setImageEdit(current => current?.node.id===source.id ? null : current);
+    setClipEdit(current => current?.nodeId===source.id ? null : current);
+  }
+  function placeDerived(source: CanvasNode, asset: Pick<WorkAsset,"id"|"kind">, size: {width:number; height:number}, title:string) {
+    const graph = doc.ref.current.document;
+    if (graph.nodes.length >= 200) throw new Error("画布已满，编辑结果已保存到资产库");
+    const node = newNode(asset.kind, 0, 0, graph.nodes.length + 1);
+    const scale = Math.min(1, 440 / Math.max(size.width,size.height));
+    node.width = Math.max(160, Math.round(size.width * scale));
+    node.height = Math.max(100, Math.round(size.height * scale));
+    Object.assign(node, freePosition(graph.nodes,source.x+source.width+100,source.y,node.width,node.height), {
+      title, media_id: asset.id, use_media:true,
+    });
+    if(node.type==="video" && source.type==="video") node.generation_mode="omni_ref";
+    const liveSource=graph.nodes.find(n=>n.id===source.id);
+    const edge = liveSource && acceptsCanvasEdge(liveSource,node) ? [{id:crypto.randomUUID(),source:source.id,target:node.id}] : [];
+    doc.change(d => ({...d, document:{...d.document, nodes:[...d.document.nodes,node], edges:[...d.document.edges,...edge]}}));
+    selectOne(node.id);
+    requestAnimationFrame(() => reveal(node));
+  }
+  const [transfer, setTransfer] = useState<ReturnType<typeof cloneSelection> | null>(null);
+  function chooseDestination() {
+    const source = createClipboardSnapshot(doc.ref.current.document, selected);
+    if (source) setTransfer(cloneSelection(source, runs, {x: 0, y: 0}, true));
+    setContext(null);
+  }
   const downloadNodes = async () => {
     setContext(null);
     const chosen = doc.ref.current.document.nodes.filter((n) =>
@@ -2265,9 +2271,13 @@ export function CanvasWorkspace({
       } else if (mod && e.key.toLowerCase() === "d") {
         e.preventDefault();
         paste(true);
+      } else if (mod && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        if (e.shiftKey && single?.type === "group") contextValue.ungroup(single.id);
+        else if (!e.shiftKey && selected.length > 1) createGroupFromSelection();
       } else if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
-        setSelected(doc.ref.current.document.nodes.map((n) => n.id));
+        setSelected(doc.ref.current.document.nodes.filter(n => !stackOwners.has(n.id)).map(n => n.id));
       } else if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         removeSelected();
@@ -2405,7 +2415,7 @@ export function CanvasWorkspace({
   function actOnAssets(action: AssetAction, ids: string[]) {
     const document=doc.ref.current.document;
     if (action === "duplicate") paste(true, undefined, ids);
-    if (action === "reference") {selectOne(ids[0]);setFromInput(false);setConnectPoint(null);setDownstream(ids[0]);setPanel(null);}
+    if (action === "reference") {selectOne(ids[0]);setSourceIds([]);setFromInput(false);setConnectPoint(null);setDownstream(ids[0]);setPanel(null);}
     if (action === "chat") {setSelected(ids);setSelectedEdges([]);setAssistantMounted(true);setAssistantOpen(true);}
     if (action === "delete") removeNodes(ids, []);
     if (action === "links") {
@@ -3089,6 +3099,7 @@ export function CanvasWorkspace({
       ref={workspaceRef}
       className="canvas-workspace"
       data-surface={surface}
+      data-arranging={arranging || undefined}
       data-graph-hidden={!graphVisible || undefined}
       data-composer-open={composerOpen ? "true" : "false"}
       data-selection-toolbar={selectionToolbarOpen ? "true" : "false"}
@@ -3130,8 +3141,9 @@ export function CanvasWorkspace({
     >
       <CanvasViewportEffects
         workspaceRef={workspaceRef}
-        anchorNode={single}
+        anchorNode={downstream && sourceIds.length > 1 && selectedNodes.length > 1 ? {...boundsOf(selectedNodes), type:"group"} : (downstream && nodeById.get(downstream)) || single}
         hasDownstream={Boolean(downstream)}
+        fromInput={fromInput}
         panelHeight={panelHeight}
         windowSize={windowSize}
       />
@@ -3141,6 +3153,7 @@ export function CanvasWorkspace({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          elevateNodesOnSelect={false}
           onKeyDown={(e) => {
             const target = e.target;
             if (
@@ -3179,7 +3192,7 @@ export function CanvasWorkspace({
           onConnectEnd={(e,state)=>{
             if(state.isValid||!state.fromNode||state.toNode||!(e.target instanceof Element)||!e.target.closest(".react-flow__pane"))return;
             const pointer="changedTouches" in e?e.changedTouches[0]:e;
-            setFromInput(state.fromHandle?.type==="target");setDownstream(state.fromNode.id);setConnectPoint({x:pointer.clientX,y:pointer.clientY});
+            setSourceIds([]);setFromInput(state.fromHandle?.type==="target");setDownstream(state.fromNode.id);setConnectPoint({x:pointer.clientX,y:pointer.clientY});
           }}
           onDoubleClick={e=>{if((e.target as Element).classList.contains("react-flow__pane")){e.preventDefault();setContext({x:e.clientX,y:e.clientY})}}}
           zoomOnDoubleClick={false}
@@ -3355,7 +3368,24 @@ export function CanvasWorkspace({
             }}
           />
           </span>
-          <button className="wb-share-link" title="分享画布" aria-label="分享画布" onClick={()=>setMenu("share")}><Share2 size={16}/><span>分享</span></button>
+          <span className="menu-trigger wb-share-trigger">
+            <button className="wb-share-link" title="分享画布" aria-label="分享画布" aria-expanded={menu==="share"}
+              onClick={()=>setMenu(menu==="share"?null:"share")}><Share2 size={16}/><span>分享</span></button>
+            {menu==="share" && (() => {
+              const space=studio.workspaces.find(s=>s.id===project.workspace);
+              const personal=space?.kind==="personal";
+              const url=new URL("/canvas/"+encodeURIComponent(project.id),location.origin);
+              url.searchParams.set("workspace",String(project.workspace));
+              return <section role="dialog" aria-label="分享画布" className="wb-share-panel cv-menu">
+                <h2>分享画布</h2>
+                <div className="wb-share-address"><input aria-label="画布分享链接" readOnly value={url.href} onFocus={e=>e.target.select()}/>
+                  <button onClick={()=>void navigator.clipboard.writeText(url.href).then(()=>notify("已复制画布链接")).catch(()=>notify("请选择并复制链接"))}>复制链接</button></div>
+                <strong>{personal?"仅自己可访问":"工作区成员可访问"}</strong>
+                <p>{personal?"只有你可以通过此链接访问画布":"「"+(space?.name || "当前团队")+"」成员可以通过此链接协作编辑画布"}</p>
+                {studio.me.role==="admin" && <button onClick={()=>void closeAndLeave("/studio?settings=workspaces")}>{personal?"创建团队":"管理团队空间"}</button>}
+              </section>;
+            })()}
+          </span>
           <span className="menu-trigger wb-more"><IconButton icon={Ellipsis} label="更多" aria-expanded={menu==="more"} onClick={()=>setMenu(menu==="more"?null:"more")}/>
             {menu==="more"&&<div className="cv-menu" role="menu" aria-label="更多">
               <button role="menuitem" onClick={()=>setMenu("info")}><Info size={16}/>项目信息</button>
@@ -3596,6 +3626,24 @@ export function CanvasWorkspace({
           {single.type === "image" && current?.media && shots.length > 0 && (
             <IconButton icon={Link2} label="应用参考图到镜头" onClick={() => openSharedReference(single.id)} />
           )}
+          {(single.type==="video" || single.type==="audio") && current?.media && <span className="menu-trigger wb-image-trigger">
+            <button aria-label={single.type==="video"?"视频剪辑":"音频剪辑"} aria-expanded={menu==="clip-tools"} onClick={()=>setMenu(menu==="clip-tools"?null:"clip-tools")}><Film size={16}/>剪辑<ChevronDown size={12}/></button>
+            {menu==="clip-tools" && <div className="cv-menu wb-image-menu">
+              {(single.type==="video"?videoTools:audioTools).map(tool=><button key={tool} onClick={()=>{
+                setClipEdit({nodeId:single.id,title:single.title,media:current.media!,kind:single.type==="video"?"video":"audio",tool});setMenu(null);
+              }}>{tool}</button>)}
+              <button onClick={()=>addTool("timeline",undefined,[single])}><Film size={15}/>在多轨编辑器中打开</button>
+            </div>}
+          </span>}
+          {single.type === "image" && current?.media && <span className="menu-trigger wb-image-trigger">
+            <button aria-label="图片编辑" aria-expanded={menu==="image-tools"} onClick={() => setMenu(menu==="image-tools"?null:"image-tools")}><Crop size={16}/>编辑<ChevronDown size={12}/></button>
+            {menu === "image-tools" && <div className="cv-menu wb-image-menu">
+              <button onClick={() => openImageEdit("crop")}><Crop size={16}/>裁剪</button>
+              <button onClick={() => openImageEdit("draw")}><Pencil size={16}/>标注</button>
+              <button onClick={() => openImageEdit("rotate")}><RotateCw size={16}/>旋转</button>
+              <button onClick={() => {setGridCropTarget({nodeId:single.id,mediaId:current.media!,layout:"3x3",independent:true});setMenu(null);}}><LayoutGrid size={16}/>宫格拆图</button>
+            </div>}
+          </span>}
           {single.type === "image" && current?.media && (
             <IconButton
               icon={RefreshCw}
@@ -3671,56 +3719,38 @@ export function CanvasWorkspace({
           )}
         </div>
       )}
-      {selected.length > 1 && (
+      {selectedNodes.length > 1 && <SelectionOverlay nodes={selectedNodes} tag={() => setMenu("multi-tags")}
+        canConnect={selectedNodes.every(n => !["sticky","group","plugin"].includes(n.type))}
+        connect={() => {setFromInput(false);setConnectPoint(null);setSourceIds(selectedNodes.map(n=>n.id));setDownstream(selectedNodes[0].id);}}>
         <div className="multi-toolbar" role="toolbar" aria-label="多选批量操作">
-          <span>已选 {selected.length} 个节点</span><IconButton icon={Film} label="编辑素材" onClick={()=>addTool("timeline",undefined,selectedNodes)}/>
-          <IconButton
-            icon={Copy}
-            label="复制副本"
-            onClick={() => paste(true)}
-          />
-          <IconButton icon={LayoutGrid} label="宫格布局" onClick={arrange} />
-          <IconButton
-            icon={Download}
-            label="批量下载"
-            disabled={!canDownloadSelected}
-            onClick={downloadNodes}
-          />
-          <IconButton
-            icon={Trash2}
-            label="删除所选节点"
-            onClick={removeSelected}
-          />
-          <span className="dock-divider" aria-hidden="true" />
-          <button
-            type="button"
-            className="secondary fm-multi-action"
-            onClick={createGroupFromSelection}
-          >
-            <Layers size={14} />
-            建工作流组
-          </button>
-          <button
-            type="button"
-            className="primary fm-multi-action"
-            onClick={() => {
-              void doc
-                .flush()
-                .then(() =>
-                  setPrecheckTarget({
-                    nodeIds: selected,
-                    title: `多选批量预检 (${selected.length} 节点)`,
-                    stages: ["image", "video", "narration", "dialogue"],
-                  }),
-                )
-                .catch((e) => notify((e as Error).message));
-            }}
-          >
-            <Play size={14} />
-            预检并批量生成
-          </button>
+          <span className="wb-selection-count" aria-label={`已选 ${selectedNodes.length} 个节点`}>{selectedNodes.length} 节点</span>
+          <button disabled={selectedNodes.some(n=>n.type==="group")} onClick={() => createGroupFromSelection(true)}><Images size={15}/>堆叠</button>
+          <button className="menu-trigger" aria-expanded={menu==="multi-group"} onClick={() => setMenu(menu==="multi-group"?null:"multi-group")}><Layers size={15}/>编组<ChevronDown size={12}/></button>
+          <button className="menu-trigger" aria-expanded={menu==="multi-layout"} onClick={() => setMenu(menu==="multi-layout"?null:"multi-layout")}><LayoutGrid size={15}/>布局<ChevronDown size={12}/></button>
+          <IconButton icon={Download} label="批量下载" disabled={!canDownloadSelected} onClick={downloadNodes}/>
+          <span className="menu-trigger"><IconButton icon={Ellipsis} label="更多选区操作" aria-expanded={menu==="multi-more"} onClick={() => setMenu(menu==="multi-more"?null:"multi-more")}/></span>
+          {menu==="multi-group" && <div className="cv-menu wb-multi-menu"><button disabled={selectedNodes.filter(n=>n.type!=="group").length<2} onClick={() => createGroupFromSelection()}><Layers size={15}/>建工作流组<span>⌘G</span></button></div>}
+          {menu==="multi-layout" && <div className="cv-menu wb-multi-menu">{(Object.keys(layouts) as Layout[]).map(key=><button key={key} disabled={(key==="across"||key==="down")&&selectedNodes.length<3} onClick={()=>arrange(key)}>{layouts[key]}</button>)}</div>}
+          {menu==="multi-tags" && <div className="cv-menu wb-multi-menu wb-tag-menu">{colors.map((c,i)=><button key={c} title={colorNames[i]} aria-label={colorNames[i]} className={"color-choice "+c} onClick={()=>{
+            const tagsOf=(n:CanvasNode)=>n.tags??(n.color==="none"?[]:[n.color]);
+            const remove=selectedNodes.every(n=>tagsOf(n).includes(c));
+            doc.change(d=>({...d,document:{...d.document,nodes:d.document.nodes.map(n=>{
+              if(!selectedSet.has(n.id))return n;
+              const tags=c==="none"?[]:remove?tagsOf(n).filter(t=>t!==c):[...new Set([...tagsOf(n),c])];
+              return {...n,tags,color:tags[0]??"none"};
+            })}}));
+          }}/>)}</div>}
+          {menu==="multi-more" && <div className="cv-menu wb-multi-menu">
+            <button onClick={()=>{setMenu(null);addTool("timeline",undefined,selectedNodes);}}><Film size={15}/>编辑素材</button>
+            <button onClick={()=>{setMenu(null);paste(true);}}><Copy size={15}/>复制副本</button>
+            <button onClick={()=>{setMenu(null);chooseDestination();}}><FolderOpen size={15}/>保存到其他画布</button>
+            <button onClick={()=>{setMenu(null);void doc.flush().then(()=>setPrecheckTarget({
+              nodeIds:selected,title:`多选批量预检 (${selected.length} 节点)`,stages:["image","video","narration","dialogue"],
+            })).catch(e=>notify(e.message));}}><Play size={15}/>预检并批量生成</button>
+            <button onClick={removeSelected}><Trash2 size={15}/>删除所选节点</button>
+          </div>}
         </div>
-      )}
+      </SelectionOverlay>}
       {single?.type==="audio"&&!editing&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linked={incoming.some(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && !!output.value?.trim()})} run={current?.latest} edit={p=>edit(single.id,p)} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
       {single?.extension && (
         <section className="node-composer plugin-node-form" style={COMPOSER_POSITION_STYLE} aria-label={single.title + "参数"}>
@@ -4338,7 +4368,6 @@ export function CanvasWorkspace({
       )}
       <footer className="viewport-dock">
         <IconButton icon={hand?Hand:MousePointer2} label={hand?"抓手 H":"选择 V"} active onClick={()=>setHand(!hand)} />
-        <span className="dock-divider" />
         <IconButton
           icon={MapIcon}
           label="小地图"
@@ -4350,28 +4379,16 @@ export function CanvasWorkspace({
           label={showEdges ? "隐藏连线" : "显示连线"}
           onClick={() => setShowEdges(!showEdges)}
         />
+        <span className="dock-divider" />
         <span className="menu-trigger">
           <button
             className="zoom-button"
             aria-label="缩放菜单"
             onClick={() => setMenu(menu === "zoom" ? null : "zoom")}
           >
-            <ZoomPercent /><ChevronDown size={12} />
+            <ZoomPercent />
           </button>
         </span>
-        <span className="dock-divider" />
-        <IconButton
-          icon={Undo2}
-          label="撤销 ⌘Z"
-          disabled={!doc.canUndo}
-          onClick={() => doc.travel()}
-        />
-        <IconButton
-          icon={Redo2}
-          label="重做 ⌘⇧Z"
-          disabled={!doc.canRedo}
-          onClick={() => doc.travel(true)}
-        />
         {menu === "zoom" && (
           <div className="cv-menu zoom-menu">
             <ZoomField apply={z=>{void flow.zoomTo(z,cameraMotion());setMenu(null)}}/>
@@ -4393,11 +4410,11 @@ export function CanvasWorkspace({
                 setMenu(null);
               }}
             >
-              聚焦选中项<span>⇧2</span>
+              缩放至选中项<span>⇧2</span>
             </button>
             <button aria-pressed={snap} onClick={()=>setSnap(!snap)}>网格吸附{snap&&<Check size={14}/>}</button>
             <button aria-pressed={scrollMode==="zoom"} onClick={()=>setScrollMode(scrollMode==="pan"?"zoom":"pan")}>滚轮缩放{scrollMode==="zoom"&&<Check size={14}/>}</button>
-            {[0.25, 0.5, 1, 2].map((z) => (
+            {[0.5, 1, 2].map((z) => (
               <button
                 key={z}
                 onClick={() => {
@@ -4421,20 +4438,28 @@ export function CanvasWorkspace({
           {(fromInput?(["text","image","video","audio"] as const):(["image","video","audio"] as const)).map(kind=>{
             const anchor=nodeById.get(downstream);if(!anchor)return null;
             const probe=newNode(kind,0,0,1);
-            if(!fromInput&&kind==="video"&&(anchor.type==="video"||anchor.type==="audio"))probe.generation_mode="omni_ref";
-            if(!acceptsCanvasEdge(fromInput?probe:anchor,fromInput?anchor:probe))return null;
+            const sources = sourceIds.length ? sourceIds : [downstream];
+            if(!fromInput && kind === "video" && (sources.length>1 || anchor.type==="video" || anchor.type==="audio")) probe.generation_mode="omni_ref";
+            const allowed = fromInput ? acceptsCanvasEdge(probe,anchor) : sources.every(id => {
+              const source=nodeById.get(id);
+              return source && acceptsCanvasEdge(source,probe);
+            });
+            if(!allowed)return null;
             const I=icons[kind];
-            return <button key={kind} disabled={kind==="image"&&!imagesEnabled} onClick={()=>add(kind,fromInput?undefined:downstream,connectPoint?flow.screenToFlowPosition(connectPoint):undefined,undefined,undefined,fromInput?downstream:undefined)}><I size={16}/>{names[kind]}{!fromInput?"生成":""}</button>
+            return <button key={kind} onClick={()=>add(kind,fromInput?undefined:downstream,connectPoint?flow.screenToFlowPosition(connectPoint):undefined,undefined,undefined,fromInput?downstream:undefined,fromInput?[]:sources)}><I size={16}/>{names[kind]}{!fromInput?"生成":""}</button>
           })}
         </div>
       )}
       {context && (
         <div
           className="cv-menu context-menu"
-          style={{
-            left: Math.min(context.x, windowSize.w - 210),
-            top: Math.min(context.y, windowSize.h - 300),
+          ref={el => {
+            if (!el) return;
+            const box = el.getBoundingClientRect();
+            el.style.left = Math.max(8,Math.min(context.x,windowSize.w-box.width-8))+"px";
+            el.style.top = Math.max(8,Math.min(context.y,windowSize.h-box.height-8))+"px";
           }}
+          style={{left:context.x,top:context.y}}
         >
           {context.node ? (
             <>
@@ -4450,15 +4475,15 @@ export function CanvasWorkspace({
               <button onClick={() => paste(true)}>
                 复制副本<span>⌘D</span>
               </button>
-              <button disabled={!canDownloadSelected} onClick={downloadNodes}>
-                <Download size={16} />
-                下载
-              </button>
-              <div className="menu-divider" />
-              <button onClick={removeSelected}>
-                <Trash2 size={16} />
-                删除节点
-              </button>
+              <button disabled={single?.type !== "image" || !current?.media} onClick={() => {
+                if(current?.media) void copyRaster(current.media).then(()=>notify("已复制图片")).catch(e=>notify(e.message));
+                setContext(null);
+              }}><ImageIcon size={16}/>复制为图片</button>
+              <button disabled={!clipboard.current?.nodes.length} onClick={() => paste(false,flow.screenToFlowPosition(context))}><ClipboardPaste size={16}/>粘贴<span>⌘V</span></button>
+              <div className="menu-divider"/>
+              <button onClick={() => {actOnAssets("links",selected);setContext(null);}}><Link2 size={16}/>查看引用节点</button>
+              <button onClick={chooseDestination}><FolderOpen size={16}/>保存到其他画布</button>
+              <button disabled={!canDownloadSelected} onClick={downloadNodes}><Download size={16}/>下载</button>
             </>
           ) : (
             <>
@@ -4493,18 +4518,41 @@ export function CanvasWorkspace({
             </>
           )}
           <div className="menu-divider" />
-          <button
-            disabled={!doc.canUndo}
-            onClick={() => {
-              doc.travel();
-              setContext(null);
-            }}
-          >
-            <Undo2 size={16} />
-            撤销
-          </button>
+          <button disabled={!doc.canRedo} onClick={() => {doc.travel(true);setContext(null);}}><Redo2 size={16}/>重做<span>⌘⇧Z</span></button>
+          <button disabled={!doc.canUndo} onClick={() => {doc.travel();setContext(null);}}><Undo2 size={16}/>撤销<span>⌘Z</span></button>
+          {context.node && <button onClick={removeSelected}><Trash2 size={16}/>删除节点<span>⌫</span></button>}
         </div>
       )}
+      {stackGallery && surface==="canvas" && (() => {
+        const members=doc.value.document.nodes.filter(n=>stackOwners.get(n.id)===stackGallery);
+        return <Modal title={"堆叠 · "+members.length+" 节点"} wide onClose={()=>setStackGallery(null)}>
+          <div className="wb-stack-gallery">{members.map(n=>{
+            const media=resolveNode(n,runsByNode.get(n.id) ?? []).media;
+            const Icon=icons[n.type];
+            return <figure key={n.id}>
+              <div>{media && n.type==="image" ? <img src={mediaURL(media)} alt={n.title}/> :
+                media && n.type==="video" ? <video src={mediaURL(media)} controls playsInline preload="metadata"/> :
+                media && n.type==="audio" ? <audio src={mediaURL(media)} controls preload="metadata"/> :
+                n.text ? <p>{n.text}</p> : <Icon size={28}/>}</div>
+              <figcaption>{n.title}</figcaption>
+            </figure>;
+          })}</div>
+          <div className="dialog-actions"><button onClick={()=>{edit(stackGallery,{stack_collapsed:false});setStackGallery(null);}}>展开堆叠到画布</button></div>
+        </Modal>;
+      })()}
+      {clipEdit && <Modal title={clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>setClipEdit(null)}>
+        <ClipEditor clip={clipEdit} publish={(file,size)=>{
+          const source=doc.ref.current.document.nodes.find(n=>n.id===clipEdit.nodeId);
+          if(!source) return Promise.reject(new Error("源节点已删除，请重新选择素材"));
+          return publishDerived(source,file,size);
+        }}/>
+      </Modal>}
+      {imageEdit && <Modal title="编辑图片" wide onClose={() => setImageEdit(null)}>
+        <ImageEditor media={imageEdit.media} title={imageEdit.node.title} initial={imageEdit.tool} publish={(file,size)=>publishDerived(imageEdit.node,file,size)}/>
+      </Modal>}
+      {transfer && <Modal title="保存到其他画布" onClose={() => setTransfer(null)}>
+        <SaveSelection current={project.id} selection={transfer} saved={title => {setTransfer(null); notify(`已保存到「${title}」`);}}/>
+      </Modal>}
       {doc.status === "conflict" && (
         <div className="save-banner" role="alert">
           <span>{doc.error || "画布已被其他成员修改，你的修改尚未保存到服务器。"}</span>
@@ -4533,7 +4581,6 @@ export function CanvasWorkspace({
         close={()=>setPanel(null)} focus={ids=>{setSelected(ids);setSelectedEdges([]);focusNodes(ids)}}
         rename={(id,title)=>edit(id,{title})} act={actOnAssets} insert={ids=>importAssetIds(new Set(ids),null)}/>}
       {menu==="info"&&<Modal title="项目信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>项目名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
-      {menu==="share"&&<Modal title="分享画布" onClose={()=>setMenu(null)}><p>工作区成员可以通过链接打开这张画布。</p><input aria-label="画布链接" readOnly value={location.href}/><button className="primary" onClick={()=>void navigator.clipboard.writeText(location.href).then(()=>notify("已复制画布链接")).catch(()=>notify("请选择并复制链接"))}>复制链接</button></Modal>}
       {progress !== null && (
         <div className="upload-progress" role="status">
           正在上传 {progress}%
@@ -5124,6 +5171,12 @@ export function CanvasWorkspace({
               const src = doc.ref.current.document.nodes.find(
                 (n) => n.id === gridCropTarget.nodeId,
               );
+              if (gridCropTarget.independent) {
+                if (!aliveRef.current) return;
+                if (!src) throw new Error("源节点已删除，裁切结果已保存到资产库");
+                placeDerived(src,{id:res.asset_id,kind:"image"},res,src.title.slice(0,70)+" · 格#"+(opts.row*opts.cols+opts.col+1));
+                return;
+              }
               const downstreamVideos = doc.ref.current.document.edges
                 .filter((e) => e.source === gridCropTarget.nodeId)
                 .map((e) =>

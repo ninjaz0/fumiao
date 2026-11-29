@@ -1,0 +1,296 @@
+import { useEffect, useRef, useState } from "react";
+import { workspaceURL } from "../api";
+type Tool = "截取" | "裁剪" | "旋转" | "倒放" | "倍速" | "音频分离";
+export const videoTools: Tool[] = [
+  "截取",
+  "裁剪",
+  "旋转",
+  "倒放",
+  "倍速",
+  "音频分离",
+];
+export const audioTools: Tool[] = ["截取", "倒放", "倍速"];
+export type ClipEdit = {
+  nodeId: string;
+  media: string;
+  title: string;
+  kind: "video" | "audio";
+  tool: Tool;
+};
+export function ClipEditor({
+  clip,
+  publish,
+}: {
+  clip: ClipEdit;
+  publish: (
+    file: File,
+    size: { width: number; height: number },
+  ) => Promise<void>;
+}) {
+  const [tool, setTool] = useState(clip.tool),
+    [duration, setDuration] = useState(0);
+  const [from, setFrom] = useState(0),
+    [to, setTo] = useState(0),
+    [speed, setSpeed] = useState(1);
+  const [rotation, setRotation] = useState(0),
+    [reverse, setReverse] = useState(clip.tool === "倒放");
+  const [crop, setCrop] = useState({ x: 0, y: 0, width: 1, height: 1 });
+  const [audioOnly, setAudioOnly] = useState(clip.tool === "音频分离");
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const media = useRef<HTMLMediaElement | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  const video = clip.kind === "video";
+  function loaded(el: HTMLMediaElement) {
+    if (!Number.isFinite(el.duration) || el.duration <= 0) {
+      setError("无法读取素材时长");
+      return;
+    }
+    setDuration(el.duration);
+    setTo(el.duration);
+  }
+  function select(next: Tool) {
+    setTool(next);
+    if (next === "音频分离") setAudioOnly(true);
+  }
+  async function save() {
+    if (controller.current || !media.current) return;
+    const current = new AbortController();
+    controller.current = current;
+    setBusy(true);
+    setError("");
+    const audio = audioOnly || !video;
+    try {
+      const response = await fetch(
+        workspaceURL("/api/assets/" + encodeURIComponent(clip.media) + "/clip"),
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          signal: current.signal,
+          body: JSON.stringify({
+            output: audio ? "audio" : "video",
+            start: from,
+            end: to,
+            speed,
+            rotation,
+            reverse,
+            crop: video ? crop : undefined,
+          }),
+        },
+      );
+      if (!response.ok)
+        throw new Error(
+          (await response.json().catch(() => ({}))).detail ||
+            "剪辑未完成，请重试",
+        );
+      const file = new File(
+        [await response.blob()],
+        clip.title + (audio ? ".wav" : ".mp4"),
+        { type: audio ? "audio/wav" : "video/mp4" },
+      );
+      current.signal.throwIfAborted();
+      let width = 320,
+        height = 160;
+      if (!audio && media.current instanceof HTMLVideoElement) {
+        width = media.current.videoWidth * crop.width;
+        height = media.current.videoHeight * crop.height;
+        if (rotation % 180) [width, height] = [height, width];
+      }
+      await publish(file, { width, height });
+    } catch (e) {
+      if (!current.signal.aborted) setError((e as Error).message);
+    } finally {
+      controller.current = null;
+      setBusy(false);
+    }
+  }
+  const reference = (el: HTMLMediaElement | null) => {
+    media.current = el;
+  };
+  const view = {
+    ref: reference,
+    src: "/media/" + clip.media,
+    controls: true,
+    preload: "auto",
+    onLoadedMetadata: (e: React.SyntheticEvent<HTMLMediaElement>) =>
+      loaded(e.currentTarget),
+    onError: () => setError("读取音视频失败"),
+    onTimeUpdate: (e: React.SyntheticEvent<HTMLMediaElement>) => {
+      const el = e.currentTarget;
+      if (to > from && el.currentTime > to + 0.04) {
+        el.pause();
+        el.currentTime = from;
+      }
+    },
+  };
+  return (
+    <div className="wb-clip-edit">
+      <div className="wb-raster-bar" role="toolbar" aria-label="剪辑工具">
+        {(video ? videoTools : audioTools).map((name) => (
+          <button
+            key={name}
+            disabled={busy}
+            aria-pressed={tool === name}
+            onClick={() => select(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="wb-clip-preview">
+        {video ? (
+          <div style={{ transform: "rotate(" + rotation + "deg)" }}>
+            <video {...view} playsInline aria-label="剪辑预览" />
+            {(crop.width < 1 || crop.height < 1) && (
+              <i
+                style={{
+                  left: crop.x * 100 + "%",
+                  top: crop.y * 100 + "%",
+                  width: crop.width * 100 + "%",
+                  height: crop.height * 100 + "%",
+                }}
+              />
+            )}
+          </div>
+        ) : (
+          <audio {...view} aria-label="剪辑预览" />
+        )}
+      </div>
+      <fieldset disabled={busy}>
+        {tool === "截取" && (
+          <>
+            <label>
+              开始（秒）
+              <input
+                type="number"
+                min="0"
+                max={to}
+                step=".01"
+                value={from}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(to - 0.08, +e.target.value));
+                  setFrom(v);
+                  if (media.current) media.current.currentTime = v;
+                }}
+              />
+            </label>
+            <label>
+              结束（秒）
+              <input
+                type="number"
+                min={from + 0.08}
+                max={duration}
+                step=".01"
+                value={to}
+                onChange={(e) => {
+                  const v = Math.min(
+                    duration,
+                    Math.max(from + 0.08, +e.target.value),
+                  );
+                  setTo(v);
+                  if (media.current) media.current.currentTime = v;
+                }}
+              />
+            </label>
+          </>
+        )}
+        {tool === "裁剪" && (
+          <>
+            {(["x", "y", "width", "height"] as const).map((key, i) => (
+              <label key={key}>
+                {["左边距", "上边距", "宽度", "高度"][i]}
+                <input
+                  type="range"
+                  min={i < 2 ? 0 : 0.05}
+                  max={
+                    key === "x"
+                      ? 1 - crop.width
+                      : key === "y"
+                        ? 1 - crop.height
+                        : key === "width"
+                          ? 1 - crop.x
+                          : 1 - crop.y
+                  }
+                  step=".01"
+                  value={crop[key]}
+                  onChange={(e) => setCrop({ ...crop, [key]: +e.target.value })}
+                />
+                {Math.round(crop[key] * 100)}%
+              </label>
+            ))}
+          </>
+        )}
+        {tool === "旋转" && (
+          <label>
+            角度
+            <select
+              value={rotation}
+              onChange={(e) => setRotation(+e.target.value)}
+            >
+              {[0, 90, 180, 270].map((r) => (
+                <option key={r} value={r}>
+                  {r}°
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {tool === "倒放" && (
+          <label>
+            <input
+              type="checkbox"
+              checked={reverse}
+              onChange={(e) => setReverse(e.target.checked)}
+            />
+            倒放画面与声音
+          </label>
+        )}
+        {tool === "倍速" && (
+          <label>
+            播放速度
+            <select
+              value={speed}
+              onChange={(e) => {
+                setSpeed(+e.target.value);
+                if (media.current) media.current.playbackRate = +e.target.value;
+              }}
+            >
+              {[0.25, 0.5, 1, 1.5, 2, 4].map((s) => (
+                <option key={s} value={s}>
+                  {s}×
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {tool === "音频分离" && (
+          <label>
+            <input
+              type="checkbox"
+              checked={audioOnly}
+              onChange={(e) => setAudioOnly(e.target.checked)}
+            />
+            将音轨保存为独立音频节点
+          </label>
+        )}
+      </fieldset>
+      <div className="wb-raster-bar">
+        <span>
+          {audioOnly || !video ? "音频" : "视频"} ·{" "}
+          {Math.max(0, (to - from) / speed).toFixed(2)} 秒
+        </span>
+        <button
+          type="button"
+          className="primary"
+          disabled={busy || !duration || to <= from}
+          onClick={() => void save()}
+        >
+          {busy ? "正在处理…" : "保存到画布"}
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

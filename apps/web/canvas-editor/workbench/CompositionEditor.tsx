@@ -25,6 +25,7 @@ import {
   assetClip,
   splitClip,
 } from "./sequence";
+import {ClipTimeline} from "./ClipTimeline";
 import { recordCanvas } from "./record-canvas";
 export type WorkAsset = {
   id: string;
@@ -556,6 +557,16 @@ export default function CompositionEditor({
               ) : (
                 <>
                   <label>
+                    轨道
+                    <select aria-label="轨道" value={chosen.track??0} onChange={e=>patch(chosen.id,{track:Number(e.target.value)})}>
+                      {Array.from({length:8},(_,track)=><option key={track} value={track}>{chosen.kind==="audio"?"音频":"画面"} {track+1}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    时间线起点（秒）
+                    <input aria-label="时间线起点（秒）" type="number" min="0" max="3600" step=".05" value={sequenceLayout(items).clips.find(c=>c.item.id===chosen.id)?.at??0} onChange={e=>patch(chosen.id,{at:Math.max(0,Math.min(3600,Number(e.target.value)))})}/>
+                  </label>
+                  <label>
                     起始秒
                     <input
                       type="number"
@@ -679,6 +690,8 @@ export default function CompositionEditor({
           )}
         </aside>
       </div>
+      {!layers && <ClipTimeline items={items} time={time} selected={selected} disabled={busy}
+        select={select} seek={t=>{play(false);setTime(t);}} edit={(id,p)=>{play(false);patch(id,p);}}/>}
       {!layers && (
         <footer>
           <button

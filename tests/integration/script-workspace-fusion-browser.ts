@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import {verifyCanvasClip} from "./canvas-clip-path.js";
+import {verifyCanvasCollaboration} from "./canvas-collaboration-path.js";
+import {verifyCanvasSelection} from "./canvas-selection-path.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
@@ -955,7 +958,7 @@ try {
         await page.keyboard.press("Control+a");
       }
       await expect(multiBar).toBeVisible();
-      await expect(multiBar).toContainText("已选 3 个节点");
+      await expect(multiBar.getByLabel("已选 3 个节点")).toHaveText("3 节点");
       await expect(multiBar.getByRole("button", { name: /镜头列表/ })).toHaveCount(0);
 
       const hd = await page.locator(".canvas-header").boundingBox();
@@ -975,6 +978,7 @@ try {
         false,
         `${label}: .multi-toolbar (${JSON.stringify(mb)}) must NOT overlap .fm-surface-switcher (${JSON.stringify(sw)})`,
       );
+      await multiBar.getByRole("button", {name:"更多选区操作"}).click();
       // Genuinely click "预检并批量生成" -> opens PrecheckCostModal -> close modal
       await multiBar
         .getByRole("button", { name: "预检并批量生成", exact: true })
@@ -996,6 +1000,7 @@ try {
     await expect(agentPanel.getByText("已选 3 个节点", { exact: true })).toBeVisible();
     await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
     const multiBarFinal = page.getByRole("toolbar", { name: "多选批量操作" });
+    await multiBarFinal.getByRole("button", {name:"编组",exact:true}).click();
     await multiBarFinal
       .getByRole("button", { name: "建工作流组", exact: true })
       .click();
@@ -1083,9 +1088,10 @@ try {
       };
       await rename();
       await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
-      await page.getByRole("button", { name: "撤销 ⌘Z" }).click();
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Control+z");
       await expect(title).toHaveValue(previousTitle);
-      await page.getByRole("button", { name: "重做 ⌘⇧Z" }).click();
+      await page.keyboard.press("Control+Shift+z");
       await expect(title).toHaveValue("海岸片场");
       await expect(page.locator(".save-state")).toHaveText("已保存");
 
@@ -1123,6 +1129,9 @@ try {
         "PASS canvas assistant: edited and restored the graph, streamed a Veo job to MP4, restored the chat preview, and retained a concurrent local draft",
       );
     }
+    await verifyCanvasSelection(context,page,origin,workspace);
+    await verifyCanvasClip(context,page,origin,workspace);
+    await verifyCanvasCollaboration(context,page,origin,workspace);
     console.log(
       "PASS script-workspace-fusion-browser: <=760px layout, directory-rename child alignment, slow-search invalidation, draft-safe search/replace, rich+source jump, 2x close/reopen conflict retention, and document sync to a new canvas verified",
     );

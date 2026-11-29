@@ -214,7 +214,8 @@ test("draftEquals matches JSON semantics while skipping unchanged node reference
 
 test("computeGridGap and computeOverlayPositions compute stable geometry", () => {
   assert.ok(computeGridGap(0.28) >= 16);
-  assert.ok(computeGridGap(1) === 24);
+  assert.equal(computeGridGap(1), 18);
+  assert.equal(Math.round(computeGridGap(.92)), 17);
   const pos = computeOverlayPositions({
     viewport: { x: 100, y: 120, zoom: 0.5 },
     windowSize: { w: 1440, h: 900 },
