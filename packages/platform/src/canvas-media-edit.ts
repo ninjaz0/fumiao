@@ -20,6 +20,15 @@ const editSchema = z
       .union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)])
       .default(0),
     reverse: z.boolean().default(false),
+    lighting: z
+      .object({
+        brightness: z.number().finite().min(-0.5).max(0.5),
+        contrast: z.number().finite().min(0.5).max(2),
+        saturation: z.number().finite().min(0).max(2),
+      })
+      .strict()
+      .optional(),
+    sharpness: z.number().finite().min(0).max(1.5).default(0),
     crop: z
       .object({
         x: fraction,
@@ -170,6 +179,15 @@ export async function renderCanvasMedia(
     if (edit.rotation === 90) filters.push("transpose=clock");
     if (edit.rotation === 180) filters.push("hflip", "vflip");
     if (edit.rotation === 270) filters.push("transpose=cclock");
+    const light = edit.lighting;
+    if (
+      light &&
+      (light.brightness !== 0 || light.contrast !== 1 || light.saturation !== 1)
+    )
+      filters.push(
+        `eq=brightness=${light.brightness}:contrast=${light.contrast}:saturation=${light.saturation}`,
+      );
+    if (edit.sharpness) filters.push(`unsharp=5:5:${edit.sharpness}:5:5:0`);
     filters.push(
       "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
       "setsar=1",

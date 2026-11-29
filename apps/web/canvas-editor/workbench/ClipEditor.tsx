@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { workspaceURL } from "../api";
-type Tool = "截取" | "裁剪" | "旋转" | "倒放" | "倍速" | "音频分离";
+type Tool =
+  "截取" | "裁剪" | "旋转" | "倒放" | "倍速" | "音频分离" | "光效" | "清晰度";
 export const videoTools: Tool[] = [
   "截取",
   "裁剪",
@@ -8,6 +9,8 @@ export const videoTools: Tool[] = [
   "倒放",
   "倍速",
   "音频分离",
+  "光效",
+  "清晰度",
 ];
 export const audioTools: Tool[] = ["截取", "倒放", "倍速"];
 export type ClipEdit = {
@@ -15,7 +18,7 @@ export type ClipEdit = {
   media: string;
   title: string;
   kind: "video" | "audio";
-  tool: Tool;
+  tool: Tool | "片段重拍";
 };
 export function ClipEditor({
   clip,
@@ -25,8 +28,12 @@ export function ClipEditor({
   publish: (
     file: File,
     size: { width: number; height: number },
+    reshoot?: { prompt: string; start: number; end: number },
   ) => Promise<void>;
 }) {
+  const sharpeningId = useId();
+  const [instruction, setInstruction] = useState("");
+  const reshooting = clip.tool === "片段重拍";
   const [tool, setTool] = useState(clip.tool),
     [duration, setDuration] = useState(0);
   const [from, setFrom] = useState(0),
@@ -39,6 +46,12 @@ export function ClipEditor({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const media = useRef<HTMLMediaElement | null>(null);
+  const [light, setLight] = useState({
+    brightness: 0,
+    contrast: 1,
+    saturation: 1,
+  });
+  const [sharpness, setSharpness] = useState(clip.tool === "清晰度" ? 0.8 : 0);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const video = clip.kind === "video";
@@ -52,6 +65,7 @@ export function ClipEditor({
   }
   function select(next: Tool) {
     setTool(next);
+    if (next === "清晰度" && !sharpness) setSharpness(0.8);
     if (next === "音频分离") setAudioOnly(true);
   }
   async function save() {
@@ -74,6 +88,8 @@ export function ClipEditor({
             start: from,
             end: to,
             speed,
+            lighting: video ? light : undefined,
+            sharpness: video ? sharpness : undefined,
             rotation,
             reverse,
             crop: video ? crop : undefined,
@@ -98,7 +114,13 @@ export function ClipEditor({
         height = media.current.videoHeight * crop.height;
         if (rotation % 180) [width, height] = [height, width];
       }
-      await publish(file, { width, height });
+      await publish(
+        file,
+        { width, height },
+        reshooting
+          ? { prompt: instruction.trim(), start: from, end: to }
+          : undefined,
+      );
     } catch (e) {
       if (!current.signal.aborted) setError((e as Error).message);
     } finally {
@@ -127,22 +149,49 @@ export function ClipEditor({
   };
   return (
     <div className="wb-clip-edit">
+      <svg
+        width="0"
+        height="0"
+        aria-hidden="true"
+        style={{ position: "absolute" }}
+      >
+        <defs>
+          <filter id={sharpeningId}>
+            <feGaussianBlur in="SourceGraphic" stdDeviation="1" result="blur" />
+            <feComposite
+              in="SourceGraphic"
+              in2="blur"
+              operator="arithmetic"
+              k2={1 + sharpness}
+              k3={-sharpness}
+            />
+          </filter>
+        </defs>
+      </svg>
       <div className="wb-raster-bar" role="toolbar" aria-label="剪辑工具">
-        {(video ? videoTools : audioTools).map((name) => (
-          <button
-            key={name}
-            disabled={busy}
-            aria-pressed={tool === name}
-            onClick={() => select(name)}
-          >
-            {name}
-          </button>
-        ))}
+        {!reshooting &&
+          (video ? videoTools : audioTools).map((name) => (
+            <button
+              key={name}
+              disabled={busy}
+              aria-pressed={tool === name}
+              onClick={() => select(name)}
+            >
+              {name}
+            </button>
+          ))}
       </div>
       <div className="wb-clip-preview">
         {video ? (
           <div style={{ transform: "rotate(" + rotation + "deg)" }}>
-            <video {...view} playsInline aria-label="剪辑预览" />
+            <video
+              {...view}
+              style={{
+                filter: `${sharpness ? "url(#" + sharpeningId + ") " : ""}brightness(${1 + light.brightness}) contrast(${light.contrast}) saturate(${light.saturation})`,
+              }}
+              playsInline
+              aria-label="剪辑预览"
+            />
             {(crop.width < 1 || crop.height < 1) && (
               <i
                 style={{
@@ -159,7 +208,7 @@ export function ClipEditor({
         )}
       </div>
       <fieldset disabled={busy}>
-        {tool === "截取" && (
+        {(reshooting || tool === "截取") && (
           <>
             <label>
               开始（秒）
@@ -196,6 +245,18 @@ export function ClipEditor({
             </label>
           </>
         )}
+        {reshooting && (
+          <label>
+            重拍要求
+            <textarea
+              rows={3}
+              value={instruction}
+              maxLength={12000}
+              onChange={(e) => setInstruction(e.target.value)}
+              placeholder="描述这一段需要改变的内容"
+            />
+          </label>
+        )}
         {tool === "裁剪" && (
           <>
             {(["x", "y", "width", "height"] as const).map((key, i) => (
@@ -221,6 +282,41 @@ export function ClipEditor({
               </label>
             ))}
           </>
+        )}
+        {tool === "光效" &&
+          (
+            [
+              ["brightness", "亮度", -0.5, 0.5],
+              ["contrast", "对比度", 0.5, 2],
+              ["saturation", "饱和度", 0, 2],
+            ] as const
+          ).map(([key, label, min, max]) => (
+            <label key={key}>
+              {label}
+              <input
+                type="range"
+                min={min}
+                max={max}
+                step=".05"
+                value={light[key]}
+                onChange={(e) => setLight({ ...light, [key]: +e.target.value })}
+              />
+              <output>{light[key].toFixed(2)}</output>
+            </label>
+          ))}
+        {tool === "清晰度" && (
+          <label>
+            锐化强度
+            <input
+              type="range"
+              min="0"
+              max="1.5"
+              step=".05"
+              value={sharpness}
+              onChange={(e) => setSharpness(+e.target.value)}
+            />
+            <output>{sharpness.toFixed(2)}</output>
+          </label>
         )}
         {tool === "旋转" && (
           <label>
@@ -284,10 +380,15 @@ export function ClipEditor({
         <button
           type="button"
           className="primary"
-          disabled={busy || !duration || to <= from}
+          disabled={
+            busy ||
+            !duration ||
+            to <= from ||
+            (reshooting && !instruction.trim())
+          }
           onClick={() => void save()}
         >
-          {busy ? "正在处理…" : "保存到画布"}
+          {busy ? "正在处理…" : reshooting ? "创建重拍节点" : "保存到画布"}
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
