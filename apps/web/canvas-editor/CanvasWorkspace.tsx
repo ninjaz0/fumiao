@@ -3335,6 +3335,7 @@ export function CanvasWorkspace({
           </button>
         </div>
         <div className="global-tools">
+          <span className="wb-utility-group">
           <IconButton
             icon={Search}
             label="搜索节点"
@@ -3353,6 +3354,7 @@ export function CanvasWorkspace({
               }
             }}
           />
+          </span>
           <button className="wb-share-link" title="分享画布" aria-label="分享画布" onClick={()=>setMenu("share")}><Share2 size={16}/><span>分享</span></button>
           <span className="menu-trigger wb-more"><IconButton icon={Ellipsis} label="更多" aria-expanded={menu==="more"} onClick={()=>setMenu(menu==="more"?null:"more")}/>
             {menu==="more"&&<div className="cv-menu" role="menu" aria-label="更多">
@@ -3360,6 +3362,12 @@ export function CanvasWorkspace({
               <button role="menuitem" onClick={()=>{setMenu(null);void guardedTransition({kind:"duplicate"})}}><Copy size={16}/>复制项目</button>
             </div>}</span>
           <IconButton icon={FileText} label="AI 分镜" onClick={() => setAiStoryboard(true)} />
+          {graphVisible && <span className="wb-account-group">
+            <button type="button" className="wb-balance" aria-label={"可用积分 " + availableCredits} title="查看积分" onClick={openCredits}><span aria-hidden="true">✦</span>{availableCredits}</button>
+            <button type="button" className="wb-account" aria-label="账号设置" title={studio.me.nickname || studio.me.name} onClick={()=>void closeAndLeave("/studio?settings=profile")}>
+              {studio.me.avatar_url?<img src={studio.me.avatar_url} alt=""/>:<span>{(studio.me.nickname || studio.me.name).slice(0,1)}</span>}
+            </button>
+          </span>}
         </div>
       </header>
       <div

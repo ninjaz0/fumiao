@@ -1537,3 +1537,71 @@
     display: none;
   }
 }
+.wb-utility-group,
+.wb-account-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+.wb-account,
+.wb-balance {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--cv-text);
+  font-size: 12px;
+}
+.wb-balance {
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+}
+.wb-account {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  padding: 2px;
+}
+.wb-account > :is(span, img) {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--cv-hover);
+}
+@media (min-width: 1000px) {
+  .canvas-workspace .canvas-header .global-tools {
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+    gap: 7px;
+  }
+  .canvas-workspace
+    .global-tools
+    > :is(
+      .wb-utility-group,
+      .wb-share-link,
+      .wb-more,
+      .wb-account-group,
+      .icon-button
+    ) {
+    background: var(--cv-surface);
+    border: 1px solid var(--cv-line);
+    border-radius: 8px;
+    min-height: 35px;
+  }
+  .canvas-workspace .global-tools .wb-account-group {
+    padding: 2px 5px;
+  }
+  .canvas-workspace .wb-utility-group .icon-button {
+    height: 30px;
+    width: 32px;
+  }
+}
+@media (max-width: 999px) {
+  .wb-account-group {
+    display: none;
+  }
+}
