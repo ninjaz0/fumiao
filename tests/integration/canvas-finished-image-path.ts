@@ -373,6 +373,7 @@ export async function verifyGuidedImage(
     let postedGraph: Project | undefined;
     await routed.route("**/api/state*", async (route) => {
       const response = await route.fetch();
+      assert.equal(response.status(), 200, `成品图片测试读取工作区状态失败：HTTP ${response.status()}`);
       const state = await response.json();
       model =
         Object.keys(state.images.models).find(

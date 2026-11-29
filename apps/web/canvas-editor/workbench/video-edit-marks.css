@@ -1,0 +1,181 @@
+.wb-video-marks {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.wb-video-mark-stage {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  background: #171a1e;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.wb-video-mark-frame { position: relative; }
+.wb-video-mark-frame video { display: block; width: 100%; height: auto; }
+.wb-video-mark-overlay,
+.wb-video-mark-geometry {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.wb-video-mark-geometry { z-index: 0; }
+.wb-video-mark-erase-shape { pointer-events: visiblePainted; cursor: crosshair; }
+.wb-video-marks .wb-video-mark-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: crosshair;
+  touch-action: none;
+}
+.wb-video-marks .wb-video-mark-surface:hover { background: transparent; }
+.wb-video-mark-surface:focus-visible { outline: 2px solid #e8f7ff; outline-offset: -3px; }
+.wb-video-mark-overlay .wb-video-mark-badge {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 20px;
+  min-height: 20px;
+  max-width: min(50%, 220px);
+  padding: 2px 5px;
+  box-sizing: border-box;
+  left: clamp(10px, var(--mark-x), calc(100% - 10px));
+  top: clamp(10px, var(--mark-y), calc(100% - 10px));
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--mark-color);
+  border-radius: 6px;
+  background: #18222bea;
+  color: white;
+  font-size: 11px;
+  font-weight: 650;
+  box-shadow: 0 1px 5px #0008;
+}
+.wb-video-mark-overlay .wb-video-mark-badge.editing { box-shadow: 0 0 0 2px #18222bea; }
+.wb-video-mark-overlay .wb-video-mark-badge.text { transform: translateY(-50%); }
+.wb-video-mark-overlay .wb-video-mark-badge.text.align-right { transform: translate(-100%, -50%); }
+.wb-video-mark-badge span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wb-video-mark-overlay .wb-video-mark-erase {
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  left: clamp(16px, var(--mark-x), calc(100% - 16px));
+  top: clamp(16px, var(--mark-y), calc(100% - 16px));
+  pointer-events: auto;
+}
+.wb-video-mark-erase svg { pointer-events: none; }
+.wb-video-mark-transport,
+.wb-video-mark-toolbar,
+.wb-video-mark-colors,
+.wb-video-mark-actions,
+.wb-video-marks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wb-video-mark-toolbar,
+.wb-video-mark-colors { flex-wrap: wrap; }
+.wb-video-mark-toolbar {
+  padding: 6px;
+  border: 1px solid var(--cv-line);
+  border-radius: 10px;
+  background: var(--cv-soft);
+}
+.wb-video-mark-toolbar > button {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.wb-video-marks button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+}
+.wb-video-marks button[aria-pressed="true"] {
+  border-color: var(--cv-accent);
+  background: var(--cv-accent-soft);
+}
+.wb-video-mark-colors button { width: 34px; padding: 0; }
+.wb-video-mark-colors button span {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid var(--cv-line);
+}
+.wb-video-mark-timeline { flex: 1; display: grid; min-width: 40px; }
+.wb-video-mark-timeline input { width: 100%; min-width: 0; margin: 0; accent-color: var(--cv-accent); }
+.wb-video-mark-track {
+  position: relative;
+  height: 5px;
+  margin: 0 7px;
+  border-radius: 4px;
+  background: var(--cv-soft);
+}
+.wb-video-mark-track span, .wb-video-mark-track i { position: absolute; top: 0; height: 5px; border-radius: 4px; }
+.wb-video-mark-track span { background: var(--cv-accent); }
+.wb-video-mark-track i { width: 5px; transform: translateX(-50%); box-shadow: 0 0 0 1px var(--cv-text); }
+.wb-video-mark-clock,
+.wb-video-mark-locate span { font-variant-numeric: tabular-nums; font-size: 12px; }
+.wb-video-mark-hint,
+.wb-video-mark-fields p { margin: 0; font-size: 12px; }
+.wb-video-marks ol { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.wb-video-marks li { padding: 3px; border-radius: 8px; background: var(--cv-soft); }
+.wb-video-marks .wb-video-mark-locate {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent;
+}
+.wb-video-mark-locate strong {
+  display: grid;
+  place-items: center;
+  min-width: 23px;
+  height: 23px;
+  border: 1px solid;
+  border-radius: 6px;
+}
+.wb-video-mark-locate span { min-width: 0; }
+.wb-video-mark-locate small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--cv-muted); }
+.wb-video-mark-fields {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--cv-soft);
+  border-radius: 10px;
+}
+.wb-video-mark-fields label { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
+.wb-video-mark-coordinates { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 8px; }
+.wb-video-mark-actions { justify-content: flex-end; flex-wrap: wrap; }
+.wb-clip-edit .wb-video-edit-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-clip-edit .wb-video-edit-settings label { display: grid; gap: 4px; }
+.wb-video-edit-instruction { grid-column: 1 / -1; }
+.wb-video-edit-instruction textarea, .wb-video-mark-fields :is(textarea, input),
+.wb-clip-edit .wb-video-edit-settings input[type="number"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--cv-line);
+  border-radius: 6px;
+  background: var(--cv-surface);
+  color: var(--cv-text);
+  font: inherit;
+}
+@media (max-width: 760px) {
+  .wb-video-marks button { min-height: 40px; }
+  .wb-video-mark-toolbar button { flex: 1 0 64px; }
+  .wb-video-mark-stage { min-height: 100px; }
+}

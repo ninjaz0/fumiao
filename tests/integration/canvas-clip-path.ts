@@ -8,6 +8,7 @@ import { verifyAudioEditing } from "./canvas-audio-edit-path.js";
 import { verifyVideoTrim } from "./canvas-video-trim-path.js";
 import { verifyVideoCrop } from "./canvas-media-crop-path.js";
 import { verifyVideoFrameCapture } from "./canvas-frame-capture-path.js";
+import { verifyVideoFrameMarks } from "./canvas-video-mark-path.js";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyCanvasClip(
@@ -27,11 +28,11 @@ export async function verifyCanvasClip(
       "-f",
       "lavfi",
       "-i",
-      "color=red:size=192x120:rate=24:duration=1.6",
+      "color=red:size=192x120:rate=30:duration=1.6",
       "-f",
       "lavfi",
       "-i",
-      "color=blue:size=192x120:rate=24:duration=1.6",
+      "color=blue:size=192x120:rate=30:duration=1.6",
       "-f",
       "lavfi",
       "-i",
@@ -180,6 +181,7 @@ export async function verifyCanvasClip(
     await verifyVideoTrim(page, node, read, pickFilm, temp);
     await verifyVideoCrop(page, node, read, temp);
     await verifyVideoFrameCapture(page, node, read, pickFilm);
+    await verifyVideoFrameMarks(page, node, read, pickFilm, temp);
     await pickFilm();
     await film.click({button:"right",position:{x:20,y:20}});
     await page.locator(".wb-context-media summary").click();
@@ -279,7 +281,7 @@ export async function verifyCanvasClip(
         exact: true,
       });
       await retake.getByLabel("开始（秒）").fill("0.4");
-      await retake.getByLabel("结束（秒）").fill("1.5");
+      await retake.getByLabel("结束（秒）").fill("2.5");
       await retake
         .getByLabel("重拍要求")
         .fill("镜头缓缓向右，保留海边的灯光。");
