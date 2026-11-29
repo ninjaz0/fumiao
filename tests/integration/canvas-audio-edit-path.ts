@@ -188,6 +188,7 @@ async function confirmEdit(
   read: ReadProject,
   label: string,
   submit = "确认",
+  title = source.title + " · " + label,
 ) {
   const before = await read();
   const [req] = await Promise.all([
@@ -199,7 +200,7 @@ async function confirmEdit(
   ]);
   await expect(panel).toBeHidden({ timeout: 15000 });
   return {
-    result: await savedAudio(read, before, source, source.title + " · " + label),
+    result: await savedAudio(read, before, source, title),
     params: req.postDataJSON(),
   };
 }
@@ -314,6 +315,24 @@ export async function verifyAudioEditing(
   const backwards = await audioSignal(page, reversed.result.media_id);
   assert.ok(backwards.late < original.middle / 4 && backwards.early > original.middle * 0.7);
   console.log("PASS legacy audio context editor preserves the independently playable reverse-WAV workflow");
+  const viewport = page.viewportSize()!;
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await button(page.locator(".canvas-header"), "资产管理").click();
+    const assets = page.getByRole("complementary", { name:"资产管理" });
+    await button(assets, sound.title).click();
+    await expect(assets).toHaveCount(0);
+    await button(toolbar(page), "音频修剪").click();
+    const editor = page.getByRole("region", { name:"音频修剪", exact:true });
+    await expect(button(editor, "确认")).toBeEnabled();
+    for (const control of [editor, button(editor, "确认"), editor.getByRole("slider", { name:"修剪终点" })]) {
+      const r = await control.boundingBox();
+      assert.ok(r && r.x >= -1 && r.x + r.width <= width + 1 && r.y >= 0 && r.y + r.height <= 845);
+    }
+    await page.keyboard.press("Escape");
+  }
+  await page.setViewportSize(viewport);
+  console.log("PASS choosing a finished asset on 390px and 320px returns to usable canvas editing controls");
 }
 
 async function verifySpeed(
@@ -324,17 +343,63 @@ async function verifySpeed(
   original: Awaited<ReturnType<typeof audioSignal>>,
 ) {
   await expect(speed).toBeVisible();
-  await speed.getByLabel("播放速度", { exact: true }).selectOption("2");
-  await button(speed, "播放").click();
-  const audio = speed.locator("audio");
+  await expect(toolbar(page)).toHaveCount(0);
+  await expect(button(speed, "确认")).toBeDisabled();
+  const rate = speed.getByLabel("播放速度", { exact:true }), slider = speed.getByRole("slider", { name:"调节倍速" });
+  await expect(rate).toBeEnabled();
+  await slider.hover();
+  const rail = await slider.boundingBox();
+  assert.ok(rail);
+  const divisions = slider.locator(".wb-audio-speed-track > span");
+  await expect(divisions).toHaveCount(6);
+  const widths = await divisions.evaluateAll(parts => parts.map(part => part.getBoundingClientRect().width));
+  assert.ok(Math.min(...widths) > 0 && Math.max(...widths) - Math.min(...widths) < 1);
+  for (const [fraction, expected] of [[.25, .75], [.5, 2], [.75, 3.5]]) {
+    await page.mouse.click(rail.x + fraction * rail.width, rail.y + rail.height / 2);
+    await expect.poll(() => rate.inputValue().then(Number)).toBe(expected);
+  }
+  const thumb = slider.locator("i");
+  for (const [value, fraction] of [
+    [.1, 0], [.3, 1 / 12], [.5, 1 / 6], [1, 1 / 3], [1.5, 5 / 12], [2, .5],
+    [3, 2 / 3], [4, 5 / 6], [5, 31 / 36], [7, 11 / 12], [10, 1],
+  ]) {
+    await rate.fill(String(value));
+    await rate.press("Enter");
+    await expect.poll(async () => {
+      const handle = await thumb.boundingBox();
+      return handle ? Math.abs(handle.x + handle.width / 2 - rail.x - fraction * rail.width) : Infinity;
+    }).toBeLessThan(1);
+  }
+  await slider.press("Home");
+  await expect.poll(() => rate.inputValue().then(Number)).toBe(.1);
+  await slider.press("End");
+  await expect.poll(() => rate.inputValue().then(Number)).toBe(10);
+  await button(speed,"重置").click();
+  await expect(button(speed,"确认")).toBeDisabled();
+  await slider.press("ArrowRight");
+  await expect.poll(() => rate.inputValue().then(Number)).toBe(1.01);
+  const length = speed.getByLabel("输出时长", { exact:true });
+  await length.fill(String(original.duration / 2));
+  await length.press("Enter");
+  await expect.poll(() => rate.inputValue().then(Number)).toBeCloseTo(2, 1);
+  await rate.fill("2"); await rate.press("Enter");
+  await expect(button(speed,"确认")).toBeEnabled();
+  const preview = card(page,sound.id);
+  const region = await speed.boundingBox();
+  assert.ok(region && Math.abs(region.width - 408) < 3 && Math.abs(region.height - 260) < 3);
+  await expect.poll(async () => Math.abs((await preview.boundingBox())!.width - 397)).toBeLessThan(5);
+  const audio = preview.locator("audio");
   await expect.poll(() => audio.evaluate((v: HTMLAudioElement) => v.playbackRate)).toBe(2);
+  await button(preview,"播放 " + sound.title).click();
   await expect
     .poll(() =>
       audio.evaluate((v: HTMLAudioElement) => !v.paused && !v.muted && v.volume > 0 && v.currentTime > 0.05),
     )
     .toBe(true);
-  await button(speed, "暂停").click();
-  const fast = await confirmEdit(page, speed, sound, read, "变速");
+  await button(preview, "暂停 " + sound.title).click();
+  const fast = await confirmEdit(page, speed, sound, read, "变速","确认",sound.title + "_2x");
+  await expect(preview).toHaveClass(/\bselected\b/);
+  await expect.poll(() => audio.evaluate((v: HTMLAudioElement) => v.playbackRate)).toBe(1);
   assert.equal(fast.params.speed, 2);
   assert.equal(fast.params.output, "audio");
   assert.equal(fast.params.preserveAudio, true);
@@ -342,5 +407,14 @@ async function verifySpeed(
   assert.deepEqual([result.channels, result.sampleRate], [original.channels, original.sampleRate]);
   assert.ok(Math.abs(result.duration - original.duration / 2) < 0.08);
   assert.ok(Math.abs(result.frequency - 500) < 7 && result.middle > 0.025);
+  await button(toolbar(page), "变速").click();
+  await expect(rate).toBeEnabled();
+  await rate.fill("0.5"); await rate.press("Enter");
+  await expect.poll(() => audio.evaluate((v: HTMLAudioElement) => v.playbackRate)).toBe(.5);
+  await button(preview, "播放 " + sound.title).focus();
+  await page.keyboard.press("Escape");
+  await expect(speed).toBeHidden();
+  await expect(preview).toHaveClass(/\bselected\b/);
+  await expect.poll(() => audio.evaluate((v: HTMLAudioElement) => v.playbackRate)).toBe(1);
   console.log("PASS audible 2x preview and real pitch-preserving private WAV at half duration");
 }

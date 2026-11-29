@@ -21,6 +21,7 @@ import {
   evaluateFormConstraints,
   matches,
   normalizeForm,
+  type ModelForm,
   type FormValues,
 } from "@fumiao/plugin-sdk/model-form";
 import React, {
@@ -117,6 +118,7 @@ import { useDocument } from "./useDocument";
 import {
   newNode,
   canvasResolution,
+  defaults as defaultCanvasParams,
   names,
   resolveNode,
   connectionError,
@@ -146,6 +148,7 @@ import {
   type Project,
   type Job,
   type Studio,
+  type FlowModel,
   type Params,
   type PrecheckStage,
 } from "./types";
@@ -331,8 +334,24 @@ const BGM_ACTIVE_STATUSES = new Set([
 const colors = ["none", "mint", "blue", "purple", "orange", "yellow"];
 const colorNames = ["无标签", "青绿", "蓝色", "紫色", "橙色", "黄色"];
 const mediaURL = (id: string) => "/media/" + id;
+function legacyGenerationParams(params: Params, model: string, form: ModelForm, flow?: FlowModel | null, edited?: string): Params {
+  if (flow) return {
+    ...params, model, ratio: flow.ratio!, seconds: flow.seconds!, resolution: canvasResolution(flow.resolution),
+    fast_mode: false, sampling_steps: 20, seed: null, flow_source_job: flow.mode === "extend" ? params.flow_source_job ?? null : null,
+  };
+  const values = normalizeForm(form, {
+    ratio: params.ratio, resolution: params.resolution, seconds: params.seconds, quality: params.quality,
+    image_quality: params.image_quality, fast_mode: params.fast_mode, sampling_steps: params.sampling_steps,
+  }, edited);
+  return {
+    ...params, model, flow_source_job: null, ratio: String(values.ratio ?? params.ratio),
+    seconds: Number(values.seconds ?? params.seconds), resolution: canvasResolution(values.resolution ?? params.resolution),
+    quality: (values.quality ?? params.quality) as Params["quality"],
+    image_quality: (values.image_quality ?? params.image_quality) as Params["image_quality"],
+  };
+}
 type Preview = { node: CanvasNode; media: string; run?: Job; tail?:boolean };
-type AudioEdit = { source: CanvasNode; media: string; tool: "音频修剪" | "变速" };
+type AudioEdit = { source: CanvasNode; media: string; tool: "音频修剪" | "变速"; viewport: {x:number; y:number; zoom:number} };
 type SoundAction = "分离音频" | "提取人声" | "提取背景音";
 const audioCardSize = { width: 320, height: 320 };
 function PendingAudio({source, result, action}: {source: CanvasNode; result: CanvasNode; action: SoundAction}) {
@@ -698,6 +717,7 @@ type NodeData = {
   editing: boolean;
   item: CanvasNode;
   media: string | null;
+  audioPreviewRate?: number;
   run?: Job;
   childCount?: number;
   cover?: string;
@@ -859,7 +879,7 @@ const ContentNode = memo(function ContentNode({
             </div>
           )
         ) : media ? (
-          n.type === "audio" ? <AudioNodePreview key={media} media={workspaceURL(mediaURL(media))} title={n.title}/> : n.type === "image" ? (
+          n.type === "audio" ? <AudioNodePreview key={media} media={workspaceURL(mediaURL(media))} title={n.title} rate={data.audioPreviewRate}/> : n.type === "image" ? (
             <img
               src={mediaURL(media) + "?variant=thumb"}
               onError={(ev) => {
@@ -963,6 +983,7 @@ export function CanvasWorkspace({
   const [searchKind,setSearchKind]=useState("all"),[historyKind,setHistoryKind]=useState("all");
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
   const [expandedComposer,setExpandedComposer]=useState(false);
+  const [audioPreviewRate, setAudioPreviewRate] = useState(1);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [fromInput,setFromInput]=useState(false),[connectPoint,setConnectPoint]=useState<{x:number;y:number}|null>(null);
   const [workbenchId,setWorkbenchId]=useState<string|null>(null);
@@ -1304,6 +1325,11 @@ export function CanvasWorkspace({
   const flowParameters=flowModel?.family?FlowPicker.options(studio.model_catalog,selectedModel,availableModel):null;
   const form = studio.model_forms?.[selectedModel];
   const nativeMedia = published(selectedModel);
+  const displayParams = useMemo(() => {
+    const params = single?.params ?? defaultCanvasParams;
+    if (!form || !selectedModel || (single?.type !== "image" && single?.type !== "video")) return params;
+    return nativeMedia ? { ...params, model: selectedModel } : legacyGenerationParams(params, selectedModel, form, flowModel);
+  }, [single?.params, single?.type, selectedModel, form, nativeMedia, flowModel]);
   const fields = form?.fields;
   const BUILTIN_CANVAS_PARAM_KEYS = useMemo(
     () =>
@@ -1330,13 +1356,13 @@ export function CanvasWorkspace({
   const formConstraints = useMemo(() => {
     if (!form || !single) return undefined;
     const vals: FormValues = {
-      ratio: single.params.ratio,
-      resolution: single.params.resolution,
-      seconds: single.params.seconds,
-      quality: single.params.quality,
-      image_quality: single.params.image_quality,
-      fast_mode: Boolean(single.params.fast_mode),
-      sampling_steps: single.params.sampling_steps,
+      ratio: displayParams.ratio,
+      resolution: displayParams.resolution,
+      seconds: displayParams.seconds,
+      quality: displayParams.quality,
+      image_quality: displayParams.image_quality,
+      fast_mode: Boolean(displayParams.fast_mode),
+      sampling_steps: displayParams.sampling_steps,
     };
     for (const [k, field] of Object.entries(form.fields)) {
       if (BUILTIN_CANVAS_PARAM_KEYS.has(k)) continue;
@@ -1355,25 +1381,10 @@ export function CanvasWorkspace({
   }, [
     form,
     BUILTIN_CANVAS_PARAM_KEYS,
-    single?.params.ratio,
-    single?.params.resolution,
-    single?.params.seconds,
-    single?.params.quality,
-    single?.params.image_quality,
-    single?.params.fast_mode,
-    single?.params.sampling_steps,
+    displayParams,
     single?.extra_params,
   ]);
   const stepsOptions = (fields?.sampling_steps?.enum ?? []).map(Number).filter(v=>v!==form?.fastSteps) as Params["sampling_steps"][];
-  useEffect(()=>{
-    if (!single || !['image','video'].includes(single.type) || !selectedModel) return;
-    if (!form || nativeMedia) return;
-    const values = normalizeForm(form,{ratio:single.params.ratio,resolution:single.params.resolution,seconds:single.params.seconds,quality:single.params.quality,image_quality:single.params.image_quality});
-    const desired:Partial<Params>=flowModel?{model:selectedModel,ratio:flowModel.ratio!,seconds:flowModel.seconds!,resolution:canvasResolution(flowModel.resolution),fast_mode:false,sampling_steps:20,seed:null,flow_source_job:flowModel.mode==='extend'?single.params.flow_source_job||null:null}:
-      {model:selectedModel,flow_source_job:null, ratio:String(values.ratio ?? single.params.ratio),seconds:Number(values.seconds ?? single.params.seconds), resolution:canvasResolution(values.resolution ?? single.params.resolution), quality:(values.quality ?? single.params.quality) as Params["quality"],image_quality:(values.image_quality ?? single.params.image_quality) as Params["image_quality"]};
-    if(Object.entries(desired).every(([key,value])=>(single.params as any)[key]===value))return;
-    const nid=single.id;doc.change(d=>({...d,document:{...d.document,nodes:d.document.nodes.map(n=>n.id===nid?{...n,params:{...n.params,...desired}}:n)}}));
-  },[single?.id,single?.params.model,single?.params.ratio,single?.params.seconds,single?.params.resolution,selectedModel]);
   const muse = form?.nativeResolution;
   const currentImageEnabled = imagesEnabled && availableModel(selectedModel);
   const closeModelMenu = () => { setMenu(null); modelButtonRef.current?.focus(); };
@@ -1719,6 +1730,7 @@ export function CanvasWorkspace({
       const resolved = resolveNodeFromIndex(n, runsByNode);
       if (n.type === "image" && resolved.media) loadedImage = true;
       const isSelected = selectedSet.has(n.id);
+      const previewRate = n.type === "audio" && isSelected && selectedSet.size === 1 ? audioPreviewRate : undefined;
       const isEditing = editing === n.id;
       const childCount = n.type === "group" ? (childCounts.get(n.id) ?? 0) : undefined;
       const prev = prevCache.get(n.id);
@@ -1726,6 +1738,7 @@ export function CanvasWorkspace({
         prev &&
         prev.data.item === n &&
         prev.data.media === resolved.media &&
+        prev.data.audioPreviewRate === previewRate &&
         prev.data.run === resolved.run &&
         prev.data.videoPort === videoPort &&
         prev.data.editing === isEditing &&
@@ -1751,6 +1764,7 @@ export function CanvasWorkspace({
           videoPort,
           editing: isEditing, controls:isSelected && selectedSet.size === 1,
           media: resolved.media,
+          audioPreviewRate: previewRate,
           run: resolved.run,
           childCount, cover:covers.get(n.id),
         },
@@ -1766,7 +1780,7 @@ export function CanvasWorkspace({
     });
     rfNodeCacheRef.current = nextCache;
     return { nodes: list, hasLoadedImage: loadedImage };
-  }, [doc.value.document.nodes, runsByNode, selectedSet, videoPort, editing, stackOwners]);
+  }, [doc.value.document.nodes, runsByNode, selectedSet, videoPort, editing, stackOwners, audioPreviewRate]);
   const selectedEdgeSet = useMemo(() => new Set(selectedEdges), [selectedEdges]);
   const edges = useMemo(() => {
     const prevCache = rfEdgeCacheRef.current;
@@ -2395,6 +2409,23 @@ export function CanvasWorkspace({
   const activeAudioEdit = useRef<AudioEdit | null>(null);
   activeAudioEdit.current = graphVisible && single?.id === audioEdit?.source.id && current?.media === audioEdit?.media ? audioEdit : null;
   useEffect(() => { if (!activeAudioEdit.current) setAudioEdit(null); }, [single?.id, current?.media, graphVisible]);
+  useEffect(() => {
+    if (audioEdit?.tool !== "变速" || activeAudioEdit.current !== audioEdit) return;
+    const source = audioEdit.source;
+    const scale = Math.max(.15, Math.min(4, 397 / source.height, (windowSize.w - managerInset - 32) / source.width,
+      Math.max(60, windowSize.h - 386) / source.height));
+    const half = source.width * scale / 2;
+    const center = Math.max(managerInset + 16 + half, Math.min(windowSize.w / 2, windowSize.w - 16 - half));
+    const top = Math.max(58, (windowSize.h - source.height * scale - 272) / 2);
+    void flow.setViewport({ zoom: scale, x: center - (source.x + source.width / 2) * scale, y: top - source.y * scale }, cameraMotion());
+  }, [audioEdit, flow, managerInset, windowSize.w, windowSize.h]);
+  function closeAudioEdit() {
+    const session = activeAudioEdit.current;
+    if (session?.tool === "变速") void flow.setViewport(session.viewport, cameraMotion());
+    activeAudioEdit.current = null;
+    setAudioEdit(null);
+    setAudioPreviewRate(1);
+  }
   const audioRequest = useRef<AbortController | null>(null);
   const [pendingAudio, setPendingAudio] = useState<{ sourceId: string; node: CanvasNode; action: SoundAction } | null>(null);
   useEffect(() => () => audioRequest.current?.abort(), [project.id]);
@@ -2404,13 +2435,13 @@ export function CanvasWorkspace({
     if (resolveNode(source, runsRef.current).media !== media) throw new Error("来源素材已更换，请重新选择");
     return source;
   }
-  async function saveAudioDerivative(sourceId: string, media: string, label: string, file: File, isActive: () => boolean) {
+  async function saveAudioDerivative(sourceId: string, media: string, label: string, file: File, isActive: () => boolean, rate?: number) {
     if (!isActive()) return;
     checkedAudioSource(sourceId, media);
     const asset = await importWorkbenchFile(file, "edited-audio");
     if (!aliveRef.current || !isActive()) return;
     const source = checkedAudioSource(sourceId, media);
-    let title = source.title.slice(0, 68) + " · " + label;
+    let title = source.title.slice(0, 68) + (rate === undefined ? " · " + label : "_" + rate + "x");
     if (label === "分离音频") {
       const prefix = source.title.slice(0, 68) + "_Audio";
       const names = new Set(doc.ref.current.document.nodes.map(node => node.title));
@@ -2444,10 +2475,10 @@ export function CanvasWorkspace({
       }
     }
   }
-  async function publishAudioEdit(file: File) {
+  async function publishAudioEdit(file: File, rate?: number) {
     if (!audioEdit || activeAudioEdit.current !== audioEdit) return;
-    await saveAudioDerivative(audioEdit.source.id, audioEdit.media, audioEdit.tool, file, () => activeAudioEdit.current === audioEdit);
-    if (activeAudioEdit.current === audioEdit) setAudioEdit(null);
+    await saveAudioDerivative(audioEdit.source.id, audioEdit.media, audioEdit.tool, file, () => activeAudioEdit.current === audioEdit, rate);
+    if (activeAudioEdit.current === audioEdit) closeAudioEdit();
   }
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
     const asset = await importWorkbenchFile(file);
@@ -3312,7 +3343,7 @@ export function CanvasWorkspace({
       return;
     }
     if (source.type === "audio" && (label === "音频修剪" || label === "变速")) {
-      setAudioEdit(edit => edit?.tool === label && edit.source.id === source.id ? null : { source, media, tool: label });
+      setAudioEdit(edit => edit?.tool === label && edit.source.id === source.id ? null : { source, media, tool: label, viewport: flow.getViewport() });
       return;
     }
     if (source.type === "audio" && (label === "编辑音频" || label === "倒放")) {
@@ -3637,7 +3668,7 @@ export function CanvasWorkspace({
     const keydown = (e: KeyboardEvent) => {
       if (activeAudioEdit.current && e.key === "Escape" && !menu) {
         e.preventDefault();
-        setAudioEdit(null);
+        closeAudioEdit();
         return;
       }
       if (gradePicker) {
@@ -3994,7 +4025,10 @@ export function CanvasWorkspace({
     const directorReference = single.type === "image" && single.use_media && single.media_id &&
       document.edges.some((edge) => edge.source === nid && document.director?.shot_ids.includes(edge.target));
     const directorVideo = single.type === "video" && document.director?.shot_ids.includes(nid) && document.shots?.includes(nid);
-    if (!single.active_job && !directorReference && !directorVideo) edit(nid, { use_media: false });
+    commitGenerationSettings({
+      params: displayParams,
+      ...(!single.active_job && !directorReference && !directorVideo && { use_media: false }),
+    });
     setSubmitting(nid);
     try {
       await requestCandidates(nid,candidateCount,nativeQuote?.authorization,nativeMedia);
@@ -4053,10 +4087,13 @@ export function CanvasWorkspace({
   const inputChips = incoming.map(({ node, edge }) => ({
     node, edge, output: linkedValue(node, edge, runs),
   })).filter(({ output }) => !h3Native || output.kind === "text" || !output.value);
-  const h3Options=single?.params.h3 || {mode:"reference" as const,video_audio:[]};
-  const h3Frames=h3Native&&h3Options.mode==="frames";
   const h3Ids=orderedCanvasRefs([...linkedReferenceMedia,...(single?.params.h3_refs||[])],single?.reference_order);
-  const directMedia = h3Frames ? [h3Options.first_frame, h3Options.last_frame] : h3Native ? h3Ids : linkedReferenceMedia;
+  const h3Options = single?.params.h3 ?? initialVideoReferenceMode(h3Ids, !!single?.asset_packs?.length);
+  const h3Frames=h3Native&&h3Options.mode==="frames";
+  const portableImages = h3Native ? [] : [...(single?.params.h3_refs ?? []),
+    ...(single?.params.h3?.mode === "frames" ? [single.params.h3.first_frame, single.params.h3.last_frame] : []),
+  ].filter((id): id is string => !!id && studio.assets.some(asset => asset.id === id && asset.kind === "ref"));
+  const directMedia = h3Frames ? [h3Options.first_frame, h3Options.last_frame] : h3Native ? h3Ids : [...linkedReferenceMedia, ...portableImages];
   const legacySelections = single?.asset_packs ?? [];
   function referenceIds(direct: (string | null | undefined)[], selections = legacySelections) {
     return [...new Set([
@@ -4080,8 +4117,8 @@ export function CanvasWorkspace({
     (submittedInput.prompt!==combinedPrompt || JSON.stringify(submittedInput.refs||[])!==JSON.stringify(linkedReferenceMedia) ||
      JSON.stringify(submittedInput.asset_packs||[])!==JSON.stringify(single?.asset_packs||[]) ||
      JSON.stringify(submittedInput.params)!==JSON.stringify(single?.params));
-  const outputSize = single ? studio.sizes[single.params.ratio] : null;
-  const sizeOffset = single?.params.quality === 768 ? 2 : 0;
+  const outputSize = single ? studio.sizes[displayParams.ratio] : null;
+  const sizeOffset = displayParams.quality === 768 ? 2 : 0;
   const cropRatio = outputSize ? `${outputSize[sizeOffset]} / ${outputSize[sizeOffset + 1]}` : "16 / 9";
   const hasPrompt = Boolean(
     single?.prompt.trim() ||
@@ -4110,7 +4147,7 @@ export function CanvasWorkspace({
   const pendingRun = pendingRuns.length > 0;
   const latestBatch = current?.latest?.batch;
   const visibleCandidates = latestBatch?.count === 2 ? (current?.list.filter(job=>job.batch?.uid===latestBatch.uid)||[]) : pendingRuns;
-  const creditTiers=single && form?.tiers.filter(t => matches(t.when,{seconds:single.params.seconds,ratio:single.params.ratio,resolution:single.params.resolution,quality:single.params.quality,image_quality:single.params.image_quality}));
+  const creditTiers = single && form?.tiers.filter(t => matches(t.when, { seconds: displayParams.seconds, ratio: displayParams.ratio, resolution: displayParams.resolution, quality: displayParams.quality, image_quality: displayParams.image_quality }));
   const creditTier=creditTiers?.length===1 ? creditTiers[0].tier : undefined;
   const nativeValues: FormValues = Object.fromEntries(Object.entries(single?.extra_params ?? {}).filter(
     (entry): entry is [string, string | number | boolean] => !entry[0].startsWith("script_") && ["number", "string", "boolean"].includes(typeof entry[1]),
@@ -4367,43 +4404,44 @@ export function CanvasWorkspace({
     doc.value.document.nodes.length,
     hasLoadedImage,
   );
-  const patchParams = (patch: Partial<CanvasNode["params"]>, flowMode?:string) => {
-    if (!single)return;
-    let params={...single.params,...patch};
-    const current=studio.model_catalog[params.model];
-    const targetForm = studio.model_forms[patch.model ?? selectedModel];
-    if(current?.family){
-      const model=FlowPicker.resolve(studio.model_catalog,params.model,availableModel,{ratio:params.ratio,seconds:params.seconds,mode:flowMode||current.mode});
-      if(!model)return;
-      const spec=studio.model_catalog[model];
-      params={...params,model,ratio:spec.ratio!,seconds:spec.seconds!,flow_source_job:spec.mode==='extend'&&spec.ratio===single.params.ratio?params.flow_source_job||null:null};
-    } else if (targetForm) {
-      const editedKey = Object.keys(patch).find((k) => k in targetForm.fields);
-      if (editedKey) {
-        const normalized = normalizeForm(
-          targetForm,
-          {
-            ratio: params.ratio,
-            resolution: params.resolution,
-            seconds: params.seconds,
-            quality: params.quality,
-            image_quality: params.image_quality,
-            fast_mode: Boolean(params.fast_mode),
-            sampling_steps: params.sampling_steps,
-          },
-          editedKey,
-        );
-        params = {
-          ...params,
-          ratio: String(normalized.ratio ?? params.ratio),
-          seconds: Number(normalized.seconds ?? params.seconds),
-          resolution: canvasResolution(normalized.resolution ?? params.resolution),
-          quality: (normalized.quality ?? params.quality) as Params["quality"],
-          image_quality: (normalized.image_quality ?? params.image_quality) as Params["image_quality"],
-        };
+  function commitGenerationSettings(patch: Partial<CanvasNode> & {params: Params}, clearNativeRefs = false) {
+    if (!single) return;
+    const id = single.id, params = patch.params;
+    const supportsH3 = single.type === "video" && !!studio.model_forms[params.model]?.referenceModes;
+    edit(id, {
+      ...patch, params: supportsH3 && !params.h3
+        ? { ...params, h3: initialVideoReferenceMode(h3Ids, !!single.asset_packs?.length) }
+        : params,
+    });
+    if (supportsH3 || (!params.h3 && !params.h3_refs?.length)) return;
+    // An explicit switch or submission converts old private images into undoable graph references.
+    doc.change(current => {
+      let document = portableReferences(current.document, id, studio.assets, node => resolveNode(node, runs).media);
+      if (clearNativeRefs) {
+        document = { ...document, nodes: document.nodes.map(node => node.id === id
+          ? { ...node, params: { ...node.params, h3: null, h3_refs: [] } }
+          : node) };
       }
+      return document === current.document ? current : { ...current, document };
+    });
+  }
+  const patchParams = (patch: Partial<Params>, flowMode?: string) => {
+    if (!single) return;
+    let model = patch.model ?? selectedModel;
+    let params = { ...(patch.model ? single.params : displayParams), ...patch, model };
+    const current = studio.model_catalog[model];
+    if (current?.family) {
+      model = FlowPicker.resolve(studio.model_catalog, model, availableModel, { ratio: params.ratio, seconds: params.seconds, mode: flowMode || current.mode });
+      if (!model) return;
+      if (studio.model_catalog[model].ratio !== single.params.ratio) params.flow_source_job = null;
     }
-    edit(single.id, {params});
+    const targetForm = studio.model_forms[model];
+    if (targetForm && !published(model)) {
+      const flow = studio.model_catalog[model]?.provider === "flow" ? studio.model_catalog[model] : null;
+      const edited = Object.keys(patch).find(key => key in targetForm.fields);
+      params = legacyGenerationParams(params, model, targetForm, flow, edited);
+    }
+    commitGenerationSettings({ params });
   };
   const updateH3 = (options: NonNullable<Params["h3"]>, ids: string[]) => {
     if (!single) return;
@@ -4425,7 +4463,7 @@ export function CanvasWorkspace({
           prompt: remapH3Prompt(node.prompt, h3Frames ? h3Ids : referenceMedia, nextMedia, studio.assets,
             options.mode === "frames" ? options : undefined),
           ...(options.mode === "reference" && { reference_order: ids.slice(0,12) }),
-          params: { ...node.params, h3: options, h3_refs: ids.filter(id => !linkedReferenceMedia.includes(id)) },
+          params: { ...displayParams, h3: options, h3_refs: ids.filter(id => !linkedReferenceMedia.includes(id)) },
         } : node),
       },
     }));
@@ -4437,7 +4475,7 @@ export function CanvasWorkspace({
       edit(single.id,{
         generation_mode:'omni_ref',
         params:{
-          ...single.params,
+          ...displayParams,
           h3:{mode,video_audio:[]},
           h3_refs:[...new Set([...(single.params.h3_refs||[]),h3Options.first_frame,h3Options.last_frame].filter((k):k is string=>Boolean(k)))],
         },
@@ -4449,26 +4487,8 @@ export function CanvasWorkspace({
     let last=images[1]||null;const a=studio.assets.find(a=>a.id===images[0]),b=studio.assets.find(a=>a.id===last);
     if(a&&b&&Math.abs(Math.log((a.w/a.h)/(b.w/b.h)))>.035)last=null;
     const options={mode,first_frame:images[0]||null,last_frame:last,video_audio:[]};
-    edit(single.id,{generation_mode:'first_last_frame',prompt:remapH3Prompt(single.prompt,h3Ids,h3Ids,studio.assets,options),params:{...single.params,h3:options}});setMenu(null);
+    edit(single.id,{generation_mode:'first_last_frame',prompt:remapH3Prompt(single.prompt,h3Ids,h3Ids,studio.assets,options),params:{...displayParams,h3:options}});setMenu(null);
   };
-  // The public editor records conversion as a separate undoable document edit.
-  useEffect(() => {
-    if (!single || h3Native) return;
-    doc.change((current) => {
-      const document = portableReferences(
-        current.document,
-        single.id,
-        studio.assets,
-        (node) => resolveNode(node, runs).media,
-      );
-      return document === current.document ? current : { ...current, document };
-    });
-  }, [single?.id, h3Native, single?.params.model, studio.assets]);
-  useEffect(()=>{
-    if(h3Native && single && !single.params.h3) {
-      patchParams({h3:initialVideoReferenceMode(h3Ids, !!single.asset_packs?.length)});
-    }
-  },[single?.id,h3Native]);
   const referenceCandidates =
     panel === "references" && single
       ? doc.value.document.nodes.filter(
@@ -4566,6 +4586,12 @@ export function CanvasWorkspace({
         if (node) {e.preventDefault();e.stopPropagation();endGradePick(node.dataset.id)}
       }}
       onKeyDownCapture={e=>{
+        if (e.key === "Escape" && activeAudioEdit.current && !menu) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAudioEdit();
+          return;
+        }
         if (!gradePicker || !["Enter"," "].includes(e.key))return;
         const node=(e.target as Element).closest<HTMLElement>(".react-flow__node");
         if(node){e.preventDefault();e.stopPropagation();endGradePick(node.dataset.id)}
@@ -5050,7 +5076,7 @@ export function CanvasWorkspace({
           </div>
         </div>
       )}
-      {single && !editing && !guided && !fusionNode && (
+      {single && !editing && !guided && !fusionNode && audioEdit?.tool !== "变速" && (
         <div className="selection-toolbar" ref={measureToolbar} role="toolbar" aria-label="节点操作" data-finished={finishedKind||undefined} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
           {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu} splitGrid={(rows,cols)=>{void splitImageGrid(rows,cols)}}
             unavailable={unavailableFinished} act={label=>{void finishedAction(label).catch(e=>notify((e as Error).message))}}/>}
@@ -5191,7 +5217,7 @@ export function CanvasWorkspace({
           </div>}
         </div>
       </SelectionOverlay>}
-      {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor"><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} publish={publishAudioEdit}/></div>}
+      {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor" data-speed={audioEdit.tool === "变速" || undefined}><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} onRate={setAudioPreviewRate} publish={publishAudioEdit}/></div>}
       {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linked={incoming.some(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && !!output.value?.trim()})} run={current?.latest} edit={p=>edit(single.id,p)} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
       {single?.extension && (
         <section className="node-composer plugin-node-form" style={COMPOSER_POSITION_STYLE} aria-label={single.title + "参数"}>
@@ -5419,7 +5445,7 @@ export function CanvasWorkspace({
             <ParameterFields form={form} keepHistorical values={nativeValues} change={values => {
               const { seconds, ...options } = values;
               const metadata = Object.fromEntries(Object.entries(single.extra_params ?? {}).filter(([k]) => k.startsWith("script_")));
-              edit(single.id, { extra_params: { ...metadata, ...options }, ...(typeof seconds === "number" && { params: { ...single.params, seconds } }) });
+              commitGenerationSettings({ extra_params: { ...metadata, ...options }, params: { ...displayParams, ...(typeof seconds === "number" && { seconds }) } });
             }} />
           </div>}
           {!nativeMedia && (customFormFields.length > 0 || formConstraints?.references.reason) && (
@@ -5429,8 +5455,8 @@ export function CanvasWorkspace({
                 if (state && !state.visible) return null;
                 const currentVal = single.extra_params?.[key] ?? field.default ?? "";
                 const updateExtra = (nextVal: string | number | boolean) =>
-                  edit(single.id, {
-                    extra_params: { ...(single.extra_params ?? {}), [key]: nextVal },
+                  commitGenerationSettings({
+                    params: displayParams, extra_params: { ...(single.extra_params ?? {}), [key]: nextVal },
                   });
                 const fieldTitle = field.title || key;
                 if (field.type === "boolean") {
@@ -5531,15 +5557,14 @@ export function CanvasWorkspace({
                 const nextForm = studio.model_forms[value];
                 if (value === single.params.model && nativeMedia) { closeModelMenu(); return; }
                 if (published(value)) {
-                  const defaults = normalizeForm(nextForm, {});
-                  const { seconds, ...options } = defaults;
+                  const { seconds, ...options } = normalizeForm(nextForm, value === selectedModel ? nativeValues : {});
                   const metadata = Object.fromEntries(Object.entries(single.extra_params ?? {}).filter(([k]) => k.startsWith("script_")));
-                  edit(single.id, { params: { ...single.params, model: value, seconds: Number(seconds ?? single.params.seconds), h3: null, h3_refs: [], flow_source_job: null }, extra_params: { ...metadata, ...options } });
+                  commitGenerationSettings({ params: { ...single.params, model: value, seconds: Number(seconds ?? single.params.seconds), flow_source_job: null }, extra_params: { ...metadata, ...options } }, true);
                   setModelSearch(""); closeModelMenu(); return;
                 }
                 const spec = studio.model_catalog[value];
-                const values = normalizeForm(nextForm, {ratio:single.params.ratio,seconds:single.params.seconds});
-                patchParams(spec?.provider==='flow'?{model:value,ratio:spec.ratio!,seconds:spec.seconds!,resolution:canvasResolution(spec.resolution),flow_source_job:null}:{model:value,ratio:String(values.ratio ?? single.params.ratio),seconds:Number(values.seconds ?? single.params.seconds),flow_source_job:null});setModelSearch('');closeModelMenu();
+                patchParams(spec?.provider === "flow" ? { model: value, ratio: spec.ratio!, seconds: spec.seconds!, flow_source_job: null } : { model: value });
+                setModelSearch(""); closeModelMenu();
               }}>{label}{FlowPicker.sameFamily(studio.model_catalog,selectedModel,value) && <Check size={14}/>}</button>)}</div>}
             </div>
             <div className="composer-options">
@@ -5551,11 +5576,11 @@ export function CanvasWorkspace({
                   onClick={() => setMenu(menu === "format" ? null : "format")}
                 >
                   <Square size={14} />
-                  {h3Frames&&referenceMedia.length?"自动":single.params.ratio}
+                  {h3Frames&&referenceMedia.length?"自动":displayParams.ratio}
                   <span>
                     {flowModel ? flowModel.resolution : muse ? "原生" : single.type === "image"
-                      ? single.params.resolution
-                      : single.params.quality + "P"}
+                      ? displayParams.resolution
+                      : displayParams.quality + "P"}
                   </span>
                 </button>
                 {menu === "format" && (
@@ -5570,7 +5595,7 @@ export function CanvasWorkspace({
                           key={r}
                           disabled={(h3Frames&&referenceMedia.length>0) || Boolean(ratioDisabledReason)}
                           title={ratioDisabledReason}
-                          className={single.params.ratio === r ? "active" : ""}
+                          className={displayParams.ratio === r ? "active" : ""}
                           onClick={() => patchParams({ ratio: r })}
                         >
                           <span
@@ -5595,8 +5620,8 @@ export function CanvasWorkspace({
                             title={resDisabledReason}
                             className={
                               (single.type === "image"
-                                ? single.params.resolution
-                                : single.params.quality) === v
+                                ? displayParams.resolution
+                                : displayParams.quality) === v
                                 ? "active"
                                 : ""
                             }
@@ -5636,9 +5661,9 @@ export function CanvasWorkspace({
                   <span>
                     {single.type === "image"
                       ? { low: "草稿", medium: "标准", high: "高清" }[
-                          single.params.image_quality
+                          displayParams.image_quality
                         ]
-                      : single.params.seconds + "s"}
+                      : displayParams.seconds + "s"}
                   </span>
                   <ChevronDown size={13} className="fm-choice-chevron" />
                 </button>
@@ -5656,7 +5681,7 @@ export function CanvasWorkspace({
                     ).map((v) => {
                       const durField = single.type === "image" ? "image_quality" : "seconds";
                       const durDisabledReason = formConstraints?.fields[durField]?.disabledOptions[JSON.stringify(v)];
-                      const selected = single.params[durField] === v;
+                      const selected = displayParams[durField] === v;
                       return (
                       <button
                         key={String(v)}
@@ -5706,15 +5731,15 @@ export function CanvasWorkspace({
                     <div className="cv-menu seed-menu">
                       <div className="advanced-mode-row">
                         <span>快速模式</span>
-                        <button type="button" role="switch" aria-label="快速模式" aria-checked={Boolean(single.params.fast_mode)} className="cv-fast-switch"
-                          onClick={()=>patchParams({fast_mode:!single.params.fast_mode})}><span aria-hidden="true" /></button>
+                        <button type="button" role="switch" aria-label="快速模式" aria-checked={Boolean(displayParams.fast_mode)} className="cv-fast-switch"
+                          onClick={()=>patchParams({fast_mode:!displayParams.fast_mode})}><span aria-hidden="true" /></button>
                       </div>
-                      {!single.params.fast_mode && <div>
+                      {!displayParams.fast_mode && <div>
                       <div className="sampling-label">采样步数</div>
                       <div className="sampling-options" role="radiogroup" aria-label="采样步数">
                         {stepsOptions.map(steps=>(
-                          <button key={steps} type="button" role="radio" aria-checked={(single.params.sampling_steps ?? 20)===steps}
-                            tabIndex={(single.params.sampling_steps ?? 20)===steps?0:-1}
+                          <button key={steps} type="button" role="radio" aria-checked={(displayParams.sampling_steps ?? 20)===steps}
+                            tabIndex={(displayParams.sampling_steps ?? 20)===steps?0:-1}
                             onClick={()=>patchParams({sampling_steps:steps})}
                             onKeyDown={event=>{
                               if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;
@@ -5732,7 +5757,7 @@ export function CanvasWorkspace({
                         min={0}
                         max={Number.MAX_SAFE_INTEGER}
                         placeholder="随机种子（留空随机）"
-                        value={single.params.seed ?? ""}
+                        value={displayParams.seed ?? ""}
                         onChange={(e) => {
                           const n =
                             e.target.value === "" ? null : Number(e.target.value);
@@ -6106,7 +6131,12 @@ export function CanvasWorkspace({
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
       {graphVisible && panel === "manager" && <AssetManager width={assetWidth} maxWidth={maxAssetWidth} setWidth={setAssetPanelWidth} nodes={doc.value.document.nodes} runs={runsByNode} assets={assetItems}
-        close={()=>setPanel(null)} focus={ids=>{setSelected(ids);setSelectedEdges([]);focusNodes(ids)}}
+        close={()=>setPanel(null)} focus={ids=>{
+          setSelected(ids);
+          setSelectedEdges([]);
+          if (windowSize.w <= 760) setPanel(null);
+          focusNodes(ids);
+        }}
         rename={(id,title)=>edit(id,{title})} act={actOnAssets} insert={ids=>importAssetIds(new Set(ids),null)}/>}
       {menu==="info"&&<Modal title="项目信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>项目名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
       {progress !== null && (

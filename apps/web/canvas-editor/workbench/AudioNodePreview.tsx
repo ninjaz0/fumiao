@@ -3,7 +3,7 @@ import { Pause, Play } from "lucide-react";
 import { paintAudioPeaks, readAudioPeaks } from "./audio-waveform";
 import "./AudioNodePreview.css";
 
-type Props = { media: string; title: string };
+type Props = { media: string; title: string; rate?: number };
 const columns = 160;
 const pending = new Set<() => void>();
 let reading = 0;
@@ -27,7 +27,7 @@ export function AudioNodePreview(props: Props) {
   return <AudioCard key={props.media} {...props}/>;
 }
 
-function AudioCard({ media, title }: Props) {
+function AudioCard({ media, title, rate = 1 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<HTMLAudioElement>(null);
@@ -39,6 +39,13 @@ function AudioCard({ media, title }: Props) {
   const [playing, setPlaying] = useState(false);
   const [waveError, setWaveError] = useState(false);
   const [playError, setPlayError] = useState(false);
+  useEffect(() => {
+    const audio = player.current;
+    if (audio) {
+      audio.defaultPlaybackRate = rate;
+      audio.playbackRate = rate;
+    }
+  }, [rate, activated]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -113,14 +120,14 @@ function AudioCard({ media, title }: Props) {
         <span aria-hidden="true" style={{ left: fraction * 100 + "%" }}/>
         <input type="range" aria-label={title + " 播放进度"} min={0} max={duration || 1} step={0.01}
           disabled={!duration} value={Math.min(head, duration)} aria-valuetext={audioClock(head)}
-          onKeyDown={e => e.stopPropagation()} onChange={e => {
+          onKeyDown={e => { if (e.key !== "Escape") e.stopPropagation(); }} onChange={e => {
             if (player.current) player.current.currentTime = e.currentTarget.valueAsNumber;
             setHead(e.currentTarget.valueAsNumber);
           }}/>
       </div>
       <div className="wb-audio-node-footer"><time>{duration ? audioClock(duration) : "--:--:--"}</time>
         <button className="nodrag nowheel" type="button" aria-label={(playing ? "暂停 " : "播放 ") + title}
-          onKeyDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}
+          onKeyDown={e => { if (e.key !== "Escape") e.stopPropagation(); }} onDoubleClick={e => e.stopPropagation()}
           onClick={() => { void toggle(); }}>{playing ? <Pause size={15}/> : <Play size={15}/>}</button>
       </div>
       {(playError || waveError) && <small role="status">{playError ? "无法播放音频" : "无法读取波形"}</small>}
