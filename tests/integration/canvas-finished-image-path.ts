@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { verifyColorGrade } from "./canvas-color-grade-path.js";
+import { verifyPortraitTools } from "./canvas-portrait-path.js";
 import { expect, type Page } from "@playwright/test";
 import type {
   CanvasNode,
@@ -582,6 +583,7 @@ export async function verifyGuidedImage(
     );
     assert.equal(smart.postDataJSON().max_charge, "2.5");
     assert.equal(smart.postDataJSON().expected_revision, postedGraph!.revision);
+    await verifyPortraitTools(routed, source, () => postedGraph!);
     console.log(
       "PASS free 2× image upscale, requested detail and exact provider resolution, priced and revision-bound smart generation",
     );
