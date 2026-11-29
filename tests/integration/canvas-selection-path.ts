@@ -364,6 +364,49 @@ export async function verifyCanvasSelection(
         )?.media_id,
     )
     .toBeTruthy();
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+1");
+  await picture.click({ position: { x: 22, y: 20 } });
+  await page.getByRole("button", { name: "全景", exact: true }).click();
+  const capture = pano.getByRole("button", { name: "添加至宫格" });
+  await capture.click();
+  await expect(pano.getByRole("button", { name: "保存宫格" })).toBeDisabled();
+  for (let i = 0; i < 16; i++) await visor.press("ArrowLeft");
+  await capture.click();
+  await pano.getByRole("button", { name: "恢复机位 1" }).click();
+  await expect.poll(sample).toBe(250);
+  await pano.getByRole("button", { name: "保存宫格" }).click();
+  await expect
+    .poll(async () =>
+      (await read()).document.nodes.some(
+        (n) => n.title === "双色参考 · 全景宫格" && n.media_id,
+      ),
+    )
+    .toBeTruthy();
+  const sheet = (await read()).document.nodes.find(
+    (n) => n.title === "双色参考 · 全景宫格",
+  )!;
+  const cellsFromSphere = await page.evaluate(async (id) => {
+    const img = new Image();
+    img.src = "/media/" + id;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    return [
+      c.width,
+      c.height,
+      ...[0, 1].map(
+        (i) =>
+          ctx.getImageData(((i + 0.56) * c.width) / 2, c.height * 0.45, 1, 1)
+            .data[0],
+      ),
+    ];
+  }, sheet.media_id!);
+  assert.deepEqual(cellsFromSphere, [1440, 405, 250, 37]);
   await page.getByRole("tab", { name: "文档", exact: true }).click();
   await expect(bar).toHaveCount(0);
   await page.getByRole("tab", { name: "画布", exact: true }).click();

@@ -4,7 +4,10 @@ import {
   AudioLines,
   Check,
   CheckSquare,
-  Columns2,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  LocateFixed,
   Ellipsis,
   Filter,
   Image,
@@ -31,6 +34,9 @@ const tagNames: Record<string, string> = {
 export type AssetAction =
   "duplicate" | "reference" | "chat" | "links" | "delete";
 type Props = {
+  width: number;
+  maxWidth: number;
+  setWidth(value: number): void;
   nodes: CanvasNode[];
   runs: ReadonlyMap<string, readonly Job[]>;
   assets: WorkAsset[];
@@ -41,6 +47,7 @@ type Props = {
   close(): void;
 };
 export function AssetManager({
+  width, maxWidth, setWidth,
   nodes,
   runs,
   assets,
@@ -61,7 +68,6 @@ export function AssetManager({
   const [renameId, setRenameId] = useState(""),
     [label, setLabel] = useState(""),
     [folded, setFolded] = useState<string[]>([]);
-  const [width, setWidth] = useState(320);
   const [hover,setHover] = useState<{id:string;x:number;y:number;host:HTMLElement}|null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   function dismissPreview() {
@@ -112,13 +118,35 @@ export function AssetManager({
   const counts = new Map<string, number>();
   for (const item of items)
     counts.set(item.label, (counts.get(item.label) ?? 0) + 1);
-  const filtered = items.filter(
-    (i) =>
-      i.title.toLowerCase().includes(query.trim().toLowerCase()) &&
-      (!kinds.length || kinds.includes(i.label)) &&
-      (!color || i.tags.includes(color)) &&
-      (!i.parent || !folded.includes(i.parent)),
-  );
+  const filtered = useMemo(() => {
+    const byId = new Map(items.map(i => [i.id,i]));
+    const children = new Map<string, typeof items>();
+    const roots: typeof items = [];
+    const matched = new Set<string>();
+    for (const item of items) {
+      if (item.parent && byId.get(item.parent)?.type === "group") {
+        const siblings = children.get(item.parent) ?? [];
+        siblings.push(item); children.set(item.parent,siblings);
+      } else roots.push(item);
+      if (!item.title.toLowerCase().includes(query.trim().toLowerCase()) || (kinds.length && !kinds.includes(item.label)) || (color && !item.tags.includes(color))) continue;
+      let ancestor: typeof item | undefined = item;
+      while (ancestor && !matched.has(ancestor.id)) {
+        matched.add(ancestor.id);
+        ancestor = ancestor.parent ? byId.get(ancestor.parent) : undefined;
+      }
+    }
+    const result: typeof items = [], visited = new Set<string>();
+    function visit(item: typeof items[number], hidden: boolean) {
+      if (visited.has(item.id)) return;
+      visited.add(item.id);
+      if (!hidden && matched.has(item.id)) result.push(item);
+      for (const child of children.get(item.id) ?? []) visit(child,hidden || folded.includes(item.id));
+    }
+    roots.sort((a,b) => Number(a.type === "group") - Number(b.type === "group")).forEach(item => visit(item,false));
+    // Recover old imported groups with a cyclic parent link without rendering a duplicate.
+    items.forEach(item => { if (!visited.has(item.id)) visit(item,false); });
+    return result;
+  }, [items, query, kinds, color, folded]);
   const preview = hover && filtered.find(i=>i.id===hover.id && i.media);
   function switchTab(next: typeof tab) {
     dismissPreview();
@@ -315,8 +343,13 @@ export function AssetManager({
       )}
       <div className={"wb-manager-items " + (list ? "is-list" : "")} onScroll={dismissPreview}>
         {filtered.map((i) => (
-          <article key={i.id} data-selected={picked.includes(i.id)}>
-            <button
+          <article key={i.id} data-selected={picked.includes(i.id)} data-folder={i.type === "group" || undefined}>
+            {i.type === "group" ? <div className="wb-asset-folder">
+              <button aria-expanded={!folded.includes(i.id)} onClick={()=>setFolded(old=>old.includes(i.id) ? old.filter(id=>id!==i.id) : [...old,i.id])}>
+                {folded.includes(i.id) ? <ChevronRight/> : <ChevronDown/>}<Folder/>{i.title}
+              </button>
+              {multi ? <button aria-label={"选择"+i.title} aria-pressed={picked.includes(i.id)} onClick={()=>toggle(i.id)}><CheckSquare/></button> : <button aria-label="在画布中定位" title="在画布中定位" onClick={()=>focus([i.id])}><LocateFixed/></button>}
+            </div> : <button
               className="wb-asset-card"
               title={i.title}
               aria-label={i.title}
@@ -326,15 +359,7 @@ export function AssetManager({
               onFocus={e=>{if(e.currentTarget.matches(":focus-visible") && i.media && (i.type==="image"||i.type==="video"))previewCard(e.currentTarget,i.id)}}
               onBlur={dismissPreview}
               onClick={() => toggle(i.id)}
-              onDoubleClick={() => {
-                if (tab === "all") insert([i.id]);
-                else if (i.type === "group")
-                  setFolded((old) =>
-                    old.includes(i.id)
-                      ? old.filter((v) => v !== i.id)
-                      : [...old, i.id],
-                  );
-              }}
+              onDoubleClick={() => { if (tab === "all") insert([i.id]); }}
             >
               <span className="wb-manager-thumb">
                 {i.media && i.type === "image" ? (
@@ -347,8 +372,7 @@ export function AssetManager({
                   <VideoThumb mediaId={i.media} />
                 ) : i.type === "audio" ? (
                   <AudioLines />
-                ) : i.type === "group" ? (
-                  <Columns2 />
+
                 ) : (
                   <Image />
                 )}
@@ -357,7 +381,7 @@ export function AssetManager({
               {multi && picked.includes(i.id) && (
                 <Check className="wb-card-check" />
               )}
-            </button>
+            </button>}
             {renameId === i.id && (
               <form
                 onSubmit={(e) => {
@@ -464,7 +488,7 @@ export function AssetManager({
         value={width}
         change={setWidth}
         min={240}
-        max={Math.min(640, window.innerWidth - 20)}
+        max={maxWidth}
       />
       {hover && preview && createPortal(<figure className="wb-asset-peek" aria-label="素材预览" style={{left:hover.x,top:hover.y}}>
         {preview.type==="video" ? <video src={"/media/"+preview.media} muted autoPlay loop playsInline/> : <img src={"/media/"+preview.media} alt=""/>}

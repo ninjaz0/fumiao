@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Film, RotateCcw } from "lucide-react";
+import { Camera, Film, Grid2X2, RotateCcw, X } from "lucide-react";
 import { loadRaster } from "./raster-edit";
 
 export type SaveFrame = (
@@ -65,6 +65,10 @@ export function PanoramaView({ media, save }: Props) {
     [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [shots, setShots] = useState<
+    { id: string; view: Angle; ratio: string; thumbnail: string }[]
+  >([]);
+  const publishLock = useRef(false);
   const [rw, rh] = ratio.split(":").map(Number);
   useEffect(() => {
     let live = true;
@@ -95,18 +99,63 @@ export function PanoramaView({ media, save }: Props) {
     return () => cancelAnimationFrame(id);
   }, [view, ratio, ready]);
   const zoom = (v: number) => Math.max(25, Math.min(115, v));
-  async function publish() {
-    if (!raw.current || busy) return;
+  function addShot() {
+    if (!raw.current || shots.length >= 9) return;
+    const thumb = canvas(
+      Math.round((144 * rw) / Math.max(rw, rh)),
+      Math.round((144 * rh) / Math.max(rw, rh)),
+    );
+    project(raw.current, thumb, view);
+    const shot = {
+      id: crypto.randomUUID(),
+      ratio,
+      view: { ...view },
+      thumbnail: thumb.toDataURL("image/png"),
+    };
+    setShots((previous) =>
+      previous.length < 9 ? [...previous, shot] : previous,
+    );
+  }
+  async function publish(grid = false) {
+    const pixels = raw.current;
+    if (!pixels || publishLock.current || (grid && shots.length < 2)) return;
+    publishLock.current = true;
     setBusy(true);
     setError("");
     try {
-      const factor = 1280 / Math.max(rw, rh),
-        result = canvas(Math.round(rw * factor), Math.round(rh * factor));
-      project(raw.current, result, view);
-      await save(result, "全景取景");
+      if (grid) {
+        const cols = Math.ceil(Math.sqrt(shots.length)),
+          rows = Math.ceil(shots.length / cols);
+        const [w, h] = shots[0].ratio.split(":").map(Number);
+        const k = 720 / Math.max(w, h),
+          cellW = Math.round(k * w),
+          cellH = Math.round(k * h);
+        const sheet = canvas(cols * cellW, rows * cellH),
+          ctx = sheet.getContext("2d")!;
+        ctx.fillStyle = "#181818";
+        ctx.fillRect(0, 0, sheet.width, sheet.height);
+        shots.forEach((shot, i) => {
+          const [a, b] = shot.ratio.split(":").map(Number),
+            scale = Math.min(cellW / a, cellH / b);
+          const frame = canvas(Math.round(a * scale), Math.round(b * scale));
+          project(pixels, frame, shot.view);
+          ctx.drawImage(
+            frame,
+            (i % cols) * cellW + (cellW - frame.width) / 2,
+            Math.floor(i / cols) * cellH + (cellH - frame.height) / 2,
+          );
+        });
+        await save(sheet, "全景宫格");
+      } else {
+        const factor = 1280 / Math.max(rw, rh),
+          result = canvas(Math.round(rw * factor), Math.round(rh * factor));
+        project(pixels, result, view);
+        await save(result, "全景取景");
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      publishLock.current = false;
       setBusy(false);
     }
   }
@@ -195,6 +244,13 @@ export function PanoramaView({ media, save }: Props) {
           复位
         </button>
         <button
+          disabled={!ready || busy || shots.length >= 9}
+          onClick={addShot}
+        >
+          <Grid2X2 size={15} />
+          添加至宫格
+        </button>
+        <button
           className="primary"
           disabled={!ready || busy}
           onClick={() => void publish()}
@@ -203,12 +259,48 @@ export function PanoramaView({ media, save }: Props) {
           保存取景
         </button>
       </div>
+      {shots.length > 0 && (
+        <div className="wb-pano-shots" aria-label="宫格机位">
+          {shots.map((shot, i) => (
+            <div key={shot.id}>
+              <button
+                aria-label={"恢复机位 " + (i + 1)}
+                onClick={() => {
+                  setView(shot.view);
+                  setRatio(shot.ratio);
+                }}
+              >
+                <img src={shot.thumbnail} alt="" />
+              </button>
+              <button
+                aria-label={"移除机位 " + (i + 1)}
+                disabled={busy}
+                onClick={() =>
+                  setShots((items) => items.filter((s) => s.id !== shot.id))
+                }
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+          <button
+            disabled={busy || shots.length < 2}
+            onClick={() => void publish(true)}
+          >
+            保存宫格
+          </button>
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
     </div>
   );
 }
 
-export function waitMedia(v: HTMLVideoElement, event: string, signal: AbortSignal) {
+export function waitMedia(
+  v: HTMLVideoElement,
+  event: string,
+  signal: AbortSignal,
+) {
   return new Promise<void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout>;
     const clear = () => {

@@ -181,7 +181,8 @@ import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
 import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
 import { legacyImageRecipes, type ImageRecipe } from "./workbench/ImageCreationTools";
 import { FinishedMediaTools, imageRecipes, type FinishedMenu } from "./workbench/FinishedMediaTools";
-import type { GuidedTool, PreparedImage } from "./workbench/GuidedImageEdit";
+import type { GuidedTool } from "./workbench/GuidedImageEdit";
+import type { PreparedImage } from "./workbench/useImageEditGeneration";
 import { loadRaster, copyRaster, png } from "./workbench/raster-edit";
 import { SaveSelection } from "./SaveSelection";
 import { captureFrame, captureEndpoint } from "./videoFrame";
@@ -199,11 +200,12 @@ import {
   studioFingerprint,
 } from "./performance";
 
+const MultiAngleEdit=dynamic(()=>import("./workbench/MultiAngleEdit").then(m=>m.MultiAngleEdit),{ssr:false});
 const GuidedImageEdit=dynamic(()=>import("./workbench/GuidedImageEdit").then(m=>m.GuidedImageEdit),{ssr:false});
 const PoseCapture=dynamic(()=>import("./workbench/PoseCapture").then(m=>m.PoseCapture),{ssr:false});
 const CutoutEditor = dynamic(()=>import("./workbench/CutoutEditor"),{ssr:false});
 const Filmstrip = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.Filmstrip),{ssr:false});
-const PanoramaView = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.PanoramaView),{ssr:false});
+const PanoramaEdit = dynamic(()=>import("./workbench/PanoramaEdit").then(m=>m.PanoramaEdit),{ssr:false});
 const DirectorEditor = dynamic(() => import("./workbench/DirectorEditor"), {ssr:false});
 const CompositionEditor = dynamic(() => import("./workbench/CompositionEditor"), {ssr:false});
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence,image/avif,image/tiff,image/bmp,image/gif,.jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.tif,.tiff,.bmp,.gif";
@@ -903,6 +905,7 @@ export function CanvasWorkspace({
   const [textPanelHeight,setTextPanelHeight]=useState(180);
   const mediaPanelRef=useRef<HTMLElement|null>(null);
   const [mediaPanelHeight,setMediaPanelHeight]=useState(270);
+  const [assetPanelWidth, setAssetPanelWidth] = useState(320);
   const [panel, setPanel] = useState<
       "assets" | "manager" | "search" | "history" | "references" | null
     >(null),
@@ -1045,6 +1048,9 @@ export function CanvasWorkspace({
     [assetSelection, setAssetSelection] = useState<Set<string>>(new Set()),
     [windowSize, setWindowSize] = useState({ w: innerWidth, h: innerHeight });
   const graphVisible = surface === "canvas";
+  const maxAssetWidth = windowSize.w > 760 ? Math.min(640, windowSize.w - 400) : Math.max(240, windowSize.w - 24);
+  const assetWidth = Math.min(assetPanelWidth, maxAssetWidth);
+  const managerInset = graphVisible && panel === "manager" && windowSize.w > 760 ? assetWidth : 0;
   const flow = useReactFlow<RFNode>(),
     theme = useTheme(),
     workspaceRef = useRef<HTMLDivElement | null>(null),
@@ -1827,10 +1833,10 @@ export function CanvasWorkspace({
     const vp = flow.getViewport();
     const top = n.y * vp.zoom + vp.y;
     if (!force && top >= 150 && top + n.height * vp.zoom + 20 + textPanelHeight <= windowSize.h - 80) return;
-    const width = windowSize.w;
+    const width = windowSize.w - managerInset;
     const zoom = Math.max(0.15, Math.min(vp.zoom, 1, (width - 112) / n.width, Math.max(32, windowSize.h - 250 - textPanelHeight) / n.height));
-    const center = force ? width * 0.55 : (n.x + n.width / 2) * vp.zoom + vp.x;
-    const centerX = Math.max(76 + n.width * zoom / 2, Math.min(center, width - 24 - n.width * zoom / 2));
+    const center = force ? managerInset + width * 0.55 : (n.x + n.width / 2) * vp.zoom + vp.x;
+    const centerX = Math.max(managerInset + 76 + n.width * zoom / 2, Math.min(center, windowSize.w - 24 - n.width * zoom / 2));
     const nextTop = Math.max(150, Math.min(top, windowSize.h - 100 - textPanelHeight - n.height * zoom));
     void flow.setViewport({ zoom, x: centerX - (n.x + n.width / 2) * zoom, y: nextTop - n.y * zoom }, cameraMotion());
   };
@@ -1853,14 +1859,14 @@ export function CanvasWorkspace({
       Math.min(
         vp.zoom,
         1,
-        (windowSize.w - 112) / n.width,
+        (windowSize.w - managerInset - 112) / n.width,
         (windowSize.h - 350) / n.height,
       ),
     );
     void flow.setViewport(
       {
         zoom,
-        x: windowSize.w * 0.55 - (n.x + n.width / 2) * zoom,
+        x: managerInset + (windowSize.w - managerInset) * 0.55 - (n.x + n.width / 2) * zoom,
         y: Math.max(200, windowSize.h * 0.32) - (n.y + n.height / 2) * zoom,
       },
       cameraMotion(),
@@ -1887,7 +1893,7 @@ export function CanvasWorkspace({
     }
     void flow.fitView({
       nodes: targets.map((id) => ({ id })),
-      padding: 0.5,
+      padding: managerInset ? { left: `${managerInset + 64}px`, right: "48px", top: "100px", bottom: "140px" } : 0.5,
       maxZoom: 1,
       ...cameraMotion(),
     });
@@ -2189,9 +2195,29 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
-  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool;viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool|"多角度"|"全景";viewport:{x:number;y:number;zoom:number}}|null>(null);
   const activeGuide=useRef(guided);
   activeGuide.current=guided;
+  useEffect(() => {
+    if (guided?.tool !== "多角度" || windowSize.w <= 760) return;
+    const root = workspaceRef.current;
+    const dialog = root?.querySelector<HTMLDialogElement>('dialog[aria-label="多角度编辑"]');
+    if (!root || !dialog) return;
+    const node = guided.source;
+    const align = () => {
+      const box = dialog.getBoundingClientRect(), screen = root.getBoundingClientRect();
+      if (!dialog.open || box.height < 200 || activeGuide.current !== guided) return;
+      const zoom = Math.max(0.15, Math.min(1, 120 / node.height, (screen.width - managerInset - 96) / node.width));
+      void flow.setViewport({
+        zoom,
+        x: box.left - screen.left + box.width / 2 - (node.x + node.width / 2) * zoom,
+        y: box.top - screen.top - 16 - (node.y + node.height) * zoom,
+      }, cameraMotion());
+    };
+    const observer = new ResizeObserver(align);
+    observer.observe(dialog);
+    return () => observer.disconnect();
+  }, [guided, flow, managerInset, windowSize.w, windowSize.h]);
   const [poseInput,setPoseInput]=useState<{source:CanvasNode;media:string}|null>(null);
   const [suggestion,setSuggestion]=useState<{id:string;text:string}>();
   const visualReading=useRef<AbortController|null>(null);
@@ -2202,7 +2228,7 @@ export function CanvasWorkspace({
     if(single && current?.media)setCutout({source:single,media:current.media,layers});
     setMenu(null);
   }
-  const [frameStudy,setFrameStudy] = useState<{source:CanvasNode;media:string;kind:"panorama"|"filmstrip"}|null>(null);
+  const [frameStudy,setFrameStudy] = useState<{source:CanvasNode;media:string}|null>(null);
   const [clipEdit,setClipEdit]=useState<ClipEdit|null>(null);
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
     const asset = await importWorkbenchFile(file);
@@ -2304,19 +2330,25 @@ export function CanvasWorkspace({
     if (!guided) return;
     const { source, tool } = guided;
     const count = prepared.prompt && prepared.file ? 2 : 1;
-    ensureDerivedRoom(source.id, count, count);
+    const validateSource = () => {
+      const graph = ensureDerivedRoom(source.id, count, count);
+      const live = graph.nodes.find(n => n.id === source.id)!;
+      if (resolveNode(live, runsRef.current).media !== guided.media) throw new Error("来源图片已更换，请重新打开编辑器");
+      return graph;
+    };
+    validateSource();
     const asset = prepared.file
       ? await importWorkbenchFile(prepared.file)
       : undefined;
     if (!aliveRef.current || activeGuide.current !== guided) return;
-    const g = ensureDerivedRoom(source.id, count, count);
+    const g = validateSource();
     if (!prepared.prompt) {
       if (asset)
         placeDerived(
           source,
           asset,
           prepared,
-          source.title.slice(0, 65) + " · " + tool,
+          source.title.slice(0, 65) + " · " + (prepared.label ?? tool),
         );
       setGuided(null);
       return;
@@ -2345,30 +2377,19 @@ export function CanvasWorkspace({
         }
       : undefined;
     const target = newNode("image", spot.x + (guide ? 430 : 0), spot.y, 1);
-    target.title = source.title.slice(0, 60) + " · " + tool;
+    target.title = source.title.slice(0, 60) + " · " + (prepared.label ?? tool);
+    if (prepared.panoramic) { target.panoramic = true; target.height = h; }
     target.prompt = prepared.prompt;
     target.params.model = model;
     const form = studio.model_forms[model];
-    const options = (form?.fields.ratio?.enum ?? [])
-      .map(String)
-      .filter((r) => /^\d+:\d+$/.test(r));
-    const ratios = options.length
-      ? options
-      : studio.ratios.filter((r) => /^\d+:\d+$/.test(r));
-    const distance = (r: string) => {
-      const [w, h] = r.split(":").map(Number);
-      return Math.abs(Math.log(((w / h) * prepared.height) / prepared.width));
-    };
-    if (ratios.length)
-      target.params.ratio = ratios.reduce((a, b) =>
-        distance(a) < distance(b) ? a : b,
-      );
-    if(prepared.generationRatio) target.params.ratio=prepared.generationRatio;
+    const fields = prepared.params;
+    if (fields?.ratio) target.params.ratio = String(fields.ratio);
+    if (fields?.resolution) target.params.resolution = canvasResolution(fields.resolution);
+    if (fields?.image_quality === "low" || fields?.image_quality === "medium" || fields?.image_quality === "high")
+      target.params.image_quality = fields.image_quality;
     if (published(model) && form) {
-      const { seconds: _duration, ...defaults } = normalizeForm(form, {
-        ratio: target.params.ratio,
-      });
-      target.extra_params = defaults;
+      const { seconds: _duration, ...params } = normalizeForm(form, fields ?? { ratio: target.params.ratio });
+      target.extra_params = params;
     }
     doc.change((d) => ({
       ...d,
@@ -2502,12 +2523,8 @@ export function CanvasWorkspace({
       });
       return;
     }
-    if (label === "全景" || label === "拉片") {
-      setFrameStudy({
-        source,
-        media,
-        kind: label === "全景" ? "panorama" : "filmstrip",
-      });
+    if (label === "拉片") {
+      setFrameStudy({ source, media });
       return;
     }
     if (label === "在多轨编辑器中打开" || label === "在图层编辑器中打开") {
@@ -2615,24 +2632,25 @@ export function CanvasWorkspace({
       return;
     }
     if (
-      ["智能改图", "消除笔", "扩图", "智能多尺寸", "图片调色", "超清"].includes(
+      ["智能改图", "消除笔", "扩图", "智能多尺寸", "图片调色", "超清", "多角度", "全景"].includes(
         label,
       )
     ) {
       setGuided({
         source,
         media,
-        tool: label as GuidedTool,
+        tool: label as GuidedTool | "多角度" | "全景",
         viewport: flow.getViewport(),
       });
+      if (label === "多角度" || label === "全景") return;
       const zoom = Math.min(
         2,
-        (windowSize.w * 0.78) / source.width,
+        ((windowSize.w - managerInset) * 0.78) / source.width,
         (windowSize.h * 0.46) / source.height,
       );
       void flow.setViewport(
         {
-          x: windowSize.w / 2 - (source.x + source.width / 2) * zoom,
+          x: (windowSize.w + managerInset) / 2 - (source.x + source.width / 2) * zoom,
           y: windowSize.h * 0.43 - (source.y + source.height / 2) * zoom,
           zoom,
         },
@@ -3656,6 +3674,7 @@ export function CanvasWorkspace({
       ref={workspaceRef}
       className="canvas-workspace"
       data-surface={surface}
+      data-manager-open={managerInset > 0 || undefined}
       data-image-editing={guided ? "" : undefined}
       data-arranging={arranging || undefined}
       data-graph-hidden={!graphVisible || undefined}
@@ -3663,6 +3682,7 @@ export function CanvasWorkspace({
       data-selection-toolbar={selectionToolbarOpen ? "true" : "false"}
       style={
         {
+          "--wb-manager-width": `${managerInset}px`,
           "--fm-header-bottom": `${headerBottom}px`,
           "--fm-workspace-top": `${workspaceTop}px`,
         } as React.CSSProperties
@@ -5093,15 +5113,21 @@ export function CanvasWorkspace({
           <div className="dialog-actions"><button onClick={()=>{edit(stackGallery,{stack_collapsed:false});setStackGallery(null);}}>展开堆叠到画布</button></div>
         </Modal>;
       })()}
-      {guided&&<Modal title={guided.tool} wide onCanvas onClose={()=>{void flow.setViewport(guided.viewport,cameraMotion());setGuided(null)}}><GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} save={saveGuided} studio={studio} models={imageReferenceChoices}/></Modal>}
+      {guided && <Modal title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={() => {
+        if (guided.tool !== "多角度" && guided.tool !== "全景") void flow.setViewport(guided.viewport, cameraMotion());
+        setGuided(null);
+      }}>
+        {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          guided.tool === "多角度" ? <MultiAngleEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
+      </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
       {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
         <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {
-        const View=frameStudy.kind==="panorama"?PanoramaView:Filmstrip;
-        return <Modal title={frameStudy.kind==="panorama"?"全景取景":"视频拉片"} wide onClose={()=>setFrameStudy(null)}>
-          <View media={frameStudy.media} save={async(frame,label)=>{
+        return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
+          <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
             const source=frameStudy.source,title=source.title.slice(0,70)+" · "+label;
             const asset=await importWorkbenchFile(new File([await png(frame)],title+".png",{type:"image/png"}));
             if(!aliveRef.current)return;
@@ -5147,7 +5173,7 @@ export function CanvasWorkspace({
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={f=>publishWorkbenchFile(toolNode,f)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
-      {graphVisible && panel === "manager" && <AssetManager nodes={doc.value.document.nodes} runs={runsByNode} assets={assetItems}
+      {graphVisible && panel === "manager" && <AssetManager width={assetWidth} maxWidth={maxAssetWidth} setWidth={setAssetPanelWidth} nodes={doc.value.document.nodes} runs={runsByNode} assets={assetItems}
         close={()=>setPanel(null)} focus={ids=>{setSelected(ids);setSelectedEdges([]);focusNodes(ids)}}
         rename={(id,title)=>edit(id,{title})} act={actOnAssets} insert={ids=>importAssetIds(new Set(ids),null)}/>}
       {menu==="info"&&<Modal title="项目信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>项目名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
