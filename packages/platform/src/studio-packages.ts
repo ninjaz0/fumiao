@@ -359,7 +359,7 @@ function permissionSummary(
         "导入器 · " +
           item.title +
           " · " +
-          (item.target === "assets" ? "写入素材" : "新建画布") +
+          (item.target === "assets" ? "写入素材" : "已下线") +
           "（" +
           audience +
           "）",

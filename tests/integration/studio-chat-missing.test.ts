@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium, expect } from "@playwright/test";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 test("deleted conversation explanation survives resetting the active chat", async () => {
   const browser = await chromium.launch({ headless: true });
@@ -23,7 +24,7 @@ test("deleted conversation explanation survives resetting the active chat", asyn
     });
     assert.ok(created.ok(), await created.text());
     const { conversation } = await created.json();
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     const row = page.locator(
       `[data-conversation="${conversation.id}"] .fm-chat-conversation-open`,
     );
