@@ -24,6 +24,13 @@ const props: Record<string, [StageObject["kind"], string, number]> = {
   dog: ["cube", "狗", 0.6],
   cat: ["cube", "猫", 0.4],
 };
+export async function openSceneDetector() {
+  const files = await FilesetResolver.forVisionTasks("/canvas-vision/wasm-0.10.32");
+  return ObjectDetector.createFromOptions(files, {
+    baseOptions: { modelAssetPath: "/canvas-vision/efficientdet-lite0-v1.tflite" },
+    runningMode: "IMAGE", scoreThreshold: 0.42, maxResults: 24,
+  });
+}
 export async function detectStage(
   source: File | string,
 ): Promise<Pick<Stage, "objects" | "eye" | "target" | "lens" | "ratio">> {
@@ -46,17 +53,7 @@ export async function detectStage(
     const context = canvas.getContext("2d");
     if (!context) throw new Error("浏览器无法读取参考图");
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const files = await FilesetResolver.forVisionTasks(
-      "/canvas-vision/wasm-0.10.32",
-    );
-    detector = await ObjectDetector.createFromOptions(files, {
-      baseOptions: {
-        modelAssetPath: "/canvas-vision/efficientdet-lite0-v1.tflite",
-      },
-      runningMode: "IMAGE",
-      scoreThreshold: 0.42,
-      maxResults: 24,
-    });
+    detector = await openSceneDetector();
     const aspect = canvas.width / canvas.height;
     const ratio = stageRatios.reduce((best, r) => {
       const distance = (s: string) => {

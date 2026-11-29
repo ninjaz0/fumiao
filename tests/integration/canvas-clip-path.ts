@@ -163,7 +163,8 @@ export async function verifyCanvasClip(
       await page.keyboard.press("Shift+1");
       await film.click({ position: { x: 20, y: 20 } });
     }
-    await page.getByRole("button", { name: "画面优化", exact: true }).click();
+    await film.click({button:"right",position:{x:20,y:20}});
+    await page.locator(".wb-context-media summary").click();
     await page.getByRole("button", { name: "光效", exact: true }).click();
     const colour = page.getByRole("dialog", { name: "编辑视频" });
     await colour.getByLabel("饱和度").fill("0");
@@ -199,9 +200,40 @@ export async function verifyCanvasClip(
       "pipe:1",
     ]);
     assert.ok(rgb.length === 3 && Math.max(...rgb) - Math.min(...rgb) < 6);
+    for (const [label, channel] of [["首帧",0],["尾帧",2]] as const) {
+      await pickFilm();
+      await page.getByRole("button", {name:"截取帧",exact:true}).click();
+      await page.getByRole("button", {name:label,exact:true}).click();
+      const image = async () => (await read()).document.nodes.find(n=>n.title==="双色短片 · "+label)?.media_id;
+      await expect.poll(image).toBeTruthy();
+      const pixel = await page.evaluate(async id => {
+        const im=new Image();im.src="/media/"+id;await im.decode();
+        const c=document.createElement("canvas");c.width=c.height=1;
+        const ctx=c.getContext("2d")!;ctx.drawImage(im,0,0,1,1);
+        return Array.from(ctx.getImageData(0,0,1,1).data);
+      },await image());
+      assert.ok(pixel[channel]>210 && pixel[2-channel]<35, label+"应取自实际视频对应端点");
+    }
+    for (const tool of ["补帧","超清"] as const) {
+      const before = new Set((await read()).document.nodes.map(n=>n.id));
+      await pickFilm();
+      if (tool==="补帧") await page.getByRole("button",{name:"更多工具",exact:true}).click();
+      await page.getByRole("button",{name:tool,exact:true}).click();
+      const dialog = page.getByRole("dialog",{name:"编辑视频"});
+      if (tool==="补帧") await dialog.getByLabel("目标帧率").selectOption("48");
+      await dialog.getByRole("button",{name:"保存到画布"}).click();
+      await expect(dialog).toHaveCount(0,{timeout:30000});
+      const result = async () => (await read()).document.nodes.find(n=>!before.has(n.id)&&n.type==="video")?.media_id;
+      await expect.poll(result).toBeTruthy();
+      const artifact = join(temp,tool+".mp4");
+      await writeFile(artifact,await(await api.get("/media/"+await result())).body());
+      const info = JSON.parse(execFileSync("ffprobe",["-v","error","-select_streams","v:0","-show_entries","stream=width,height,avg_frame_rate","-of","json",artifact],{encoding:"utf8"})).streams[0];
+      if(tool==="补帧") assert.equal(info.avg_frame_rate,"48/1");
+      else assert.deepEqual([info.width,info.height],[384,240]);
+    }
     await pickFilm();
-    await page.getByRole("button", { name: "片段创作", exact: true }).click();
-    const extend = page.getByRole("button", { name: "向后延长", exact: true });
+    await page.getByRole("button", { name: "更多工具", exact: true }).click();
+    const extend = page.getByRole("button", { name: "视频延长", exact: true });
     if (await extend.isEnabled()) {
       await extend.click();
       const player = page.locator(".cv-dialog video").last();
@@ -215,10 +247,11 @@ export async function verifyCanvasClip(
         .toBe(true);
       await page.keyboard.press("Escape");
       await pickFilm();
-      await page.getByRole("button", { name: "片段创作", exact: true }).click();
+    } else {
+      await page.getByRole("button",{name:"更多工具",exact:true}).click();
     }
     const reshootButton = page.getByRole("button", {
-      name: "片段重拍",
+      name: "局部重拍",
       exact: true,
     });
     if (await reshootButton.isEnabled()) {
@@ -255,7 +288,8 @@ export async function verifyCanvasClip(
       );
     }
     await pickFilm();
-    await page.getByRole("button", { name: "素材拆解", exact: true }).click();
+    await film.click({button:"right",position:{x:20,y:20}});
+    await page.locator(".wb-context-media summary").click();
     await page.getByRole("button", { name: "拉片", exact: true }).click();
     const study = page.getByRole("dialog", { name: "视频拉片" });
     await study.getByLabel("采样帧数").selectOption("4");
@@ -282,8 +316,8 @@ export async function verifyCanvasClip(
     await page.keyboard.press("Escape");
     await page.keyboard.press("Shift+1");
     await film.click({ position: { x: 20, y: 20 } });
-    await page.getByRole("button", { name: "音频编辑", exact: true }).click();
-    await page.getByRole("button", { name: "音频分离", exact: true }).click();
+    await page.getByRole("button", { name: "声音分离", exact: true }).click();
+    await page.getByRole("button", { name: "分离音频", exact: true }).click();
     const edit = page.getByRole("dialog", { name: "编辑视频" });
     await edit.getByRole("button", { name: "保存到画布" }).click();
     await expect(edit).toHaveCount(0, { timeout: 30000 });
@@ -294,11 +328,23 @@ export async function verifyCanvasClip(
     await expect.poll(output).toBeTruthy();
     const audio = await api.get("/media/" + (await output()));
     assert.equal((await audio.body()).subarray(0, 4).toString(), "RIFF");
+    const stems: Buffer[] = [];
+    for (const stem of ["voice","background"]) {
+      const response = await api.post(path,{headers,data:{output:"audio",audioStem:stem}});
+      assert.equal(response.status(),200);
+      const file = join(temp,stem+".wav");
+      await writeFile(file,await response.body());
+      stems.push(execFileSync("ffmpeg",["-v","error","-i",file,"-t","1","-ac","1","-ar","8000","-f","s16le","pipe:1"]));
+    }
+    assert.equal(stems[1].length,16000);
+    assert.ok(stems[1].some(sample=>sample!==0),"单声道的背景音仍然可听");
+    assert.ok(!stems[0].equals(stems[1]),"提取的人声与背景音应有不同波形");
     await page.locator(".canvas-workspace").focus();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Shift+1");
     await film.click({ position: { x: 20, y: 20 } });
-    await page.getByRole("button", { name: "专业剪辑", exact: true }).click();
+    await film.click({button:"right",position:{x:20,y:20}});
+    await page.locator(".wb-context-media summary").click();
     await page.getByRole("button", { name: "在多轨编辑器中打开" }).click();
     const tracks = page.getByRole("region", { name: "多轨时间线" });
     const clip = tracks.getByRole("button", { name: /双色短片/ });

@@ -208,7 +208,7 @@ export function PanoramaView({ media, save }: Props) {
   );
 }
 
-function waitMedia(v: HTMLVideoElement, event: string, signal: AbortSignal) {
+export function waitMedia(v: HTMLVideoElement, event: string, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout>;
     const clear = () => {

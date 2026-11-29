@@ -108,6 +108,7 @@ export type CanvasNode = {
   dialogue_lines?: DialogueLine[];
   parent_id?: string | null;
   stack_collapsed?: boolean;
+  edit_template?: boolean;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;

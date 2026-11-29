@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,stageRatios,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake} from "@fumiao/web-compat/canvas-workbench";
+import {emptyStage,stageRatios,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {directorTools,toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -178,10 +178,12 @@ import { ClipTools, type ClipMenuName } from "./workbench/ClipTools";
 import { ClipEditor, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
 import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
-import { ImageCreationTools, type ImageRecipe, type ImageToolGroup } from "./workbench/ImageCreationTools";
-import { copyRaster, png } from "./workbench/raster-edit";
+import { legacyImageRecipes, type ImageRecipe } from "./workbench/ImageCreationTools";
+import { FinishedMediaTools, imageRecipes, type FinishedMenu } from "./workbench/FinishedMediaTools";
+import type { GuidedTool, PreparedImage } from "./workbench/GuidedImageEdit";
+import { loadRaster, copyRaster, png } from "./workbench/raster-edit";
 import { SaveSelection } from "./SaveSelection";
-import { captureFrame } from "./videoFrame";
+import { captureFrame, captureEndpoint } from "./videoFrame";
 import { AssetManager, type AssetAction } from "./workbench/AssetManager";
 import { VideoThumb } from "./VideoThumb";
 import { canvasVideoThumbnails } from "./videoThumbnails";
@@ -196,6 +198,8 @@ import {
   studioFingerprint,
 } from "./performance";
 
+const GuidedImageEdit=dynamic(()=>import("./workbench/GuidedImageEdit").then(m=>m.GuidedImageEdit),{ssr:false});
+const PoseCapture=dynamic(()=>import("./workbench/PoseCapture").then(m=>m.PoseCapture),{ssr:false});
 const CutoutEditor = dynamic(()=>import("./workbench/CutoutEditor"),{ssr:false});
 const Filmstrip = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.Filmstrip),{ssr:false});
 const PanoramaView = dynamic(()=>import("./workbench/FrameStudy").then(m=>m.PanoramaView),{ssr:false});
@@ -289,11 +293,13 @@ function Modal({
   children,
   onClose,
   wide = false,
+  onCanvas = false,
 }: {
   title: string;
   children: React.ReactNode;
   onClose: () => void;
   wide?: boolean;
+  onCanvas?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -302,7 +308,7 @@ function Modal({
   return (
     <dialog
       ref={ref}
-      className={"cv-dialog " + (wide ? "wide" : "")}
+      className={"cv-dialog " + (wide ? "wide " : "") + (onCanvas ? "wb-oncanvas" : "")}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
@@ -908,7 +914,7 @@ export function CanvasWorkspace({
     } | null>(null);
   const [menu, setMenu] = useState<
       | "project"
-      | ClipMenuName | ImageToolGroup | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools"
+      | ClipMenuName | FinishedMenu | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools"
       | "zoom" | "toolbox" | "more" | "summary" | "info" | "share"
       | "format"
       | "model"
@@ -1123,6 +1129,8 @@ export function CanvasWorkspace({
     return () => { active = false; };
   }, [hasLegacyReferences, project.workspace, legacyReadAttempt]);
   const current = single ? resolveNodeFromIndex(single, runsByNode) : null;
+  const finishedKind=current?.media && single && !single.workbench && (single.type==="image"||single.type==="video") ? single.type : null;
+  const editTemplate=finishedKind==="image" && single ? doc.value.document.nodes.find(n=>n.edit_template&&n.media_id&&doc.value.document.edges.some(e=>e.source===n.id&&e.target===single.id)):undefined;
   const completedVersions = current?.list.filter((job) => job.status === "done" && job.result) ?? [];
   const shotIds = doc.value.document.shots ?? [];
   const availableModel = useCallback(
@@ -1177,6 +1185,7 @@ export function CanvasWorkspace({
     Object.keys(studio.video_models || {}).find(availableModel) || "";
   const videoReferenceModel = Object.keys(studio.video_models || {}).find(id=>availableModel(id) &&
     (studio.model_forms[id]?.references?.counts?.video??0)>0);
+  const imageReferenceModel=[defaultImageModel,...Object.keys(studio.images.models||{})].find(id=>availableModel(id)&&(studio.model_forms[id]?.references?.max??0)>0&&(studio.model_forms[id]?.references?.counts?.image??1)>0);
   const imagesEnabled = Object.keys(studio.images.models || {}).some(availableModel);
   const rawModelChoices = Object.entries(single?.type==='image' ? studio.images.models || {} : studio.video_models || {}).filter(([model])=>availableModel(model));
   const requestedModel = single?.params.model || (single?.type === 'image' ? (defaultImageModel || 'gpt-image-2.6-sunburst') : defaultVideoModel);
@@ -1660,7 +1669,9 @@ export function CanvasWorkspace({
     const list = doc.value.document.edges.map((e) => {
       const isSelected = selectedEdgeSet.has(e.id);
       const source = stackOwners.get(e.source) ?? e.source, target = stackOwners.get(e.target) ?? e.target;
-      const sourceHandle = source === e.source ? e.sourcePort : undefined, targetHandle = target === e.target ? e.targetPort : undefined;
+      const sourceHandle = source === e.source ? e.sourcePort : undefined;
+      // Baked motion and panorama inputs share the director node's visible handle.
+      const targetHandle = target === e.target && e.targetPort !== "motion" ? e.targetPort : undefined;
       const hidden = !showEdges || source === target;
       const prev = prevCache.get(e.id);
       if (
@@ -1934,11 +1945,7 @@ export function CanvasWorkspace({
       if (recipe && type === "image") {
         node.title = recipe.title;
         node.prompt = recipe.prompt;
-        const ids = [defaultImageModel,...Object.keys(studio.images.models || {})];
-        const supportsSource = (id:string) => availableModel(id) &&
-          (studio.model_forms[id]?.references?.max ?? 0) > 0 &&
-          (studio.model_forms[id]?.references?.counts?.image ?? 1) > 0;
-        node.params.model = ids.find(supportsSource) ?? node.params.model;
+        node.params.model = imageReferenceModel ?? node.params.model;
         if (recipe.title === "720° 全景图" && studio.ratios.includes("2:1")) node.params.ratio="2:1";
       }
       const selectedForm = studio.model_forms[node.params.model];
@@ -2177,6 +2184,14 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
+  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool;viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const activeGuide=useRef(guided);
+  activeGuide.current=guided;
+  const [poseInput,setPoseInput]=useState<{source:CanvasNode;media:string}|null>(null);
+  const [suggestion,setSuggestion]=useState<{id:string;text:string}>();
+  const visualReading=useRef<AbortController|null>(null);
+  useEffect(()=>()=>visualReading.current?.abort(),[project.id,single?.id]);
+  const mediaActionBusy=useRef(false);
   const [cutout,setCutout] = useState<{source:CanvasNode;media:string;layers:boolean}|null>(null);
   function openCutout(layers:boolean) {
     if(single && current?.media)setCutout({source:single,media:current.media,layers});
@@ -2260,7 +2275,7 @@ export function CanvasWorkspace({
     const placement=freePosition(graph.nodes,source.x+source.width+90,source.y,760,240);
     Object.assign(reference,placement,{title:source.title.slice(0,50)+" · "+request.start.toFixed(1)+"–"+request.end.toFixed(1)+" 秒",media_id:asset.id,use_media:true,generation_mode:"omni_ref"});
     const target=newNode("video",reference.x+reference.width+100,reference.y,1);
-    target.title=source.title.slice(0,70)+" · 重拍";target.prompt=request.prompt;target.generation_mode="omni_ref";
+    target.title=source.title.slice(0,60)+" · "+(clipEdit?.tool==="片段重拍"?"重拍":clipEdit?.tool||"编辑");target.prompt=request.prompt;target.generation_mode="omni_ref";
     target.params.model=videoReferenceModel;
     const form=studio.model_forms[videoReferenceModel];
     target.params.seconds=Number(form?.fields.seconds?.default??target.params.seconds);
@@ -2268,6 +2283,363 @@ export function CanvasWorkspace({
     doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,reference,target],edges:[...d.document.edges,
       {id:crypto.randomUUID(),source:source.id,target:reference.id},{id:crypto.randomUUID(),source:reference.id,target:target.id}]}}));
     setClipEdit(null);selectOne(target.id);requestAnimationFrame(()=>reveal(target));
+  }
+  function ensureDerivedRoom(source: string, nodes: number, edges: number) {
+    const graph = doc.ref.current.document;
+    if (!graph.nodes.some((n) => n.id === source))
+      throw new Error("来源节点已移除");
+    if (
+      graph.nodes.length + nodes > canvasNodeLimit ||
+      graph.edges.length + edges > canvasEdgeLimit
+    )
+      throw new Error("画布容量不足，请先整理节点或连线");
+    return graph;
+  }
+  async function saveGuided(prepared: PreparedImage) {
+    if (!guided) return;
+    const { source, tool } = guided;
+    const count = prepared.prompt && prepared.file ? 2 : 1;
+    ensureDerivedRoom(source.id, count, count);
+    const asset = prepared.file
+      ? await importWorkbenchFile(prepared.file)
+      : undefined;
+    if (!aliveRef.current || activeGuide.current !== guided) return;
+    const g = ensureDerivedRoom(source.id, count, count);
+    if (!prepared.prompt) {
+      if (asset)
+        placeDerived(
+          source,
+          asset,
+          prepared,
+          source.title.slice(0, 65) + " · " + tool,
+        );
+      setGuided(null);
+      return;
+    }
+    const model = imageReferenceModel || defaultImageModel || "";
+    const h = Math.max(
+      80,
+      Math.min(300, Math.round((320 * prepared.height) / prepared.width)),
+    );
+    const spot = freePosition(
+      g.nodes,
+      source.x + source.width + 110,
+      source.y,
+      770,
+      Math.max(320, h),
+    );
+    const guide = asset
+      ? {
+          ...newNode("image", spot.x, spot.y, 1),
+          width: 320,
+          height: h,
+          title: source.title.slice(0, 60) + " · 编辑模板",
+          media_id: asset.id,
+          use_media: true,
+          edit_template: true,
+        }
+      : undefined;
+    const target = newNode("image", spot.x + (guide ? 430 : 0), spot.y, 1);
+    target.title = source.title.slice(0, 60) + " · " + tool;
+    target.prompt = prepared.prompt;
+    target.params.model = model;
+    const form = studio.model_forms[model];
+    const options = (form?.fields.ratio?.enum ?? [])
+      .map(String)
+      .filter((r) => /^\d+:\d+$/.test(r));
+    const ratios = options.length
+      ? options
+      : studio.ratios.filter((r) => /^\d+:\d+$/.test(r));
+    const distance = (r: string) => {
+      const [w, h] = r.split(":").map(Number);
+      return Math.abs(Math.log(((w / h) * prepared.height) / prepared.width));
+    };
+    if (ratios.length)
+      target.params.ratio = ratios.reduce((a, b) =>
+        distance(a) < distance(b) ? a : b,
+      );
+    if (published(model) && form) {
+      const { seconds: _duration, ...defaults } = normalizeForm(form, {
+        ratio: target.params.ratio,
+      });
+      target.extra_params = defaults;
+    }
+    doc.change((d) => ({
+      ...d,
+      document: {
+        ...d.document,
+        nodes: [...d.document.nodes, ...(guide ? [guide] : []), target],
+        edges: [
+          ...d.document.edges,
+          ...(guide
+            ? [{ id: crypto.randomUUID(), source: source.id, target: guide.id }]
+            : []),
+          {
+            id: crypto.randomUUID(),
+            source: guide?.id ?? source.id,
+            target: target.id,
+          },
+        ],
+      },
+    }));
+    setGuided(null);
+    selectOne(target.id);
+    requestAnimationFrame(() => reveal(target));
+  }
+  function savePose(stage: Stage) {
+    if (!poseInput) return;
+    const g = ensureDerivedRoom(poseInput.source.id, 1, 1),
+      source = poseInput.source;
+    const spot = freePosition(
+        g.nodes,
+        source.x + source.width + 110,
+        source.y,
+        320,
+        320,
+      ),
+      node = newNode("image", spot.x, spot.y, 1);
+    node.title = source.title.slice(0, 60) + " · 动作捕捉";
+    node.workbench = { kind: "director", scene: stage };
+    doc.change((d) => ({
+      ...d,
+      document: {
+        ...d.document,
+        nodes: [...d.document.nodes, node],
+        edges: [
+          ...d.document.edges,
+          {
+            id: crypto.randomUUID(),
+            source: source.id,
+            target: node.id,
+            targetPort: "motion",
+          },
+        ],
+      },
+    }));
+    selectOne(node.id);
+    setPoseInput(null);
+    setWorkbenchId(node.id);
+  }
+  function unavailableFinished(label: string) {
+    if (
+      (label === "局部重拍" ||
+        label === "视频编辑" ||
+        label === "视频抠像" ||
+        label === "字幕擦除") &&
+      !videoReferenceModel
+    )
+      return "当前工作区没有支持视频参考的模型";
+    if (
+      label === "视频延长" &&
+      single &&
+      !resolveNodeTailContinuation(single, current?.run)
+    )
+      return "当前工作区没有可用于续接的视频模型";
+    if (label === "下载" && !canDownloadSelected) return "没有可下载的素材";
+    if (label === "动态海报" && !defaultVideoModel)
+      return "当前工作区没有可用的视频模型";
+    return undefined;
+  }
+  async function finishedAction(label: string) {
+    if (!single || !current?.media || mediaActionBusy.current) return;
+    const source = single,
+      media = current.media;
+    if (label === "全屏" || label === "自定义") {
+      contextValue.preview(source);
+      return;
+    }
+    if (label === "下载") {
+      await downloadNodes();
+      return;
+    }
+    if (label === "替换内容") {
+      openImagePicker(source.id);
+      return;
+    }
+    if (label === "复制副本") {
+      paste(true);
+      return;
+    }
+    if (label === "颜色标签") {
+      setMenu("colors");
+      return;
+    }
+    if (label === "删除节点") {
+      removeSelected();
+      return;
+    }
+    if (label === "图层分离" || label === "抠图") {
+      openCutout(label === "图层分离");
+      return;
+    }
+    if (label === "裁剪与旋转" || label === "标注") {
+      openImageEdit(label === "标注" ? "draw" : "crop");
+      return;
+    }
+    if (label === "宫格切分") {
+      setGridCropTarget({
+        nodeId: source.id,
+        mediaId: media,
+        layout: "3x3",
+        independent: true,
+      });
+      return;
+    }
+    if (label === "全景" || label === "拉片") {
+      setFrameStudy({
+        source,
+        media,
+        kind: label === "全景" ? "panorama" : "filmstrip",
+      });
+      return;
+    }
+    if (label === "在多轨编辑器中打开" || label === "在图层编辑器中打开") {
+      addTool(label === "在图层编辑器中打开" ? "layers" : "timeline", undefined, [
+        source,
+      ]);
+      return;
+    }
+    if (label === "视频延长") {
+      setFrameError("");
+      setPreview({ node: source, media, run: current.run, tail: true });
+      return;
+    }
+    if (label === "深度动作捕捉") {
+      setPoseInput({ source, media });
+      return;
+    }
+    if (label === "首帧" || label === "尾帧" || label === "应用重绘结果") {
+      mediaActionBusy.current = true;
+      try {
+        ensureDerivedRoom(source.id, 1, 1);
+        if (label === "应用重绘结果" && editTemplate?.media_id) {
+          const [template, result] = await Promise.all([
+            loadRaster(editTemplate.media_id),
+            loadRaster(media),
+          ]);
+          const c = document.createElement("canvas");
+          c.width = template.naturalWidth;
+          c.height = template.naturalHeight;
+          const ctx = c.getContext("2d")!;
+          ctx.drawImage(result, 0, 0, c.width, c.height);
+          ctx.drawImage(template, 0, 0);
+          const asset = await importWorkbenchFile(
+            new File([await png(c)], source.title + " · 合成.png", {
+              type: "image/png",
+            }),
+          );
+          if (aliveRef.current) {
+            ensureDerivedRoom(source.id, 1, 1);
+            placeDerived(source, asset, c, source.title.slice(0, 65) + " · 合成");
+          }
+        } else {
+          const shot = await captureEndpoint(media, label === "尾帧");
+          if (!aliveRef.current) return;
+          const asset = await importWorkbenchFile(shot.file);
+          if (aliveRef.current) {
+            ensureDerivedRoom(source.id, 1, 1);
+            placeDerived(
+              source,
+              asset,
+              shot,
+              source.title.slice(0, 65) + " · " + label,
+            );
+          }
+        }
+      } finally {
+        mediaActionBusy.current = false;
+      }
+      return;
+    }
+    const prompts: Record<string, string> = {
+      电影级镜头设计:
+        "结合选中素材设计三个电影镜头，分别说明景别、焦距、运镜和光位。",
+      提示词反推:
+        "分析选中图片的主体、构图、光线、风格和镜头，写成可复用的提示词。",
+      视频反解: "分析选中视频的场景、动作、镜头和节奏，给出按镜头拆解的提示词。",
+      来点灵感: "围绕选中素材，给出三种不同的后续创作方向。",
+    };
+    if (prompts[label]) {
+      visualReading.current?.abort();
+      const reading = new AbortController();
+      visualReading.current = reading;
+      setAssistantMounted(true);
+      setAssistantOpen(true);
+      let text = prompts[label];
+      if (source.type === "image" || source.type === "video") {
+        notify("正在分析选中素材…");
+        try {
+          const { describeCanvasMedia } =
+            await import("./workbench/media-observations");
+          text +=
+            "\n\n" +
+            (await describeCanvasMedia(media, source.type, reading.signal));
+        } catch (e) {
+          if (!reading.signal.aborted) notify("无法读取画面，已保留节点上下文");
+        }
+      }
+      if (!reading.signal.aborted && aliveRef.current)
+        setSuggestion({ id: crypto.randomUUID(), text });
+      return;
+    }
+    if (source.type === "video") {
+      const mapped: Record<string, ClipEdit["tool"]> = {
+        局部重拍: "片段重拍",
+        视频修剪: "截取",
+        分离音频: "音频分离",
+      };
+      setClipEdit({
+        kind: "video",
+        nodeId: source.id,
+        media,
+        title: source.title,
+        tool: mapped[label] ?? (label as ClipEdit["tool"]),
+      });
+      return;
+    }
+    if (
+      ["智能改图", "消除笔", "扩图", "智能多尺寸", "图片调色", "超清"].includes(
+        label,
+      )
+    ) {
+      setGuided({
+        source,
+        media,
+        tool: label as GuidedTool,
+        viewport: flow.getViewport(),
+      });
+      const zoom = Math.min(
+        2,
+        (windowSize.w * 0.78) / source.width,
+        (windowSize.h * 0.46) / source.height,
+      );
+      void flow.setViewport(
+        {
+          x: windowSize.w / 2 - (source.x + source.width / 2) * zoom,
+          y: windowSize.h * 0.43 - (source.y + source.height / 2) * zoom,
+          zoom,
+        },
+        cameraMotion(),
+      );
+      return;
+    }
+    const prompt = imageRecipes[label] ?? legacyImageRecipes[label];
+    if (prompt) {
+      if (label === "动态海报") {
+        const node = add("video", source.id);
+        if (node) edit(node.id, { title: label, prompt });
+      } else
+        add(
+          "image",
+          source.id,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          [source.id],
+          { title: label, prompt },
+        );
+    }
   }
   async function splitImageGrid(rows: number, cols: number) {
     if (!gridCropTarget || splittingGrid.current) return;
@@ -2443,13 +2815,13 @@ export function CanvasWorkspace({
         if (selected.length) focusNodes(selected);
       } else if (mod && e.key === "1") {
         e.preventDefault();
-        void flow.zoomTo(1);
+        void flow.zoomTo(1,cameraMotion());
       } else if (mod && ["+", "="].includes(e.key)) {
         e.preventDefault();
-        void flow.zoomIn();
+        void flow.zoomIn(cameraMotion());
       } else if (mod && e.key === "-") {
         e.preventDefault();
-        void flow.zoomOut();
+        void flow.zoomOut(cameraMotion());
       } else if (e.key.toLowerCase() === "v") setHand(false);
       else if (e.key.toLowerCase() === "h") setHand(true);
     };
@@ -3015,9 +3387,9 @@ export function CanvasWorkspace({
     guardedTransition({ kind: "navigate", path: url });
   const openCredits = () => void closeAndLeave("/studio?settings=credits");
   const showComposer =
-    single && !single.workbench && ["image", "video"].includes(single.type) && !editing;
-  const composerOpen = isCanvasComposerOpen(single, editing);
-  const selectionToolbarOpen = hasCanvasSelectionToolbar(single, editing);
+    single && !single.workbench && ["image", "video"].includes(single.type) && !editing && !guided;
+  const composerOpen = !guided && isCanvasComposerOpen(single, editing);
+  const selectionToolbarOpen = !guided && hasCanvasSelectionToolbar(single, editing);
   const mobileMiniMap = windowSize.w <= 760 && composerOpen;
   const historyState = useMemo(
     () =>
@@ -3253,6 +3625,7 @@ export function CanvasWorkspace({
       ref={workspaceRef}
       className="canvas-workspace"
       data-surface={surface}
+      data-image-editing={guided ? "" : undefined}
       data-arranging={arranging || undefined}
       data-graph-hidden={!graphVisible || undefined}
       data-composer-open={composerOpen ? "true" : "false"}
@@ -3743,19 +4116,15 @@ export function CanvasWorkspace({
           </div>
         </div>
       )}
-      {single && !editing && (
-        <div className="selection-toolbar" ref={measureToolbar} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
-          {(single.type==="video" || single.type==="audio") && current?.media && <ClipTools video={single.type==="video"} menu={menu} toggle={setMenu}
-            reshoot={!!videoReferenceModel} continuation={single.type==="video" && !!resolveNodeTailContinuation(single,current.run)} action={a=>{
-              setMenu(null);
-              if(a==="抽帧"){contextValue.preview(single);return}
-              if(a==="拉片"){setFrameStudy({source:single,media:current.media!,kind:"filmstrip"});return}
-              if(a==="向后延长"){setFrameError("");setPreview({node:single,media:current.media!,run:current.run,tail:true});return}
-              if(a==="在多轨编辑器中打开"){addTool("timeline",undefined,[single]);return}
-              setClipEdit({nodeId:single.id,title:single.title,media:current.media!,kind:single.type==="video"?"video":"audio",tool:a});
-            }}/>}
-          {single.type === "image" && current?.media && <ImageCreationTools menu={menu} toggle={setMenu}
-            apply={recipe=>add("image",single.id,undefined,undefined,undefined,undefined,[single.id],recipe)}/>}
+      {single && !editing && !guided && (
+        <div className="selection-toolbar" ref={measureToolbar} role="toolbar" aria-label="节点操作" data-finished={finishedKind||undefined} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
+          {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu}
+            unavailable={unavailableFinished} act={label=>{void finishedAction(label).catch(e=>notify((e as Error).message))}}/>}
+          {single.type==="audio"&&current?.media&&<ClipTools menu={menu} toggle={setMenu} action={a=>{
+            setMenu(null);if(a==="在多轨编辑器中打开"){addTool("timeline",undefined,[single]);return}
+            setClipEdit({nodeId:single.id,title:single.title,media:current.media!,kind:"audio",tool:a as ClipEdit["tool"]});
+          }}/>}
+          {!finishedKind&&<>
           <IconButton
             icon={Copy}
             label="复制副本"
@@ -3767,6 +4136,7 @@ export function CanvasWorkspace({
             onClick={() => focusNodes([single.id])}
           />
           {single.workbench&&<IconButton icon={toolIcons[single.workbench.kind]} label={"打开"+workbenchNames[single.workbench.kind]} onClick={()=>setWorkbenchId(single.id)}/>}
+          </>}
           {scriptSourceJump(single) && (
             <IconButton
               icon={BookOpen}
@@ -3777,7 +4147,7 @@ export function CanvasWorkspace({
               }}
             />
           )}
-          <span className="menu-trigger">
+          {!finishedKind&&<><span className="menu-trigger">
             <IconButton
               icon={Palette}
               label="颜色标签"
@@ -3787,30 +4157,9 @@ export function CanvasWorkspace({
           {canDownloadSelected && (
             <IconButton icon={Download} label="下载" onClick={downloadNodes} />
           )}
-          <IconButton icon={Trash2} label="删除节点" onClick={removeSelected} />
+          <IconButton icon={Trash2} label="删除节点" onClick={removeSelected} /></>}
           {single.type === "image" && current?.media && shots.length > 0 && (
             <IconButton icon={Link2} label="应用参考图到镜头" onClick={() => openSharedReference(single.id)} />
-          )}
-          {single.type === "image" && current?.media && <span className="menu-trigger wb-image-trigger">
-            <button aria-label="图片编辑" aria-expanded={menu==="image-tools"} onClick={() => setMenu(menu==="image-tools"?null:"image-tools")}><Crop size={16}/>编辑<ChevronDown size={12}/></button>
-            {menu === "image-tools" && <div className="cv-menu wb-image-menu">
-              <button onClick={() => openImageEdit("crop")}><Crop size={16}/>裁剪</button>
-              <button onClick={() => openImageEdit("draw")}><Pencil size={16}/>标注</button>
-              <button onClick={() => openImageEdit("rotate")}><RotateCw size={16}/>旋转</button>
-              <button onClick={() => {setGridCropTarget({nodeId:single.id,mediaId:current.media!,layout:"3x3",independent:true});setMenu(null);}}><LayoutGrid size={16}/>宫格切分</button>
-              <button onClick={()=>openCutout(false)}><Crop size={15}/>抠图</button>
-              <button onClick={()=>openCutout(true)}><Layers size={15}/>图层分离</button>
-              <button onClick={()=>{setFrameStudy({source:single,media:current.media!,kind:"panorama"});setMenu(null)}}><Maximize size={15}/>全景取景</button>
-              <button onClick={()=>addTool("layers",undefined,[single])}><Layers size={15}/>在图层编辑器中打开</button>
-              <button onClick={()=>addTool("timeline",undefined,[single])}><Film size={15}/>在多轨编辑器中打开</button>
-            </div>}
-          </span>}
-          {single.type === "image" && current?.media && (
-            <IconButton
-              icon={RefreshCw}
-              label="替换内容"
-              onClick={() => openImagePicker(single.id)}
-            />
           )}
           {completedVersions.length > 0 && (
               <span className="menu-trigger">
@@ -4644,6 +4993,18 @@ export function CanvasWorkspace({
               <div className="menu-divider"/>
               <button onClick={() => {actOnAssets("links",selected);setContext(null);}}><Link2 size={16}/>查看引用节点</button>
               <button onClick={chooseDestination}><FolderOpen size={16}/>保存到其他画布</button>
+              {finishedKind && <details className="wb-context-media" onToggle={e=>{
+                const box=e.currentTarget.closest<HTMLElement>(".context-menu");
+                if(box)box.style.top=Math.max(8,Math.min(context.y,windowSize.h-box.offsetHeight-8))+"px";
+              }}>
+                <summary>素材操作</summary>
+                <div>
+                  {(finishedKind==="image"
+                    ? [...(editTemplate?["应用重绘结果"]:[]),"替换内容","在图层编辑器中打开","在多轨编辑器中打开","颜色标签",...Object.keys(legacyImageRecipes).filter(k=>!Object.hasOwn(imageRecipes,k))]
+                    : ["拉片","光效","清晰度","旋转","倒放","倍速","在多轨编辑器中打开","颜色标签"]
+                  ).map(label=><button key={label} onClick={()=>{setContext(null);void finishedAction(label).catch(e=>notify((e as Error).message))}}>{label}</button>)}
+                </div>
+              </details>}
               <button disabled={!canDownloadSelected} onClick={downloadNodes}><Download size={16}/>下载</button>
             </>
           ) : (
@@ -4701,6 +5062,8 @@ export function CanvasWorkspace({
           <div className="dialog-actions"><button onClick={()=>{edit(stackGallery,{stack_collapsed:false});setStackGallery(null);}}>展开堆叠到画布</button></div>
         </Modal>;
       })()}
+      {guided&&<Modal title={guided.tool} wide onCanvas onClose={()=>{void flow.setViewport(guided.viewport,cameraMotion());setGuided(null)}}><GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} save={saveGuided}/></Modal>}
+      {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
       {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
         <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
@@ -4716,7 +5079,7 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal title={clipEdit.tool==="片段重拍"?"片段重拍":clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>setClipEdit(null)}>
+      {clipEdit && <Modal title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>setClipEdit(null)}>
         <ClipEditor clip={clipEdit} publish={(file,size,reshoot)=>{
           const source=doc.ref.current.document.nodes.find(n=>n.id===clipEdit.nodeId);
           if(!source) return Promise.reject(new Error("源节点已删除，请重新选择素材"));
@@ -5467,6 +5830,7 @@ export function CanvasWorkspace({
       )}
       {assistantMounted && <FloatingCanvasAgent portalHost={stageChatHost}
         visible={assistantOpen}
+        draftSuggestion={suggestion}
         runs={runById}
         onClose={() => { setAssistantOpen(false); requestAnimationFrame(() => assistantLauncher.current?.focus({preventScroll:true})); }}
         workspace={project.workspace}

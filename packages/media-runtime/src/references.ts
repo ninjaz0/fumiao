@@ -15,6 +15,7 @@ type Command = (
   timeout: number,
   signal: AbortSignal,
   failOnStderr?: boolean,
+  cwd?: string,
 ) => Promise<string>;
 /** A killed process is reaped before its slot and staging files are released. */
 export const mediaCommand: Command = (
@@ -23,10 +24,11 @@ export const mediaCommand: Command = (
   timeout,
   signal,
   failOnStderr,
+  cwd,
 ) =>
   new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], cwd });
     const output: Buffer[] = [];
     let size = 0,
       error: Error | undefined;
@@ -71,6 +73,11 @@ const numeric = (v: unknown) => {
   const value = Number(v);
   return Number.isFinite(value) ? value : 0;
 };
+export function canvasFrameRate(rational: unknown) {
+  const [numerator, denominator = 1] = String(rational ?? "").split("/").map(Number);
+  const fps = numerator / denominator;
+  return Number.isFinite(fps) && fps > 0 ? Math.min(60, roundDecimal(fps, 6)) : 24;
+}
 async function probe(path: string, signal: AbortSignal, command: Command) {
   try {
     const value = JSON.parse(
@@ -119,6 +126,8 @@ export async function normalizeReference(
 ): Promise<ReferenceResult> {
   const meta = await probe(input, signal, command);
   const reference=profile==="reference", min=reference?1.99:.08, max=reference?15.05:300.05;
+  const sideLimit = reference ? 1280 : 3840;
+  const fps = reference ? 24 : canvasFrameRate(meta.video?.avg_frame_rate);
   // Browser recordings can omit the duration header. Verify the transcoded output before storage.
   if ((reference || meta.seconds > 0) && (meta.seconds < min || meta.seconds > max))
     throw new ReferenceImportError(reference?"参考视频和音频的时长需为 2–15 秒":"画布素材的时长需在 5 分钟以内");
@@ -156,7 +165,7 @@ export async function normalizeReference(
       "-map",
       "0:a:0?",
       "-vf",
-      "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=24,setsar=1",
+      "scale=w='min("+sideLimit+",iw)':h='min("+sideLimit+",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps="+fps+",setsar=1",
       "-c:v",
       "libx264",
       "-preset",
@@ -203,7 +212,7 @@ export async function normalizeReference(
       );
     return {
       seconds: roundDecimal(result.seconds, 4),
-      fps: kind === "video" ? 24 : 0,
+      fps: kind === "video" ? canvasFrameRate(result.video?.avg_frame_rate ?? fps) : 0,
       has_audio: !!result.audio,
       w: result.video?.width || 0,
       h: result.video?.height || 0,

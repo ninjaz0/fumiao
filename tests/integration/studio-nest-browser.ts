@@ -918,11 +918,10 @@ export async function studioBrowser(
       "图片生成",
       "语音生成",
     ]);
-    const creationBox = await composerCreation.boundingBox();
-    const creationMenuBox = await composerPopover.boundingBox();
-    assert.ok(creationBox && creationMenuBox);
-    assert.ok(Math.abs(creationMenuBox.x - creationBox.x) <= 1);
-    assert.ok(Math.abs(creationMenuBox.width - creationBox.width) <= 1);
+    await expect.poll(async () => {
+      const [trigger, menu] = await Promise.all([composerCreation.boundingBox(),composerPopover.boundingBox()]);
+      return trigger && menu ? Math.max(Math.abs(menu.x-trigger.x),Math.abs(menu.width-trigger.width)) : Infinity;
+    }).toBeLessThanOrEqual(1);
     await expect(composerPopover.locator('[aria-selected="true"]')).not.toBeFocused();
     await page.keyboard.press("Escape");
     await expect(composerCreation).toBeFocused();
