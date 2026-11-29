@@ -91,7 +91,7 @@ async function probe(path: string, signal: AbortSignal, command: Command) {
           "-format_whitelist",
           formats,
           "-show_entries",
-          "format=duration:stream=codec_type,width,height,duration,avg_frame_rate:stream_disposition=attached_pic",
+          "format=format_name,duration:stream=codec_type,codec_name,width,height,duration,avg_frame_rate:stream_disposition=attached_pic",
           "-of",
           "json",
           path,
@@ -102,6 +102,8 @@ async function probe(path: string, signal: AbortSignal, command: Command) {
     );
     const streams: any[] = value.streams || [];
     return {
+      format: String(value.format?.format_name ?? ""),
+      streams,
       seconds: Math.max(
         numeric(value.format?.duration),
         ...streams.map((s) => numeric(s.duration)),
@@ -122,14 +124,14 @@ export async function normalizeReference(
   kind: ReferenceKind,
   signal: AbortSignal,
   command: Command = mediaCommand,
-  profile: "reference" | "canvas" = "reference",
+  profile: "reference" | "canvas" | "edited" = "reference",
 ): Promise<ReferenceResult> {
   const meta = await probe(input, signal, command);
   const reference=profile==="reference", min=reference?1.99:.08, max=reference?15.05:300.05;
   const sideLimit = reference ? 1280 : 3840;
   const fps = reference ? 24 : canvasFrameRate(meta.video?.avg_frame_rate);
   // Browser recordings can omit the duration header. Verify the transcoded output before storage.
-  if ((reference || meta.seconds > 0) && (meta.seconds < min || meta.seconds > max))
+  if ((profile !== "canvas" || meta.seconds > 0) && (meta.seconds < min || meta.seconds > max))
     throw new ReferenceImportError(reference?"参考视频和音频的时长需为 2–15 秒":"画布素材的时长需在 5 分钟以内");
   if (kind === "video" && !meta.video)
     throw new ReferenceImportError("请选择包含画面的视频文件");
@@ -144,6 +146,7 @@ export async function normalizeReference(
     "-v",
     "error",
     "-nostdin",
+    ...(profile === "edited" ? ["-xerror"] : []),
     "-y",
     "-protocol_whitelist",
     "file,pipe",
@@ -158,7 +161,31 @@ export async function normalizeReference(
     "-map_chapters",
     "-1",
   ];
-  if (kind === "video")
+  if (profile === "edited") {
+    if (kind === "audio") {
+      if (meta.format !== "wav" || meta.streams.length !== 1 || meta.audio?.codec_name !== "pcm_s16le")
+        throw new ReferenceImportError("请选择画布剪辑生成的 PCM WAV 音频");
+      args.push("-map", "0:a:0", "-c:a", "copy");
+    } else {
+      const video = meta.video;
+      const validStreams = meta.streams.every(stream => stream === video ||
+        (stream.codec_type === "audio" && ["aac", "alac"].includes(stream.codec_name)));
+      if (!meta.format.split(",").includes("mp4") || video?.codec_name !== "h264" || !validStreams ||
+          !(video.width >= 2 && video.height >= 2 && Math.max(video.width, video.height) <= 8192 &&
+            video.width * video.height <= 16_777_216))
+        throw new ReferenceImportError("请选择画布剪辑生成的 MP4 视频");
+      // Stream copy does not detect damaged frames. Decode the mapped streams before retaining their native bytes.
+      try {
+        await command("ffmpeg", ["-v", "error", "-nostdin", "-xerror", "-err_detect", "explode",
+          "-protocol_whitelist", "file", "-format_whitelist", "mov", "-threads", "2", "-i", input,
+          "-t", String(max + .5), "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"], 180000, signal, true);
+      } catch {
+        signal.throwIfAborted();
+        throw new ReferenceImportError("无法解码画布剪辑视频");
+      }
+      args.push("-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-movflags", "+faststart");
+    }
+  } else if (kind === "video")
     args.push(
       "-map",
       "0:v:0",
@@ -206,7 +233,8 @@ export async function normalizeReference(
     }
     const result = await probe(output, signal, command),
       size = (await stat(output)).size;
-    if (result.seconds < min || result.seconds > max || size > 64 << 20)
+    if (result.seconds < min || result.seconds > max || size > 64 << 20 ||
+        (profile === "edited" && Math.abs(result.seconds - meta.seconds) > 0.25))
       throw new ReferenceImportError(
         "参考素材超过时长或大小限制，请先裁短后上传",
       );
@@ -256,13 +284,14 @@ export class ReferenceImporter {
     output: string,
     kind: ReferenceKind,
     signal: AbortSignal,
+    convert = this.convert,
   ) {
     signal.throwIfAborted();
     if (this.active >= this.concurrency && this.queue.length >= this.maxQueued)
       throw new ReferenceImportBusyError("Reference conversion queue is full");
     return new Promise<ReferenceResult>((resolve, reject) => {
       const job: Waiting = {
-        run: () => this.convert(input, output, kind, signal),
+        run: () => convert(input, output, kind, signal),
         signal,
         resolve,
         reject,
@@ -301,3 +330,6 @@ export class ReferenceImporter {
 export const referenceImporter = new ReferenceImporter();
 
 export const canvasMediaImporter = new ReferenceImporter(2, 16, (input, output, kind, signal) => normalizeReference(input, output, kind, signal, mediaCommand, "canvas"));
+
+export const importCanvasEdit = (input: string, output: string, kind: ReferenceKind, signal: AbortSignal) =>
+  canvasMediaImporter.import(input, output, kind, signal, (src, dest, type, abort) => normalizeReference(src, dest, type, abort, mediaCommand, "edited"));

@@ -60,6 +60,10 @@ export function GridSplitMenu({
     const observer = new ResizeObserver(position);
     observer.observe(popup);
     observer.observe(anchor);
+    const movement = new MutationObserver(position);
+    const workspace = anchor.closest(".canvas-workspace");
+    if (workspace) movement.observe(workspace, { attributes: true, attributeFilter: ["style"] });
+    movement.observe(anchor.parentElement!, { attributes: true, attributeFilter: ["style"] });
     window.addEventListener("resize", position);
     document.addEventListener("scroll", position, true);
     const escape = (e: KeyboardEvent) => {
@@ -71,6 +75,7 @@ export function GridSplitMenu({
     };
     document.addEventListener("keydown", escape, true);
     return () => {
+      movement.disconnect();
       observer.disconnect();
       window.removeEventListener("resize", position);
       document.removeEventListener("scroll", position, true);

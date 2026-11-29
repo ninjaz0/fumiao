@@ -19,12 +19,12 @@ import { capacity } from "@fumiao/platform/capacity.js";
 import { ensureDerivativeQueued } from "@fumiao/platform/derivatives.js";
 
 // Allow row filters, deflate overhead and PNG framing around an 8-bit RGBA board.
-const fusionPngOverhead = 1 << 20;
-const fusionPngBytes = fusionLimits.pixels * 4 + fusionPngOverhead;
+const canvasPngOverhead = 1 << 20;
+const canvasPngBytes = fusionLimits.pixels * 4 + canvasPngOverhead;
 const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
-const invalidFusionPng = "融合画板需要完整的单帧 PNG 图片";
+const invalidCanvasPng = "画布导出需要完整的单帧 PNG 图片";
 
-function staticFusionPng(bytes: Buffer) {
+function staticCanvasPng(bytes: Buffer) {
   let overhead = 8;
   for (let offset = 8; offset + 12 <= bytes.length;) {
     const length = bytes.readUInt32BE(offset);
@@ -33,7 +33,7 @@ function staticFusionPng(bytes: Buffer) {
     overhead += 12 + (kind === "IDAT" ? 0 : length);
     if (
       end > bytes.length ||
-      overhead > fusionPngOverhead ||
+      overhead > canvasPngOverhead ||
       kind === "acTL" || kind === "fcTL" || kind === "fdAT"
     ) return false;
     if (kind === "IEND") return end === bytes.length && bytes.subarray(offset).equals(pngEnd);
@@ -77,25 +77,25 @@ export class OriginalUploads {
     this.identity = new OriginalIdentity(p);
     this.media = new OriginalMedia(p);
   }
-  private async fusionPngInfo(path: string, signal: AbortSignal) {
+  private async canvasPngInfo(path: string, signal: AbortSignal) {
     const { width, height, mime } = await this.importer.inspectGeneratedPng(path, signal)
       .catch((error: unknown) => {
-        if (error instanceof ProviderImageError) throw new DomainError(400, invalidFusionPng);
+        if (error instanceof ProviderImageError) throw new DomainError(400, invalidCanvasPng);
         throw error;
       });
     const { size } = await stat(path);
     requireValue(
       width <= fusionLimits.maxSize && height <= fusionLimits.maxSize && width * height <= fusionLimits.pixels,
       400,
-      "融合画板超出图片尺寸限制",
+      "画布导出超出图片尺寸限制",
     );
-    requireValue(size <= width * height * 4 + fusionPngOverhead, 413, "融合画板 PNG 文件过大");
+    requireValue(size <= width * height * 4 + canvasPngOverhead, 413, "画布导出的 PNG 文件过大");
     return { w: width, h: height, size, mime, source_format: "PNG", converted: false, resized: false, first_frame: false };
   }
   private async staged(
     req: Request,
     res: Response,
-    mode: "reference" | "avatar" | "fusion-png",
+    mode: "reference" | "avatar" | "canvas-png",
     fn: (
       file: string,
       info: Awaited<ReturnType<ImageImporter["convert"]>>,
@@ -111,11 +111,11 @@ export class OriginalUploads {
     req.once("aborted", abort);
     res.once("close", abort);
     try {
-      const limits = { avatar: 5 << 20, reference: 16 << 20, "fusion-png": fusionPngBytes };
+      const limits = { avatar: 5 << 20, reference: 16 << 20, "canvas-png": canvasPngBytes };
       const input = await receive(req, directory, limits[mode]);
-      const output = mode === "fusion-png" ? input : join(directory, "converted");
-      const info = mode === "fusion-png"
-        ? await this.fusionPngInfo(input, controller.signal)
+      const output = mode === "canvas-png" ? input : join(directory, "converted");
+      const info = mode === "canvas-png"
+        ? await this.canvasPngInfo(input, controller.signal)
         : await this.importer.convert(input, output, mode, controller.signal);
       controller.signal.throwIfAborted();
       return await fn(output, info, directory);
@@ -165,13 +165,14 @@ export class OriginalUploads {
     return { workspace, provenance };
   }
   async asset(user: Actor, req: Request, res: Response) {
-    const fusion = new URL(req.originalUrl, "http://localhost").searchParams.get("kind") === "fusion-png";
-    if (fusion) {
+    const kind = new URL(req.originalUrl, "http://localhost").searchParams.get("kind");
+    const generatedPng = kind === "canvas-png" || kind === "fusion-png";
+    if (generatedPng) {
       await this.selection(this.p.db, user, req);
-      requireValue(req.is("image/png"), 400, invalidFusionPng);
+      requireValue(req.is("image/png"), 400, invalidCanvasPng);
     }
-    return this.staged(req, res, fusion ? "fusion-png" : "reference", async (file, info, directory) => {
-      if (!fusion) await this.selection(this.p.db, user, req);
+    return this.staged(req, res, generatedPng ? "canvas-png" : "reference", async (file, info, directory) => {
+      if (!generatedPng) await this.selection(this.p.db, user, req);
       const id = randomUUID(),
         key = randomUUID().replaceAll("-", "");
       await capacity(this.p.db, this.p.storage, info.size);
@@ -182,7 +183,7 @@ export class OriginalUploads {
         "空间不足，请先清理素材或作品",
       );
       const bytes = await readFile(file);
-      if (fusion) requireValue(staticFusionPng(bytes), 400, invalidFusionPng);
+      if (generatedPng) requireValue(staticCanvasPng(bytes), 400, invalidCanvasPng);
       try {
         await this.p.storage.put(id, bytes, info.mime);
         await this.p.db.transaction(async (sql) => {

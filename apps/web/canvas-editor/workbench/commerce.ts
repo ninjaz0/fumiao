@@ -73,8 +73,12 @@ export function useCommerceQuote(
     const settings = imageEditSettings(studio, id, refs, width, height, typeof size === "string" ? size : resolution);
     if (!selection.native4K) return settings;
     const nativeSize = /^(\d+)[x×](\d+)$/i.exec(String(settings.params.size ?? ""));
-    const delivers4K = String(settings.params.resolution ?? "").toUpperCase() === "4K" ||
-      (nativeSize && Math.max(Number(nativeSize[1]), Number(nativeSize[2])) >= 3840);
+    // Legacy quotes and saved runs can only carry a canonical canvas resolution.
+    // Published routes retain the provider's exact resolution or native pixel dimensions.
+    const delivers4K = settings.published
+      ? String(settings.params.resolution ?? "").toUpperCase() === "4K" ||
+        (nativeSize && Math.max(Number(nativeSize[1]), Number(nativeSize[2])) >= 3840)
+      : canvasResolution(settings.params.resolution) === "4K";
     return delivers4K ? settings : { ...settings, reason: "此模型不支持超清（4K）" };
   });
   const candidates = settings.flatMap(s => {

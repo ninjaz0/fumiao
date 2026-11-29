@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { verifyCanvasGridSplit, verifyLegacyGridCrop } from "./canvas-grid-split-path.js";
+import { verifyImageCrop } from "./canvas-media-crop-path.js";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyCanvasSelection(
@@ -163,12 +164,9 @@ export async function verifyCanvasSelection(
   await expect(gallery.getByRole("img", { name: "双色参考" })).toBeVisible();
   await expect(gallery.getByText(input.text, { exact: true })).toBeVisible();
   await gallery.getByRole("button", { name: "展开堆叠到画布" }).click();
-  await picture.click();
-  await page.getByRole("button", { name: "更多工具", exact: true }).click();
-  await page
-    .locator(".wb-image-menu")
-    .getByRole("button", { name: "裁剪与旋转" })
-    .click();
+  await picture.click({ button: "right", position: { x: 20, y: 20 } });
+  await menu.locator(".wb-context-media summary").click();
+  await menu.getByRole("button", { name: "编辑图片", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "编辑图片" });
   await editor.getByRole("button", { name: "旋转", exact: true }).click();
   await editor.getByRole("button", { name: "向右旋转 90°" }).click();
@@ -360,6 +358,7 @@ export async function verifyCanvasSelection(
   await expect(
     page.locator('.react-flow__node[data-id="' + edited.id + '"]'),
   ).toBeVisible();
+  await verifyImageCrop(page, image, () => read());
   await verifyLegacyGridCrop(page, await create("旧宫格分镜 " + stamp), headers, image);
   console.log(
     "PASS selection layout, stack drag and persistence, guarded cross-canvas copy, and rotated, cropped, annotated image pixels",

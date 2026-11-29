@@ -1,5 +1,5 @@
 import { orderedCanvasRefs } from "@fumiao/web-compat/canvas-references.js";
-import { canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports.js";
+import { isCanvasDerivedPort, canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
 import { edgeSpeechSettings } from "@fumiao/platform/tts/edge-plugin.js";
@@ -86,7 +86,7 @@ async function lockDirectorSourceJobs(sql: Sql, project: InputProject, document:
   const nodes = new Map(document.nodes.map((node) => [node.id, node]));
   const pinned = document.edges.flatMap((edge) => {
     const source = nodes.get(edge.source);
-    return edge.target === target.id && source?.active_job && !source.extension && !source.use_media &&
+    return edge.target === target.id && !isCanvasDerivedPort(edge.sourcePort) && source?.active_job && !source.extension && !source.use_media &&
       canvasSourceKind(source, edge.sourcePort) !== "text" ? [source] : [];
   });
   const flow = target.type === "video" ? target.params.flow_source_job : null;

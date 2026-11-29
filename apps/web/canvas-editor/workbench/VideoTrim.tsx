@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { Pause, Play } from "lucide-react";
 import { workspaceURL } from "../api";
-import { waitMedia } from "./FrameStudy";
+import { videoClock, VideoFilmstrip, videoTimeKey } from "./VideoFilmstrip";
 import "./video-trim.css";
 
 type Part = "start" | "end" | "head";
@@ -11,13 +11,8 @@ type Props = {
   publish(file: File, size: { width: number; height: number }): Promise<void>;
 };
 
-const frameCount = 9;
 const minSpan = 0.08;
 const labels: Record<Part, string> = { start: "修剪起点", end: "修剪终点", head: "播放头" };
-const clock = (s: number) => {
-  const seconds = Math.max(0, Math.floor(s));
-  return String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
-};
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
 
 export function VideoTrim({ media, title, publish }: Props) {
@@ -36,17 +31,11 @@ export function VideoTrim({ media, title, publish }: Props) {
   const [error, setError] = useState("");
   const [frameError, setFrameError] = useState("");
   const span = end - start;
-  const supported = duration >= minSpan && span >= minSpan - 1e-8 && span <= 300.05 && end <= 3600;
+  const supported = Math.round(span * 1_000_000) >= 80_000 && span <= 300.05 && end <= 3600;
   const percent = (n: number) => (duration ? n / duration * 100 : 0) + "%";
 
   useEffect(() => {
-    const controller = new AbortController();
-    const decoder = document.createElement("video");
-    decoder.preload = "auto";
-    decoder.muted = true;
-    decoder.playsInline = true;
     const preview = source.current;
-    setFrameError("");
     setError("");
     setBusy(false);
     if (preview && preview.readyState >= HTMLMediaElement.HAVE_METADATA) {
@@ -55,37 +44,14 @@ export function VideoTrim({ media, title, publish }: Props) {
       setDuration(0); setStart(0); setEnd(0); setHead(0); setPlaying(false);
     }
     activeDrag.current = null;
-    async function thumbnails() {
-      const loaded = waitMedia(decoder, "loadeddata", controller.signal);
-      decoder.src = url;
-      await loaded;
-      if (!Number.isFinite(decoder.duration) || !decoder.videoWidth || !decoder.videoHeight)
-        throw new Error("无法读取视频缩略图");
-      const frames = track.current?.querySelectorAll("canvas");
-      if (!frames) return;
-      for (const [index, frame] of Array.from(frames).entries()) {
-        const sought = waitMedia(decoder, "seeked", controller.signal);
-        decoder.currentTime = decoder.duration * (index + 0.5) / frames.length;
-        await sought;
-        controller.signal.throwIfAborted();
-        const ctx = frame.getContext("2d");
-        if (!ctx) throw new Error("无法绘制视频缩略图");
-        const scale = Math.max(frame.width / decoder.videoWidth, frame.height / decoder.videoHeight);
-        const width = decoder.videoWidth * scale, height = decoder.videoHeight * scale;
-        ctx.drawImage(decoder, (frame.width - width) / 2, (frame.height - height) / 2, width, height);
-      }
-    }
-    void thumbnails().catch(cause => {
-      if (!controller.signal.aborted) setFrameError(cause instanceof Error ? cause.message : "无法读取视频缩略图");
-    }).finally(() => {
-      decoder.removeAttribute("src");
-      decoder.load();
-    });
     return () => {
-      controller.abort();
       exporting.current?.abort();
       exporting.current = null;
       preview?.pause();
+      if (preview && !preview.isConnected) {
+        preview.removeAttribute("src");
+        preview.load();
+      }
     };
   }, [url]);
 
@@ -129,7 +95,7 @@ export function VideoTrim({ media, title, publish }: Props) {
     const video = source.current;
     if (!video || !duration || exporting.current) return;
     const [low, high] = bounds(part);
-    const seconds = clamp(Math.round(value * 100) / 100, low, high);
+    const seconds = value >= high ? high : value <= low ? low : clamp(Math.round(value * 100) / 100, low, high);
     video.pause();
     if (part === "start") setStart(seconds);
     if (part === "end") setEnd(seconds);
@@ -161,17 +127,8 @@ export function VideoTrim({ media, title, publish }: Props) {
   }
   function keys(e: KeyboardEvent<HTMLButtonElement>, part: Part, value: number) {
     const [low, high] = bounds(part);
-    const step = e.shiftKey ? 1 : 0.01;
-    let next: number;
-    switch (e.key) {
-      case "ArrowRight": case "ArrowUp": next = value + step; break;
-      case "ArrowLeft": case "ArrowDown": next = value - step; break;
-      case "PageUp": next = value + 0.1; break;
-      case "PageDown": next = value - 0.1; break;
-      case "Home": next = low; break;
-      case "End": next = high; break;
-      default: return;
-    }
+    const next = videoTimeKey(e.key, e.shiftKey, value, low, high);
+    if (next === undefined) return;
     e.preventDefault();
     e.stopPropagation();
     adjust(part, next);
@@ -200,7 +157,7 @@ export function VideoTrim({ media, title, publish }: Props) {
     try {
       const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
         method: "POST", credentials: "same-origin", signal: controller.signal,
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ output: "video", start, end }),
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ output: "video", start, end, preserveResolution: true }),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "视频修剪失败，请重试");
       const blob = await response.blob();
@@ -233,8 +190,7 @@ export function VideoTrim({ media, title, publish }: Props) {
     <div className="wb-trim-panel" aria-busy={busy}>
       <div className="wb-trim-strip" ref={track} role="group" aria-label="修剪时间轴"
         onPointerDown={press} onPointerMove={move} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}>
-        <div className="wb-trim-frames" aria-hidden="true">{Array.from({ length: frameCount }, (_, i) =>
-          <canvas key={i} width={120} height={80} />)}</div>
+        <VideoFilmstrip url={url} className="wb-trim-frames" onError={setFrameError}/>
         <i className="wb-trim-shade" style={{ left: 0, width: percent(start) }} />
         <i className="wb-trim-shade" style={{ left: percent(end), right: 0 }} />
         <i className="wb-trim-span" style={{ left: percent(start), width: percent(span) }} />
@@ -244,7 +200,7 @@ export function VideoTrim({ media, title, publish }: Props) {
       <div className="wb-trim-controls">
         <button className="wb-trim-play" type="button" aria-label={playing ? "暂停" : "播放"} disabled={!duration || busy}
           onClick={() => { void togglePlayback(); }}>{playing ? <Pause size={16}/> : <Play size={16}/>}</button>
-        <span className="wb-trim-time">{clock(head)} <span>/ {clock(duration)}</span></span>
+        <span className="wb-trim-time">{videoClock(head)} <span>/ {videoClock(duration)}</span></span>
         <button className="wb-trim-confirm" type="button" aria-label="确认" disabled={!supported || busy}
           onClick={() => { void confirm(); }}>{busy ? "修剪中…" : "确认"}</button>
       </div>

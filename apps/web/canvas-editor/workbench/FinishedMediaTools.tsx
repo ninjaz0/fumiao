@@ -2,6 +2,9 @@ import { useLayoutEffect, useRef } from "react";
 import {
   Aperture,
   AudioLines,
+  Gauge,
+  Mic,
+  Music2,
   Box,
   ChevronDown,
   Clapperboard,
@@ -131,6 +134,12 @@ const videos: Control[] = [
   },
   ...common,
 ];
+const audio: Control[] = [
+  { name: "音频修剪", icon: Scissors },
+  { name: "变速", icon: Gauge },
+  { name: "声音分离", icon: AudioLines, items: ["提取人声", "提取背景音"] },
+  { name: "下载", icon: Download, iconOnly: true },
+];
 const menuIcons: Record<string, LucideIcon> = {
   场景俯视图: Scan, 连续分镜图: PanelsTopLeft, 多机位九宫格: Grid2X2,
   人物三视图: PersonStanding, 面部三视图: CircleUserRound, 产品三视图: Box,
@@ -139,6 +148,8 @@ const menuIcons: Record<string, LucideIcon> = {
   电影级镜头设计: WandSparkles, 提示词反推: MessageSquare, 视频反解: Clapperboard, 来点灵感: MessageSquare,
   消除笔: Eraser, 裁剪与旋转: Crop, 标注: PencilLine, 多图融合: Blend,
   智能打光: Lightbulb, 图片调色: SlidersHorizontal, 人像质感: ScanFace, 表情调节: Smile,
+  补帧: Frame, 视频延长: Clapperboard, 视频抠像: Scissors, 字幕擦除: Eraser, 裁剪: Crop,
+  分离音频: AudioLines, 提取人声: Mic, 提取背景音: Music2,
 };
 const marketingDetails: Record<string, string> = {
   电商主图: "为商品生成符合平台规格的白底主图",
@@ -157,7 +168,7 @@ export function FinishedMediaTools({
   unavailable,
   splitGrid,
 }: {
-  kind: "image" | "video";
+  kind: "image" | "video" | "audio";
   menu: string | null;
   toggle: (v: FinishedMenu | null) => void;
   act: (label: string) => void;
@@ -186,12 +197,16 @@ export function FinishedMediaTools({
     const observer = new ResizeObserver(place);
     observer.observe(toolbar);
     observer.observe(panel);
+    // fitView and canvas panning move the anchor without resizing it.
+    const workspace = toolbar.closest(".canvas-workspace");
+    const camera = new MutationObserver(place);
+    if (workspace) camera.observe(workspace, { attributes:true, attributeFilter:["style"] });
     window.addEventListener("resize", place);
-    return () => { observer.disconnect(); window.removeEventListener("resize", place); };
+    return () => { camera.disconnect(); observer.disconnect(); window.removeEventListener("resize", place); };
   }, [menu]);
   return (
     <>
-      {(kind === "image" ? images : videos).map(
+      {({image: images, video: videos, audio}[kind]).map(
         ({ name, icon: Icon, items, iconOnly }) => {
           const expanded = menu === name;
           const disabled = unavailable(name);
@@ -223,12 +238,10 @@ export function FinishedMediaTools({
                   ref={popup}
                   className="cv-menu wb-image-menu wb-finished-menu"
                   data-tools={name}
-                  data-edit={
-                    (kind === "image" && name === "更多工具") || undefined
-                  }
+                  data-edit={name === "更多工具" ? kind : undefined}
                   aria-label={name}
                 >
-                  {kind === "image" && name === "更多工具" && (
+                  {name === "更多工具" && (
                     <small>编辑</small>
                   )}
                   {name === "营销" && <small>营销</small>}
@@ -256,6 +269,7 @@ export function FinishedMediaTools({
                       >
                         {Icon && <Icon size={15} />}
                         {detail ? <span className="wb-marketing-item"><span>{item}<i aria-hidden="true">✦</i></span><small>{detail}</small></span> : item}
+                        {(item === "提取人声" || item === "提取背景音") && <i className="wb-stem-star" aria-hidden="true">✦</i>}
                       </button>
                     );
                   })}
