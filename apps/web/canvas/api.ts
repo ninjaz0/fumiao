@@ -3,7 +3,6 @@
 export type Studio = {
   workspace_id: number;
   workspaces?: { id: number; name: string }[];
-  plugin_importers?: import("@fumiao/plugin-sdk/importers.js").ImporterEntry[];
   me: { nickname?: string; name: string };
 };
 

@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { api, ApiError, workspaceURL, type Studio } from "./api";
 
-import { PluginImport } from "../studio/PluginImport";
 import { VideoThumb } from "../canvas-editor/VideoThumb";
 
 const COVER_VIDEO_PLACEHOLDER_STYLE = {
@@ -492,18 +491,6 @@ export default function ProjectList({
         )}
         <div className="project-list-heading">
           <h1>画布</h1>
-          <PluginImport
-            key={workspace}
-            entries={studio.plugin_importers}
-            target="canvas"
-            workspace={workspace}
-            onImported={({ canvas }) => {
-              if (canvas)
-                location.assign(
-                  workspaceURL("/canvas/" + canvas.id, workspace),
-                );
-            }}
-          />
           <button
             className="primary"
             disabled={!!opening}

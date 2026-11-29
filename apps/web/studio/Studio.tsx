@@ -1986,7 +1986,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       <PluginImport
                         key={state.workspace_id}
                         entries={state.plugin_importers}
-                        target="assets"
                         workspace={String(state.workspace_id)}
                         onImported={async ({ assets }) => {
                           const tabs = {
