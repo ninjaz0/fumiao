@@ -174,6 +174,19 @@ export class OriginalCanvases {
       return this.publicProject(await this.project(sql, user, key), user);
     });
   }
+  async changes(user: Actor, key: string, since: string | null) {
+    requireValue(since !== null && /^\d{1,10}$/.test(since), 400, "画布版本无效");
+    requireValue(!key.includes("\0"), 404, "画布不存在或已删除");
+    return this.p.db.transaction(async (sql) => {
+      await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      const row = await one(sql,
+        "SELECT revision,workspace_id FROM documents WHERE public_id=$1 AND kind='canvas' AND NOT deleted", [key]);
+      requireValue(row, 404, "画布不存在或已删除");
+      await this.library.access(sql, user, {kind:"asset",row}, row.workspace_id);
+      if (row.revision === Number(since)) return {revision:row.revision};
+      return this.publicProject(await this.project(sql, user, key), user);
+    });
+  }
   private async limit(sql: Sql, wid: string) {
     await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       "canvas-space:" + wid,

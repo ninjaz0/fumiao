@@ -1444,8 +1444,8 @@ test("PR #223 Round 4 Items 3 & 4: quoteCanvasSpeechPlan scopes voice packs to c
     /\.canvas-workspace\[data-composer-open="true"\] \.insert-toolbar\s*\{[\s\S]*?top:\s*calc\(var\(--fm-workspace-top,\s*96px\)\s*\+\s*6px\)/,
   );
   assert.match(
-    overridesCss,
-    /\.canvas-workspace \.multi-toolbar\s*\{[\s\S]*?top:\s*max\(74px,\s*calc\(var\(--fm-workspace-top,\s*60px\)\s*\+\s*8px\)\)[\s\S]*?left:\s*50%/,
+    await readFile(join(root,"apps/web/canvas-editor/workbench/workbench.css"),"utf8"),
+    /\.wb-selection-overlay \.multi-toolbar\s*\{[\s\S]*?--wb-selection-center[\s\S]*?--fm-workspace-top[\s\S]*?--wb-selection-y/,
   );
 });
 

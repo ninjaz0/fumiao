@@ -225,6 +225,7 @@ export const canvasContracts: Contract[] = [
   { method: "GET", path: /^\/api\/canvases$/ },
   { method: "POST", path: /^\/api\/canvases$/, body: "canvasNew" },
   { method: "GET", path: /^\/api\/canvases\/[^/]+$/ },
+  { method: "GET", path: /^\/api\/canvases\/[^/]+\/changes$/ },
   { method: "PUT", path: /^\/api\/canvases\/[^/]+\/archive$/ },
   { method: "DELETE", path: /^\/api\/canvases\/[^/]+\/archive$/ },
   {
@@ -319,6 +320,7 @@ export const canvasContracts: Contract[] = [
   },
 ];
 export const identityContracts: Contract[] = [
+  { method: "POST", path: /^\/api\/assets\/[^/]+\/clip$/ },
   { method: "GET", path: /^\/api\/v1\/openapi\.json$/, public: true },
   { method: "GET", path: /^\/api\/tokens$/ },
   { method: "POST", path: /^\/api\/tokens$/, body: "tokenCreate" },

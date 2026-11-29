@@ -394,7 +394,7 @@ function DirectorScene({
   function add(
     kind: StageObject["kind"],
     base?: StageObject,
-    preset?: { name: string; scale: Vec3 },
+    preset?: { name: string; scale: Vec3; figure?: StageObject["figure"] },
   ) {
     if (stage.objects.length >= 64) {
       setError("最多放置 64 个对象");
@@ -424,7 +424,7 @@ function DirectorScene({
             (stage.objects.filter((v) => v.kind === kind).length + 1),
           color:
             kind === "person"
-              ? "#aeb9cb"
+              ? "#d0b5a3"
               : kind === "tree"
                 ? "#80987f"
                 : "#b5aaa0",
@@ -436,6 +436,7 @@ function DirectorScene({
     if (preset) {
       o.name = preset.name;
       o.scale = preset.scale;
+      if(preset.figure) o.figure=preset.figure;
     }
     patch({ objects: [...stage.objects, o] });
     select(o.id);
@@ -1021,6 +1022,7 @@ function DirectorScene({
           )}
         </aside>
         <main>
+          <div className="wb-stage-agent-anchor" ref={agentHost}/>
           {assetsOpen && (
             <PanelWidthHandle
               className="wb-stage-split wb-split-left"
@@ -1994,7 +1996,7 @@ function DirectorScene({
           <button onClick={() => setShowTakes(false)}>关闭</button>
         </div>
       )}
-      <div ref={agentHost} />
+
 
       {error && <p role="alert">{error}</p>}
     </dialog>

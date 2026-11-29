@@ -328,18 +328,6 @@
   color: var(--cv-text);
   cursor: pointer;
 }
-.canvas-workspace .multi-toolbar {
-  top: max(74px, calc(var(--fm-workspace-top, 60px) + 8px));
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: calc(100% - 24px);
-  flex-wrap: wrap;
-  justify-content: center;
-  row-gap: 4px;
-  z-index: 24;
-}
 .canvas-workspace[data-graph-hidden] :is(.react-flow, .insert-toolbar, .viewport-dock, .selection-toolbar, .multi-toolbar, .node-composer, .canvas-empty) {
   visibility: hidden;
   pointer-events: none;
@@ -347,13 +335,6 @@
 /* React Flow sets visibility on measured nodes inline. Keep their dimensions for the return to the canvas. */
 .canvas-workspace[data-graph-hidden] .react-flow__node {
   visibility: hidden !important;
-}
-.multi-toolbar .fm-multi-action {
-  min-height: 30px;
-  padding: 5px 10px;
-  border-radius: 7px;
-  font-size: 12px;
-  gap: 5px;
 }
 #canvas-root select {
   font: inherit;

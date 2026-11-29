@@ -196,6 +196,11 @@ class OriginalApi {
   getCanvas(@Req() req: AuthRequest, @Param("key") key: string) {
     return this.canvases.get(req.actor, key);
   }
+  @Get("api/canvases/:key/changes")
+  canvasChanges(@Req() req: AuthRequest, @Param("key") key: string) {
+    const since = new URL(req.originalUrl, "http://localhost").searchParams.get("since");
+    return this.canvases.changes(req.actor, key, since);
+  }
   @Put("api/canvases/:key/archive")
   archiveCanvas(@Req() req: AuthRequest, @Param("key") key: string) {
     return this.setCanvasArchived(req, key, true);
@@ -582,6 +587,10 @@ class OriginalApi {
   @Put("api/workspace/agent-policy")
   setAgentPolicy(@Req() req: AuthRequest, @Body() body: unknown) {
     return this.agentPolicies.set(req.actor, body, this.selected(req));
+  }
+  @Post("api/assets/:key/clip")
+  editClip(@Req() req: AuthRequest, @Param("key") key:string, @Body() body:unknown, @Res() res:Response) {
+    return this.media.editClip(req.actor,key,this.selected(req),body,req,res);
   }
   @Post("api/assets")
   @HttpCode(200)

@@ -107,6 +107,7 @@ export type CanvasNode = {
   tail_inherited?: boolean;
   dialogue_lines?: DialogueLine[];
   parent_id?: string | null;
+  stack_collapsed?: boolean;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;
@@ -365,6 +366,16 @@ export function createClipboardSnapshot(
 ): CanvasClipboard | null {
   if (!selectedIds.length) return null;
   const ids = new Set(selectedIds);
+  const children = new Map<string, string[]>();
+  for (const node of doc.nodes) {
+    if (!node.parent_id) continue;
+    const siblings = children.get(node.parent_id) ?? [];
+    siblings.push(node.id);
+    children.set(node.parent_id, siblings);
+  }
+  for (const id of ids) {
+    for (const child of children.get(id) ?? []) ids.add(child);
+  }
   const nodes = doc.nodes.filter((n) => ids.has(n.id));
   if (!nodes.length) return null;
   const matched = new Set(nodes.map((n) => n.id));

@@ -232,9 +232,9 @@ export function draftEquals(a: Draft, b: Draft): boolean {
 export function computeGridGap(zoom: number): number {
   const safeZoom = Math.max(0.05, zoom);
   return (
-    24 *
+    18 *
     safeZoom *
-    2 ** Math.max(0, Math.ceil(Math.log2(16 / (24 * safeZoom))))
+    2 ** Math.max(0, Math.ceil(Math.log2(16 / (18 * safeZoom))))
   );
 }
 
@@ -243,6 +243,7 @@ export function computeOverlayPositions(params: {
   windowSize: { w: number; h: number };
   node: Pick<CanvasNode, "x" | "y" | "width" | "height" | "type"> | null;
   panelHeight: number;
+  fromInput?: boolean;
 }) {
   const { viewport, windowSize, node, panelHeight } = params;
   const nodeRect = node
@@ -295,13 +296,11 @@ export function computeOverlayPositions(params: {
         }
       : null,
     downstream: {
-      left: Math.min(
-        windowSize.w - 190,
-        Math.max(80, (nodeRect?.x || 100) + (nodeRect?.w || 200) + 35),
-      ),
+      left: Math.max(8, Math.min(windowSize.w - 188,
+        params.fromInput ? (nodeRect?.x ?? 100) - 215 : (nodeRect?.x ?? 100) + (nodeRect?.w ?? 200) + 35)),
       top: Math.min(
         windowSize.h - 160,
-        Math.max(80, (nodeRect?.y || 100) + (nodeRect?.h || 100) / 2),
+        Math.max(72, (nodeRect?.y ?? 100) + (nodeRect?.h ?? 100) / 2),
       ),
     },
   };
