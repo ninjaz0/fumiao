@@ -20,7 +20,7 @@ import {
 } from "./image-guidance";
 
 export type GuidedTool =
-  "智能改图" | "消除笔" | "扩图" | "智能多尺寸" | "图片调色" | "超清";
+  "智能改图" | "消除笔" | "扩图" | "智能多尺寸" | "超清";
 const markTools = [
   ["标记", MapPin],
   ["画笔", Brush],
@@ -77,7 +77,6 @@ export function GuidedImageEdit({
     [annotation, setAnnotation] = useState(""),
     [weight, setWeight] = useState(0.06),
     [prompt, setPrompt] = useState("");
-  const [tone, setTone] = useState({ light: 1, contrast: 1, color: 1 });
   const view = useRef<HTMLCanvasElement>(null),
     drawing = useRef(false),
     lock = useRef(false);
@@ -157,16 +156,7 @@ export function GuidedImageEdit({
       y = (cv.height - ih) * anchor.y;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.filter =
-      "brightness(" +
-      tone.light +
-      ") contrast(" +
-      tone.contrast +
-      ") saturate(" +
-      tone.color +
-      ")";
     ctx.drawImage(source, x, y, iw, ih);
-    ctx.filter = "none";
     if (brush) {
       const overlay = createCanvas(cv.width, cv.height);
       drawGuidance(overlay, strokes, preview);
@@ -181,7 +171,7 @@ export function GuidedImageEdit({
     view.current.width = cv.width;
     view.current.height = cv.height;
     view.current.getContext("2d")!.drawImage(cv, 0, 0);
-  }, [source, strokes, ow, oh, anchor, tone, tool, ratio, factor, dimensions]);
+  }, [source, strokes, ow, oh, anchor, tool, ratio, factor, dimensions]);
   function pos(event: React.PointerEvent<HTMLCanvasElement>): Point {
     const b = event.currentTarget.getBoundingClientRect();
     return {
@@ -518,31 +508,6 @@ export function GuidedImageEdit({
             ))}
           </select>
         </label>
-      )}
-      {tool === "图片调色" && (
-        <div className="wb-raster-bar">
-          {(
-            [
-              ["light", "亮度"],
-              ["contrast", "对比度"],
-              ["color", "饱和度"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key}>
-              {label}
-              <input
-                type="range"
-                min={key === "color" ? 0 : 0.4}
-                max="2"
-                step=".01"
-                value={tone[key]}
-                onChange={(e) =>
-                  setTone((v) => ({ ...v, [key]: +e.target.value }))
-                }
-              />
-            </label>
-          ))}
-        </div>
       )}
       {error && <p role="alert">{error}</p>}
       <div className="dialog-actions wb-guided-prompt">

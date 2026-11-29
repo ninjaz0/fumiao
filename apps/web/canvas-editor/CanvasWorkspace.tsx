@@ -182,6 +182,7 @@ import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limi
 import { legacyImageRecipes, type ImageRecipe } from "./workbench/ImageCreationTools";
 import { FinishedMediaTools, imageRecipes, type FinishedMenu } from "./workbench/FinishedMediaTools";
 import type { GuidedTool } from "./workbench/GuidedImageEdit";
+import type { ColorGradeSession } from "./workbench/ColorGradeEdit";
 import type { PreparedImage } from "./workbench/useImageEditGeneration";
 import { loadRaster, copyRaster, png } from "./workbench/raster-edit";
 import { SaveSelection } from "./SaveSelection";
@@ -200,6 +201,7 @@ import {
   studioFingerprint,
 } from "./performance";
 
+const ColorGradeEdit=dynamic(()=>import("./workbench/ColorGradeEdit").then(m=>m.ColorGradeEdit),{ssr:false});
 const MultiAngleEdit=dynamic(()=>import("./workbench/MultiAngleEdit").then(m=>m.MultiAngleEdit),{ssr:false});
 const GuidedImageEdit=dynamic(()=>import("./workbench/GuidedImageEdit").then(m=>m.GuidedImageEdit),{ssr:false});
 const PoseCapture=dynamic(()=>import("./workbench/PoseCapture").then(m=>m.PoseCapture),{ssr:false});
@@ -297,17 +299,20 @@ function Modal({
   onClose,
   wide = false,
   onCanvas = false,
+  suspended = false,
 }: {
   title: string;
   children: React.ReactNode;
   onClose: () => void;
   wide?: boolean;
   onCanvas?: boolean;
+  suspended?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+    if (suspended) ref.current?.close();
+    else if (!ref.current?.open) ref.current?.showModal();
+  }, [suspended]);
   return (
     <dialog
       ref={ref}
@@ -2195,7 +2200,25 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
-  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool|"多角度"|"全景";viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:GuidedTool|"多角度"|"全景"|"图片调色";viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const colorSessions=useRef(new Map<string,ColorGradeSession>());
+  const [gradePicker,setGradePicker]=useState<{accept:(media:string)=>void;viewport:{x:number;y:number;zoom:number}}|null>(null);
+  function beginGradePick(accept:(media:string)=>void) {
+    setGradePicker({accept,viewport:flow.getViewport()});
+    const images=doc.ref.current.document.nodes.filter(n=>n.type==="image"&&resolveNode(n,runsRef.current).media);
+    focusNodes(images.map(n=>n.id));
+  }
+  function endGradePick(id?:string) {
+    if (!gradePicker) return;
+    if (id) {
+      const node=doc.ref.current.document.nodes.find(n=>n.id===id);
+      const media=node?.type==="image"&&resolveNode(node,runsRef.current).media;
+      if (!media) {notify("请选择含有图片的节点");return}
+      gradePicker.accept(media);
+    }
+    void flow.setViewport(gradePicker.viewport,cameraMotion());
+    setGradePicker(null);
+  }
   const activeGuide=useRef(guided);
   activeGuide.current=guided;
   useEffect(() => {
@@ -2327,7 +2350,7 @@ export function CanvasWorkspace({
     return graph;
   }
   async function saveGuided(prepared: PreparedImage) {
-    if (!guided) return;
+    if (!guided || activeGuide.current !== guided) return;
     const { source, tool } = guided;
     const count = prepared.prompt && prepared.file ? 2 : 1;
     const validateSource = () => {
@@ -2639,7 +2662,7 @@ export function CanvasWorkspace({
       setGuided({
         source,
         media,
-        tool: label as GuidedTool | "多角度" | "全景",
+        tool: label as GuidedTool | "多角度" | "全景" | "图片调色",
         viewport: flow.getViewport(),
       });
       if (label === "多角度" || label === "全景") return;
@@ -2785,6 +2808,10 @@ export function CanvasWorkspace({
   };
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
+      if (gradePicker) {
+        if (e.key === "Escape") {e.preventDefault();endGradePick()}
+        return;
+      }
       if (menu === "project") {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -2870,7 +2897,7 @@ export function CanvasWorkspace({
     windowSize.w,
     menu,
     closeProjectMenu,
-    graphVisible, workbenchId,
+    graphVisible, workbenchId, gradePicker,
   ]);
   useEffect(() => {
     const click = (e: PointerEvent) => {
@@ -3675,7 +3702,8 @@ export function CanvasWorkspace({
       className="canvas-workspace"
       data-surface={surface}
       data-manager-open={managerInset > 0 || undefined}
-      data-image-editing={guided ? "" : undefined}
+      data-image-editing={guided && !gradePicker ? "" : undefined}
+      data-grade-picking={gradePicker ? "" : undefined}
       data-arranging={arranging || undefined}
       data-graph-hidden={!graphVisible || undefined}
       data-composer-open={composerOpen ? "true" : "false"}
@@ -3688,6 +3716,22 @@ export function CanvasWorkspace({
         } as React.CSSProperties
       }
       tabIndex={-1}
+      onPointerDownCapture={e=>{
+        if (gradePicker && (e.target as Element).closest(".react-flow__node")) e.stopPropagation();
+      }}
+      onMouseDownCapture={e=>{
+        if (gradePicker && (e.target as Element).closest(".react-flow__node")) e.stopPropagation();
+      }}
+      onClickCapture={e=>{
+        if (!gradePicker) return;
+        const node=(e.target as Element).closest<HTMLElement>(".react-flow__node");
+        if (node) {e.preventDefault();e.stopPropagation();endGradePick(node.dataset.id)}
+      }}
+      onKeyDownCapture={e=>{
+        if (!gradePicker || !["Enter"," "].includes(e.key))return;
+        const node=(e.target as Element).closest<HTMLElement>(".react-flow__node");
+        if(node){e.preventDefault();e.stopPropagation();endGradePick(node.dataset.id)}
+      }}
       onKeyDown={(e) => {
         const pop = (e.target as HTMLElement).closest(".cv-menu");
         if (!pop) return;
@@ -5113,11 +5157,14 @@ export function CanvasWorkspace({
           <div className="dialog-actions"><button onClick={()=>{edit(stackGallery,{stack_collapsed:false});setStackGallery(null);}}>展开堆叠到画布</button></div>
         </Modal>;
       })()}
-      {guided && <Modal title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={() => {
+      {gradePicker && <div className="wb-grade-picking" role="status">选择画布上的参考图<button onClick={()=>endGradePick()}>取消</button></div>}
+      {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={() => {
         if (guided.tool !== "多角度" && guided.tool !== "全景") void flow.setViewport(guided.viewport, cameraMotion());
         setGuided(null);
       }}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
+          guided.tool === "图片调色" ? <ColorGradeEdit key={guided.media} media={guided.media} title={guided.source.title} assets={assetItems} pickCanvas={beginGradePick} save={saveGuided}
+            initial={colorSessions.current.get(guided.source.id)} remember={settings=>colorSessions.current.set(guided.source.id,settings)}/> :
           guided.tool === "多角度" ? <MultiAngleEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
       </Modal>}
