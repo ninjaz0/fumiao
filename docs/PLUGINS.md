@@ -349,11 +349,8 @@ GPU 2.0 声明 `originalSubmission.version = 4`。清单内的 SHA-256 固定 `s
 
 包格式、事件类型、重试、死信与权限见[工作区事件与资源菜单](PLUGIN_EXTENSIBILITY.md#工作区事件与资源菜单)。
 
-## 从外部导入素材或画布
+## 从外部导入素材
 
-管理员在「设置 → 插件」导入并启用 `plugins/example-importers/example-importers.fmplugin.json` 后，成员可以从 Studio 进入两个入口。
-
-- 在「资产 → 导入素材」粘贴来自 `raw.githubusercontent.com` 的公开图片地址。导入后在当前工作区的图片列表查看结果。
-- 在「画布 → 导入画布」粘贴分镜清单，例如 `{"title":"海边清晨","shots":["海面日出","远处的渔船"]}`。也可输入同一获准来源的 JSON 地址。提交后会打开新画布，每条文案生成一个提示词节点和一个相连的视频节点，分镜保留清单顺序。
+管理员在「设置 → 插件」导入并启用 `plugins/example-importers/example-importers.fmplugin.json` 后，成员可在「资产 → 导入素材」粘贴来自 `raw.githubusercontent.com` 的公开图片地址。导入后在当前工作区的图片列表查看结果。
 
 作者可运行 `pnpm create:plugin importers my-importer` 生成示例，在 `my-importer/package` 修改入口程序与允许的服务源，用 `pnpm plugin:test my-importer` 执行契约测试。具体字段和重试行为见[工作区导入器](PLUGIN_EXTENSIBILITY.md#工作区导入器)。

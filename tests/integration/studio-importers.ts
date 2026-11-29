@@ -30,27 +30,26 @@ export async function verifyImportPaths(page: Page, workspace: number) {
   await expect(asset.getByRole("alert")).toBeVisible();
   await asset.getByRole("button", { name: "取消" }).click();
   await page.locator('nav [data-nav="canvas"]').click();
-  await page.getByRole("button", { name: "导入画布" }).click();
-  const project = page.getByRole("dialog", { name: "导入画布" });
-  await project
-    .getByLabel("分镜清单或 JSON 地址")
-    .fill(JSON.stringify({ title: "导入的分镜", shots: ["日出", "远航"] }));
-  const created = await request(
-    page,
+  await expect(
+    page.getByRole("heading", { name: "画布", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "导入画布" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "新建画布" })).toBeEnabled();
+  const retired = await page.request.post(
     "/api/plugins/example-importers/importers/story",
-    "POST",
-    () => project.getByRole("button", { name: "导入", exact: true }).click(),
+    {
+      headers: {
+        Origin: new URL(page.url()).origin,
+        "X-Workspace-Id": String(workspace),
+      },
+      data: {
+        version: "1.0.0",
+        requestId: crypto.randomUUID(),
+        source: JSON.stringify({ title: "测试画布", shots: ["日出", "远航"] }),
+      },
+    },
   );
-  expect(created.ok()).toBe(true);
-  await expect(page).toHaveURL(
-    new RegExp("/canvas/[a-f0-9]{32}\\?workspace=" + workspace),
-  );
-  const projectId = new URL(page.url()).pathname.split("/").pop();
-  await page.reload();
-  const saved = await page.request.get("/api/canvases/" + projectId, {
-    headers: { "X-Workspace-Id": String(workspace) },
-  });
-  expect((await saved.json()).document.shots).toEqual(["shot-0", "shot-1"]);
+  expect(retired.status()).toBe(410);
   await page.goto("/studio?workspace=" + workspace);
   await settings(page);
 }

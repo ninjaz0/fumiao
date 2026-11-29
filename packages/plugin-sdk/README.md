@@ -39,7 +39,7 @@ pnpm exec fumiao-plugin build voice-length
 
 | 类型 | 生成的示例 | 修改入口 |
 | --- | --- | --- |
-| `importers` | 从图片链接导入素材，或将外部分镜清单转换成工作区画布 | `package/image.js`、`package/story.js` 的 `plan` |
+| `importers` | 从图片链接导入素材 | `package/image.js` 的 `plan` |
 | `providers` | 接受任务并返回一张固定图片的 HTTP 服务 | `server.mjs`、`package/release.json` 的模型清单 |
 | `nodePools` | 配对工作机，领取任务并生成用于验证协议的纯色图像 | `package/program.js` 的五个钩子、`client/worker.py` 的 `render` |
 | `settingsPages` | 在插件设置里添加、删除工作区备注 | `package/notes.js` 的 `view` 和 `action` |
