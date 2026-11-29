@@ -105,12 +105,14 @@ export function downloadJSON(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function uploadH3(file: File, canvasMedia = false, fusionPng = false): Promise<any> {
+export type CanvasExportFormat = "canvas-png" | "fusion-png" | "edited-audio" | "edited-video";
+export async function uploadH3(file: File, canvasMedia = false, format?: CanvasExportFormat): Promise<any> {
   const kind = file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : "image";
   let path = "/api/assets";
-  if (fusionPng) {
-    if (file.type !== "image/png") throw new Error("融合画板需要 PNG 图片");
-    path += "?kind=fusion-png";
+  if (format) {
+    const mime = format === "edited-audio" ? "audio/wav" : format === "edited-video" ? "video/mp4" : "image/png";
+    if (file.type !== mime) throw new Error("文件类型与画布导出格式不一致");
+    path += "?kind=" + format;
   } else if (kind !== "image") {
     path = (canvasMedia ? "/api/assets?kind=" : "/api/h3/references?kind=") + kind;
   }

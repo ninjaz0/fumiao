@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import type { Request, Response } from "express";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
-import {canvasMediaImporter} from "@fumiao/platform/media.js";
+import { canvasMediaImporter, importCanvasEdit } from "@fumiao/platform/media.js";
 import { capacity } from "@fumiao/platform/capacity.js";
 import {
   ReferenceImportError,
@@ -25,7 +25,7 @@ export class OriginalReferences {
     kind: ReferenceKind,
     adapter = "h3",
   ) {
-    const source = adapter === "canvas" ? null : await this.p.registry.referenceImporter(this.p.db,adapter);
+    const source = adapter === "canvas" || adapter === "canvas-edit" ? null : await this.p.registry.referenceImporter(this.p.db,adapter);
     requireValue((source?.capability.kinds ?? ["video","audio"]).includes(kind),400,"参考素材类型不受支持");
     const selected=req.headers["x-workspace-id"] ? String(req.headers["x-workspace-id"]) :
       new URL(req.originalUrl,"http://localhost").searchParams.getAll("workspace").at(-1);
@@ -46,9 +46,10 @@ export class OriginalReferences {
           directory,
           kind === "video" ? "reference.mp4" : "reference.wav",
         );
-      const info = referenceResultSchema.parse(
-        source ? await source.plugin.importReference!(input,output,kind,controller.signal) : await canvasMediaImporter.import(input,output,kind,controller.signal),
-      );
+      const convert = source
+        ? source.plugin.importReference!.bind(source.plugin)
+        : adapter === "canvas-edit" ? importCanvasEdit : canvasMediaImporter.import.bind(canvasMediaImporter);
+      const info = referenceResultSchema.parse(await convert(input, output, kind, controller.signal));
       requireValue(
         (await stat(output)).size === info.size &&
           info.mime === (kind === "video" ? "video/mp4" : "audio/wav"),

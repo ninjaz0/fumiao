@@ -772,6 +772,11 @@ test("fusion exports accept large private PNGs through the gateway and preserve 
     const denied = await fetch(origin + "/media/" + result.id, { headers: { cookie: "fm_session=" + memberToken } });
     assert.equal(denied.status, 404);
     assert.equal((await send("/api/assets", bytes)).status, 413);
+    const captured = await send("/api/assets?kind=canvas-png", bytes);
+    assert.equal(captured.status, 200);
+    const largeFrame = await captured.json();
+    const frameFile = await fetch(origin + "/media/" + largeFrame.id, { headers: { cookie: "fm_session=" + f.token } });
+    assert.ok(bytes.equals(Buffer.from(await frameFile.arrayBuffer())));
     assert.equal((await send(path, raw)).status, 400);
     assert.equal((await send(path, Buffer.concat([f.bytes, Buffer.from("trailing bytes")]))).status, 400);
     const oversized = await sharp({ create: { width: 8193, height: 16, channels: 3, background: "white" } }).png().toBuffer();
@@ -779,7 +784,7 @@ test("fusion exports accept large private PNGs through the gateway and preserve 
     assert.equal((await send(path, f.bytes, memberToken)).status, 403);
     await f.db.query("UPDATE storage_capacity SET quota=used");
     assert.equal((await send(path, f.bytes)).status, 507);
-    assert.equal((await f.db.query("SELECT * FROM assets")).rows.length, 1);
+    assert.equal((await f.db.query("SELECT * FROM assets")).rows.length, 2);
   } finally {
     await app.close();
     await f.cleanup();

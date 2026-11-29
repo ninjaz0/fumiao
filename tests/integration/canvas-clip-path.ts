@@ -4,7 +4,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { verifyAudioEditing } from "./canvas-audio-edit-path.js";
 import { verifyVideoTrim } from "./canvas-video-trim-path.js";
+import { verifyVideoCrop } from "./canvas-media-crop-path.js";
+import { verifyVideoFrameCapture } from "./canvas-frame-capture-path.js";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyCanvasClip(
@@ -32,9 +35,9 @@ export async function verifyCanvasClip(
       "-f",
       "lavfi",
       "-i",
-      "sine=frequency=500:duration=3.2",
+      "sine=frequency=500:duration=3.2,volume='if(lt(t,0.42),0.06,1)':eval=frame",
       "-filter_complex",
-      "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+      "[0:v][1:v]concat=n=2:v=1:a=0,drawbox=x=64:y=14:w=12:h=10:color=white:t=fill[v]",
       "-map",
       "[v]",
       "-map",
@@ -63,6 +66,16 @@ export async function verifyCanvasClip(
       data: { output: "audio" },
     });
     assert.ok([403, 404].includes(denied.status()));
+    const shortest = await api.post(path, { headers, data: { output: "video", start: 0.21, end: 0.29 } });
+    assert.equal(shortest.status(), 200, await shortest.text());
+    const shortFile = join(temp, "80ms.mp4");
+    await writeFile(shortFile, await shortest.body());
+    const shortDuration = Number(execFileSync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "csv=p=0", shortFile,
+    ], { encoding: "utf8" }).trim());
+    assert.ok(shortDuration > 0 && shortDuration < 0.15);
+    const tooShort = await api.post(path, { headers, data: { output: "video", start: 0.21, end: 0.289 } });
+    assert.equal(tooShort.status(), 400);
     const bad = await api.post(path, {
       headers,
       data: { output: "video", crop: { x: 0.9, y: 0, width: 0.5, height: 1 } },
@@ -165,6 +178,8 @@ export async function verifyCanvasClip(
       await film.click({ position: { x: 20, y: 20 } });
     }
     await verifyVideoTrim(page, node, read, pickFilm, temp);
+    await verifyVideoCrop(page, node, read, temp);
+    await verifyVideoFrameCapture(page, node, read, pickFilm);
     await pickFilm();
     await film.click({button:"right",position:{x:20,y:20}});
     await page.locator(".wb-context-media summary").click();
@@ -315,22 +330,7 @@ export async function verifyCanvasClip(
           )?.media_id,
       )
       .toBeTruthy();
-    await page.locator(".canvas-workspace").focus();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Shift+1");
-    await film.click({ position: { x: 20, y: 20 } });
-    await page.getByRole("button", { name: "声音分离", exact: true }).click();
-    await page.getByRole("button", { name: "分离音频", exact: true }).click();
-    const edit = page.getByRole("dialog", { name: "编辑视频" });
-    await edit.getByRole("button", { name: "保存到画布" }).click();
-    await expect(edit).toHaveCount(0, { timeout: 30000 });
-    const output = () =>
-      read().then(
-        (p) => p.document.nodes.find((n) => n.type === "audio")?.media_id,
-      );
-    await expect.poll(output).toBeTruthy();
-    const audio = await api.get("/media/" + (await output()));
-    assert.equal((await audio.body()).subarray(0, 4).toString(), "RIFF");
+    await verifyAudioEditing(page, node, read, pickFilm);
     const stems: Buffer[] = [];
     for (const stem of ["voice","background"]) {
       const response = await api.post(path,{headers,data:{output:"audio",audioStem:stem}});

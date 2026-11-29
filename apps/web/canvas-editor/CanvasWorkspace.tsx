@@ -9,7 +9,7 @@ import type { CommerceRequest, CommerceTool } from "./workbench/commerce";
 import type { PosterRequest } from "./workbench/AnimatedPoster";
 import { defaultPosterSeconds } from "@fumiao/plugin-sdk/canvas-poster";
 import {Music2, Info, Share2, Minus, ZoomIn, Ellipsis} from "lucide-react";
-import { acceptsCanvasEdge,tailParentNode } from "@fumiao/plugin-sdk/canvas-ports";
+import { acceptsCanvasEdge, capturedFramePort, derivedAudioPort, isCanvasDerivedPort, tailParentNode } from "@fumiao/plugin-sdk/canvas-ports";
 import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { ParameterFields } from "../studio/ParameterFields";
 import { useMediaQuote } from "./useMediaQuote";
@@ -47,7 +47,9 @@ import {
   ReactFlow,
   Handle,
   Position,
+  getBezierPath,
   MiniMap,
+  ViewportPortal,
   NodeResizer,
   useReactFlow,
   useViewport,
@@ -107,7 +109,7 @@ import {
   BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { api, upload, uploadH3, downloadJSON, ApiError, workspaceURL } from "./api";
+import { api, upload, uploadH3, downloadJSON, ApiError, workspaceURL, type CanvasExportFormat } from "./api";
 import {
   directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio,
 } from "./canvas-audio";
@@ -178,7 +180,7 @@ import {
 } from "./script-fusion";
 import { boundsOf, cloneSelection, collapsedStackOwners, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { SelectionOverlay } from "./SelectionOverlay";
-import { ClipTools, type ClipMenuName } from "./workbench/ClipTools";
+import { AudioNodePreview } from "./workbench/AudioNodePreview";
 import { ClipEditor, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
 import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
@@ -207,11 +209,14 @@ import {
   studioFingerprint,
 } from "./performance";
 
-type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪";
+type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪" | "裁剪与旋转" | "裁剪" | "截取帧";
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
   图片调色: ".wb-color-preview canvas",
   智能打光: ".wb-relight-source",
   视频修剪: ".wb-trim-source",
+  截取帧: ".wb-capture-source",
+  裁剪与旋转: ".wb-media-crop-source",
+  裁剪: ".wb-media-crop-source",
   超清: ".wb-upscale-source",
   人像质感: ".wb-portrait-source",
   表情调节: ".wb-portrait-source",
@@ -223,6 +228,9 @@ const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
   动态海报: ".wb-poster-source",
 };
 const VideoTrim=dynamic(()=>import("./workbench/VideoTrim").then(m=>m.VideoTrim),{ssr:false});
+const AudioEditControls=dynamic(()=>import("./workbench/AudioEditControls").then(m=>m.AudioEditControls),{ssr:false});
+const MediaCropEdit=dynamic(()=>import("./workbench/MediaCropEdit").then(m=>m.MediaCropEdit),{ssr:false});
+const VideoFrameCapture=dynamic(()=>import("./workbench/VideoFrameCapture").then(m=>m.VideoFrameCapture),{ssr:false});
 const RelightEdit=dynamic(()=>import("./workbench/RelightEdit").then(m=>m.RelightEdit),{ssr:false});
 const ImageTextEdit=dynamic(()=>import("./workbench/ImageTextEdit").then(m=>m.ImageTextEdit),{ssr:false});
 const CommerceEdit=dynamic(()=>import("./workbench/CommerceEdit").then(m=>m.CommerceEdit),{ssr:false});
@@ -324,6 +332,21 @@ const colors = ["none", "mint", "blue", "purple", "orange", "yellow"];
 const colorNames = ["无标签", "青绿", "蓝色", "紫色", "橙色", "黄色"];
 const mediaURL = (id: string) => "/media/" + id;
 type Preview = { node: CanvasNode; media: string; run?: Job; tail?:boolean };
+type AudioEdit = { source: CanvasNode; media: string; tool: "音频修剪" | "变速" };
+type SoundAction = "分离音频" | "提取人声" | "提取背景音";
+const audioCardSize = { width: 320, height: 320 };
+function PendingAudio({source, result, action}: {source: CanvasNode; result: CanvasNode; action: SoundAction}) {
+  const [path] = getBezierPath({
+    sourceX: source.x + source.width, sourceY: source.y + source.height / 2, sourcePosition: Position.Right,
+    targetX: result.x, targetY: result.y + result.height / 2, targetPosition: Position.Left,
+  });
+  return <ViewportPortal>
+    <svg className="wb-pending-audio-edge" width="1" height="1" aria-hidden="true"><path d={path}/></svg>
+    <div className="wb-pending-audio" role="status" style={{ left: result.x, top: result.y, width: result.width, height: result.height }}>
+      <LoaderCircle size={25}/><span>正在{action}…</span>
+    </div>
+  </ViewportPortal>;
+}
 function IconButton({
   icon: Icon,
   label,
@@ -524,7 +547,10 @@ const CanvasViewportEffects = memo(function CanvasViewportEffects({
         fromInput,
       });
       if (positions.toolbar) {
-        if (anchorNode) el.style.setProperty("--cv-toolbar-center", `${viewport.x + (anchorNode.x + anchorNode.width / 2) * viewport.zoom}px`);
+        if (anchorNode) {
+          el.style.setProperty("--cv-toolbar-center", `${viewport.x + (anchorNode.x + anchorNode.width / 2) * viewport.zoom}px`);
+          el.style.setProperty("--cv-node-bottom", `${viewport.y + (anchorNode.y + anchorNode.height) * viewport.zoom}px`);
+        }
         el.style.setProperty("--cv-toolbar-left", `${positions.toolbar.left}px`);
         el.style.setProperty("--cv-toolbar-top", `${positions.toolbar.top}px`);
       }
@@ -833,7 +859,7 @@ const ContentNode = memo(function ContentNode({
             </div>
           )
         ) : media ? (
-          n.type === "audio" ? (<div className="wb-audio-face"><Music2/><audio className="nodrag nowheel" controls src={mediaURL(media)} aria-label={n.title}/></div>) : n.type === "image" ? (
+          n.type === "audio" ? <AudioNodePreview key={media} media={workspaceURL(mediaURL(media))} title={n.title}/> : n.type === "image" ? (
             <img
               src={mediaURL(media) + "?variant=thumb"}
               onError={(ev) => {
@@ -980,7 +1006,7 @@ export function CanvasWorkspace({
     } | null>(null);
   const [menu, setMenu] = useState<
       | "project"
-      | ClipMenuName | FinishedMenu | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools"
+      | FinishedMenu | "multi-group" | "multi-layout" | "multi-more" | "multi-tags" | "image-tools"
       | "zoom" | "toolbox" | "more" | "summary" | "info" | "share"
       | "format"
       | "model"
@@ -1198,7 +1224,7 @@ export function CanvasWorkspace({
     return () => { active = false; };
   }, [hasLegacyReferences, project.workspace, legacyReadAttempt]);
   const current = single ? resolveNodeFromIndex(single, runsByNode) : null;
-  const finishedKind=current?.media && single && !single.workbench && (single.type==="image"||single.type==="video") ? single.type : null;
+  const finishedKind=current?.media && single && !single.workbench && (single.type==="image"||single.type==="video"||single.type==="audio") ? single.type : null;
   const editTemplate=finishedKind==="image" && single ? doc.value.document.nodes.find(n=>n.edit_template&&n.media_id&&doc.value.document.edges.some(e=>e.source===n.id&&e.target===single.id)):undefined;
   const completedVersions = current?.list.filter((job) => job.status === "done" && job.result) ?? [];
   const shotIds = doc.value.document.shots ?? [];
@@ -1748,7 +1774,7 @@ export function CanvasWorkspace({
     const list = doc.value.document.edges.map((e) => {
       const isSelected = selectedEdgeSet.has(e.id);
       const source = stackOwners.get(e.source) ?? e.source, target = stackOwners.get(e.target) ?? e.target;
-      const sourceHandle = source === e.source ? e.sourcePort : undefined;
+      const sourceHandle = source === e.source && !isCanvasDerivedPort(e.sourcePort) ? e.sourcePort : undefined;
       // Baked motion and panorama inputs share the director node's visible handle.
       const targetHandle = target === e.target && e.targetPort !== "motion" ? e.targetPort : undefined;
       const hidden = !showEdges || source === target;
@@ -2365,6 +2391,64 @@ export function CanvasWorkspace({
   }
   const [frameStudy,setFrameStudy] = useState<{source:CanvasNode;media:string}|null>(null);
   const [clipEdit,setClipEdit]=useState<ClipEdit|null>(null);
+  const [audioEdit, setAudioEdit] = useState<AudioEdit | null>(null);
+  const activeAudioEdit = useRef<AudioEdit | null>(null);
+  activeAudioEdit.current = graphVisible && single?.id === audioEdit?.source.id && current?.media === audioEdit?.media ? audioEdit : null;
+  useEffect(() => { if (!activeAudioEdit.current) setAudioEdit(null); }, [single?.id, current?.media, graphVisible]);
+  const audioRequest = useRef<AbortController | null>(null);
+  const [pendingAudio, setPendingAudio] = useState<{ sourceId: string; node: CanvasNode; action: SoundAction } | null>(null);
+  useEffect(() => () => audioRequest.current?.abort(), [project.id]);
+  function checkedAudioSource(sourceId: string, media: string) {
+    const graph = ensureDerivedRoom(sourceId, 1, 1);
+    const source = graph.nodes.find(n => n.id === sourceId)!;
+    if (resolveNode(source, runsRef.current).media !== media) throw new Error("来源素材已更换，请重新选择");
+    return source;
+  }
+  async function saveAudioDerivative(sourceId: string, media: string, label: string, file: File, isActive: () => boolean) {
+    if (!isActive()) return;
+    checkedAudioSource(sourceId, media);
+    const asset = await importWorkbenchFile(file, "edited-audio");
+    if (!aliveRef.current || !isActive()) return;
+    const source = checkedAudioSource(sourceId, media);
+    let title = source.title.slice(0, 68) + " · " + label;
+    if (label === "分离音频") {
+      const prefix = source.title.slice(0, 68) + "_Audio";
+      const names = new Set(doc.ref.current.document.nodes.map(node => node.title));
+      let number = 1;
+      while (names.has(prefix + number)) number++;
+      title = prefix + number;
+    }
+    placeDerived(source, asset, audioCardSize, title, false);
+    await doc.flush().catch((error: Error) => notify("音频已保留在画布草稿中。" + error.message));
+  }
+  async function separateSound(source: CanvasNode, media: string, action: SoundAction) {
+    if (audioRequest.current) return;
+    const live = checkedAudioSource(source.id, media);
+    const controller = new AbortController();
+    audioRequest.current = controller;
+    setPendingAudio({ sourceId: source.id, action, node: mediaBeside(live, doc.ref.current.document.nodes, audioCardSize, action, "audio") });
+    try {
+      const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({output: "audio", ...(action === "分离音频" ? {preserveAudio:true} : {audioStem:action === "提取人声" ? "voice" : "background"})}),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || action + "失败，请重试");
+      const file = new File([await response.blob()], source.title.slice(0, 68) + " · " + action + ".wav", { type: "audio/wav" });
+      await saveAudioDerivative(source.id, media, action, file, () => !controller.signal.aborted);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      if (audioRequest.current === controller) {
+        audioRequest.current = null;
+        if (aliveRef.current) setPendingAudio(null);
+      }
+    }
+  }
+  async function publishAudioEdit(file: File) {
+    if (!audioEdit || activeAudioEdit.current !== audioEdit) return;
+    await saveAudioDerivative(audioEdit.source.id, audioEdit.media, audioEdit.tool, file, () => activeAudioEdit.current === audioEdit);
+    if (activeAudioEdit.current === audioEdit) setAudioEdit(null);
+  }
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
     const asset = await importWorkbenchFile(file);
     if (!aliveRef.current) return;
@@ -2372,34 +2456,65 @@ export function CanvasWorkspace({
     setImageEdit(current => current?.node.id===source.id ? null : current);
     setClipEdit(current => current?.nodeId===source.id ? null : current);
   }
-  async function publishTrim(file: File, size: { width: number; height: number }) {
+  async function publishMediaEdit(file: File, size: { width: number; height: number }) {
     if (!guided || activeGuide.current !== guided) return;
-    const { source, media } = guided;
+    const { source, media, tool } = guided;
     function checkSource() {
       const graph = ensureDerivedRoom(source.id, 1, 1);
       const latest = graph.nodes.find(node => node.id === source.id)!;
       if (resolveNode(latest, runsRef.current).media !== media)
-        throw new Error("来源视频已更换，请重新打开视频修剪");
+        throw new Error("来源素材已更换，请重新打开" + tool);
       return latest;
     }
     checkSource();
-    const asset = await importWorkbenchFile(file);
+    const asset = await importWorkbenchFile(file, file.type === "image/png" ? "canvas-png" : file.type === "video/mp4" ? "edited-video" : undefined);
     if (!aliveRef.current || activeGuide.current !== guided) return;
-    placeDerived(checkSource(), asset, size, source.title.slice(0, 68) + " · 修剪");
+    placeDerived(checkSource(), asset, size, source.title.slice(0, 68) + " · " + (tool === "视频修剪" ? "修剪" : tool));
     activeGuide.current = null;
     setGuided(null);
-    await doc.flush().catch((error: Error) => notify("修剪片段已保留在画布草稿中。" + error.message));
+    await doc.flush().catch((error: Error) => notify("编辑结果已保留在画布草稿中。" + error.message));
   }
-  function placeDerived(source: CanvasNode, asset: Pick<WorkAsset,"id"|"kind">, size: {width:number; height:number}, title:string) {
+  const frameUploads = useRef(new WeakMap<File, WorkAsset>());
+  async function publishCapturedFrames(frames: ReadonlyArray<{ file: File; time: number }>, size: { width: number; height: number }) {
+    if (guided?.tool !== "截取帧" || activeGuide.current !== guided || !frames.length) return;
+    const { source, media } = guided;
+    const isOpen = () => aliveRef.current && activeGuide.current === guided;
+    const checkedSource = () => {
+      const graph = ensureDerivedRoom(source.id, frames.length, frames.length);
+      const latest = graph.nodes.find(node => node.id === source.id)!;
+      if (resolveNode(latest, runsRef.current).media !== media) throw new Error("来源视频已更换，请重新截取");
+      return latest;
+    };
+    checkedSource();
+    const assets = [];
+    for (const { file, time } of frames) {
+      const asset = frameUploads.current.get(file) ?? await importWorkbenchFile(file, "canvas-png");
+      frameUploads.current.set(file, asset);
+      if (!isOpen()) return;
+      assets.push({asset, time});
+    }
+    const latest = checkedSource();
+    for (const {asset, time} of assets) {
+      placeDerived(latest, asset, size, latest.title.slice(0, 58) + " · 截帧 " + time.toFixed(2) + "s", false);
+    }
+    dismissGuided();
+    await doc.flush().catch((error: Error) => notify("截帧结果已保留在画布草稿中。" + error.message));
+  }
+  function placeDerived(source: CanvasNode, asset: Pick<WorkAsset,"id"|"kind">, size: {width:number; height:number}, title:string, focus = true) {
     const graph = doc.ref.current.document;
     if (graph.nodes.length >= canvasNodeLimit) throw new Error("画布已满，编辑结果已保存到资产库");
     const node = Object.assign(mediaBeside(source, graph.nodes, size, title, asset.kind), { media_id: asset.id, use_media: true });
     if(node.type==="video" && source.type==="video") node.generation_mode="omni_ref";
     const liveSource=graph.nodes.find(n=>n.id===source.id);
-    const edge = liveSource && acceptsCanvasEdge(liveSource,node) ? [{id:crypto.randomUUID(),source:source.id,target:node.id}] : [];
+    let sourcePort: string | undefined;
+    if (liveSource?.type === "video" && node.type === "image") sourcePort = capturedFramePort;
+    if ((liveSource?.type === "audio" || liveSource?.type === "video") && node.type === "audio") sourcePort = derivedAudioPort;
+    const edge = liveSource && acceptsCanvasEdge(liveSource,node,sourcePort) ? [{id:crypto.randomUUID(),source:source.id,target:node.id,...(sourcePort && {sourcePort})}] : [];
     doc.change(d => ({...d, document:{...d.document, nodes:[...d.document.nodes,node], edges:[...d.document.edges,...edge]}}));
-    selectOne(node.id);
-    requestAnimationFrame(() => reveal(node));
+    if (focus) {
+      selectOne(node.id);
+      requestAnimationFrame(() => reveal(node));
+    }
   }
   async function publishCutout(subject:File,background:File|undefined,size:{width:number;height:number}) {
     if(!cutout)return;
@@ -2553,7 +2668,7 @@ export function CanvasWorkspace({
       const { renderFusionFile } = await import("./workbench/fusion-render");
       const file = await renderFusionFile(node.workbench);
       if (!isCurrent()) return;
-      const asset = await importWorkbenchFile(file, true);
+      const asset = await importWorkbenchFile(file, "fusion-png");
       if (!isCurrent()) return;
       edit(
         id,
@@ -2584,7 +2699,7 @@ export function CanvasWorkspace({
     };
     check();
     const layerEdit = generation?.label === "智能改图";
-    const asset = await importWorkbenchFile(file, true);
+    const asset = await importWorkbenchFile(file, "fusion-png");
     if (!stillOpen() || !aliveRef.current) return;
     let cover = asset.id;
     if (layerEdit) {
@@ -2592,7 +2707,7 @@ export function CanvasWorkspace({
       else {
         const { renderFusionFile } = await import("./workbench/fusion-render");
         cover = (
-          await importWorkbenchFile(await renderFusionFile(source.workbench!), true)
+          await importWorkbenchFile(await renderFusionFile(source.workbench!), "fusion-png")
         ).id;
       }
     }
@@ -3177,18 +3292,32 @@ export function CanvasWorkspace({
       return "当前工作区没有可用于续接的视频模型";
     if (label === "下载" && !canDownloadSelected) return "没有可下载的素材";
     if (label === "宫格切分" && splittingGrid.current) return "正在切分…";
+    if (pendingAudio && label === "声音分离") return "正在" + pendingAudio.action + "…";
     return undefined;
   }
   async function finishedAction(label: string) {
     if (!single || !current?.media || mediaActionBusy.current) return;
     const source = single,
       media = current.media;
-    if (label === "全屏" || label === "自定义") {
+    if (label === "全屏") {
       contextValue.preview(source);
       return;
     }
     if (label === "下载") {
       await downloadNodes();
+      return;
+    }
+    if (label === "分离音频" || label === "提取人声" || label === "提取背景音") {
+      await separateSound(source, media, label);
+      return;
+    }
+    if (source.type === "audio" && (label === "音频修剪" || label === "变速")) {
+      setAudioEdit(edit => edit?.tool === label && edit.source.id === source.id ? null : { source, media, tool: label });
+      return;
+    }
+    if (source.type === "audio" && (label === "编辑音频" || label === "倒放")) {
+      setAudioEdit(null);
+      setClipEdit({kind:"audio", nodeId:source.id, title:source.title, media, tool: label === "编辑音频" ? "截取" : label});
       return;
     }
     if (label === "替换内容") {
@@ -3211,7 +3340,7 @@ export function CanvasWorkspace({
       openCutout(label === "图层分离");
       return;
     }
-    if (label === "裁剪与旋转" || label === "标注") {
+    if (label === "编辑图片" || label === "标注") {
       openImageEdit(label === "标注" ? "draw" : "crop");
       return;
     }
@@ -3313,13 +3442,16 @@ export function CanvasWorkspace({
       return;
     }
     if (source.type === "video") {
-      if (label === "视频修剪") {
+      if (label === "自定义") {
+        setGuided({ source, media, tool: "截取帧", viewport: flow.getViewport() });
+        return;
+      }
+      if (label === "视频修剪" || label === "裁剪") {
         setGuided({ source, media, tool: label, viewport: flow.getViewport() });
         return;
       }
       const mapped: Record<string, ClipEdit["tool"]> = {
         局部重拍: "片段重拍",
-        分离音频: "音频分离",
       };
       setClipEdit({
         kind: "video",
@@ -3389,8 +3521,9 @@ export function CanvasWorkspace({
         {rows,cols,media_id:mediaId},
       );
       if (!aliveRef.current) return;
-      checkRoom();
       const graph = doc.ref.current.document;
+      if (graph.nodes.length + cells.length > canvasNodeLimit)
+        throw new Error("画布节点已满，切分得到的 " + cells.length + " 张图片已保存到资产库");
       const source = graph.nodes.find(n=>n.id===nodeId);
       if (!source || resolveNode(source,runsRef.current).media !== mediaId)
         throw new Error("源节点已变更，切分结果已保存到资产库");
@@ -3502,6 +3635,11 @@ export function CanvasWorkspace({
   };
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
+      if (activeAudioEdit.current && e.key === "Escape" && !menu) {
+        e.preventDefault();
+        setAudioEdit(null);
+        return;
+      }
       if (gradePicker) {
         if (e.key === "Escape") {e.preventDefault();endGradePick()}
         return;
@@ -3706,10 +3844,10 @@ export function CanvasWorkspace({
       setSelected([...related]); setSelectedEdges([]); focusNodes([...related]);
     }
   }
-  async function importWorkbenchFile(file:File, fusionOutput=false):Promise<WorkAsset> {
+  async function importWorkbenchFile(file:File, format?: CanvasExportFormat):Promise<WorkAsset> {
     const kind=file.type.startsWith("audio/")?"audio":file.type.startsWith("video/")?"video":imageFile(file)?"image":null;
     if(!kind)throw new Error("不支持该素材格式");
-    const asset=await uploadH3(file,true,fusionOutput);
+    const asset=await uploadH3(file,true,format);
     setStudio(s=>({...s,assets:[{...asset,name:file.name,owner:s.me.id},...s.assets.filter(a=>a.id!==asset.id)]}));
     return {id:asset.id,kind,title:file.name,seconds:asset.seconds};
   }
@@ -3891,7 +4029,7 @@ export function CanvasWorkspace({
   }
   const incoming = single
     ? doc.value.document.edges
-        .filter((e) => e.target === single.id)
+        .filter((e) => e.target === single.id && !isCanvasDerivedPort(e.sourcePort))
         .map((e) => ({
           edge: e,
           node: doc.value.document.nodes.find((n) => n.id === e.source)!,
@@ -4577,6 +4715,7 @@ export function CanvasWorkspace({
           elementsSelectable={!hand}
           ariaLabelConfig={ARIA_LABEL_CONFIG}
         >
+          {pendingAudio && nodeById.has(pendingAudio.sourceId) && <PendingAudio source={nodeById.get(pendingAudio.sourceId)!} result={pendingAudio.node} action={pendingAudio.action}/>}
           {minimap && (
             <MiniMap
               pannable
@@ -4915,10 +5054,6 @@ export function CanvasWorkspace({
         <div className="selection-toolbar" ref={measureToolbar} role="toolbar" aria-label="节点操作" data-finished={finishedKind||undefined} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
           {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu} splitGrid={(rows,cols)=>{void splitImageGrid(rows,cols)}}
             unavailable={unavailableFinished} act={label=>{void finishedAction(label).catch(e=>notify((e as Error).message))}}/>}
-          {single.type==="audio"&&current?.media&&<ClipTools menu={menu} toggle={setMenu} action={a=>{
-            setMenu(null);if(a==="在多轨编辑器中打开"){addTool("timeline",undefined,[single]);return}
-            setClipEdit({nodeId:single.id,title:single.title,media:current.media!,kind:"audio",tool:a as ClipEdit["tool"]});
-          }}/>}
           {!finishedKind&&<>
           <IconButton
             icon={Copy}
@@ -5056,7 +5191,8 @@ export function CanvasWorkspace({
           </div>}
         </div>
       </SelectionOverlay>}
-      {single?.type==="audio"&&!editing&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linked={incoming.some(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && !!output.value?.trim()})} run={current?.latest} edit={p=>edit(single.id,p)} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
+      {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor"><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} publish={publishAudioEdit}/></div>}
+      {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linked={incoming.some(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && !!output.value?.trim()})} run={current?.latest} edit={p=>edit(single.id,p)} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
       {single?.extension && (
         <section className="node-composer plugin-node-form" style={COMPOSER_POSITION_STYLE} aria-label={single.title + "参数"}>
           <PluginNodeForm extension={single.extension}
@@ -5795,8 +5931,8 @@ export function CanvasWorkspace({
                 <summary>素材操作</summary>
                 <div>
                   {(finishedKind==="image"
-                    ? [...(editTemplate?["应用重绘结果"]:[]),"替换内容","在图层编辑器中打开","在多轨编辑器中打开","颜色标签",...Object.keys(legacyImageRecipes).filter(k=>!Object.hasOwn(imageRecipes,k))]
-                    : ["拉片","光效","清晰度","旋转","倒放","倍速","在多轨编辑器中打开","颜色标签"]
+                    ? [...(editTemplate?["应用重绘结果"]:[]),"替换内容","编辑图片","在图层编辑器中打开","在多轨编辑器中打开","颜色标签",...Object.keys(legacyImageRecipes).filter(k=>!Object.hasOwn(imageRecipes,k))]
+                    : finishedKind==="audio" ? ["编辑音频","倒放","在多轨编辑器中打开","颜色标签"] : ["拉片","光效","清晰度","旋转","倒放","倍速","在多轨编辑器中打开","颜色标签"]
                   ).map(label=><button key={label} onClick={()=>{setContext(null);void finishedAction(label).catch(e=>notify((e as Error).message))}}>{label}</button>)}
                 </div>
               </details>}
@@ -5862,7 +5998,9 @@ export function CanvasWorkspace({
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "电商主图" || guided.tool === "商品套图" || guided.tool === "商品替换" ? <CommerceEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} assets={workAssets} upload={importWorkbenchFile} models={imageReferenceChoices} save={saveCommerce} close={dismissGuided}/> :
           guided.tool === "动态海报" ? <AnimatedPoster key={guided.media} media={guided.media} studio={studio} models={posterModels} save={savePoster}/> :
-          guided.tool === "视频修剪" ? <VideoTrim key={guided.media} media={guided.media} title={guided.source.title} publish={publishTrim}/> :
+          guided.tool === "裁剪" || guided.tool === "裁剪与旋转" ? <MediaCropEdit key={guided.tool + guided.media} media={guided.media} title={guided.source.title} kind={guided.tool === "裁剪" ? "video" : "image"} publish={publishMediaEdit}/> :
+          guided.tool === "视频修剪" ? <VideoTrim key={guided.media} media={guided.media} title={guided.source.title} publish={publishMediaEdit}/> :
+          guided.tool === "截取帧" ? <VideoFrameCapture key={guided.media} media={guided.media} title={guided.source.title} publish={publishCapturedFrames}/> :
           guided.tool === "智能打光" ? <RelightEdit key={guided.media} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "编辑文字" ? <ImageTextEdit key={guided.media} media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided} close={dismissGuided}/> :
           guided.tool === "智能多尺寸" ? <MultiSizeEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveSizeBatch}/> :

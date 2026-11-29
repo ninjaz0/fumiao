@@ -601,6 +601,8 @@ class OriginalApi {
   @HttpCode(200)
   upload(@Req() req: AuthRequest, @Res({ passthrough: true }) res: Response) {
     const kind=new URL(req.originalUrl,"http://localhost").searchParams.get("kind");
+    if (kind === "edited-audio" || kind === "edited-video")
+      return new OriginalReferences(this.identity.p).upload(req.actor, req, res, kind === "edited-audio" ? "audio" : "video", "canvas-edit");
     if (kind==="audio" || kind==="video") return new OriginalReferences(this.identity.p).upload(req.actor,req,res,kind,"canvas");
     return this.uploads.asset(req.actor, req, res);
   }

@@ -42,6 +42,14 @@ export async function verifyGuidedImage(
   );
   await asset.click();
   await expect(page.locator(".wb-asset-peek")).toHaveCount(0);
+  // The menu can open before the camera finishes centering the chosen asset.
+  const tools = page.getByRole("toolbar", { name: "节点操作", exact: true });
+  await tools.getByRole("button", { name: "营销", exact: true }).click();
+  await tools.getByRole("button", { name: "电商主图", exact: true }).click();
+  const hero = page.getByRole("dialog", { name: "电商主图", exact: true });
+  await expect(hero).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(hero).toHaveCount(0);
   const divider = manager.getByRole("separator");
   await divider.focus();
   await page.keyboard.press("ArrowRight");
@@ -54,7 +62,6 @@ export async function verifyGuidedImage(
     const bounds = await page.locator(selector).boundingBox();
     assert.ok(bounds && bounds.x >= drawer.x + drawer.width, selector);
   }
-  const tools = page.getByRole("toolbar", { name: "节点操作", exact: true });
   await tools.getByRole("button", { name: "多角度", exact: true }).click();
   const angle = page.getByRole("dialog", { name: "多角度编辑" });
   const yaw = angle.getByRole("slider", { name: "水平" }),
@@ -568,14 +575,14 @@ export async function verifyGuidedImage(
     await routed.getByRole("button", { name: "超清", exact: true }).click();
     const upscale = routed.getByRole("dialog", { name: "超清", exact: true });
     await expect(
-      upscale.getByRole("button", { name: "超清分辨率 2K" }),
+      upscale.getByRole("button", { name: "超清分辨率 4K" }),
     ).toBeVisible();
     await upscale.getByRole("button", { name: "细节生成程度" }).click();
     const detail = upscale.getByRole("slider", { name: "细节生成程度" });
     await expect(detail).toHaveValue("50");
     await detail.fill("78");
     await upscale.getByRole("button", { name: "细节生成程度" }).click();
-    await upscale.getByRole("button", { name: "超清分辨率 2K" }).click();
+    await upscale.getByRole("button", { name: "超清分辨率 4K" }).click();
     await expect(
       upscale.getByRole("button", { name: "8K", exact: true }),
     ).toBeDisabled();

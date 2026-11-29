@@ -1,5 +1,11 @@
 import type { CanvasExtension, CanvasPort } from "./canvas-nodes.js";
 type Node = { type: string; extension?: CanvasExtension; workbench?: {kind:string}; generation_mode?:string; params?: {h3?: {mode:string} | null} };
+// These links record where an edited private asset came from. They carry no model input.
+export const capturedFramePort = "capturedFrame";
+export const derivedAudioPort = "derivedAudio";
+export function isCanvasDerivedPort(port?: string | null) {
+  return port === capturedFramePort || port === derivedAudioPort;
+}
 export function canvasSourceKind(
   node: Node,
   port?: string | null,
@@ -18,6 +24,8 @@ export function acceptsCanvasEdge(
   from?: string | null,
   to?: string | null,
 ) {
+  if (from === capturedFramePort) return source.type === "video" && target.type === "image" && !to;
+  if (from === derivedAudioPort) return (source.type === "audio" || source.type === "video") && target.type === "audio" && !to;
   const kind = canvasSourceKind(source, from);
   if (!kind) return false;
   if (target.type === "plugin")

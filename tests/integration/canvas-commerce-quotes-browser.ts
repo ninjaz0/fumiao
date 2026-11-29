@@ -94,3 +94,65 @@ test("商品套图按可用报价选择模型，切换参考时同步更换签�
   await expect(submit).toBeDisabled();
   await expect(page.getByRole("button", { name: "仅创建节点" })).toBeEnabled();
 });
+
+test("商品替换 4K 仅允许报价和接单协议都能表达的原生规格", async (t) => {
+  const bundle = await build({
+    stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
+      import React from "react";
+      import {createRoot} from "react-dom/client";
+      import {useCommerceQuote} from "./apps/web/canvas-editor/workbench/commerce";
+      const model = "private-replacement";
+      const args = new URLSearchParams(location.search);
+      const published = args.get("route") === "native";
+      const input = args.get("input");
+      const values = input === "size" ? ["1024x1024","4096x4096"] : ["1K",input];
+      const field = input === "size" ? "size" : "resolution";
+      const form = {fields:{[field]:{type:"string",enum:values,default:values[0]}}, references:{min:2,max:2},tiers:[]};
+      const studio = {model_forms:{[model]:form}, ratios:["1:1"], workspace_id:1, credits:{available:20},
+        pricing:{revision:8, items:[], published:published?[{model,price:{kind:"image"}}]:[]}};
+      function App() {
+        const quote = useCommerceQuote(studio, [[model,model]], {
+          refs:["a".repeat(32),"b".repeat(32)],width:4096,height:4096,count:1,resolution:"4K",native4K:true
+        });
+        return <div role="status" data-draft={quote.canSaveDraft}>{quote.cost}</div>;
+      }
+      createRoot(document.getElementById("root")).render(<App/>);
+    ` }, bundle:true,write:false,jsx:"automatic",loader:{".css":"empty"},define:{"process.env.NODE_ENV":'"production"'},
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const requests: Record<string, string | Record<string, string>>[] = [];
+  await page.route("http://commerce.test/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/quotes/batch") {
+      const { items } = route.request().postDataJSON();
+      requests.push(...items);
+      return route.fulfill({ json: { price_revision:8,items:items.map(() => ({
+        allowed:true,priced:true,exact_credits:"4.75",route_revision:"route",price_revision_id:"price",
+      })) } });
+    }
+    return path === "/app.js" ? route.fulfill({contentType:"text/javascript",body:bundle.outputFiles[0].text}) :
+      route.fulfill({contentType:"text/html",body:'<div id="root"></div><script src="/app.js"></script>'});
+  });
+  for (const input of ["size","4k","4K"]) for (const route of ["legacy","native"]) {
+    requests.length=0;
+    await page.goto("http://commerce.test/?route="+route+"&input="+input);
+    const status=page.getByRole("status");
+    if (route==="legacy" && input!=="4K") {
+      await expect(status).toContainText("不支持超清");
+      await expect(status).toHaveAttribute("data-draft","false");
+      assert.equal(requests.length,0);
+    } else {
+      await expect(status).toContainText("4.75");
+      await expect(status).toHaveAttribute("data-draft","true");
+      assert.equal(requests.length,1);
+      const item=requests[0];
+      if (route==="legacy") assert.equal(item.resolution,"4K");
+      else {
+        const native = item.params as Record<string,string>;
+        assert.equal(input==="size"?native.size:native.resolution,input==="size"?"4096x4096":input);
+      }
+    }
+  }
+});

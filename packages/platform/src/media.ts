@@ -105,4 +105,4 @@ export async function inspectMedia(
   }
 }
 
-export { canvasMediaImporter } from "@fumiao/media-runtime/references.js";
+export { canvasMediaImporter, importCanvasEdit } from "@fumiao/media-runtime/references.js";

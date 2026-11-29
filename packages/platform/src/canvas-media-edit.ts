@@ -22,6 +22,8 @@ const editSchema = z
       .union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)])
       .default(0),
     reverse: z.boolean().default(false),
+    preserveResolution: z.literal(true).optional(),
+    preserveAudio: z.literal(true).optional(),
     upscale: z.union([z.literal(2),z.literal(3)]).optional(),
     interpolate: z.union([z.literal(30),z.literal(48),z.literal(60)]).optional(),
     audioStem: z.enum(["voice","background"]).optional(),
@@ -57,6 +59,7 @@ const inputFlags = [
   "mov,matroska,webm,wav,mp3,flac,ogg,aac",
 ];
 const maxBytes = 64 << 20;
+const aacSampleRates = new Set([7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000]);
 const posterFps = 10;
 const posterSide = 1920;
 const posterPixels = 1920 * 1080;
@@ -75,6 +78,9 @@ async function metadata(path: string, signal: AbortSignal) {
       width?: number;
       height?: number;
       avg_frame_rate?: string;
+      sample_rate?: string;
+      sample_aspect_ratio?: string;
+      side_data_list?: { rotation?: number }[];
       disposition?: { attached_pic?: number };
     }[];
     format?: { duration: string };
@@ -86,7 +92,7 @@ async function metadata(path: string, signal: AbortSignal) {
         "error",
         ...inputFlags,
         "-show_entries",
-        "format=duration:stream=codec_type,width,height,duration,avg_frame_rate:stream_disposition=attached_pic",
+        "format=duration:stream=codec_type,width,height,duration,avg_frame_rate,sample_aspect_ratio,sample_rate:stream_side_data=rotation:stream_disposition=attached_pic",
         "-of",
         "json",
         path,
@@ -98,13 +104,22 @@ async function metadata(path: string, signal: AbortSignal) {
   const video = result.streams?.find(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
   );
+  const [numerator, denominator] = (video?.sample_aspect_ratio ?? "").split(":").map(Number);
+  const pixelRatio = numerator > 0 && denominator > 0 ? numerator / denominator : 1;
+  const rotation = video?.side_data_list?.find((side) => side.rotation !== undefined)?.rotation ?? 0;
+  const sideways = Math.abs(Math.round(rotation / 90)) % 2 === 1;
+  const squareWidth = Math.max(2, Math.round((video?.width ?? 0) * pixelRatio / 2) * 2);
+  const squareHeight = Math.max(2, Math.round((video?.height ?? 0) / 2) * 2);
   return {
     duration: Number(result.format?.duration),
     videoDuration: Number(video?.duration) || Number(result.format?.duration),
     width: video?.width ?? 0,
     height: video?.height ?? 0,
+    displayWidth: sideways ? squareHeight : squareWidth,
+    displayHeight: sideways ? squareWidth : squareHeight,
     fps: canvasFrameRate(video?.avg_frame_rate),
     audio: result.streams?.some((s) => s.codec_type === "audio"),
+    audioRates: (result.streams ?? []).filter(s => s.codec_type === "audio").map(s => Number(s.sample_rate)),
   };
 }
 
@@ -157,6 +172,11 @@ export async function renderCanvasMedia(
   const parsed = clipSchema.safeParse(request);
   requireValue(parsed.success, 400, "剪辑参数无效");
   const edit = parsed.data;
+  if (edit.output !== "gif" && edit.preserveAudio) {
+    requireValue(edit.output === "audio" && !edit.audioStem && !edit.preserveResolution && !edit.crop &&
+      !edit.rotation && !edit.reverse && !edit.upscale && !edit.interpolate && !edit.lighting && !edit.sharpness,
+      400, "原音格式仅适用于音频提取、修剪和变速");
+  }
   const r = edit.output === "gif" ? undefined : edit.crop;
   requireValue(
     !r || (r.x + r.width <= 1.000001 && r.y + r.height <= 1.000001),
@@ -220,8 +240,9 @@ export async function renderCanvasMedia(
       await deliver(output, "image/gif", size);
       return;
     }
+    // FFmpeg uses microseconds. Decimal endpoints such as 0.21–0.29 must retain their full 80 ms.
     requireValue(
-      span >= 0.08 && span <= 300.05 && span / edit.speed <= 300.05,
+      Math.round(span * 1_000_000) >= 80_000 && span <= 300.05 && span / edit.speed <= 300.05,
       400,
       "剪辑后的素材时长需在 0.08 秒到 5 分钟之间",
     );
@@ -234,6 +255,14 @@ export async function renderCanvasMedia(
       "1",
     ];
     const filters = [];
+    if (edit.preserveResolution) {
+      requireValue(video && edit.speed === 1 && !edit.rotation && !edit.reverse && !edit.upscale &&
+        !edit.interpolate && !edit.audioStem && !edit.lighting && !edit.sharpness, 400, "原始分辨率适用于视频裁剪和修剪");
+      requireValue(Math.max(meta.displayWidth, meta.displayHeight) <= 8192 && meta.displayWidth * meta.displayHeight <= 16777216,
+        413, "视频显示尺寸超过画布上限");
+      // FFmpeg applies the display rotation before these filters. Crop in the same square-pixel space as the browser.
+      filters.push(`scale=${meta.displayWidth}:${meta.displayHeight}`, "setsar=1");
+    }
     if (r)
       filters.push(
         `crop=w='max(2,trunc(iw*${r.width}/2)*2)':h='max(2,trunc(ih*${r.height}/2)*2)':x='iw*${r.x}':y='ih*${r.y}'`,
@@ -250,13 +279,11 @@ export async function renderCanvasMedia(
         `eq=brightness=${light.brightness}:contrast=${light.contrast}:saturation=${light.saturation}`,
       );
     if (edit.sharpness) filters.push(`unsharp=5:5:${edit.sharpness}:5:5:0`);
-    filters.push(
-      edit.upscale
+    if (!edit.preserveResolution) filters.push(edit.upscale
         ? `scale=w='min(3840,iw*${edit.upscale})':h='min(3840,ih*${edit.upscale})':flags=lanczos:force_original_aspect_ratio=decrease:force_divisible_by=2`
-        : "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-      "setsar=1",
-      "fps="+meta.fps,
+        : "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
     );
+    filters.push("setsar=1", "fps=" + meta.fps);
     const output = join(directory, video ? "edit.mp4" : "edit.wav");
     const makeInput = (start: number, seconds: number) => [
       ...inputFlags,
@@ -275,20 +302,17 @@ export async function renderCanvasMedia(
       audioFilters.unshift("aresample=48000", "arnndn=m=rnnoise-voice.rnnn:mix="+(edit.audioStem==="voice"?1:-1));
       audioFilters.push("apad","atrim=duration="+span/edit.speed);
     }
-    const audioArgs = meta.audio
-      ? [
-          "-map",
-          "0:a:0",
-          "-af",
-          audioFilters.join(","),
-          "-c:a",
-          video ? "aac" : "pcm_s16le",
-          "-ac",
-          "2",
-          "-ar",
-          "32000",
-        ]
-      : [];
+    let audioArgs: string[] = [];
+    if (edit.preserveResolution) {
+      // Each track keeps its own layout and rate. Use ALAC when the source rate exceeds AAC's supported set.
+      audioArgs = ["-map", "0:a?", ...meta.audioRates.flatMap((rate, index) => [
+        "-c:a:" + index, aacSampleRates.has(rate) ? "aac" : "alac",
+      ])];
+    } else if (meta.audio) {
+      audioArgs = ["-map", "0:a:0", "-c:a", video ? "aac" : "pcm_s16le"];
+      if (!edit.preserveAudio || edit.speed !== 1) audioArgs.push("-af", audioFilters.join(","));
+      if (!edit.preserveAudio) audioArgs.push("-ac", "2", "-ar", "32000");
+    }
     let args: string[];
     if (edit.reverse) {
       // Reverse independent short segments before joining in reverse order. FFmpeg's reverse filter buffers only one segment.
