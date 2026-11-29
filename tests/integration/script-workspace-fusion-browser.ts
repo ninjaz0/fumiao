@@ -1097,6 +1097,12 @@ try {
       await expect(page.locator(".save-state")).toHaveText("已保存");
 
       // Hold the incoming assistant revision while the artist types a local change.
+      await title.fill("海岸片场 · 初稿");
+      await title.blur();
+      await expect.poll(async()=> {
+        const response=await context.request.get(`/api/canvases/${newCanvasId}`,{headers});
+        return (await response.json()).title;
+      }).toBe("海岸片场 · 初稿");
       let releaseRevision: (() => void) | undefined;
       const projectUrl = `/api/canvases/${newCanvasId}`;
       await page.route(

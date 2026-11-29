@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { matches, normalizeForm } from "@fumiao/plugin-sdk/model-form";
+import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
+import type { MediaQuote } from "../../studio/state";
+import { defaults, type Studio } from "../types";
+import { useMediaQuote } from "../useMediaQuote";
 import {
   ArrowUp,
   Brush,
@@ -24,6 +29,9 @@ export type PreparedImage = {
   width: number;
   height: number;
   prompt?: string;
+  model?: string;
+  generationRatio?: string;
+  authorization?: MediaQuote | Pick<MediaQuote, "price_revision">;
 };
 const markTools = [
   ["标记", MapPin],
@@ -58,11 +66,15 @@ export function GuidedImageEdit({
   media,
   title,
   save,
+  studio,
+  models,
 }: {
   tool: GuidedTool;
   media: string;
   title: string;
   save: (v: PreparedImage) => Promise<void>;
+  studio: Studio;
+  models: [string, string][];
 }) {
   const [source, setSource] = useState<HTMLImageElement | null>(null),
     [error, setError] = useState(""),
@@ -78,6 +90,7 @@ export function GuidedImageEdit({
     [weight, setWeight] = useState(0.06),
     [prompt, setPrompt] = useState("");
   const [tone, setTone] = useState({ light: 1, contrast: 1, color: 1 });
+  const [modelId, setModelId] = useState(models[0]?.[0] ?? "");
   const view = useRef<HTMLCanvasElement>(null),
     drawing = useRef(false),
     lock = useRef(false);
@@ -132,6 +145,70 @@ export function GuidedImageEdit({
   );
   const ow = Math.max(1, Math.round(width * cap)),
     oh = Math.max(1, Math.round(height * cap));
+  const model = models.some(([id]) => id === modelId) ? modelId : "";
+  const form = model ? studio.model_forms[model] : undefined;
+  const offered = (form?.fields.ratio?.enum ?? studio.ratios)
+    .map(String)
+    .filter((r) => /^\d+:\d+$/.test(r));
+  const distance = (r: string) => {
+    const [w, h] = r.split(":").map(Number);
+    return Math.abs(Math.log(((w / h) * oh) / ow));
+  };
+  const generationRatio = offered.reduce(
+    (best, r) => (distance(r) < distance(best) ? r : best),
+    offered[0] || "1:1",
+  );
+  const published = studio.pricing.published?.some(
+    (entry) => entry.model === model && entry.price.kind === "image",
+  );
+  const quote = useMediaQuote(
+    source && (brush || expand) && form && published
+      ? {
+          model,
+          kind: "image",
+          params: normalizeForm(form, { ratio: generationRatio }),
+          refs: [media],
+          count: 1,
+        }
+      : null,
+    studio.workspace_id,
+    studio.pricing.revision,
+  );
+  const tiers = form?.tiers.filter((tier) =>
+    matches(tier.when, {
+      ratio: generationRatio,
+      resolution: defaults.resolution,
+      seconds: defaults.seconds,
+      quality: defaults.quality,
+      image_quality: defaults.image_quality,
+    }),
+  );
+  const price =
+    !published && tiers?.length === 1
+      ? studio.pricing.items.find((p) => p.key === model + "|" + tiers[0].tier)
+      : undefined;
+  const authorized = published
+    ? quote.authorization
+    : price?.amount != null
+      ? { price_revision: studio.pricing.revision }
+      : undefined;
+  const charge = published
+    ? quote.authorization?.max_charge
+    : price?.amount != null
+      ? String(price.amount)
+      : undefined;
+  const insufficient =
+    charge !== undefined &&
+    creditUnits(charge) >
+      creditUnits(
+        studio.credits.exact?.available ?? String(studio.credits.available),
+      );
+  const submittingPaid = Boolean((brush || expand) && model);
+  const submitLabel = submittingPaid
+    ? "生成图片"
+    : brush || expand
+      ? "创建生成节点"
+      : "保存到画布";
   const fit = resize
     ? Math.min(width / sw, height / sh)
     : expand
@@ -240,7 +317,12 @@ export function GuidedImageEdit({
     });
   }
   async function apply() {
-    if (!source || lock.current) return;
+    if (
+      !source ||
+      lock.current ||
+      (submittingPaid && (!authorized || insufficient))
+    )
+      return;
     lock.current = true;
     setBusy(true);
     setError("");
@@ -265,6 +347,9 @@ export function GuidedImageEdit({
               : "按照修改要求调整整张参考图。"
             : "";
       await save({
+        model: model || undefined,
+        generationRatio: form ? generationRatio : undefined,
+        authorization: submittingPaid ? authorized : undefined,
         file:
           tool === "智能改图" && !paint
             ? undefined
@@ -548,18 +633,39 @@ export function GuidedImageEdit({
             onChange={(e) => setPrompt(e.target.value)}
           />
         )}
-        <span className="wb-guided-size">{source && ow + " × " + oh}</span>
+        {(brush || expand) && models.length > 0 && (
+          <select
+            aria-label="编辑模型"
+            value={model}
+            onChange={(e) => setModelId(e.target.value)}
+          >
+            {models.map(([id, name]) => (
+              <option value={id} key={id}>
+                {name}
+              </option>
+            ))}
+            <option value="">仅创建节点</option>
+          </select>
+        )}
+        <span className="wb-guided-size" aria-live="polite">
+          {submittingPaid
+            ? charge !== undefined
+              ? (insufficient ? "积分不足 · " : "✦ ") + charge
+              : quote.error || (published ? "报价中…" : "暂无报价")
+            : source && ow + " × " + oh}
+        </span>
         <button
           className="primary"
           disabled={
             !source ||
             busy ||
+            (submittingPaid && (!authorized || !!insufficient)) ||
             (tool === "消除笔" &&
               !strokes.some((mark) => mark.mode !== "橡皮擦")) ||
             (tool === "智能改图" && !prompt.trim())
           }
-          aria-label={brush || expand ? "创建生成节点" : "保存到画布"}
-          title={brush || expand ? "创建生成节点" : "保存到画布"}
+          aria-label={submitLabel}
+          title={submitLabel}
           onClick={() => void apply()}
         >
           {busy ? "…" : brush || expand ? <ArrowUp size={18} /> : "保存到画布"}
