@@ -58,6 +58,15 @@ export async function writeAuthorTemplates(root, destination) {
       if (type === "paymentMethods")
         release.contributes.paymentMethods =
           release.contributes.paymentMethods.slice(0, 1);
+      if (type === "importers") {
+        release.label = "外部素材导入";
+        release.contributes.importers = release.contributes.importers.filter(
+          (item) => item.target === "assets",
+        );
+        const fixtures = JSON.parse(await read("fixtures.json"));
+        delete fixtures.inputs["importers.story"];
+        files["fixtures.json"] = JSON.stringify(fixtures, null, 2) + "\n";
+      }
       if (type === "events") delete release.contributes.actions;
       for (const nodes of Object.values(release.contributes)) {
         if (!Array.isArray(nodes)) continue;
@@ -81,8 +90,6 @@ export async function writeAuthorTemplates(root, destination) {
           files[name] = await read(name);
       }
     }
-    if (type === "importers")
-      files["fixtures.json"] = await read("fixtures.json");
     files["package/release.json"] = JSON.stringify(release, null, 2) + "\n";
     await mkdir(destination, { recursive: true });
     await writeFile(

@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import { newNode } from "../../apps/web/canvas-editor/types.js";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 const evidence = process.env.CHAT_LIMIT_EVIDENCE;
 const label = process.env.CHAT_LIMIT_EVIDENCE_LABEL ?? "after";
@@ -82,7 +83,7 @@ try {
     const page = await context.newPage();
     await page.goto("/studio");
     await expect(page.locator(".shell")).toBeVisible();
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     const composer = page.getByRole("textbox", { name: "发送消息" });
     await expect(
       page.getByRole("button", { name: "对话模型：DeepSeek Flash" }),

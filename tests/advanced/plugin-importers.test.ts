@@ -10,6 +10,7 @@ import { databaseFixture } from "../helpers/database.js";
 import { one } from "@fumiao/platform/db.js";
 import { StudioPackages } from "@fumiao/platform/studio-packages.js";
 import type { HttpTransport } from "@fumiao/platform/plugin-host.js";
+import { hash } from "@fumiao/platform/security.js";
 import { OriginalMedia } from "@fumiao/original-api/media.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
@@ -18,7 +19,7 @@ import {
   importersFor,
 } from "@fumiao/original-api/plugin-importers.js";
 
-test("installed importers create private assets and native projects, deduplicate retries and roll back rejected projects", async (t) => {
+test("legacy packages can import private assets and replay receipts after canvas import is retired", async (t) => {
   const f = await databaseFixture();
   t.after(f.cleanup);
   await f.p.registry.initializeStudio(f.db, false);
@@ -42,8 +43,8 @@ test("installed importers create private assets and native projects, deduplicate
   );
   const packages = new StudioPackages(f.p);
   const restricted = {
-    ...pkg.contributes.importers[1],
-    id: "project",
+    ...pkg.contributes.importers[0],
+    id: "media",
     audience: "admin",
     program: "({ plan({source}) { return JSON.parse(source); } })",
   };
@@ -53,7 +54,11 @@ test("installed importers create private assets and native projects, deduplicate
   await packages.change(admin, pkg.id, 1, "enable");
   assert.deepEqual(
     (await importersFor(f.db, member)).map((i) => i.id),
-    ["image", "story"],
+    ["image"],
+  );
+  assert.deepEqual(
+    (await importersFor(f.db, admin)).map((i) => i.id),
+    ["image", "media"],
   );
   const bytes = await sharp({
     create: { width: 16, height: 16, channels: 3, background: "#0088cc" },
@@ -109,27 +114,53 @@ test("installed importers create private assets and native projects, deduplicate
   const story = input(
     JSON.stringify({ title: "海面", shots: ["日出", "渔船"] }),
   );
-  const [a, b] = await Promise.all([run("story", story), run("story", story)]);
-  assert.deepEqual(a, b);
-  assert.ok(a.canvas);
+  const retired = { status: 410, message: "导入画布功能已下线" };
+  const memberSpace = await identity.activeWorkspace(f.db, member);
+  await assert.rejects(run("story", story), retired);
+  await assert.rejects(
+    run("story", input(url), member, String(memberSpace.public_id)),
+    retired,
+  );
+  assert.deepEqual(requests, []);
+  assert.equal(
+    Number((await one(f.db, "SELECT count(*) AS n FROM canvas_documents")).n),
+    0,
+  );
+
   const canvas = new OriginalCanvases(f.p);
-  const project = await canvas.get(admin, a.canvas.id);
-  assert.equal(project.title, "海面");
-  assert.deepEqual(project.document.shots, ["shot-0", "shot-1"]);
-  assert.equal(project.document.nodes.length, 4);
-  await assert.rejects(canvas.get(member, a.canvas.id));
+  const project = await canvas.create(
+    admin,
+    { title: "海面" },
+    String(space.public_id),
+  );
+  const historical = {
+    assets: [],
+    canvas: { id: project.id, title: project.title },
+  };
+  await f.db.query(
+    "INSERT INTO studio_action_receipts(plugin_id,workspace_id,actor_id,request_id,fingerprint,response) VALUES($1,$2,$3,$4,$5,$6)",
+    [
+      pkg.id,
+      space.id,
+      admin.id,
+      story.requestId,
+      hash(JSON.stringify(["import", story.version, "story", story.source])),
+      JSON.stringify(historical),
+    ],
+  );
+  assert.deepEqual(await run("story", story), historical);
+  assert.equal((await canvas.get(admin, project.id)).title, "海面");
   await assert.rejects(
     run("story", { ...story, source: "changed" }),
     /请求编号/,
   );
   await assert.rejects(run("story", story, member), /工作区/);
-  const memberSpace = await identity.activeWorkspace(f.db, member);
   await assert.rejects(
-    run("project", story, member, String(memberSpace.public_id)),
+    run("media", story, member, String(memberSpace.public_id)),
     /无权/,
   );
   await assert.rejects(
-    run("story", { ...story, requestId: randomUUID(), version: "0.1.0" }),
+    run("image", { ...story, requestId: randomUUID(), version: "0.1.0" }),
     /插件已更新/,
   );
   const image = input(url);
@@ -155,31 +186,17 @@ test("installed importers create private assets and native projects, deduplicate
   assert.equal(asset.original_kind, "ref");
   const original = await readdir(f.directory);
   const media = { key: "cover", kind: "image", url };
-  const plan = {
-    target: "canvas",
-    assets: [media],
-    canvas: {
-      title: "引用",
-      nodes: [{ id: "n", type: "image", x: 0, y: 0, image: "cover" }],
-      edges: [],
-    },
-  };
-  const imported = await run("project", input(JSON.stringify(plan)));
-  assert.ok(imported.canvas);
-  const refs = await canvas.get(admin, imported.canvas.id);
-  assert.equal(refs.document.nodes[0].media_id, imported.assets[0].id);
-  const stored = await readdir(f.directory);
-  assert.ok(stored.length > original.length);
-  const invalid = {
-    ...plan,
-    canvas: {
-      ...plan.canvas,
-      edges: [{ id: "loop", source: "n", target: "n" }],
-    },
-  };
-  await assert.rejects(run("project", input(JSON.stringify(invalid))));
+  const attemptedCanvasPlan = input(
+    JSON.stringify({
+      target: "canvas",
+      assets: [media],
+      canvas: { title: "引用", nodes: [] },
+    }),
+  );
+  await assert.rejects(run("media", attemptedCanvasPlan), { status: 422 });
+  assert.deepEqual(requests, ["/cover"]);
   const partial = {
-    ...plan,
+    target: "assets",
     assets: [
       media,
       {
@@ -190,7 +207,7 @@ test("installed importers create private assets and native projects, deduplicate
     ],
   };
   await assert.rejects(
-    run("project", input(JSON.stringify(partial))),
+    run("media", input(JSON.stringify(partial))),
     /完整文件/,
   );
   const calls = requests.length;
@@ -199,27 +216,26 @@ test("installed importers create private assets and native projects, deduplicate
     /导入失败/,
   );
   assert.equal(requests.length, calls);
-  assert.deepEqual(await readdir(f.directory), stored);
+  assert.deepEqual(await readdir(f.directory), original);
   assert.equal(
     Number((await one(f.db, "SELECT count(*) AS n FROM assets")).n),
-    2,
+    1,
   );
   assert.equal(
     Number((await one(f.db, "SELECT count(*) AS n FROM canvas_documents")).n),
-    2,
+    1,
   );
   assert.equal(
     Number(
       (await one(f.db, "SELECT count(*) AS n FROM studio_action_receipts")).n,
     ),
-    3,
+    2,
   );
   const tracks = await run(
-    "project",
+    "media",
     input(
       JSON.stringify({
-        target: "canvas",
-        canvas: { title: "媒体样片", nodes: [] },
+        target: "assets",
         assets: ["audio", "video"].map((kind) => ({
           kind,
           key: kind,

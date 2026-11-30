@@ -8,6 +8,7 @@ import { studio, type StudioClient } from "./studio-nest-restore.js";
 import { until } from "./studio-nest-restore-media.js";
 import { settings, setTab, request } from "./studio-settings-browser.js";
 import type { ModelProvider } from "./studio-model-access-provider.js";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 const access = "/api/admin/model-access";
 const host = "https://model-access.invalid";
@@ -112,7 +113,7 @@ async function chatTurn(page: Page, session: StudioClient, model: Publication) {
     model: model.catalog_id,
   });
   const path = "/api/chats/" + conversation.id;
-  await page.locator('nav [data-nav="chat"]').click();
+  await openStudioChat(page);
   await page
     .locator(
       '[data-conversation="' +

@@ -13,6 +13,7 @@ import {
   toolTestOrigin,
 } from "../helpers/chat-tool-provider.js";
 import { request, setTab, settings } from "./studio-settings-browser.js";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 // The harness has a private Redis. Hold its queue while the same worker runtime
 // uses a synthetic HTTPS transport; no test transport is available to Studio.
@@ -72,7 +73,7 @@ export async function verifyToolConversation(
     );
     assert.ok(enabled.ok(), await enabled.text());
     await page.getByRole("button", { name: "关闭插件设置" }).click();
-    await page.locator('nav [data-nav="chat"]').click();
+    await openStudioChat(page);
     const input = page.getByRole("textbox", { name: "发送消息" });
     await input.fill("请估算这段旁白的时长：海面日出，海风徐来。");
     const sent = page.waitForResponse(
