@@ -291,6 +291,8 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
   scene.add(ambient, key, ground, grid);
   let pano: string | undefined,
     texture: T.Texture | undefined,
+    panoramaRequest = 0,
+    panoramaFailed = false,
     disposed = false,
     bgColor = "#e6e7e9";
   const textureLoader = new T.TextureLoader();
@@ -324,6 +326,41 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
       }
     }
   };
+  function loadPanorama() {
+    const request = ++panoramaRequest;
+    panoramaFailed = false;
+    if (!pano) return;
+    textureLoader.load(
+      "/media/" + pano,
+      (loaded) => {
+        if (disposed || panoramaRequest !== request) {
+          loaded.dispose();
+          return;
+        }
+        loaded.colorSpace = T.SRGBColorSpace;
+        loaded.mapping = T.EquirectangularReflectionMapping;
+        texture = loaded;
+        scene.background = loaded;
+        scene.fog = null;
+        render();
+      },
+      undefined,
+      () => {
+        if (!disposed && panoramaRequest === request) panoramaFailed = true;
+      },
+    );
+  }
+  function requirePanorama() {
+    if (!pano) return;
+    if (!(renderer instanceof T.WebGLRenderer))
+      throw new Error("全景背景取景需要启用浏览器图形加速");
+    if (texture) return;
+    if (panoramaFailed) {
+      loadPanorama();
+      throw new Error("全景背景读取失败，正在重新加载，请稍后重试");
+    }
+    throw new Error("全景背景正在加载，请稍后重试");
+  }
   const resize = () => {
     const nextWidth = Math.max(1, host.clientWidth),
       nextHeight = Math.max(1, host.clientHeight);
@@ -411,20 +448,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
         pano = data.panorama;
         texture?.dispose();
         texture = undefined;
-        if (pano) {
-          const loading = pano;
-          textureLoader.load("/media/" + pano, (t) => {
-            if (disposed || pano !== loading) {
-              t.dispose();
-              return;
-            }
-            t.colorSpace = T.SRGBColorSpace;
-            t.mapping = T.EquirectangularReflectionMapping;
-            texture = t;
-            scene.background = t;
-            render();
-          });
-        }
+        loadPanorama();
       }
       const backdrop = new T.Color(bgColor);
       scene.background = texture ?? backdrop;
@@ -540,6 +564,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
     recordFrame(canvas: HTMLCanvasElement) {
       if (!(renderer instanceof T.WebGLRenderer))
         throw new Error("视频录制需要启用浏览器图形加速");
+      requirePanorama();
       const cam = camera.clone();
       cam.aspect = canvas.width / canvas.height;
       cam.updateProjectionMatrix();
@@ -549,6 +574,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
         ?.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height);
     },
     async capture(ratio: string) {
+      requirePanorama();
       const [w, h] = ratio.split(":").map(Number),
         targetWidth = w >= h ? 1280 : Math.round((1280 * w) / h),
         targetHeight = Math.round((targetWidth * h) / w);

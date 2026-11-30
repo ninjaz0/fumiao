@@ -15,6 +15,39 @@ import {
   sequenceLayout,
   splitClip,
 } from "../../apps/web/canvas-editor/workbench/sequence.js";
+import { quoteLegacyModel } from "../../apps/web/studio/state.js";
+
+test("audio tiers resolve the current plugin price and exact workspace balance", () => {
+  const studio = {
+    model_forms: {
+      voice: {
+        fields: {},
+        references: { min: 0, max: 0 },
+        tiers: [
+          { tier: "free", when: { mode: ["preview"] } },
+          { tier: "paid", when: { mode: ["narration"] } },
+          { tier: "unpriced", when: { mode: ["other"] } },
+        ],
+      },
+    },
+    pricing: { items: [
+      { key: "voice|free", amount: 0 },
+      { key: "voice|paid", amount: 2 },
+      { key: "voice|unpriced", amount: null },
+    ] },
+    credits: {
+      available: 2, reserved: 0,
+      exact: { available: "1.95", balance: "2", reserved: "0.05" },
+    },
+  };
+  assert.deepEqual(quoteLegacyModel(studio, "voice", { mode: "preview" }),
+    { amount: 0, available: 2, allowed: true, label: "0 积分" });
+  assert.deepEqual(quoteLegacyModel(studio, "voice", { mode: "narration" }),
+    { amount: 2, available: 2, allowed: false, label: "2 积分 · 余额不足" });
+  assert.equal(quoteLegacyModel(studio, "voice", { mode: "other" }).label, "未定价");
+  assert.equal(quoteLegacyModel(studio, "voice", {}).allowed, false);
+});
+
 test("imported rigs retain skin weights by vertex and validate against the rehearsal length", () => {
   const scene = emptyStage();
   const actor: StageObject = {

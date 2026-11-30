@@ -525,6 +525,11 @@ export class OriginalGeneration {
         priceRevision ?? undefined,
         !quoting,
       );
+      requireValue(
+        draft.max_charge === undefined || creditUnits(String(quote.amount)) <= creditUnits(draft.max_charge),
+        409,
+        "当前报价超过已确认的最高积分，请重新确认",
+      );
       if (director) {
         // The adapter may generate a random seed. Bind the actual selected service
         // and authorized reference metadata and compare its resolved price tier.

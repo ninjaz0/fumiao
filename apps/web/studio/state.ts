@@ -1865,6 +1865,17 @@ export function quote(state: StudioState, draft: Draft, offered?: MediaQuote) {
   const values = form?.parameterObject
     ? (draft.params ?? {})
     : draftValues(draft);
+  return quoteLegacyModel(state, model, values);
+}
+
+export function quoteLegacyModel(
+  state: Pick<StudioState, "model_forms" | "credits"> & {
+    pricing?: { items: Pick<StudioState["pricing"]["items"][number], "key" | "amount">[] };
+  },
+  model: string,
+  values: FormValues,
+) {
+  const form = state.model_forms?.[model];
   const tiers = form?.tiers.filter((t) => matches(t.when, values));
   const tier = tiers?.length === 1 ? tiers[0].tier : undefined;
   const amount =

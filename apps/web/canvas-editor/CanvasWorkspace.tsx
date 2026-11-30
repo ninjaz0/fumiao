@@ -212,6 +212,14 @@ import {
 
 type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪" | "裁剪与旋转" | "裁剪" | "截取帧";
 const referenceImageBytes = 16 * 1024 * 1024;
+function largeCanvasPng(file: File, { width, height }: { width: number; height: number }) {
+  return file.type === "image/png" && file.size > referenceImageBytes &&
+    width <= fusionLimits.maxSize && height <= fusionLimits.maxSize &&
+    width * height <= fusionLimits.pixels
+    ? "canvas-png"
+    : undefined;
+}
+
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
   图片调色: ".wb-color-preview canvas",
   智能打光: ".wb-relight-source",
@@ -2423,7 +2431,7 @@ export function CanvasWorkspace({
     if (activeAudioEdit.current === audioEdit) closeAudioEdit();
   }
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
-    const asset = await importWorkbenchFile(file);
+    const asset = await importWorkbenchFile(file, largeCanvasPng(file, size));
     if (!aliveRef.current) return;
     placeDerived(source,asset,size,source.title.slice(0,73)+" · 编辑");
     setImageEdit(current => current?.node.id===source.id ? null : current);
@@ -2498,8 +2506,8 @@ export function CanvasWorkspace({
         throw new Error("画布容量不足，请先整理节点或连线");
     };
     checkRoom();
-    const fg=await importWorkbenchFile(subject);
-    const bg=background ? await importWorkbenchFile(background) : null;
+    const fg=await importWorkbenchFile(subject, largeCanvasPng(subject, size));
+    const bg=background ? await importWorkbenchFile(background, largeCanvasPng(background, size)) : null;
     if(!aliveRef.current)return;
     checkRoom();
     if(!bg){
@@ -3161,14 +3169,8 @@ export function CanvasWorkspace({
       return graph;
     };
     validateSource();
-    const { file, width, height } = prepared;
-    const format =
-      file?.type === "image/png" && file.size > referenceImageBytes &&
-      width <= fusionLimits.maxSize && height <= fusionLimits.maxSize &&
-      width * height <= fusionLimits.pixels
-        ? "canvas-png"
-        : undefined;
-    const asset = file ? await importWorkbenchFile(file, format) : undefined;
+    const { file } = prepared;
+    const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file, prepared)) : undefined;
     if (!aliveRef.current || activeGuide.current !== guided) return;
     const g = validateSource();
     if (!prepared.prompt) {
@@ -5200,7 +5202,7 @@ export function CanvasWorkspace({
         </div>
       </SelectionOverlay>}
       {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor" data-speed={audioEdit.tool === "变速" || undefined}><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} onRate={setAudioPreviewRate} publish={publishAudioEdit}/></div>}
-      {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linked={incoming.some(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && !!output.value?.trim()})} run={current?.latest} edit={p=>edit(single.id,p)} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
+      {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linked={incoming.some(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && !!output.value?.trim()})} run={current?.latest} edit={p=>edit(single.id,p)} editVersion={doc.editVersion} revision={doc.revision} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
       {single?.extension && (
         <section className="node-composer plugin-node-form" style={COMPOSER_POSITION_STYLE} aria-label={single.title + "参数"}>
           <PluginNodeForm extension={single.extension}

@@ -95,7 +95,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   });
   const baseline = await readFile("baseline/production/static/canvas.css", "utf8");
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   closeBrowser = async () => {
     await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
@@ -389,6 +389,64 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await director.getByRole("button", { name: "返回画布" }).click();
   });
 
+  await t.test("等待私有全景背景加载才能拍照，重试导出实际背景像素", async () => {
+    const red = await sharp({ create: { width: 64, height: 32, channels: 3, background: "#f00000" } }).png().toBuffer();
+    const stored = await f.p.upload(f.admin, f.workspace.id, red, "image/png");
+    const { rows: [panorama] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [stored.id]);
+    const project = await canvases.create(f.admin, { title: "慢速全景背景" }, String(f.workspace.public_id));
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { nodes: [{
+        ...newNode("image", 0, 0, 1), id: "panorama-stage",
+        workbench: {
+          kind: "director",
+          scene: { ...emptyStage(), panorama: panorama.public_id, grid: false, showFloor: false, background: "#000000" },
+        },
+      }] },
+    });
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    const mediaPath = "**/media/" + panorama.public_id;
+    let loads = 0;
+    await page.route(mediaPath, async (route) => {
+      if (++loads === 1) {
+        await delayed;
+        await route.fulfill({ status: 503 });
+      } else {
+        await route.fulfill({ body: red, contentType: "image/png" });
+      }
+    });
+    let png: Buffer | undefined;
+    await page.route("**/api/assets", async (route) => {
+      png = route.request().postDataBuffer()!;
+      const out = await f.p.upload(f.admin, f.workspace.id, png, "image/png");
+      const { rows: [output] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [out.id]);
+      await route.fulfill({ json: { id: output.public_id, w: 1280, h: 720, kind: "ref" } });
+    }, { times: 1 });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    const requested = page.waitForRequest(mediaPath);
+    await page.getByRole("button", { name: "进入导演台" }).click();
+    const photo = director.getByRole("button", { name: "拍照到画布", exact: true });
+    try {
+      await requested;
+      await director.getByRole("button", { name: "拍摄", exact: true }).click();
+      await photo.click();
+      await expect(director.getByRole("alert")).toContainText("全景背景正在加载");
+      assert.equal(png, undefined);
+    } finally {
+      release();
+    }
+    await expect.poll(async () => {
+      if (!png) await photo.click();
+      return Boolean(png);
+    }).toBe(true);
+    assert.equal(loads, 2);
+    const pixel = await sharp(png!).extract({ left: 640, top: 360, width: 1, height: 1 }).raw().toBuffer();
+    assert.ok(pixel[0] > 180 && pixel[1] < 15 && pixel[2] < 15, `全景中心像素 = ${[...pixel]}`);
+    await expect(director).toHaveCount(0);
+  });
+
   await t.test("音频接单、失败和取消期间可以保存画布，已完成版本可采用", async () => {
     await ensureBuiltinEdgeTts(f.p);
     const project = await canvases.create(f.admin, { title: "音频任务" }, String(f.workspace.public_id));
@@ -402,17 +460,48 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     });
     await page.goto(new URL("/canvas/" + project.id, url).href);
     await page.locator('.react-flow__node[data-id="speech"]').click();
-    const prompt = page.getByRole("textbox", { name: "音频提示词" });
+    const composer = page.getByRole("region", { name: "音频生成器" });
+    const prompt = composer.getByRole("textbox", { name: "音频提示词" });
+    const model = page.getByLabel("音频模型", { exact: true });
     const generate = page.getByRole("button", { name: "生成音频" });
-    const submit = async () => {
-      await expect(generate).toBeEnabled({ timeout: 12000 });
+    await expect(composer.getByText("0 积分", { exact: true })).toBeVisible();
+    const runPath = `/api/canvases/${project.id}/nodes/speech/runs`;
+    let runs = 0;
+    page.on("request", (req) => {
+      if (req.method() === "POST" && new URL(req.url()).pathname === runPath) runs++;
+    });
+    let releaseSave!: () => void;
+    const heldSave = new Promise<void>((resolve) => { releaseSave = resolve; });
+    const docPath = `/api/canvases/${project.id}/document`;
+    const waiting = page.waitForRequest((req) => req.method() === "PUT" && new URL(req.url()).pathname === docPath);
+    await page.route("**" + docPath, async (route) => {
+      await heldSave;
+      await route.fallback();
+    }, { times: 1 });
+    await prompt.fill("保存中的台词");
+    await generate.click();
+    try {
+      await waiting;
+      await expect(model).toBeDisabled();
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Control+z");
+    } finally {
+      releaseSave();
+    }
+    await expect(composer.getByRole("alert")).toContainText("画布已更新，请重新核对节点和报价");
+    await expect(prompt).toHaveValue("开场台词");
+    assert.equal(runs, 0);
+    const submit = async (button = generate, original?: unknown) => {
+      await expect(button).toBeEnabled({ timeout: 12000 });
       const accepted = page.waitForResponse((res) =>
-        new URL(res.url()).pathname === `/api/canvases/${project.id}/nodes/speech/runs` &&
+        new URL(res.url()).pathname === runPath &&
         res.request().method() === "POST",
       );
-      await generate.click();
+      await button.click();
       const response = await accepted;
       assert.equal(response.status(), 200, await response.text());
+      assert.equal(response.request().postDataJSON().max_charge, "0");
+      if (original) assert.deepEqual(response.request().postDataJSON(), original);
       const { id } = await response.json();
       const { rows: [job] } = await f.db.query("SELECT * FROM jobs WHERE public_id=$1", [id]);
       assert.equal(job.state, "queued");
@@ -428,7 +517,17 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       await expect.poll(savedAudio).toMatchObject({ prompt: text, active_job: null, use_media: false });
     };
 
-    const first = await submit();
+    let original: unknown;
+    await page.route("**" + runPath, async (route) => {
+      original = route.request().postDataJSON();
+      await route.fulfill({ status: 503, json: { detail: "模拟提交响应丢失" } });
+    }, { times: 1 });
+    await generate.click();
+    await expect(composer.getByRole("alert")).toContainText("模拟提交响应丢失");
+    assert.ok(original);
+    await page.reload();
+    await page.locator('.react-flow__node[data-id="speech"]').click();
+    const first = await submit(composer.getByRole("button", { name: "重试上次音频提交" }), original);
     await savePrompt("排队时的修改");
     await f.db.query("UPDATE jobs SET state='running' WHERE id=$1", [first.id]);
     await savePrompt("运行时的修改");

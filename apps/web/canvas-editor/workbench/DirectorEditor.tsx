@@ -492,6 +492,7 @@ function DirectorScene({
       model = latest.current;
     let raf = 0;
     const tick = () => {
+      if (operation.current) return;
       const elapsed = (performance.now() - start) / 1000;
       const t = loop ? elapsed % duration : Math.min(duration, elapsed);
       setTime(t);
@@ -551,6 +552,8 @@ function DirectorScene({
         frame.height = Math.round((frame.width * h) / w);
         const ctx = frame.getContext("2d");
         if (!ctx) throw new Error("无法创建录像");
+        renderer.update(shotStage(sampleStage(stage, 0)), null, mode);
+        renderer.recordFrame(frame);
         blob = await recordCanvas(
           frame,
           duration,

@@ -453,8 +453,14 @@ test("native audio nodes use the project's enabled model, incoming text, origina
   try{
     const id=await f.project([{id:"script",type:"text",x:0,y:0,text:"节拍"},
       {id:"sound",type:"audio",x:240,y:0,prompt:"旁白",params:{model:"breeze-tts-2"}}],[{id:"e",source:"script",target:"sound"}]);
-    const body=f.body();
+    const body=f.body({max_charge:"2"});
     await assert.rejects(f.runs.generate(f.member,id,"sound",body),{status:404});
+    await assert.rejects(
+      f.runs.generate(f.admin,id,"sound",f.body({max_charge:"1"})),
+      {status:409},
+    );
+    assert.deepEqual((await f.runs.list(f.admin,id)).runs,[]);
+    assert.equal(Number((await one(f.db,"SELECT held FROM wallets WHERE workspace_id=$1",[f.workspace.id])).held),0);
     const accepted=await f.runs.generate(f.admin,id,"sound",body);
     const job=await one(f.db,"SELECT kind,input FROM jobs WHERE public_id=$1",[accepted.id]);
     assert.equal(job.kind,"audio");assert.equal(job.input.prompt,"节拍\n\n旁白");

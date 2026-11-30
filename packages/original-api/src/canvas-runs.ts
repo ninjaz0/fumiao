@@ -303,8 +303,8 @@ export class OriginalCanvasRuns {
         uid: uuid5(namespaceUrl, `fumiao:canvas:${p.public_id}:${nid}:${body.uid}`),
         model: node.params.model, prompt, instruction: node.narration_instruction,
         ...(node.extra_params && {params: node.extra_params}), price_revision: body.price_revision,
-        ...(body.route_revision && {route_revision: body.route_revision, price_revision_id: body.price_revision_id, max_charge: body.max_charge}),
       }, catalog);
+      if (body.max_charge !== undefined) draft.max_charge = body.max_charge;
       const result = await this.generation.submitOn(sql,user,draft,String(p.workspace_number),body.price_revision,{
         projectId:String(p.id),nodeId:nid,executionKey:`canvas-run:${p.id}:${nid}:${body.uid}`,
         expectedRefs: body.expected_refs,
