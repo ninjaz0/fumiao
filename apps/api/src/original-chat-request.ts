@@ -18,6 +18,7 @@ import {
   chatRenameFields,
   chatSendFields,
   chatQuoteFields,
+  chatVideoRetryFields,
   parseChatSend,
 } from "@fumiao/original-api/chat-draft.js";
 import {
@@ -39,6 +40,7 @@ const routes: { path: RegExp; methods: Record<string, Fields | null> }[] = [
   },
   { path: /^\/api\/chats\/[^/]+\/(?:stop|restore)$/, methods: { POST: null } },
   { path: /^\/api\/chats\/[^/]+\/apply$/, methods: { POST: chatApplyFields } },
+  { path: /^\/api\/chats\/[^/]+\/video-retry$/, methods: { POST: chatVideoRetryFields } },
   { path: /^\/api\/chats\/[^/]+\/(?:events|bills)$/, methods: { GET: null } },
 ];
 

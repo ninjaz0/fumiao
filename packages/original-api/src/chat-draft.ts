@@ -24,6 +24,12 @@ export const chatRenameFields: Fields = {
   title: { kind: "string", min: 1, max: 80 },
   expected_revision: { kind: "integer", min: 1 },
 };
+export const chatVideoRetryFields: Fields = {
+  message: { kind: "integer", gt: 0 },
+  call: { kind: "string", min: 1, max: 512 },
+  node: { kind: "string", min: 1, max: 80 },
+  uid: { kind: "uuid" },
+};
 export const chatQuoteFields: Fields = {
   cid: { kind: "string", max: 32, nullable: true, default: null },
   model: { kind: "string", max: 80 },

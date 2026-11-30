@@ -10,6 +10,7 @@ import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { DomainError, hash, requireValue } from "@fumiao/platform/security.js";
+import { uuid5 } from "@fumiao/platform/uuid.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalCanvases, canvasConflict } from "./canvases.js";
 import { resolveDialogueInput } from "./dialogue.js";
@@ -75,6 +76,10 @@ export function canvasBatchRequestHash(body: { node_ids: string[]; stages: Prech
     node_ids: [...new Set(body.node_ids)].sort(),
     stages: [...new Set(body.stages)].sort(),
   }));
+}
+
+export function canvasBatchItemUid(uid: string, project: string, node: string, stage: PrecheckStage) {
+  return uuid5(uid, `batch:${project}:${node}:${stage}`);
 }
 
 export async function validateDirectorSelection(

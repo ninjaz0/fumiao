@@ -123,6 +123,12 @@ export class OriginalChatController implements OnModuleDestroy {
     return this.chats.stop(req.actor, cid, originalWorkspace(req));
   }
 
+  @Post("chats/:cid/video-retry")
+  @HttpCode(200)
+  retryVideo(@Req() req: OriginalAuthRequest, @Param("cid") cid: string, @Body() body: unknown) {
+    return this.chats.retryCanvasVideo(req.actor, cid, body, originalWorkspace(req));
+  }
+
   @Post("chats/:cid/apply")
   @HttpCode(200)
   apply(

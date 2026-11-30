@@ -90,6 +90,8 @@ STUDIO_MEDIA_ORIGIN=https://your-bucket-APPID.cos.ap-seoul.myqcloud.com
 
 新版启动前运行迁移 `064_canvas_batch_media_fallback.sql`。它为画布任务关联新增可空的旧素材编号，只记录批量接单时已有的素材。现有任务、账本及画布 JSON 无需迁移内容。
 
+迁移 `065_canvas_assistant_video_retry.sql` 为已有批量回执增加可空的助手重试编号。助手确认卡片只在上一轮明确未接单时分配新编号。恢复时一并保留原批量回执、重试编号、任务关联和账本，用当前确认卡片核对恢复后的任务。
+
 ## 故障语义
 
 - 排队任务尚未调用上游，可安全取消并释放积分。

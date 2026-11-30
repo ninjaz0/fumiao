@@ -1,5 +1,5 @@
 import { OriginalCanvasRuns } from "@fumiao/original-api/canvas-runs.js";
-import { OriginalBatchPrecheck } from "@fumiao/original-api/batch-precheck.js";
+import { OriginalBatchPrecheck, canvasBatchRequestHash } from "@fumiao/original-api/batch-precheck.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -450,9 +450,41 @@ test("#13 F018/F017: canvas assistant retries inherit committed edits and one vi
   const runs = new OriginalCanvasRuns(f.p);
   const request = { expected_revision:3, price_revision:precheck.price_revision, expected_total_credits:precheck.summary.exact_total_credits,
     precheck_token:precheck.precheck_token, node_ids:[video.node], stages:["video"], uid:video.uid };
-  const first = await runs.batchRun(f.admin, canvasId, request);
+  const skipped = { submitted: [], skipped: [{ node: video.node, stage: "video", reason: "画布版本已变更" }], total_credits: 0, exact_total_credits: "0" };
+  const { rows: [project] } = await f.db.query("SELECT id FROM documents WHERE public_id=$1", [canvasId]);
+  await f.db.query(
+    `INSERT INTO canvas_batch_runs(owner_id, project_id, uid, request_hash, status, expected_revision, response)
+      VALUES($1,$2,$3,$4,'in_progress',3,$5::jsonb)`,
+    [f.admin.id, project.id, video.uid, canvasBatchRequestHash({ node_ids: [video.node], stages: ["video"] }), JSON.stringify(skipped)],
+  );
+  const retryVideo = (uid: string) => chats.retryCanvasVideo(f.admin, conv.conversation.id, {
+    uid, message: failed.id, call: actions.at(-1).call, node: video.node,
+  });
+  await assert.rejects(retryVideo(video.uid), { status: 409 });
+  await f.db.query("UPDATE canvas_batch_runs SET status='completed' WHERE owner_id=$1 AND project_id=$2 AND uid=$3",
+    [f.admin.id, project.id, video.uid]);
+  assert.deepEqual(await runs.batchRun(f.admin, canvasId, request), skipped);
+  const receipt = (snapshot: { messages: { context: string }[] }) => JSON.parse(snapshot.messages.at(-1)!.context).canvas_actions.at(-1).video;
+  assert.equal(receipt(await chats.get(f.admin, conv.conversation.id)).retryReason, skipped.skipped[0].reason);
+  const [rotated, replay] = await Promise.all([retryVideo(video.uid), retryVideo(video.uid)]);
+  const attempt = receipt(rotated).uid;
+  assert.notEqual(attempt, video.uid);
+  assert.equal(receipt(replay).uid, attempt);
+  assert.equal(receipt(await chats.get(f.admin, conv.conversation.id)).uid, attempt);
+  await assert.rejects(retryVideo(attempt), { status: 409 });
+  const quote = await new OriginalBatchPrecheck(f.p).precheckCanvas(f.admin, canvasId, {
+    expected_revision: rotated.canvas_revision, node_ids: [video.node], stages: ["video"],
+  });
+  const confirmation = { ...request, uid: attempt, precheck_token: quote.precheck_token };
+  const first = await runs.batchRun(f.admin, canvasId, confirmation);
   assert.equal(first.submitted.length,1, JSON.stringify(first));
-  assert.deepEqual(await runs.batchRun(f.admin, canvasId, request),first);
+  assert.deepEqual(await runs.batchRun(f.admin, canvasId, confirmation),first);
+  await assert.rejects(retryVideo(attempt), { status: 409 });
+  await f.db.query("UPDATE canvas_batch_runs SET response=$4::jsonb WHERE owner_id=$1 AND project_id=$2 AND uid=$3",
+    [f.admin.id, project.id, attempt, JSON.stringify(skipped)]);
+  await assert.rejects(retryVideo(attempt), { status: 409 });
+  await f.db.query("UPDATE canvas_batch_runs SET response=$4::jsonb WHERE owner_id=$1 AND project_id=$2 AND uid=$3",
+    [f.admin.id, project.id, attempt, JSON.stringify(first)]);
   const reopened = (await chats.get(f.admin, conv.conversation.id)).messages.at(-1)!;
   assert.equal(JSON.parse(reopened.context).canvas_actions.at(-1).video.job, first.submitted[0].job_id);
   const chat = await chats.get(f.admin, conv.conversation.id);
@@ -486,8 +518,9 @@ test("#13 F018/F017: canvas assistant retries inherit committed edits and one vi
   assert.equal(resumed.reply_to, failed.reply_to);
   const resumedActions = JSON.parse(resumed.context).canvas_actions;
   assert.equal(resumedActions.length, 3);
-  assert.deepEqual(resumedActions[1].video, { ...video, job: first.submitted[0].job_id });
-  assert.deepEqual(await runs.batchRun(f.admin, canvasId, request), first);
+  assert.deepEqual(resumedActions[1].video, { ...video, uid: attempt, job: first.submitted[0].job_id });
+  assert.deepEqual(await runs.batchRun(f.admin, canvasId, confirmation), first);
+  assert.deepEqual(await runs.batchRun(f.admin, canvasId, request), skipped);
   assert.equal((await f.db.query("SELECT * FROM jobs WHERE kind='video'")).rows.length, 1);
 });
 

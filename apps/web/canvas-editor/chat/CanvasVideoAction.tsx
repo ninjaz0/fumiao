@@ -8,11 +8,13 @@ export function CanvasVideoAction({
   workspace,
   userId,
   runs,
+  onRetry,
 }: {
   action: CanvasAssistantAction;
   workspace: number;
   userId: number;
   runs?: ReadonlyMap<number, Job>;
+  onRetry: (uid: string) => Promise<number>;
 }) {
   const video = action.video!;
   const path = "/api/canvases/" + action.project;
@@ -21,14 +23,17 @@ export function CanvasVideoAction({
   const [quote, setQuote] = useState<PrecheckResponse | null>(null);
   const [job, setJob] = useState<number>();
   const [error, setError] = useState("");
+  const [unsubmitted, setUnsubmitted] = useState<{ uid: string; reason: string }>();
   const [submitting, setSubmitting] = useState(false);
   const busy = useRef(false);
   const submitted = video.job || job;
+  const retryReason = unsubmitted?.uid === video.uid ? unsubmitted.reason : video.retryReason;
   useEffect(() => {
     if (submitted || userId !== video.owner) return;
     let active = true;
     setQuote(null);
     setError("");
+    if (retryReason) return;
     void chatRequest<PrecheckResponse>(workspace, path + "/batch-precheck", {
       expected_revision: revision,
       node_ids: [video.node],
@@ -49,6 +54,8 @@ export function CanvasVideoAction({
     path,
     video.node,
     video.owner,
+    video.uid,
+    retryReason,
     userId,
     revision,
     attempt,
@@ -89,7 +96,7 @@ export function CanvasVideoAction({
   }
   if (userId !== video.owner) return <p>{video.title} · 等待发起人生成视频</p>;
   const submit = async () => {
-    if (!quote || busy.current) return;
+    if (!quote || busy.current || retryReason) return;
     busy.current = true;
     setSubmitting(true);
     setError("");
@@ -107,8 +114,10 @@ export function CanvasVideoAction({
         node_ids: [video.node],
         stages: ["video"],
       });
-      if (!result.submitted.length)
-        throw new Error(result.skipped[0]?.reason || "视频未提交");
+      if (!result.submitted.length) {
+        setUnsubmitted({ uid: video.uid, reason: result.skipped[0]?.reason || "视频未提交" });
+        return;
+      }
       setJob(result.submitted[0].job_id);
     } catch (e) {
       setError((e as Error).message);
@@ -117,9 +126,28 @@ export function CanvasVideoAction({
       setSubmitting(false);
     }
   };
+  const requote = async () => {
+    if (busy.current) return;
+    if (quote?.stale_revision) setRevision(quote.revision);
+    if (retryReason) {
+      busy.current = true;
+      setSubmitting(true);
+      setError("");
+      try {
+        setRevision(await onRetry(video.uid));
+      } catch (e) {
+        setError((e as Error).message);
+        return;
+      } finally {
+        busy.current = false;
+        setSubmitting(false);
+      }
+    }
+    setAttempt(n => n + 1);
+  };
   const summary = quote?.summary;
   const issue =
-    error ||
+    error || retryReason ||
     (quote?.stale_revision
       ? "画布已更新，请重新报价"
       : summary?.budget_blocked
@@ -140,10 +168,8 @@ export function CanvasVideoAction({
           <p role="status">{issue}</p>
           <button
             type="button"
-            onClick={() => {
-              if (quote?.stale_revision) setRevision(quote.revision);
-              setAttempt((n) => n + 1);
-            }}
+            disabled={submitting}
+            onClick={() => void requote()}
           >
             重新报价
           </button>

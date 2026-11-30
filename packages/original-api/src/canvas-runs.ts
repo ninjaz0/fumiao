@@ -24,6 +24,7 @@ import {
   parseCanvasDocument,
 } from "./canvas-draft.js";
 import {
+  canvasBatchItemUid,
   canvasBatchRequestHash,
   directorDraft,
   directorLinkNode,
@@ -892,7 +893,7 @@ export class OriginalCanvasRuns {
     const unclaimed = (message: string) => director ? directorBatchUnclaimed + message : message;
     const claimId = randomUUID();
     const itemUid = (node: string, stage: PrecheckStage) =>
-      uuid5(body.uid, `batch:${projectKey}:${node}:${stage}`);
+      canvasBatchItemUid(body.uid, projectKey, node, stage);
     const ensureClaim = (row: unknown) =>
       requireValue(
         row,

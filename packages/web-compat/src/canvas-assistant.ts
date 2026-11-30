@@ -11,6 +11,7 @@ export type CanvasAssistantAction = {
     title: string;
     owner: number;
     job?: number;
+    retryReason?: string;
   };
 };
 export function canvasActions(context: string): CanvasAssistantAction[] {
