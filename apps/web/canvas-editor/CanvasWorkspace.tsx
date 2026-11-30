@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
+import {emptyStage,fusionLimits,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -211,6 +211,7 @@ import {
 } from "./performance";
 
 type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪" | "裁剪与旋转" | "裁剪" | "截取帧";
+const referenceImageBytes = 16 * 1024 * 1024;
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
   图片调色: ".wb-color-preview canvas",
   智能打光: ".wb-relight-source",
@@ -3160,9 +3161,14 @@ export function CanvasWorkspace({
       return graph;
     };
     validateSource();
-    const asset = prepared.file
-      ? await importWorkbenchFile(prepared.file)
-      : undefined;
+    const { file, width, height } = prepared;
+    const format =
+      file?.type === "image/png" && file.size > referenceImageBytes &&
+      width <= fusionLimits.maxSize && height <= fusionLimits.maxSize &&
+      width * height <= fusionLimits.pixels
+        ? "canvas-png"
+        : undefined;
+    const asset = file ? await importWorkbenchFile(file, format) : undefined;
     if (!aliveRef.current || activeGuide.current !== guided) return;
     const g = validateSource();
     if (!prepared.prompt) {
@@ -3910,7 +3916,7 @@ export function CanvasWorkspace({
           notify("不支持该图片格式");
           continue;
         }
-        if (file.size > 16 * 1024 * 1024) {
+        if (file.size > referenceImageBytes) {
           notify("每张图片不能超过 16 MB");
           continue;
         }

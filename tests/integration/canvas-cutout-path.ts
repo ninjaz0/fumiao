@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {verifyGuidedImage} from "./canvas-finished-image-path.js";
+import { verifyLargeColorGrade } from "./canvas-color-grade-path.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
@@ -141,4 +142,5 @@ export async function verifyCanvasCutout(
     "PASS local point segmentation, foreground transparency, complementary background, layer editor and persisted reference graph",
   );
   await verifyGuidedImage(page, origin, workspace, p.id, source);
+  await verifyLargeColorGrade(page, origin, workspace);
 }

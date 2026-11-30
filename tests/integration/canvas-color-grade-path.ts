@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { expect, type Locator, type Page } from "@playwright/test";
-import type {
-  CanvasNode,
-  Project,
+import sharp from "sharp";
+import {
+  newNode,
+  type CanvasNode,
+  type Project,
 } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyColorGrade(
@@ -148,4 +151,79 @@ export async function verifyColorGrade(
   console.log(
     "PASS image grading, original comparison, manual controls, 17 presets, reference pickers, cube validation, mobile layout and full-size PNG pixels",
   );
+}
+
+export async function verifyLargeColorGrade(
+  page: Page,
+  origin: string,
+  workspace: number,
+) {
+  const headers = { Origin: origin, "X-Workspace-Id": String(workspace) };
+  const api = page.request;
+  const width = 4096;
+  const height = 2160;
+  const jpeg = await sharp(randomBytes(width * height * 3), {
+    raw: { width, height, channels: 3 },
+  }).jpeg({ quality: 90 }).toBuffer();
+  assert.ok(jpeg.length < 16 * 1024 * 1024);
+  const uploaded = await api.post("/api/assets", {
+    headers: { ...headers, "Content-Type": "image/jpeg", "X-File-Name": "4k-detail.jpg" },
+    data: jpeg,
+  });
+  assert.equal(uploaded.status(), 200, await uploaded.text());
+  const asset = await uploaded.json();
+  assert.deepEqual([asset.w, asset.h], [width, height]);
+  const source = {
+    ...newNode("image", 0, 0, 1),
+    id: "grade-4k",
+    title: "4K 调色",
+    media_id: asset.id,
+    use_media: true,
+  };
+  const created = await api.post("/api/canvases", { headers, data: { title: source.title } });
+  assert.equal(created.status(), 200);
+  const project: Project = await created.json();
+  const path = "/api/canvases/" + project.id;
+  const saved = await api.put(path + "/document", {
+    headers,
+    data: {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { schemaVersion: 1, nodes: [source], edges: [] },
+    },
+  });
+  assert.equal(saved.status(), 200);
+  await page.goto("/canvas/" + project.id + "?workspace=" + workspace);
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await page.locator('[data-id="grade-4k"] img').first().click({ position: { x: 20, y: 20 } });
+  const toolbar = page.getByRole("toolbar", { name: "节点操作", exact: true });
+  await toolbar.getByRole("button", { name: "更多工具", exact: true }).click();
+  await toolbar.getByRole("button", { name: "图片调色", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "图片调色", exact: true });
+  await dialog.getByRole("spinbutton", { name: "色温数值" }).fill("35");
+  const upload = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/assets",
+    { timeout: 60000 },
+  );
+  await dialog.getByRole("button", { name: "确认", exact: true }).click();
+  const response = await upload;
+  assert.equal(response.status(), 200);
+  assert.equal(new URL(response.url()).searchParams.get("kind"), "canvas-png");
+  await expect(dialog).toHaveCount(0);
+  const outputMedia = async () => {
+    const canvas: Project = await (await api.get(path, { headers })).json();
+    const edge = canvas.document.edges.find((edge) => edge.source === source.id);
+    return canvas.document.nodes.find((node) => node.id === edge?.target)?.media_id;
+  };
+  await expect.poll(outputMedia).toBeTruthy();
+  const mediaPath = "/media/" + (await outputMedia());
+  const dimensions = await api.get(mediaPath, { headers: { ...headers, Range: "bytes=0-23" } });
+  assert.equal(dimensions.status(), 206);
+  assert.match(dimensions.headers()["content-type"], /^image\/png/);
+  const total = dimensions.headers()["content-range"]?.split("/")[1];
+  assert.ok(Number(total) > 16 * 1024 * 1024);
+  const pngHeader = await dimensions.body();
+  assert.deepEqual([pngHeader.readUInt32BE(16), pngHeader.readUInt32BE(20)], [width, height]);
+  console.log("PASS 4K image grading saves a linked full-size PNG larger than the reference upload limit");
 }
