@@ -1,13 +1,76 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { renderCanvasMedia } from "@fumiao/platform/canvas-media-edit.js";
 import { DiskStorage } from "@fumiao/platform/storage.js";
+import { mediaCommand, normalizeReference } from "@fumiao/plugin-gpu/reference-media.js";
 
 type Stream = { codec_type: string; width?: number; height?: number; sample_aspect_ratio?: string; sample_rate?: string; channels?: number; channel_layout?: string };
+
+test("video import, trim and reverse use the moving stream when the cover comes first", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "canvas-cover-first-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const authored = join(dir, "authored.mp4");
+  execFileSync("ffmpeg", [
+    "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=48x32:rate=10:duration=0.1",
+    "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=2.5",
+    "-map", "0:v", "-map", "1:v", "-c:v:0", "mjpeg", "-c:v:1", "libx264",
+    "-disposition:v:0", "attached_pic", "-disposition:v:1", "default", "-threads", "1",
+    "-movflags", "+faststart", authored,
+  ]);
+  const mp4 = await readFile(authored);
+  function box(type: string, start: number, end: number) {
+    for (let offset = start; offset + 8 <= end;) {
+      const size = mp4.readUInt32BE(offset);
+      assert.ok(size >= 8 && offset + size <= end);
+      if (mp4.toString("ascii", offset + 4, offset + 8) === type)
+        return { start: offset, end: offset + size };
+      offset += size;
+    }
+    assert.fail("Missing MP4 box " + type);
+  }
+  // Put the cover metadata before the first track without shifting media data.
+  const moov = box("moov", 0, mp4.length);
+  const track = box("trak", moov.start + 8, moov.end);
+  const cover = box("udta", moov.start + 8, moov.end);
+  assert.ok(track.start < cover.start);
+  const key = "cover-first", input = join(dir, key);
+  await writeFile(input, Buffer.concat([
+    mp4.subarray(0, track.start), mp4.subarray(cover.start, cover.end),
+    mp4.subarray(track.start, cover.start), mp4.subarray(cover.end),
+  ]));
+  const probe = (path: string) => JSON.parse(execFileSync("ffprobe", [
+    "-v", "error", "-count_frames", "-show_entries",
+    "stream=index,width,height,nb_read_frames:stream_disposition=attached_pic",
+    "-of", "json", path,
+  ], { encoding: "utf8" }));
+  assert.deepEqual(probe(input).streams.map(({ index, disposition }: { index: number; disposition: { attached_pic: number } }) =>
+    [index, disposition.attached_pic]), [[0, 1], [1, 0]]);
+  const assertMotion = (path: string) => {
+    const [video] = probe(path).streams;
+    assert.deepEqual([video.width, video.height, video.disposition.attached_pic], [96, 64, 0]);
+    assert.ok(Number(video.nb_read_frames) >= 12);
+  };
+  const signal = new AbortController().signal;
+  for (const profile of ["canvas", "reference"] as const) {
+    await t.test(profile + " import", async () => {
+      const file = join(dir, profile + ".mp4");
+      await normalizeReference(input, file, "video", signal, mediaCommand, profile);
+      assertMotion(file);
+    });
+  }
+  const storage = new DiskStorage(dir);
+  const asset = { object_key: key, size: (await stat(input)).size };
+  for (const options of [{ preserveResolution: true }, { reverse: true }]) {
+    await t.test(options.reverse ? "multi-segment reverse" : "native trim", async () => {
+      await renderCanvasMedia(storage, asset, { output: "video", start: 0.1, end: 2.4, ...options }, signal,
+        async (file, mime) => { assert.equal(mime, "video/mp4"); assertMotion(file); });
+    });
+  }
+});
 
 test("native trim and crop preserve private video display geometry and audio, including non-square pixels", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "native-clip-"));

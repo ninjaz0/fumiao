@@ -350,7 +350,7 @@ export async function renderCanvasMedia(
         if (video)
           chunk.push(
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-vf",
             [...filters, "reverse", "setpts=PTS-STARTPTS"].join(","),
             "-c:v",
@@ -407,7 +407,7 @@ export async function renderCanvasMedia(
     if (video)
       args.push(
         "-map",
-        "0:v:0",
+        "0:V:0",
         "-vf",
         [
           ...(edit.reverse ? [] : filters),

@@ -200,7 +200,7 @@ export async function normalizeReference(
       : squarePixelVideoScale(sideLimit);
     args.push(
       "-map",
-      "0:v:0",
+      "0:V:0",
       "-map",
       "0:a:0?",
       "-vf",
