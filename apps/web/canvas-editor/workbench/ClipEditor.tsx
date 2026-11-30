@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ModelForm } from "@fumiao/plugin-sdk/model-form.js";
 import { workspaceURL } from "../api";
 import { VideoEditMarks } from "./VideoEditMarks";
@@ -79,15 +79,18 @@ export function ClipEditor({
   const [sharpness, setSharpness] = useState(clip.tool === "清晰度" ? 0.8 : 0);
   const [scale,setScale]=useState(2),[fps,setFps]=useState(48);
   const controller = useRef<AbortController | null>(null);
+  const loadedDone = useRef(false);
   useEffect(() => () => controller.current?.abort(), []);
   const video = clip.kind === "video";
   const activeAudio = effectiveClipAudioOnly(video, tool, audioOnly);
   const activeReverse = effectiveClipReverse(tool, reverse);
   function loaded(el: HTMLMediaElement) {
+    if (loadedDone.current) return;
     if (!Number.isFinite(el.duration) || el.duration <= 0) {
       setError("无法读取素材时长");
       return;
     }
+    loadedDone.current = true;
     setDuration(el.duration);
     setTo(Math.min(el.duration, maxReferenceSeconds ?? el.duration));
   }
@@ -169,12 +172,43 @@ export function ClipEditor({
       setBusy(false);
     }
   }
-  const reference = (el: HTMLMediaElement | null) => {
+  const mediaSrc = workspaceURL("/media/" + encodeURIComponent(clip.media));
+  const reference = useCallback((el: HTMLMediaElement | null) => {
     media.current = el;
-  };
+  }, []);
+  useEffect(() => {
+    loadedDone.current = false;
+    if (marking) return;
+    const el = media.current;
+    if (!el) return;
+    const sync = () => {
+      if (
+        !loadedDone.current &&
+        el.readyState >= HTMLMediaElement.HAVE_METADATA &&
+        Number.isFinite(el.duration) &&
+        el.duration > 0
+      ) {
+        loaded(el);
+      }
+    };
+    for (const ev of ["loadedmetadata", "loadeddata", "durationchange"]) {
+      el.addEventListener(ev, sync);
+    }
+    sync();
+    return () => {
+      for (const ev of ["loadedmetadata", "loadeddata", "durationchange"]) {
+        el.removeEventListener(ev, sync);
+      }
+      el.pause();
+      if (!el.isConnected) {
+        el.removeAttribute("src");
+        el.load();
+      }
+    };
+  }, [mediaSrc, marking]);
   const view = {
     ref: reference,
-    src: "/media/" + clip.media,
+    src: mediaSrc,
     controls: true,
     preload: "auto",
     onLoadedMetadata: (e: React.SyntheticEvent<HTMLMediaElement>) =>
@@ -260,7 +294,7 @@ export function ClipEditor({
                 max={to}
                 step=".01"
                 value={from}
-                disabled={!!draftMark}
+                disabled={!duration || !!draftMark}
                 onChange={(e) => {
                   const v = Math.max(0, Math.min(to - 0.08, +e.target.value));
                   setFrom(v);
@@ -276,7 +310,7 @@ export function ClipEditor({
                 max={duration}
                 step=".01"
                 value={to}
-                disabled={!!draftMark}
+                disabled={!duration || !!draftMark}
                 onChange={(e) => {
                   const v = Math.min(
                     duration,

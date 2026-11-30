@@ -105,6 +105,22 @@ export function VideoEditMarks({ source, media, duration, start, end, busy, mark
     video.current = el;
     media.current = el;
   }, [media]);
+  useEffect(() => {
+    const el = video.current;
+    if (!el) return;
+    if (el.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(el.duration) && el.duration > 0) {
+      if (el.videoWidth && el.videoHeight) setSize({ width: el.videoWidth, height: el.videoHeight });
+      loaded(el);
+    }
+    if (el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setReady(true);
+    return () => {
+      el.pause();
+      if (!el.isConnected) {
+        el.removeAttribute("src");
+        el.load();
+      }
+    };
+  }, [source]);
   useEffect(() => { if (draftNumber) surface.current?.focus({ preventScroll: true }); }, [draftNumber]);
   useEffect(() => {
     const el = video.current;

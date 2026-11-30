@@ -1110,6 +1110,22 @@ export function CanvasWorkspace({
   const [extracting, setExtracting] = useState(false);
   const [modelSearch,setModelSearch]=useState('');
   const previewPlayer = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!preview || preview.node.type !== "video") return;
+    const el = previewPlayer.current;
+    if (!el) return;
+    if (preview.tail && el.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(el.duration)) {
+      el.pause();
+      el.currentTime = Math.max(0, el.duration - 0.05);
+    }
+    return () => {
+      el.pause();
+      if (!el.isConnected) {
+        el.removeAttribute("src");
+        el.load();
+      }
+    };
+  }, [preview]);
   const [find, setFind] = useState(""),
     [assetType, setAssetType] = useState<"all" | "image" | "video" | "audio">("all"),
     [assetSelection, setAssetSelection] = useState<Set<string>>(new Set()),
