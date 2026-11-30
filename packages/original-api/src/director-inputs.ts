@@ -153,6 +153,24 @@ function canvasVisualPrompt(raw: string, node: CanvasNode) {
 
 type CanvasVisualBase = Awaited<ReturnType<typeof resolveCanvasVisualBase>>;
 
+export function canvasTailReferences(node: CanvasNode, refs: string[]) {
+  const { h3, h3_refs } = node.params;
+  const frameRefs = node.generation_mode === "first_last_frame"
+    ? [h3?.first_frame, h3?.last_frame].filter((id): id is string => Boolean(id))
+    : node.generation_mode === "omni_ref" ? h3_refs : [];
+  return [...refs, ...frameRefs];
+}
+
+export function canvasWithTailFrame(base: CanvasVisualBase, frame: string): CanvasVisualBase {
+  if (base.rule?.nativeH3) {
+    return {
+      ...base,
+      native: { ...(base.native ?? { last_frame: null, video_audio: [] }), mode: "frames", first_frame: frame },
+    };
+  }
+  return base.refs.includes(frame) ? base : { ...base, refs: [frame, ...base.refs] };
+}
+
 export async function resolveCanvasVisualBase(
   sql: Sql,
   projectId: string,

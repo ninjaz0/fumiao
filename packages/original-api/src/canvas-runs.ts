@@ -45,7 +45,9 @@ import { resolveDialogueInput } from "./dialogue.js";
 import {
   canvasNarrationInput,
   canvasRawPrompt,
+  canvasTailReferences,
   canvasVisualPayload,
+  canvasWithTailFrame,
   directorRenderedVoice,
   resolveCanvasSources,
   resolveCanvasVisualBase,
@@ -307,23 +309,18 @@ export class OriginalCanvasRuns {
       await this.link(sql,p,user,nid,body.uid,result.id,{revision:p.revision,prompt,model:node.params.model,instruction:node.narration_instruction});
       return result;
     }
-    const params = node.params;
-    const base = await resolveCanvasVisualBase(sql, p.id, doc, node);
-    let { refs, native } = base;
-    const { builtin, rule } = base;
+    let base = await resolveCanvasVisualBase(sql, p.id, doc, node);
+    const { builtin } = base;
     // F028: Automatic tail-frame chain discovery for video shots marked `tail_inherited: true`.
     // Never touches shots where `tail_inherited` is falsy (preserves explicit first frames).
     let pendingTailParentJobId: string | null = null;
     if (node.type === "video" && node.tail_inherited) {
       const prevNodeId = tailParentNode(doc, nid);
       if (prevNodeId) {
-        const frameRefs = node.generation_mode === "first_last_frame"
-          ? [params.h3?.first_frame, params.h3?.last_frame].filter((id): id is string => Boolean(id))
-          : node.generation_mode === "omni_ref" ? params.h3_refs : [];
-        const tail = await readCanvasTail(sql, p.id, p.workspace_id, prevNodeId, [...refs, ...frameRefs], node.asset_packs.map(pack => pack.id));
+        const tail = await readCanvasTail(sql, p.id, p.workspace_id, prevNodeId, canvasTailReferences(node, base.refs), node.asset_packs.map(pack => pack.id));
         if (tail?.state === "pending") {
           pendingTailParentJobId = tail.job;
-        } else if (tail?.state === "completed" && !native?.first_frame) {
+        } else if (tail?.state === "completed" && !base.native?.first_frame) {
           let frame = tail.frame;
           if (!frame) {
             try {
@@ -333,16 +330,12 @@ export class OriginalCanvasRuns {
               // Legacy plugins can generate without an optional inherited frame.
             }
           }
-          if (frame && rule?.nativeH3) {
-            native = { ...(native ?? {last_frame:null, video_audio:[]}), mode:"frames", first_frame:frame };
-          } else if (frame && !refs.includes(frame)) {
-            refs = [frame, ...refs];
-          }
+          if (frame) base = canvasWithTailFrame(base, frame);
         }
       }
     }
 
-    const payload = canvasVisualPayload(node, { ...base, refs, native }, seedOffset);
+    const payload = canvasVisualPayload(node, base, seedOffset);
     const draft = parseDraft(
       node.type,
       {

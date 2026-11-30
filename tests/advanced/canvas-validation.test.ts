@@ -112,6 +112,30 @@ test("Canvas parser preserves null-vs-empty shots, Unicode, literal booleans and
   ])
     assert.throws(() => parseCanvasDocument({ nodes: [bad] }), ValidationError);
 });
+test("ordinary canvas saves omit empty workbench fields and keep applied settings", () => {
+  const reference = "b".repeat(32);
+  const { document } = parseCanvasSave({
+    expected_revision: 1,
+    title: "旧画布",
+    document: {
+      nodes: [
+        node("original", "text", { text: "旧节点" }),
+        node("cleared", "image", { tags: [], reference_order: [] }),
+        node("features", "video", { tags: ["blue", "mint"], reference_order: [reference] }),
+        node("stack", "group", { stack_collapsed: false }),
+      ],
+    },
+  });
+  const [original, cleared, features, stack] = parseCanvasDocument(document).nodes;
+  for (const n of [original, cleared]) {
+    assert.equal(Object.hasOwn(n, "tags"), false);
+    assert.equal(Object.hasOwn(n, "reference_order"), false);
+  }
+  assert.deepEqual(features.tags, ["blue", "mint"]);
+  assert.deepEqual(features.reference_order, [reference]);
+  assert.equal(stack.stack_collapsed, false);
+});
+
 test("Graph checks preserve the source precedence, DAG sharing and nine-image limit", async () => {
   resourceCalls.length = 0;
   const validate = (nodes: any[], edges: any[] = [], shots?: string[]) =>

@@ -516,7 +516,6 @@ export class OriginalBatchPrecheck {
           projectId: project.id,
           workspaceId: project.workspace_id,
           bindings,
-          canvases: this.canvases,
           catalog: this.catalog,
           includesImages: stages.includes("image"),
         },

@@ -136,8 +136,8 @@ export const canvasNodeFields: Fields = {
     optional: true,
   },
   workbench: { kind: "dictionary", optional: true },
-  reference_order: { ...list(media,12), optional:true },
-  tags:{...list(literal(["mint","blue","purple","orange","yellow"]),5),optional:true},
+  reference_order: { kind: "list", item: media, max: 12, optional: true },
+  tags: { kind: "list", item: literal(["mint", "blue", "purple", "orange", "yellow"]), max: 5, optional: true },
   extra_params: { kind: "dictionary", nullable: true, optional: true },
   asset_packs: list(
     object({ id: media, revision: { ...integer(), min: 1 } }),
@@ -484,6 +484,8 @@ export function canvasDocumentValue(
 ): CanvasDocument {
   const result = { ...value };
   for (const node of result.nodes) {
+    if (node.reference_order?.length === 0) delete node.reference_order;
+    if (node.tags?.length === 0) delete node.tags;
     requireValue(node.animated_poster === undefined || node.type === "video", 422, "动态海报须保存在视频节点上");
     requireValue(node.poster_ratio === undefined || node.animated_poster === true, 422, "原图比例须保存在动态海报上");
     if (node.output_size !== undefined) {
