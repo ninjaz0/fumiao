@@ -88,7 +88,9 @@ export async function verifyCanvasCutout(
   await page
     .locator('.react-flow__node[data-id="' + source.id + '"]')
     .click({ position: { x: 25, y: 25 } });
-  await page.getByRole("button", { name: "图层分离", exact: true }).click();
+  const read = async (): Promise<Project> =>
+    (await request.get("/api/canvases/" + p.id, { headers })).json();
+  await closePendingCutout(page, read);
   const edit = page.getByRole("dialog", { name: "图层分离" }),
     mask = edit.getByLabel("主体选区"),
     exportLayers = edit.getByRole("button", { name: "保存主体与背景图层" });
@@ -103,8 +105,6 @@ export async function verifyCanvasCutout(
   const layers = page.getByRole("dialog", { name: "图层编辑", exact: true });
   await expect(layers).toBeVisible({ timeout: 30000 });
   await layers.getByRole("button", { name: "返回画布", exact: true }).click();
-  const read = async (): Promise<Project> =>
-    (await request.get("/api/canvases/" + p.id, { headers })).json();
   await expect.poll(async () => (await read()).document.nodes.length).toBe(4);
   const { document: graph } = await read();
   const tool = graph.nodes.find((n) => n.workbench?.kind === "layers")!;
@@ -146,6 +146,45 @@ export async function verifyCanvasCutout(
   await verifyLargeImageEdits(page, origin, workspace);
   await verifyLayerSizes(page, origin, workspace);
   await verifyBasicUpscalePixelLimit(page, origin, workspace);
+}
+
+async function closePendingCutout(page: Page, read: () => Promise<Project>) {
+  await page.getByRole("button", { name: "抠图", exact: true }).click();
+  const cutout = page.getByRole("dialog", { name: "抠图", exact: true });
+  await cutout.getByRole("button", { name: "补选", exact: true }).click();
+  const mask = cutout.getByLabel("主体选区");
+  await expect(mask).toHaveJSProperty("width", 420);
+  await mask.click();
+  const uploads = "**/api/assets*";
+  let release!: () => void;
+  let accepted = false, delivered = false;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route(uploads, async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    accepted = true;
+    await hold;
+    await route.fulfill({ response });
+    delivered = true;
+  });
+  try {
+    await cutout.getByRole("button", { name: "保存透明图片" }).click();
+    await expect.poll(() => accepted, { timeout: 15000 }).toBe(true);
+    await cutout.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByRole("button", { name: "图层分离", exact: true }).click();
+    release();
+    await expect.poll(() => delivered).toBe(true);
+    await page.evaluate(() => new Promise<void>(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect(page.getByRole("dialog", { name: "图层分离", exact: true })).toBeVisible();
+    assert.equal((await read()).document.nodes.length, 1);
+  } finally {
+    release();
+    await page.unroute(uploads);
+  }
+  console.log("PASS a retired cutout upload cannot close or apply to a reopened layer editor");
 }
 
 export async function verifyLayerSizes(page: Page, origin: string, workspace: number) {
@@ -193,6 +232,27 @@ export async function verifyLayerSizes(page: Page, origin: string, workspace: nu
     await expect(imageNode).toBeVisible();
 
     if (width === 1920) {
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Shift+1");
+      const tool = document.nodes.find(node => node.workbench?.kind === "layers")!;
+      await page.locator(`[data-id="${tool.id}"]`).getByRole("button", { name: "打开图层编辑" }).click();
+      const ratio = layers.getByLabel("合成画幅");
+      await expect(ratio).toHaveValue("original");
+      await ratio.selectOption("1:1");
+      await ratio.selectOption("original");
+      await expect.poll(() => layers.getByLabel("合成预览").evaluate((preview: HTMLCanvasElement) =>
+        preview.getContext("2d")!.getImageData(0, 0, 1, 1).data[3],
+      )).toBe(255);
+      await layers.getByRole("button", { name: "发送到画布" }).click();
+      await expect(layers).toHaveCount(0);
+      const composition = async () => (await read()).document.nodes.find(node => node.id === tool.id)?.media_id;
+      await expect.poll(composition).toBeTruthy();
+      const png = await api.get("/media/" + await composition(), { headers });
+      assert.equal(png.status(), 200);
+      const { info, data } = await sharp(await png.body()).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      assert.deepEqual([info.width, info.height], [width, height]);
+      assert.equal(data[3], 255);
+      assert.equal(data.at(-1), 255);
       await page.locator(".canvas-workspace").focus();
       await page.keyboard.press("Shift+1");
       await imageNode.click({ position: { x: 24, y: 20 } });

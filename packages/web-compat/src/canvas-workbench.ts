@@ -183,6 +183,7 @@ export const fusionLimits = {
 } as const;
 export type Workbench = {
   fusion?: FusionBoard;
+  layerSize?: { width: number; height: number; useOriginal: boolean };
   subtitles?: SubtitleCue[];
   takes?: StageTake[];
   kind: WorkbenchKind;
@@ -311,6 +312,13 @@ export function validWorkbench(
   )
     return false;
   if (value.fusion !== undefined && (value.kind !== "layers" || !validFusionBoard(value.fusion))) return false;
+  if (value.layerSize !== undefined) {
+    const size = value.layerSize;
+    if (value.kind !== "layers" || value.fusion !== undefined || !isRecord(size) ||
+        !Number.isSafeInteger(size.width) || Number(size.width) < 1 ||
+        !Number.isSafeInteger(size.height) || Number(size.height) < 1 ||
+        typeof size.useOriginal !== "boolean") return false;
+  }
   if (value.subtitles !== undefined) {
     const cues = value.subtitles;
     if (value.kind!=="timeline" || !Array.isArray(cues) || cues.length>256 ||

@@ -219,6 +219,18 @@ function assetNodeTitle(name: string) {
   return [...name].slice(0, 80).join("");
 }
 
+function useMediaEditSession<T>() {
+  const [value, setValue] = useState<T | null>(null);
+  const current = useRef<{ value: T; controller: AbortController } | null>(null);
+  useEffect(() => () => current.current?.controller.abort(), []);
+  function show(next: T | null) {
+    current.current?.controller.abort();
+    current.current = next === null ? null : { value: next, controller: new AbortController() };
+    setValue(next);
+  }
+  return [value, show, current] as const;
+}
+
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
   图片调色: ".wb-color-preview canvas",
   智能打光: ".wb-relight-source",
@@ -2267,7 +2279,7 @@ export function CanvasWorkspace({
     doc.change(d => ({...d, document: {...d.document, nodes: layoutSelection(d.document.nodes, selected, layout)}}));
     setMenu(null);
   }
-  const [imageEdit, setImageEdit] = useState<{node: CanvasNode; media: string; tool: RasterTool} | null>(null);
+  const [imageEdit, setImageEdit, activeImageEdit] = useMediaEditSession<{node: CanvasNode; media: string; tool: RasterTool}>();
   function openImageEdit(tool: RasterTool) {
     if (single && current?.media) setImageEdit({node:single, media:current.media, tool});
     setMenu(null);
@@ -2342,18 +2354,13 @@ export function CanvasWorkspace({
   const visualReading=useRef<AbortController|null>(null);
   useEffect(()=>()=>visualReading.current?.abort(),[project.id,single?.id]);
   const mediaActionBusy=useRef(false);
-  const [cutout,setCutout] = useState<{source:CanvasNode;media:string;layers:boolean}|null>(null);
+  const [cutout, setCutout, activeCutout] = useMediaEditSession<{source:CanvasNode;media:string;layers:boolean}>();
   function openCutout(layers:boolean) {
     if(single && current?.media)setCutout({source:single,media:current.media,layers});
     setMenu(null);
   }
-  const [frameStudy,setFrameStudy] = useState<{source:CanvasNode;media:string}|null>(null);
-  const [clipEdit, setClipEdit] = useState<ClipEdit | null>(null);
-  const activeClipEdit = useRef<ClipEdit | null>(null);
-  function showClipEdit(edit: ClipEdit | null) {
-    activeClipEdit.current = edit;
-    setClipEdit(edit);
-  }
+  const [frameStudy, setFrameStudy, activeFrameStudy] = useMediaEditSession<{source:CanvasNode;media:string}>();
+  const [clipEdit, showClipEdit, activeClipEdit] = useMediaEditSession<ClipEdit>();
   const [audioEdit, setAudioEdit] = useState<AudioEdit | null>(null);
   const activeAudioEdit = useRef<AudioEdit | null>(null);
   activeAudioEdit.current = graphVisible && single?.id === audioEdit?.source.id && current?.media === audioEdit?.media ? audioEdit : null;
@@ -2429,12 +2436,22 @@ export function CanvasWorkspace({
     await saveAudioDerivative(audioEdit.source.id, audioEdit.media, audioEdit.tool, file, () => activeAudioEdit.current === audioEdit, rate);
     if (activeAudioEdit.current === audioEdit) closeAudioEdit();
   }
-  async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
-    const asset = await importWorkbenchFile(file, largeCanvasPng(file));
-    if (!aliveRef.current) return;
-    placeDerived(source,asset,size,truncateCanvasLabel(source.title,73)+" · 编辑");
-    setImageEdit(current => current?.node.id===source.id ? null : current);
-    if (activeClipEdit.current?.nodeId === source.id) showClipEdit(null);
+  function checkEditSource(id: string, media: string, nodes = 1, edges = 1) {
+    const graph = ensureDerivedRoom(id, nodes, edges);
+    const source = graph.nodes.find(node => node.id === id)!;
+    if (resolveNode(source, runsRef.current).media !== media)
+      throw new Error("来源素材已更换，请重新打开编辑器");
+    return source;
+  }
+  async function publishDerived(
+    sourceId: string, media: string, file: File, size: {width:number; height:number}, signal: AbortSignal, label = "编辑",
+  ) {
+    signal.throwIfAborted();
+    checkEditSource(sourceId, media);
+    const asset = await importWorkbenchFile(file, largeCanvasPng(file), signal);
+    signal.throwIfAborted();
+    const source = checkEditSource(sourceId, media);
+    placeDerived(source, asset, size, truncateCanvasLabel(source.title, 73) + " · " + label);
   }
   async function publishMediaEdit(file: File, size: { width: number; height: number }) {
     if (!guided || activeGuide.current !== guided) return;
@@ -2497,18 +2514,17 @@ export function CanvasWorkspace({
     }
   }
   async function publishCutout(subject:File,background:File|undefined,size:{width:number;height:number}) {
-    if(!cutout)return;
-    const {source}=cutout;
-    const checkRoom=()=>{
-      const g=doc.ref.current.document;
-      if(g.nodes.length+(background?3:1)>canvasNodeLimit || g.edges.length+(background?4:1)>canvasEdgeLimit)
-        throw new Error("画布容量不足，请先整理节点或连线");
-    };
-    checkRoom();
-    const fg=await importWorkbenchFile(subject, largeCanvasPng(subject));
-    const bg=background ? await importWorkbenchFile(background, largeCanvasPng(background)) : null;
-    if(!aliveRef.current)return;
-    checkRoom();
+    const session = activeCutout.current;
+    if (!cutout || session?.value !== cutout) return;
+    const { signal } = session.controller;
+    const checkSource = () => checkEditSource(cutout.source.id, cutout.media, background ? 3 : 1, background ? 4 : 1);
+    checkSource();
+    const fg = await importWorkbenchFile(subject, largeCanvasPng(subject), signal);
+    signal.throwIfAborted();
+    checkSource();
+    const bg = background ? await importWorkbenchFile(background, largeCanvasPng(background), signal) : null;
+    signal.throwIfAborted();
+    const source = checkSource();
     if(!bg){
       placeDerived(source,fg,size,truncateCanvasLabel(source.title,70)+" · 主体");
     } else {
@@ -2520,9 +2536,14 @@ export function CanvasWorkspace({
         title:truncateCanvasLabel(source.title,70)+(i===0?" · 背景":" · 主体"),media_id:a.id,use_media:true,width:w,height:h}));
       const tool=newNode("image",origin.x+w+120,origin.y,1);
       tool.title=truncateCanvasLabel(source.title,70)+" · 图层";
-      tool.workbench={kind:"layers",ratio:fusionRatio(size.width,size.height),items:[assetClip({...bg,title:"背景"}),assetClip({...fg,title:"主体"})]};
+      tool.workbench = {
+        kind: "layers",
+        ratio: fusionRatio(size.width, size.height),
+        layerSize: { ...size, useOriginal: true },
+        items: [assetClip({ ...bg, title: "背景" }), assetClip({ ...fg, title: "主体" })],
+      };
       const edges=images.flatMap(n=>[
-        ...(graph.nodes.some(s=>s.id===source.id)?[{id:crypto.randomUUID(),source:source.id,target:n.id}]:[]),
+        {id:crypto.randomUUID(),source:source.id,target:n.id},
         {id:crypto.randomUUID(),source:n.id,target:tool.id},
       ]);
       doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes,...images,tool],edges:[...d.document.edges,...edges]}}));
@@ -2531,7 +2552,7 @@ export function CanvasWorkspace({
     setCutout(null);
   }
   async function createReshoot(edit: ClipEdit, file: File, request: { prompt: string; start: number; end: number; signal: AbortSignal }) {
-    if (activeClipEdit.current !== edit) return;
+    if (activeClipEdit.current?.value !== edit) return;
     if (!videoReferenceModel) throw new Error("当前工作区没有支持视频参考的模型");
     function checkSource(sourceRuns = runsRef.current) {
       const graph = ensureDerivedRoom(edit.nodeId, 2, 2);
@@ -2542,10 +2563,10 @@ export function CanvasWorkspace({
     }
     const initial = checkSource();
     const asset = await importWorkbenchFile(file, "edited-video", request.signal);
-    if (!aliveRef.current || activeClipEdit.current !== edit) return;
+    if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
     // Generated nodes may follow a newer job without changing the canvas revision.
     const sourceRuns = initial.source.use_media ? undefined : (await api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`)).runs;
-    if (!aliveRef.current || activeClipEdit.current !== edit) return;
+    if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
     const { graph, source } = checkSource(sourceRuns);
     const reference = newNode("video", 0, 0, 1);
     const placement = freePosition(graph.nodes, source.x + source.width + 90, source.y, 760, 240);
@@ -3862,8 +3883,10 @@ export function CanvasWorkspace({
     setStudio(s=>({...s,assets:[{...asset,name:file.name,owner:s.me.id},...s.assets.filter(a=>a.id!==asset.id)]}));
     return {id:asset.id,kind,title:file.name,seconds:asset.seconds};
   }
-  async function publishWorkbenchFile(source: CanvasNode, file: File) {
-    const asset = await importWorkbenchFile(file);
+  async function publishWorkbenchFile(source: CanvasNode, file: File, signal?: AbortSignal) {
+    const format = source.workbench?.kind === "layers" && file.type === "image/png" ? "canvas-png" : undefined;
+    const asset = await importWorkbenchFile(file, format, signal);
+    signal?.throwIfAborted();
     await placeWorkbenchOutput(source,asset,true);
   }
   async function archiveStageTake(source:CanvasNode,file:File) {
@@ -6026,25 +6049,31 @@ export function CanvasWorkspace({
       {frameStudy && (() => {
         return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
-            const source=frameStudy.source,title=truncateCanvasLabel(source.title,70)+" · "+label;
+            const session = activeFrameStudy.current;
+            if (session?.value !== frameStudy) return;
+            const source = frameStudy.source, title = truncateCanvasLabel(source.title, 70) + " · " + label;
             const file = new File([await png(frame)], title + ".png", { type: "image/png" });
-            const asset = await importWorkbenchFile(file, largeCanvasPng(file));
-            if(!aliveRef.current)return;
-            placeDerived(source,asset,frame,title);
-            setFrameStudy(null);
+            await publishDerived(source.id, frameStudy.media, file, frame, session.controller.signal, label);
+            if (activeFrameStudy.current === session) setFrameStudy(null);
           }}/>
         </Modal>;
       })()}
       {clipEdit && <Modal title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
-        <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={(file,size,reshoot)=>{
+        <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={async(file,size,reshoot)=>{
           if (reshoot) return createReshoot(clipEdit, file, reshoot);
-          const source=doc.ref.current.document.nodes.find(n=>n.id===clipEdit.nodeId);
-          if(!source) return Promise.reject(new Error("源节点已删除，请重新选择素材"));
-          return publishDerived(source,file,size);
+          const session = activeClipEdit.current;
+          if (session?.value !== clipEdit) return;
+          await publishDerived(clipEdit.nodeId, clipEdit.media, file, size, session.controller.signal);
+          if (activeClipEdit.current === session) showClipEdit(null);
         }}/>
       </Modal>}
       {imageEdit && <Modal title="编辑图片" wide onClose={() => setImageEdit(null)}>
-        <ImageEditor media={imageEdit.media} title={imageEdit.node.title} initial={imageEdit.tool} publish={(file,size)=>publishDerived(imageEdit.node,file,size)}/>
+        <ImageEditor media={imageEdit.media} title={imageEdit.node.title} initial={imageEdit.tool} publish={async(file,size)=>{
+          const session = activeImageEdit.current;
+          if (session?.value !== imageEdit) return;
+          await publishDerived(imageEdit.node.id, imageEdit.media, file, size, session.controller.signal);
+          if (activeImageEdit.current === session) setImageEdit(null);
+        }}/>
       </Modal>}
       {transfer && <Modal title="保存到其他画布" onClose={() => setTransfer(null)}>
         <SaveSelection current={project.id} selection={transfer} saved={title => {setTransfer(null); notify(`已保存到「${title}」`);}}/>
@@ -6112,7 +6141,7 @@ export function CanvasWorkspace({
           );
         }
         if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={f=>archiveStageTake(toolNode,f)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={f=>publishWorkbenchFile(toolNode,f)} onClose={close}/>;
-        if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={f=>publishWorkbenchFile(toolNode,f)} close={close}/>;
+        if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={(file, signal)=>publishWorkbenchFile(toolNode,file,signal)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
       {graphVisible && panel === "manager" && <AssetManager width={assetWidth} maxWidth={maxAssetWidth} setWidth={setAssetPanelWidth} nodes={doc.value.document.nodes} runs={runsByNode} assets={assetItems}

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { referenceImagePixelLimit } from "@fumiao/original-api/asset-limits";
 import {
   ArrowDown,
   ArrowUp,
@@ -29,6 +30,7 @@ import { SubtitlePanel } from "./SubtitlePanel";
 import { drawSubtitles } from "./subtitles";
 import { ClipTimeline } from "./ClipTimeline";
 import { waitMedia } from "./FrameStudy";
+import { png } from "./raster-edit";
 import { recordCanvas } from "./record-canvas";
 export type WorkAsset = {
   id: string;
@@ -41,7 +43,7 @@ type Props = {
   assets: WorkAsset[];
   change(v: Workbench): void;
   upload(file: File): Promise<WorkAsset>;
-  output(file: File): Promise<void>;
+  output(file: File, signal: AbortSignal): Promise<void>;
   close(): void;
 };
 type Source = HTMLImageElement | HTMLMediaElement;
@@ -105,9 +107,11 @@ export default function CompositionEditor({
   const chosen = items.find((i) => i.id === selected),
     duration = Math.max(sequenceLayout(items).duration,...(data.subtitles??[]).map(c=>c.end));
   const activeRatio = recordingRatio ?? ratio;
-  const [rw, rh] = activeRatio.split(":").map(Number);
-  const w = rw >= rh ? 1280 : Math.round((1280 * rw) / rh),
-    h = Math.round((w * rh) / rw);
+  const originalSize = data.layerSize?.useOriginal ? data.layerSize : undefined;
+  const [rw, rh] = originalSize ? [originalSize.width, originalSize.height] : activeRatio.split(":").map(Number);
+  const scale = 1280 / Math.max(rw, rh);
+  const w = Math.max(1, Math.round(rw * scale)),
+    h = Math.max(1, Math.round(rh * scale));
   function setItems(next: TrackItem[]) {
     change({ ...live.current, items: next });
   }
@@ -193,8 +197,8 @@ export default function CompositionEditor({
       src.src = "/media/" + item.media;
     }
   }, [sourceKey]);
-  function draw(t: number, run: boolean, recording = false) {
-    const ctx = frame.current?.getContext("2d");
+  function draw(t: number, run: boolean, recording = false, target = frame.current) {
+    const ctx = target?.getContext("2d");
     if (!ctx) return;
     const { width, height } = ctx.canvas;
     ctx.clearRect(0, 0, width, height);
@@ -302,13 +306,17 @@ export default function CompositionEditor({
       }
       let blob: Blob;
       if (layers) {
-        draw(0, false, true);
-        blob = await new Promise<Blob>((res, rej) =>
-          frame.current!.toBlob(
-            (b) => (b ? res(b) : rej(new Error("图层合成失败"))),
-            "image/png",
-          ),
-        );
+        const width = originalSize?.width ?? w, height = originalSize?.height ?? h;
+        if (width * height > referenceImagePixelLimit) throw new Error("合成图超出画布图片尺寸限制");
+        const image = document.createElement("canvas");
+        image.width = width;
+        image.height = height;
+        try {
+          draw(0, false, true, image);
+          blob = await png(image);
+        } finally {
+          image.width = image.height = 0;
+        }
       } else {
         if (!duration || duration > 300)
           throw new Error("时间线导出时长需在 5 分钟以内");
@@ -352,6 +360,7 @@ export default function CompositionEditor({
         new File([blob], (layers ? "图层合成" : "时间线") + "." + ext, {
           type: blob.type,
         }),
+        controller.signal,
       );
     } catch (e) {
       if (!controller.signal.aborted) {
@@ -389,12 +398,18 @@ export default function CompositionEditor({
         <div className="wb-actions">
           <select
             aria-label="合成画幅"
-            value={activeRatio}
+            value={originalSize ? "original" : activeRatio}
             disabled={busy}
-            onChange={(e) =>
-              change({ ...data, ratio: e.target.value as Workbench["ratio"] })
-            }
+            onChange={(e) => {
+              const useOriginal = e.target.value === "original";
+              change({
+                ...data,
+                ratio: useOriginal ? ratio : e.target.value as Workbench["ratio"],
+                ...(data.layerSize && { layerSize: { ...data.layerSize, useOriginal } }),
+              });
+            }}
           >
+            {data.layerSize && <option value="original">原尺寸 {data.layerSize.width} × {data.layerSize.height}</option>}
             {stageRatios.map((r) => (
               <option key={r}>{r}</option>
             ))}

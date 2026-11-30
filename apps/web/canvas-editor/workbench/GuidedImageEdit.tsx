@@ -55,6 +55,7 @@ export function GuidedImageEdit({
   media,
   title,
   preserveRepaintSize = false,
+  prepareReference = false,
   save,
   studio,
   models,
@@ -63,6 +64,7 @@ export function GuidedImageEdit({
   media: string;
   title: string;
   preserveRepaintSize?: boolean;
+  prepareReference?: boolean;
   save: (v: PreparedImage) => Promise<void>;
   studio: Studio;
   models: [string, string][];
@@ -261,9 +263,9 @@ export function GuidedImageEdit({
               ? "依据修改要求重绘透明选区，保留其他区域的原始细节。"
               : "按照修改要求调整整张参考图。"
             : "";
-      const file = tool === "智能改图" && !paint ? undefined : new File(
-        [await png(render(ow, oh, false))], title + " · 编辑模板.png", { type: "image/png" },
-      );
+      const file = tool !== "智能改图" || paint || prepareReference
+        ? new File([await png(render(ow, oh, false))], title + " · 编辑模板.png", { type: "image/png" })
+        : undefined;
       // The provider sees only the compact template. Keep a second masked image for local composition.
       const fullSizeTemplate = preserveRepaintSize && paint &&
         (ow !== sw || oh !== sh) && sw * sh <= referenceImagePixelLimit

@@ -12,13 +12,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { fusionLimits, truncateCanvasLabel, type TrackItem, type Workbench } from "@fumiao/web-compat/canvas-workbench";
+import type { CanvasExportFormat } from "../api";
 import type { Studio } from "../types";
 import type { WorkAsset } from "./CompositionEditor";
 import { FusionSurface, type FusionSurfaceHandle, type FusionTool } from "./FusionSurface";
 import { clamp, layerBox, rotatedSize } from "./fusion-render";
 import { fusionDimensions, fusionPixels, fusionRatio } from "./fusion-snapshot";
 import { assetClip } from "./sequence";
-import { loadRaster, png, renderEdits } from "./raster-edit";
+import { loadRaster } from "./raster-edit";
 import { useImageEditGeneration, type PreparedImage } from "./useImageEditGeneration";
 import "./fusion-editor.css";
 
@@ -40,7 +41,7 @@ type Props = {
   data: Workbench;
   assets: WorkAsset[];
   change: (value: Workbench) => void;
-  upload: (file: File) => Promise<WorkAsset>;
+  upload: (file: File, format?: CanvasExportFormat) => Promise<WorkAsset>;
   studio: Studio;
   models: [string, string][];
   onMerge: (file: File, stillOpen: () => boolean) => Promise<void>;
@@ -327,7 +328,7 @@ export default function FusionEditor({
     });
   }
   async function replaceLayer(target: LayerEdit, file: File) {
-    const asset = await upload(file);
+    const asset = await upload(file, "canvas-png");
     if (!alive.current || activeEdit.current !== target) return;
     if (asset.kind !== "image") throw new Error("融合画板仅支持图片");
     if (!live.current.items?.some(i => i.id === target.item.id && i.media === target.item.media))
@@ -336,15 +337,11 @@ export default function FusionEditor({
     setLayerEdit(null);
   }
   async function smartEdit(target: LayerEdit, prepared: PreparedImage) {
-    let file = prepared.file;
-    if (!file) {
-      const image = await loadRaster(target.item.media);
-      file = new File([await png(renderEdits(image, []))], target.item.name.replace(rasterExtension, "") + ".png", { type: "image/png" });
-    }
     if (!alive.current || activeEdit.current !== target) return;
     if (!live.current.items?.some(i => i.id === target.item.id && i.media === target.item.media))
       throw new Error("图层已更改，请重新编辑");
-    await onGenerate({ ...prepared, file, label: "智能改图" }, () => alive.current && activeEdit.current === target);
+    if (!prepared.file) throw new Error("未能生成图层参考图");
+    await onGenerate({ ...prepared, label: "智能改图" }, () => alive.current && activeEdit.current === target);
     if (alive.current) setLayerEdit(null);
   }
   function keyDown(e: KeyboardEvent<HTMLElement>) {
@@ -569,7 +566,7 @@ export default function FusionEditor({
         <header><h2>{editing.tool}</h2><Action icon={X} label="关闭图层编辑工具" onClick={() => setLayerEdit(null)} /></header>
         {editing.tool === "裁剪" ? <ImageEditor media={editing.item.media} title={editTitle} initial="crop" publish={file => replaceLayer(editing, file)} /> :
           editing.tool === "抠图" ? <CutoutEditor media={editing.item.media} title={editTitle} layers={false} save={file => replaceLayer(editing, file)} /> :
-          <GuidedImageEdit tool="智能改图" media={editing.item.media} title={editTitle} studio={studio} models={models} save={prepared => smartEdit(editing, prepared)} />}
+          <GuidedImageEdit tool="智能改图" media={editing.item.media} title={editTitle} prepareReference studio={studio} models={models} save={prepared => smartEdit(editing, prepared)} />}
       </FusionDialog>}
     </>;
   }

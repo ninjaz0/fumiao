@@ -298,9 +298,69 @@ export async function verifyLargeImageEdits(
   assert.deepEqual(output.slice(0, 4), original.slice(0, 4));
   assert.deepEqual(output.slice(4), [21, 174, 128, 255]);
 
+  const selectPhoto = async () => {
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Shift+1");
+    await page.locator('[data-id="large-grade"] img').first().click({ position: { x: 20, y: 20 } });
+  };
+  await selectPhoto();
+  await toolbar.getByRole("button", { name: "更多工具", exact: true }).click();
+  await toolbar.getByRole("button", { name: "多图融合", exact: true }).click();
+  const fusion = page.getByRole("dialog", { name: "多图融合", exact: true });
+  const layerTools = fusion.getByRole("toolbar", { name: "图层操作" });
+  const selectLayer = async () => {
+    const preview = fusion.getByLabel("融合画布预览");
+    await expect.poll(() => preview.evaluate((frame: HTMLCanvasElement) =>
+      frame.getContext("2d")!.getImageData(frame.width / 2, frame.height / 2, 1, 1).data[3],
+    )).toBeGreaterThan(0);
+    const bounds = (await preview.boundingBox())!;
+    await preview.click({ position: { x: bounds.width * 0.25, y: bounds.height * 0.35 } });
+  };
+  await selectLayer();
+  await layerTools.getByRole("button", { name: "智能改图", exact: true }).click();
+  const smart = page.getByRole("dialog", { name: "智能改图", exact: true });
+  await expect(smart.getByLabel("涂抹修改区域")).toHaveJSProperty("width", 850);
+  if (await smart.getByLabel("编辑模型").count()) await smart.getByLabel("编辑模型").selectOption("");
+  await smart.getByRole("textbox", { name: "描述你想如何调整图片" }).fill("保留画面构图并调整色调");
+  const [reference] = await Promise.all([waitForUpload(), smart.getByRole("button", { name: "创建生成节点" }).click()]);
+  assert.equal(reference.status(), 200);
+  await expect(fusion).toHaveCount(0, { timeout: 60000 });
+  const template = async () => (await read()).document.nodes.find(node => node.title === "图层编辑参考图")?.media_id;
+  await expect.poll(template).toBeTruthy();
+  await verifyPng((await template())!, [4096, 2731]);
+
+  const board = async () => (await read()).document.nodes.find(node => node.workbench?.fusion);
+  const boardId = (await board())!.id;
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Shift+1");
-  await page.locator('[data-id="large-grade"] img').first().click({ position: { x: 20, y: 20 } });
+  await page.locator(`[data-id="${boardId}"]`).getByRole("button", { name: "打开图层编辑" }).click();
+  await selectLayer();
+  await layerTools.getByRole("button", { name: "裁剪", exact: true }).click();
+  const crop = page.getByRole("dialog", { name: "裁剪", exact: true });
+  const editPreview = crop.getByLabel("编辑预览");
+  await expect(editPreview).toBeVisible();
+  const region = (await editPreview.boundingBox())!;
+  await page.mouse.move(region.x + region.width * 0.05, region.y + region.height * 0.05);
+  await page.mouse.down();
+  await page.mouse.move(region.x + region.width * 0.95, region.y + region.height * 0.95, { steps: 5 });
+  await page.mouse.up();
+  const [cropped] = await Promise.all([waitForUpload(), crop.getByRole("button", { name: "保存到画布", exact: true }).click()]);
+  assert.equal(cropped.status(), 200);
+  assert.equal(new URL(cropped.url()).searchParams.get("kind"), "canvas-png");
+  await expect(crop).toHaveCount(0, { timeout: 60000 });
+  const croppedMedia = async () => (await board())?.workbench?.items?.[0].media;
+  await expect.poll(async () => {
+    const media = await croppedMedia();
+    return Boolean(media && media !== asset.id);
+  }).toBe(true);
+  const cropHeader = await api.get("/media/" + await croppedMedia(), { headers: { ...headers, Range: "bytes=0-23" } });
+  assert.equal(cropHeader.status(), 206);
+  assert.ok((await cropHeader.body()).readUInt32BE(16) > 4096);
+  await fusion.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect.poll(async () => (await board())?.media_id, { timeout: 60000 }).toBeTruthy();
+  console.log("PASS large fusion layers use a compact unmasked model reference and save private full-size crop pixels");
+
+  await selectPhoto();
   await page.getByRole("button", { name: "图层分离", exact: true }).click();
   const cutout = page.getByRole("dialog", { name: "图层分离", exact: true });
   await cutout.getByRole("button", { name: "补选", exact: true }).click();
@@ -310,11 +370,29 @@ export async function verifyLargeImageEdits(
   await cutout.getByRole("button", { name: "保存主体与背景图层" }).click();
   const layers = page.getByRole("dialog", { name: "图层编辑", exact: true });
   await layers.getByRole("button", { name: "返回画布" }).click({ timeout: 60000 });
-  const savedLayers = async () => (await read()).document.nodes
-    .find((node) => node.workbench?.kind === "layers")?.workbench?.items ?? [];
-  await expect.poll(async () => (await savedLayers()).length).toBe(2);
-  const [background, subject] = await savedLayers();
+  const layerNode = async () => (await read()).document.nodes.find((node) => node.workbench?.layerSize);
+  await expect.poll(async () => (await layerNode())?.workbench?.items?.length).toBe(2);
+  const tool = (await layerNode())!;
+  const [background, subject] = tool.workbench!.items!;
   assert.ok(await verifyPng(background.media) > 16 * 1024 * 1024);
   await verifyPng(subject.media);
-  console.log("PASS 6000×4000 image grading, repaint and split layers save linked full-size PNGs");
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+  await page.reload();
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await page.locator(`[data-id="${tool.id}"]`).getByRole("button", { name: "打开图层编辑" }).click();
+  const canvas = layers.getByLabel("合成预览");
+  await expect.poll(() => canvas.evaluate((preview: HTMLCanvasElement) =>
+    preview.getContext("2d")!.getImageData(preview.width / 3, preview.height / 3, 1, 1).data[3],
+  ), { timeout: 30000 }).toBeGreaterThan(0);
+  const composed = waitForUpload();
+  await layers.getByRole("button", { name: "发送到画布", exact: true }).click();
+  const compositionResponse = await composed;
+  assert.equal(compositionResponse.status(), 200);
+  await expect(layers).toHaveCount(0, { timeout: 60000 });
+  await expect(page.locator(".save-state")).toHaveText("已保存", { timeout: 20000 });
+  await expect.poll(async () => (await layerNode())?.media_id).toBeTruthy();
+  assert.ok(await verifyPng((await layerNode())!.media_id!) > 16 * 1024 * 1024);
+  assert.equal(new URL(compositionResponse.url()).searchParams.get("kind"), "canvas-png");
+  console.log("PASS 6000×4000 image grading, repaint, split layers and composition save linked full-size PNGs");
 }
