@@ -7,13 +7,15 @@ import { chromium, expect } from "@playwright/test";
 import { build } from "esbuild";
 import { OriginalCanvases, canvasConflict } from "@fumiao/original-api/canvases.js";
 import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
-import { emptyStage } from "@fumiao/web-compat/canvas-workbench.js";
+import { emptyStage, type Stage, type StageObject } from "@fumiao/web-compat/canvas-workbench.js";
 import sharp from "sharp";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
 import { stampScriptShotIds } from "../../apps/web/canvas-editor/script-fusion.js";
 import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
 import { assetClip } from "../../apps/web/canvas-editor/workbench/sequence.js";
+import { stageFrame } from "../../apps/web/canvas-editor/workbench/stage-animation.js";
+import type { createStageView } from "../../apps/web/canvas-editor/workbench/stage-renderer.js";
 import { chatsFixture } from "../helpers/chats.js";
 import { wavFixture } from "../helpers/timing.js";
 
@@ -83,6 +85,8 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       contents: `
         import { createRoot } from "react-dom/client";
         import CanvasEditor from "./canvas-editor/CanvasEditor";
+        import { createStageView } from "./canvas-editor/workbench/stage-renderer";
+        window.createStageViewForTest = createStageView;
         createRoot(document.getElementById("root")).render(<CanvasEditor loadingLogo="" />);
       `,
     },
@@ -310,6 +314,89 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await manager.getByRole("button", { name: "关闭资产管理" }).click();
   await nav.getByRole("tab", { name: "文档" }).click();
   await expect(nav.getByRole("tab", { name: "文档" })).toHaveAttribute("aria-selected", "true");
+
+  const framedCube: StageObject = {
+    id: "painted-cube", name: "移动红色方块", kind: "cube", color: "#ff120a",
+    position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], pose: "standing",
+  };
+  await t.test("同一机位在预览、拍照和录制中保持取景范围", async () => {
+    const stage: Stage = {
+      ...emptyStage(), objects: [framedCube], eye: [0, 0.5, 9], target: [0, 0.5, 0], lens: 50,
+      background: "#000000", showFloor: false, grid: false, shadows: false,
+    };
+    const spans = await page.evaluate(async scene => {
+      const host = document.createElement("div");
+      host.style.cssText = "width:640px;height:320px;position:absolute;inset:0";
+      document.body.append(host);
+      const create = (window as Window & { createStageViewForTest?: typeof createStageView }).createStageViewForTest!;
+      const view = create(host, { select() {}, move() {}, camera() {} });
+      const canvas = document.createElement("canvas"),
+        video = document.createElement("canvas"),
+        photo = document.createElement("canvas");
+      try {
+        view.update(scene, null, "translate");
+        view.update(scene, null, "translate");
+        view.preview(canvas, { id: "shot", name: "测试机位", eye: scene.eye, target: scene.target, lens: scene.lens }, "1:1");
+        video.width = video.height = 512;
+        view.recordFrame(video);
+        const image = await createImageBitmap(await view.capture("1:1"));
+        photo.width = image.width;
+        photo.height = image.height;
+        photo.getContext("2d")!.drawImage(image, 0, 0);
+        image.close();
+        const spans = [];
+        for (const frame of [canvas, video, photo]) {
+          const { width, height } = frame;
+          const pixels = frame.getContext("2d")!.getImageData(0, 0, width, height).data;
+          let top = height, bottom = -1;
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+              const i = (y * width + x) * 4;
+              if (pixels[i] > 80 && pixels[i] > 2 * Math.max(pixels[i + 1], pixels[i + 2])) {
+                top = Math.min(top, y);
+                bottom = Math.max(bottom, y);
+              }
+            }
+          }
+          spans.push((bottom - top + 1) / height);
+        }
+        return spans;
+      } finally {
+        view.dispose();
+        host.remove();
+      }
+    }, stage);
+    assert.ok(spans[0] > 0.1, JSON.stringify(spans));
+    assert.ok(spans.slice(1).every(span => Math.abs(span - spans[0]) < 0.03), JSON.stringify(spans));
+  });
+
+  await t.test("预演中记录机位保留演员轨道并使用当前位置", async () => {
+    const project = await canvases.create(f.admin, { title: "预演记机位" });
+    const scene: Stage = { ...emptyStage(), duration: 8, objects: [framedCube], lens: 30 };
+    const end: Stage = { ...scene, lens: 70, objects: [{ ...framedCube, position: [4, 0, 0] }] };
+    const frames = [stageFrame(scene, 0), stageFrame(end, 8)];
+    await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision,
+      document: { nodes: [{ ...newNode("image", 0, 0, 1), id: "moving-camera", workbench: {
+        kind: "director", scene, rehearsal: { ...scene, frames }, mode: "dynamic",
+      } }] },
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.getByRole("button", { name: "进入导演台" }).click();
+    await director.getByRole("button", { name: "播放预演" }).click();
+    const time = director.getByLabel("预演时间");
+    await expect.poll(async () => Number(await time.inputValue())).toBeGreaterThan(0.8);
+    await director.getByRole("button", { name: "记录机位" }).click();
+    await director.getByRole("button", { name: "暂停预演" }).click();
+    await director.getByRole("button", { name: "保存场景" }).click();
+    await expect(director.getByRole("button", { name: "保存场景" })).toHaveText("已保存");
+    const { document } = await canvases.get(f.admin, project.id);
+    const [first, sampled, last] = document.nodes[0].workbench!.rehearsal!.frames!;
+    assert.deepEqual([first, last], frames);
+    assert.ok(sampled.time > 0 && sampled.time < 8);
+    assert.deepEqual(sampled.actors, []);
+    assert.ok(Math.abs(sampled.lens - (30 + sampled.time * 5)) < 0.001, JSON.stringify(sampled));
+  });
 
   await t.test("导演台撤销和重做以协作者最新场景为起点", async () => {
     const { rows: [team] } = await f.db.query("SELECT id,public_id FROM workspaces WHERE kind='team'");

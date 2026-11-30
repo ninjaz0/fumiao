@@ -306,6 +306,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
   let width = 1,
     height = 1,
     interacting = false,
+    focalLength = camera.getFocalLength(),
     selectedId: string | null = null;
   const render = () => {
     renderer.render(scene, camera);
@@ -365,7 +366,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
     const nextWidth = Math.max(1, host.clientWidth),
       nextHeight = Math.max(1, host.clientHeight);
     camera.aspect = nextWidth / nextHeight;
-    camera.updateProjectionMatrix();
+    camera.setFocalLength(focalLength);
     if (width !== nextWidth || height !== nextHeight) {
       width = nextWidth;
       height = nextHeight;
@@ -528,7 +529,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
       }
       camera.position.fromArray(data.eye);
       orbit.target.fromArray(data.target);
-      camera.setFocalLength(data.lens);
+      focalLength = data.lens;
       orbit.update();
       const target = selected ? items.get(selected)?.mesh : undefined;
       if (
@@ -549,7 +550,6 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
       cam.position.fromArray(shot.eye);
       cam.lookAt(new T.Vector3(...shot.target));
       cam.setFocalLength(shot.lens);
-      cam.updateProjectionMatrix();
       const seen = helper.visible;
       helper.visible = false;
       renderer.render(scene, cam);
@@ -567,7 +567,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
       requirePanorama();
       const cam = camera.clone();
       cam.aspect = canvas.width / canvas.height;
-      cam.updateProjectionMatrix();
+      cam.setFocalLength(focalLength);
       renderer.render(scene, cam);
       canvas
         .getContext("2d")
@@ -587,7 +587,7 @@ export function createStageView(host: HTMLDivElement, callbacks: Callbacks) {
       try {
         helper.visible = false;
         camera.aspect = w / h;
-        camera.updateProjectionMatrix();
+        camera.setFocalLength(focalLength);
         renderer.setSize(targetWidth, targetHeight);
         render();
         if (renderer.domElement instanceof HTMLCanvasElement)

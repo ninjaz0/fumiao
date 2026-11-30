@@ -54,8 +54,8 @@ import {
 } from "@fumiao/web-compat/canvas-workbench";
 import { createStageView, type TransformMode } from "./stage-renderer";
 import {
-  stageFrame,
   sampleStage,
+  setTrackKey,
   motionKeys,
   actorAction,
   stageActions,
@@ -516,16 +516,13 @@ function DirectorScene({
     update(s);
   }
   function addKey() {
-    const frames = (stage.frames ?? []).filter((f) => f.time !== time);
-    if (frames.length >= 40) {
-      setError("最多设置 40 个关键帧");
-      return;
+    try {
+      const current = latest.current;
+      const view = playing ? sampleStage(current, time) : current;
+      patch({ frames: setTrackKey(view, null, time) });
+    } catch (error) {
+      setError((error as Error).message);
     }
-    patch({
-      frames: [...frames, stageFrame(stage, time)].sort(
-        (a, b) => a.time - b.time,
-      ),
-    });
   }
   async function output(video: boolean, archiveOnly = false) {
     const renderer = view.current;
