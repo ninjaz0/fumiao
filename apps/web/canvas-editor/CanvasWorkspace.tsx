@@ -3007,9 +3007,10 @@ export function CanvasWorkspace({
       n.media_id = id;
       n.use_media = true;
       n.title =
-        (
-          workAssets.find((a) => a.id === id)?.title ?? "参考图 " + (i + 1)
-        ).slice(0, 66) +
+        truncateCanvasLabel(
+          workAssets.find((a) => a.id === id)?.title ?? "参考图 " + (i + 1),
+          66,
+        ) +
         " · " +
         label;
       if (id === media) connect(source.id, n.id);

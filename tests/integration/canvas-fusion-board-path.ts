@@ -158,7 +158,8 @@ export async function verifyFusionBoard(page: Page, source: CanvasNode, read: ()
     page.waitForEvent("filechooser"),
     button(panel, "上传图片").click(),
   ]);
-  const name = "marks-" + board.id + ".png";
+  const namePrefix = ("marks-" + board.id).padEnd(75, "x");
+  const name = namePrefix + "🎬";
   await chooser.setFiles({
     name,
     mimeType: "image/png",
@@ -228,6 +229,7 @@ export async function verifyFusionBoard(page: Page, source: CanvasNode, read: ()
   await expect.poll(async () => (await items()).length).toBe(3);
   const duplicate = (await items()).find((i) => i.id !== overlay.id && i.media === overlay.media)!;
   assert.ok(duplicate);
+  assert.equal(duplicate.name, namePrefix + " 副本");
   await button(list, "隐藏图层 " + duplicate.name).click();
   await button(list, "隐藏图层 " + initial.items![0].name).click();
   await expect

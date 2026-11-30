@@ -11,7 +11,7 @@ import {
   SlidersHorizontal, Sparkles, Trash2, Type, Undo2, Upload, WandSparkles, X,
   type LucideIcon,
 } from "lucide-react";
-import { fusionLimits, type TrackItem, type Workbench } from "@fumiao/web-compat/canvas-workbench";
+import { fusionLimits, truncateCanvasLabel, type TrackItem, type Workbench } from "@fumiao/web-compat/canvas-workbench";
 import type { Studio } from "../types";
 import type { WorkAsset } from "./CompositionEditor";
 import { FusionSurface, type FusionSurfaceHandle, type FusionTool } from "./FusionSurface";
@@ -284,7 +284,7 @@ export default function FusionEditor({
       setError("最多可添加 64 个图层");
       return;
     }
-    const copy = { ...item, id: crypto.randomUUID(), name: item.name.slice(0, 76) + " 副本" };
+    const copy = { ...item, id: crypto.randomUUID(), name: truncateCanvasLabel(item.name, 76) + " 副本" };
     update({ ...live.current, items: (live.current.items ?? []).flatMap(i => i.id === item.id ? [i, copy] : [i]) });
     choose(copy.id);
   }

@@ -2,10 +2,11 @@ import * as T from "three";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import type {
-  StageObject,
-  StageRig,
-  Vec3,
+import {
+  truncateCanvasLabel,
+  type StageObject,
+  type StageRig,
+  type Vec3,
 } from "@fumiao/web-compat/canvas-workbench";
 import { boneSlot, encodeBytes, mappedJoint } from "./stage-rig";
 
@@ -102,7 +103,7 @@ export async function importStageModel(file: File): Promise<StageObject> {
     return {
       kind: "model",
       id: crypto.randomUUID(),
-      name: file.name.replace(/\.(glb|fbx|obj)$/i, "").slice(0, 80),
+      name: truncateCanvasLabel(file.name.replace(/\.(glb|fbx|obj)$/i, "")),
       color: "#c1bcb5",
       mesh: encodeBytes(bytes),
       ...(Object.keys(pivots).length && {

@@ -9,6 +9,7 @@ import {
   sampleStage,
   stageFrame,
 } from "../../apps/web/canvas-editor/workbench/stage-animation.js";
+import { importStageModel } from "../../apps/web/canvas-editor/workbench/import-model.js";
 import {
   activeClips,
   assetClip,
@@ -46,6 +47,14 @@ test("audio tiers resolve the current plugin price and exact workspace balance",
     { amount: 2, available: 2, allowed: false, label: "2 积分 · 余额不足" });
   assert.equal(quoteLegacyModel(studio, "voice", { mode: "other" }).label, "未定价");
   assert.equal(quoteLegacyModel(studio, "voice", {}).allowed, false);
+});
+
+test("3D model import keeps the stage object name well-formed at the canvas limit", async () => {
+  const name = "model".padEnd(79, "x");
+  const triangle = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+  const model = await importStageModel(new File([triangle], name + "🎬.obj"));
+  assert.equal(model.name, name);
+  assert.ok(validWorkbench({ kind: "director", scene: { ...emptyStage(), objects: [model] } }, "image"));
 });
 
 test("imported rigs retain skin weights by vertex and validate against the rehearsal length", () => {
