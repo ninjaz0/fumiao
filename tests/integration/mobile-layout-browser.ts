@@ -601,7 +601,11 @@ async function checkNoOverflowAndNoCover(page: Page) {
   const createdId = await ensureLibraryImage(page);
   try {
     for (const tab of ["home", "chat", "library", "queue"] as const) {
-      await page.locator(`.mobile-tabbar [data-tab="${tab}"]`).tap();
+      const destination = tab === "chat" ? "tools" : tab;
+      await page.locator(`.mobile-tabbar [data-tab="${destination}"]`).tap();
+      if (tab === "chat") {
+        await page.getByRole("button", { name: "AI 对话", exact: true }).tap();
+      }
       if (tab === "library" && !(await page.locator(".asset-card").count())) {
         await page.locator('.asset-filter [data-tab="images"]').tap();
       }
