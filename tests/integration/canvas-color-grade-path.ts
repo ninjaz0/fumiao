@@ -202,28 +202,63 @@ export async function verifyLargeColorGrade(
   await toolbar.getByRole("button", { name: "图片调色", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "图片调色", exact: true });
   await dialog.getByRole("spinbutton", { name: "色温数值" }).fill("35");
-  const upload = page.waitForResponse(
+  const waitForUpload = () => page.waitForResponse(
     (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/assets",
     { timeout: 60000 },
   );
+  const read = async (): Promise<Project> => (await api.get(path, { headers })).json();
+  const linkedImage = async (from: string) => {
+    const { document } = await read();
+    const edge = document.edges.find((edge) => edge.source === from);
+    return document.nodes.find((node) => node.id === edge?.target);
+  };
+  const verifyPng = async (media: string) => {
+    const response = await api.get("/media/" + media, { headers: { ...headers, Range: "bytes=0-23" } });
+    assert.equal(response.status(), 206);
+    assert.match(response.headers()["content-type"], /^image\/png/);
+    const total = response.headers()["content-range"]?.split("/")[1];
+    assert.ok(Number(total) > 16 * 1024 * 1024);
+    const header = await response.body();
+    assert.deepEqual([header.readUInt32BE(16), header.readUInt32BE(20)], [width, height]);
+  };
+  const upload = waitForUpload();
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
   const response = await upload;
   assert.equal(response.status(), 200);
   assert.equal(new URL(response.url()).searchParams.get("kind"), "canvas-png");
   await expect(dialog).toHaveCount(0);
-  const outputMedia = async () => {
-    const canvas: Project = await (await api.get(path, { headers })).json();
-    const edge = canvas.document.edges.find((edge) => edge.source === source.id);
-    return canvas.document.nodes.find((node) => node.id === edge?.target)?.media_id;
-  };
-  await expect.poll(outputMedia).toBeTruthy();
-  const mediaPath = "/media/" + (await outputMedia());
-  const dimensions = await api.get(mediaPath, { headers: { ...headers, Range: "bytes=0-23" } });
-  assert.equal(dimensions.status(), 206);
-  assert.match(dimensions.headers()["content-type"], /^image\/png/);
-  const total = dimensions.headers()["content-range"]?.split("/")[1];
-  assert.ok(Number(total) > 16 * 1024 * 1024);
-  const pngHeader = await dimensions.body();
-  assert.deepEqual([pngHeader.readUInt32BE(16), pngHeader.readUInt32BE(20)], [width, height]);
-  console.log("PASS 4K image grading saves a linked full-size PNG larger than the reference upload limit");
+  await expect.poll(async () => (await linkedImage(source.id))?.media_id).toBeTruthy();
+  const graded = (await linkedImage(source.id))!;
+  await verifyPng(graded.media_id!);
+
+  const current = await read();
+  const result = { ...source, id: "repaint-4k", title: "4K 重绘成品", x: 900 };
+  const attached = await api.put(path + "/document", {
+    headers,
+    data: {
+      title: current.title,
+      expected_revision: current.revision,
+      document: {
+        ...current.document,
+        nodes: [...current.document.nodes.map((node) => node.id === graded.id
+          ? { ...node, edit_template: true }
+          : node), result],
+        edges: [...current.document.edges, { id: "result-from-template", source: graded.id, target: result.id }],
+      },
+    },
+  });
+  assert.equal(attached.status(), 200, await attached.text());
+  await page.reload();
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await page.locator('[data-id="repaint-4k"]').click({ button: "right", position: { x: 25, y: 20 } });
+  await page.locator(".wb-context-media summary").click();
+  const composite = waitForUpload();
+  await page.getByRole("button", { name: "应用重绘结果", exact: true }).click();
+  const applied = await composite;
+  assert.equal(applied.status(), 200);
+  assert.equal(new URL(applied.url()).searchParams.get("kind"), "canvas-png");
+  await expect.poll(async () => (await linkedImage(result.id))?.media_id).toBeTruthy();
+  await verifyPng((await linkedImage(result.id))!.media_id!);
+  console.log("PASS 4K image grading and repaint compositing save linked full-size PNGs larger than the reference upload limit");
 }

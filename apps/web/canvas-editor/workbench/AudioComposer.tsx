@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
-import { ArrowUp, Upload } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ArrowUp, RefreshCw, Upload } from "lucide-react";
 import { normalizeForm, type Value } from "@fumiao/plugin-sdk/model-form";
-import { quoteLegacyModel } from "../../studio/state";
+import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
+import { promptLimit, quoteLegacyModel } from "../../studio/state";
 import type { CanvasNode, Job, Studio } from "../types";
 import { api, ApiError } from "../api";
 
@@ -11,6 +12,8 @@ type AudioRun = {
   price_revision: number;
   max_charge: string;
 };
+type PendingAudioRun = AudioRun & { acceptedJob?: number };
+const audioPromptLimit = promptLimit({ kind: "audio" });
 
 export function canvasAudioModels(studio: Studio) {
   const access = studio.model_access ?? studio.model_policy.enabled;
@@ -31,7 +34,7 @@ export function AudioComposer({
   refresh,
   pick,
   style,
-  linked,
+  linkedText,
 }: {
   node: CanvasNode;
   studio: Studio;
@@ -41,17 +44,17 @@ export function AudioComposer({
   editVersion: { readonly current: number };
   revision: { readonly current: number };
   flush(): Promise<number>;
-  refresh(): Promise<unknown>;
+  refresh(): Promise<Job[]>;
   pick(): void;
   style: React.CSSProperties;
-  linked: boolean;
+  linkedText: string[];
 }) {
   const models = canvasAudioModels(studio);
   const model = node.params.model;
   const storageKey = `fm-canvas-audio-${studio.me.id}-${studio.workspace_id}-${project}-${node.id}`;
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const [pending, setPending] = useState<AudioRun | null>(() => {
+  const [pending, setPending] = useState<PendingAudioRun | null>(() => {
     try {
       return JSON.parse(localStorage.getItem(storageKey) ?? "null");
     } catch {
@@ -65,16 +68,32 @@ export function AudioComposer({
   ));
   const quote = quoteLegacyModel(studio, model, form ? normalizeForm(form, values) : values);
   const available = models.some(([id]) => id === model);
-  const canSubmit = !busy && !["queued", "running"].includes(run?.status ?? "") &&
-    (pending !== null || (quote.allowed && available && (linked || !!node.prompt.trim())));
+  const prompt = [...linkedText, node.prompt].map(pythonStrip).filter(Boolean).join("\n\n");
+  const promptSize = [...prompt].length;
+  const promptTooLong = promptSize > audioPromptLimit;
+  const progressId = useId();
+  const acceptedJob = pending?.acceptedJob;
+  const canSubmit = !busy && (
+    acceptedJob !== undefined ||
+    (!["queued", "running"].includes(run?.status ?? "") && (
+      pending !== null || (quote.allowed && available && promptSize > 0 && !promptTooLong)
+    ))
+  );
 
-  function remember(request: AudioRun | null) {
+  const remember = useCallback((request: PendingAudioRun | null) => {
     setPending(request);
     try {
       if (request) localStorage.setItem(storageKey, JSON.stringify(request));
       else localStorage.removeItem(storageKey);
     } catch {}
-  }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (acceptedJob !== undefined && run?.id === acceptedJob) {
+      remember(null);
+      setError("");
+    }
+  }, [acceptedJob, run?.id, remember]);
 
   async function submit() {
     if (lock.current || !canSubmit) return;
@@ -82,8 +101,8 @@ export function AudioComposer({
     setBusy(true);
     setError("");
     const confirmedEdit = editVersion.current;
+    let request = pending;
     try {
-      let request = pending;
       if (!request) {
         const savedRevision = await flush();
         if (editVersion.current !== confirmedEdit || revision.current !== savedRevision)
@@ -96,14 +115,30 @@ export function AudioComposer({
         };
         remember(request);
       }
-      await api("/api/canvases/" + project + "/nodes/" + node.id + "/runs", request);
+      if (request.acceptedJob === undefined) {
+        const accepted = await api<{ id?: number }>(
+          "/api/canvases/" + project + "/nodes/" + node.id + "/runs",
+          request,
+        );
+        if (typeof accepted.id !== "number" || !Number.isSafeInteger(accepted.id) || accepted.id <= 0)
+          throw new Error("音频任务回执不完整，请重试确认");
+        request = { ...request, acceptedJob: accepted.id };
+        remember(request);
+        if (editVersion.current === confirmedEdit && revision.current === request.expected_revision)
+          edit({ active_job: null, use_media: false });
+      }
+      const jobId = request.acceptedJob;
+      if (!(await refresh()).some((job) => job.id === jobId))
+        throw new Error("还未加载到音频任务");
       remember(null);
-      if (editVersion.current === confirmedEdit && revision.current === request.expected_revision)
-        edit({ active_job: null, use_media: false });
-      await refresh();
     } catch (e) {
-      setError((e as Error).message);
-      if (e instanceof ApiError && e.status < 500 && ![408, 425, 429].includes(e.status))
+      if (request?.acceptedJob !== undefined) {
+        setError("音频已提交，重新加载任务以查看进度");
+      } else {
+        setError((e as Error).message);
+      }
+      if (request?.acceptedJob === undefined && e instanceof ApiError &&
+          e.status < 500 && ![408, 425, 429].includes(e.status))
         remember(null);
     } finally {
       lock.current = false;
@@ -118,12 +153,19 @@ export function AudioComposer({
     >
       <textarea
         aria-label="音频提示词"
+        aria-describedby={progressId}
+        aria-invalid={promptTooLong}
         maxLength={12000}
         placeholder="输入台词或描述想生成的声音"
         value={node.prompt}
         disabled={busy}
         onChange={(e) => edit({ prompt: e.target.value })}
       />
+      <p id={progressId}>
+        {promptTooLong && "音频台词超出字数限制。"}
+        {linkedText.length ? "连接文字与台词合计 " : "台词 "}
+        {promptSize} / {audioPromptLimit} 字
+      </p>
       <div className="wb-actions">
         <button onClick={pick} disabled={busy}>
           <Upload />
@@ -148,15 +190,19 @@ export function AudioComposer({
           ))}
         </select>
         <span role="status">
-          {pending ? `上次报价 ${pending.max_charge} 积分` : available ? quote.label : ""}
+          {acceptedJob !== undefined
+            ? `音频任务 #${acceptedJob} 已提交`
+            : pending ? `上次报价 ${pending.max_charge} 积分` : available ? quote.label : ""}
         </span>
         <button
           className="wb-send"
-          aria-label={pending ? "重试上次音频提交" : "生成音频"}
+          aria-label={acceptedJob !== undefined
+            ? "重新加载音频任务"
+            : pending ? "重试上次音频提交" : "生成音频"}
           disabled={!canSubmit}
           onClick={() => void submit()}
         >
-          <ArrowUp />
+          {acceptedJob !== undefined ? <RefreshCw /> : <ArrowUp />}
         </button>
       </div>
       {(error || run?.status === "failed") && (

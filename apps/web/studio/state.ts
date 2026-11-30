@@ -607,7 +607,7 @@ export const selectedModel = (draft: Draft) =>
 export const isH3 = (draft: Draft) => draft.kind === "video" && !!draft.h3;
 export const modelForm = (state: StudioState, draft: Draft) =>
   state.model_forms?.[selectedModel(draft)];
-export const promptLimit = (draft: Draft) =>
+export const promptLimit = (draft: Pick<Draft, "kind">) =>
   draft.kind === "audio" ? 300 : 12000;
 export const imageQualityLabels = { low: "草稿", medium: "标准", high: "高清" };
 export const creationOptions = [

@@ -451,11 +451,13 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await ensureBuiltinEdgeTts(f.p);
     const project = await canvases.create(f.admin, { title: "音频任务" }, String(f.workspace.public_id));
     const audio = newNode("audio", 0, 0, 1);
+    const linkedText = { ...newNode("text", -420, 0, 1), id: "speech-text", text: "引导" };
     await canvases.save(f.admin, project.id, {
       title: project.title,
       expected_revision: project.revision,
       document: {
-        nodes: [{ ...audio, id: "speech", params: { ...audio.params, model: "edge-tts" }, prompt: "开场台词" }],
+        nodes: [{ ...audio, id: "speech", params: { ...audio.params, model: "edge-tts" }, prompt: "开场台词" }, linkedText],
+        edges: [{ id: "linked-text", source: linkedText.id, target: "speech" }],
       },
     });
     await page.goto(new URL("/canvas/" + project.id, url).href);
@@ -465,6 +467,14 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const model = page.getByLabel("音频模型", { exact: true });
     const generate = page.getByRole("button", { name: "生成音频" });
     await expect(composer.getByText("0 积分", { exact: true })).toBeVisible();
+    await prompt.fill("😀".repeat(296));
+    await expect(composer.getByText("300 / 300 字")).toBeVisible();
+    await expect(generate).toBeEnabled();
+    await prompt.fill("😀".repeat(297));
+    await expect(composer.getByText("301 / 300 字")).toBeVisible();
+    await expect(generate).toBeDisabled();
+    await expect(prompt).toHaveValue("😀".repeat(297));
+    await prompt.fill("开场台词");
     const runPath = `/api/canvases/${project.id}/nodes/speech/runs`;
     let runs = 0;
     page.on("request", (req) => {
@@ -539,14 +549,38 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await expect(generate).toBeEnabled({ timeout: 12000 });
     await savePrompt("取消后的修改");
 
-    const third = await submit();
+    let holdRunList = false;
+    await page.route(`**/api/canvases/${project.id}/runs`, async (route) => {
+      if (holdRunList) await route.fulfill({ status: 503, json: { detail: "模拟任务列表加载失败" } });
+      else await route.fallback();
+    });
+    await page.route("**" + runPath, async (route) => {
+      const result = await f.request("POST", runPath, route.request().postDataJSON(), 0);
+      holdRunList = true;
+      await route.fulfill({ status: result.status, json: result.body });
+    }, { times: 1 });
+    const accepted = page.waitForResponse((res) =>
+      new URL(res.url()).pathname === runPath && res.request().method() === "POST",
+    );
+    const before = runs;
+    await generate.click();
+    const receipt = await accepted;
+    assert.equal(receipt.status(), 200);
+    const { id } = await receipt.json();
+    const { rows: [third] } = await f.db.query("SELECT * FROM jobs WHERE public_id=$1", [id]);
+    const reloadRun = composer.getByRole("button", { name: "重新加载音频任务" });
+    await expect(reloadRun).toBeEnabled();
+    await expect(composer.getByRole("alert")).toContainText("音频已提交");
     const audioFile = await f.p.upload(f.admin, f.workspace.id, wavFixture(), "audio/wav");
     await f.db.transaction(async (sql) => {
       await sql.query("INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')", [third.id, audioFile.id]);
       await f.p.settle(sql, third, "completed", { assets: [audioFile.id] });
     });
+    holdRunList = false;
+    await reloadRun.click();
     const versions = page.getByRole("button", { name: "版本", exact: true });
     await expect(versions).toBeVisible({ timeout: 12000 });
+    assert.equal(runs, before + 1);
     assert.equal((await savedAudio()).active_job, null);
     await versions.click();
     await page.getByRole("button", { name: new RegExp("采用 #" + third.public_id) }).click();

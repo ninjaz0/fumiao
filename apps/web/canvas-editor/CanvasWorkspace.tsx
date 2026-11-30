@@ -2853,12 +2853,8 @@ export function CanvasWorkspace({
       const attention = cropAttention(batch.image);
       for (const { preset } of batch.outputs) {
         if (!aliveRef.current || activeGuide.current !== guided) return;
-        assets.set(
-          preset.id,
-          await importWorkbenchFile(
-            await renderSizedImage(batch.image, preset, attention),
-          ),
-        );
+        const file = await renderSizedImage(batch.image, preset, attention);
+        assets.set(preset.id, await importWorkbenchFile(file, largeCanvasPng(file, preset)));
       }
     }
     if (!aliveRef.current || activeGuide.current !== guided) return;
@@ -3392,11 +3388,8 @@ export function CanvasWorkspace({
           const ctx = c.getContext("2d")!;
           ctx.drawImage(result, 0, 0, c.width, c.height);
           ctx.drawImage(template, 0, 0);
-          const asset = await importWorkbenchFile(
-            new File([await png(c)], source.title + " · 合成.png", {
-              type: "image/png",
-            }),
-          );
+          const file = new File([await png(c)], source.title + " · 合成.png", { type: "image/png" });
+          const asset = await importWorkbenchFile(file, largeCanvasPng(file, c));
           if (aliveRef.current) {
             ensureDerivedRoom(source.id, 1, 1);
             placeDerived(source, asset, c, source.title.slice(0, 65) + " · 合成");
@@ -5202,7 +5195,7 @@ export function CanvasWorkspace({
         </div>
       </SelectionOverlay>}
       {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor" data-speed={audioEdit.tool === "变速" || undefined}><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} onRate={setAudioPreviewRate} publish={publishAudioEdit}/></div>}
-      {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linked={incoming.some(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && !!output.value?.trim()})} run={current?.latest} edit={p=>edit(single.id,p)} editVersion={doc.editVersion} revision={doc.revision} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
+      {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linkedText={incoming.flatMap(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && output.value ? [output.value] : []})} run={current?.latest} edit={p=>edit(single.id,p)} editVersion={doc.editVersion} revision={doc.revision} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
       {single?.extension && (
         <section className="node-composer plugin-node-form" style={COMPOSER_POSITION_STYLE} aria-label={single.title + "参数"}>
           <PluginNodeForm extension={single.extension}
@@ -6028,7 +6021,8 @@ export function CanvasWorkspace({
         return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
             const source=frameStudy.source,title=source.title.slice(0,70)+" · "+label;
-            const asset=await importWorkbenchFile(new File([await png(frame)],title+".png",{type:"image/png"}));
+            const file = new File([await png(frame)], title + ".png", { type: "image/png" });
+            const asset = await importWorkbenchFile(file, largeCanvasPng(file, frame));
             if(!aliveRef.current)return;
             placeDerived(source,asset,frame,title);
             setFrameStudy(null);
