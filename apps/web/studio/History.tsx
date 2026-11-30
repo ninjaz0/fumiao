@@ -2,14 +2,14 @@ import type { ReactNode } from "react";
 import {
   Download,
   Favorite,
-  playPreview,
-  pausePreview,
+  MediaImage,
+  VideoCardPreview,
   useCardClasses,
+  useHoverVideo,
 } from "./AssetMedia";
 import { Icon } from "./Icon";
 import {
   jobDownloadFilename,
-  mediaURL,
   modelAvailable,
   type Job,
   type StudioState,
@@ -112,7 +112,7 @@ export function timing(job: Job, delta: number) {
     return "已用 " + timeTaken(eta.elapsed + delta);
   return job.note || waitLabel(job);
 }
-function Preview({ job }: { job: Job }) {
+function Preview({ job, active }: { job: Job; active: boolean }) {
   if (job.result && job.kind === "audio")
     return (
       <span className="audio-cover">
@@ -121,24 +121,11 @@ function Preview({ job }: { job: Job }) {
       </span>
     );
   if (job.result && job.kind === "image")
-    return <img loading="lazy" src={mediaURL(job.result)} alt="生成图片" />;
+    return <MediaImage loading="lazy" id={job.result} alt="生成图片" />;
   if (job.result)
-    return (
-      <video
-        preload="metadata"
-        muted
-        loop
-        playsInline
-        src={mediaURL(job.result) + "#t=0.05"}
-        ref={(video) => {
-          // React sets the media property, while the original also has the
-          // attribute. The pinned workbench distinguishes previews by it.
-          video?.setAttribute("muted", "");
-        }}
-      />
-    );
+    return <VideoCardPreview id={job.result} active={active} loop />;
   return job.refs[0] ? (
-    <img loading="lazy" src={mediaURL(job.refs[0])} alt="" />
+    <MediaImage loading="lazy" id={job.refs[0]} alt="" />
   ) : (
     <span className="placeholder-media">
       <Icon name={glyph(job)} />
@@ -187,6 +174,9 @@ export function JobCard({
 }: CardProps) {
   const key = "job:" + job.id;
   const saved = state.favorites.includes(key);
+  const { active, ...hoverVideo } = useHoverVideo(
+    job.kind === "video" && !!job.result && !selecting,
+  );
   const classes = useCardClasses(
     saved,
     selected,
@@ -215,10 +205,9 @@ export function JobCard({
         }
         aria-pressed={referenceAdded}
         onClick={() => detail(job.id)}
-        onMouseEnter={selecting ? undefined : playPreview}
-        onMouseLeave={pausePreview}
+        {...hoverVideo}
       >
-        <Preview job={job} />
+        <Preview job={job} active={active} />
         <span className="asset-duration">
           {job.status === "done"
             ? job.kind === "image"

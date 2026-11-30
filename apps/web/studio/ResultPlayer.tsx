@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { useVideoPlayback } from "./AssetMedia";
+import { useMediaPlayback } from "./AssetMedia";
 import { Icon } from "./Icon";
 import { mediaURL, type Job } from "./state";
 
@@ -22,7 +22,7 @@ export function ResultPlayer({
   >([0, 0, false]);
   const [[muted, silent], setSound] = useState([false, false]);
   const src = mediaURL(job.result!);
-  const videoPlayback = useVideoPlayback(src);
+  const videoPlayback = useMediaPlayback(src);
   const subtitles = job.actual?.storyboard_export;
 
   function update() {

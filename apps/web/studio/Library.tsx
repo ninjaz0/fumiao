@@ -10,16 +10,16 @@ import {
 import {
   Download,
   Favorite,
+  MediaImage,
   ReferenceMedia,
-  pausePreview,
-  playPreview,
+  VideoCardPreview,
   useCardClasses,
+  useHoverVideo,
 } from "./AssetMedia";
 import { JobCard, kindLabel } from "./History";
 import { Icon } from "./Icon";
 import {
   assetDownloadFilename,
-  mediaURL,
   type Asset,
   type Job,
   type StudioState,
@@ -507,6 +507,9 @@ function UploadCard({
   const saved = state.favorites.includes(key);
   const { selecting } = library;
   const referenceAdded = referencePicking?.ids.has(asset.id);
+  const { active, ...hoverVideo } = useHoverVideo(
+    asset.kind === "ref_video" && !selecting && !referencePicking,
+  );
   const classes = useCardClasses(
     saved,
     library.keys.includes(key),
@@ -541,14 +544,17 @@ function UploadCard({
           else if (!images) actions.preview(asset.id, event.currentTarget, true);
           else actions.image(asset.id);
         }}
-        onMouseEnter={selecting ? undefined : playPreview}
-        onMouseLeave={pausePreview}
+        {...hoverVideo}
       >
         {images ? (
-          <img loading="lazy" src={mediaURL(asset.id)} alt="参考图片" />
+          <MediaImage loading="lazy" id={asset.id} alt="参考图片" />
         ) : (
           <>
-            <ReferenceMedia id={asset.id} kind={asset.kind} />
+            {asset.kind === "ref_video" ? (
+              <VideoCardPreview id={asset.id} active={active} />
+            ) : (
+              <ReferenceMedia id={asset.id} kind={asset.kind} />
+            )}
             <span className="asset-duration">
               {formatCardDuration(asset.seconds)}
             </span>

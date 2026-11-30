@@ -36,7 +36,7 @@ Compose 启动 Studio 协议的 NestJS。先运行 `docker compose build` 和 `d
 
 密钥使用 AES-256-GCM 加密写入 PostgreSQL，连接 API 不返回明文。旧任务保留加密配置快照，用于避免管理员换密钥时改变在途任务。加密密钥和数据库应独立备份并一同恢复。生产数据库和 Redis 只允许内部网络访问，站点由 HTTPS 入口提供服务。Flow、Muse 和兼容对话的沙箱连接需要配置获准的公网 HTTPS 服务。
 
-Studio 内嵌的图片、音频和视频支持浏览器私有缓存。普通刷新会重新鉴权，素材未变时返回 304。磁盘和 S3 均支持分段读取。S3 的浏览器内嵌请求（`Sec-Fetch-Dest` 为 `image`、`audio` 或 `video`）由 API 流式传输，直接下载继续使用短期签名地址。上传会实际解析内容。工作区默认 20 GiB 配额，数据库触发器原子计量，避免并发上传超额。修改配额可通过受控数据库迁移操作 `workspaces.storage_limit`；当前没有管理页配额编辑。
+Studio 媒体请求先验证会话和工作区权限。创作、资产和详情的展示元素可以使用 `?delivery=direct`，由 S3 签名地址直接向浏览器返回媒体。视频列表优先加载 JPEG 封面，封面尚未生成时显示占位。客户端编辑、同源回退和磁盘存储继续通过 API 读取，支持 Range 和浏览器私有缓存。普通刷新会重新鉴权，素材未变时返回 304。上传会实际解析内容。工作区默认 20 GiB 配额，数据库触发器原子计量，避免并发上传超额。修改配额可通过受控数据库迁移操作 `workspaces.storage_limit`。当前没有管理页配额编辑。
 
 备份包含 PostgreSQL、对象存储、加密密钥和部署配置。定期演练还原，禁止仅备份 Redis。上传后数据库提交失败可能产生未引用媒体对象，清理应以数据库引用核对并保留宽限期；当前未附带自动对象垃圾回收器。
 
@@ -58,7 +58,7 @@ STUDIO_MEDIA_ORIGIN=https://your-bucket-APPID.cos.ap-seoul.myqcloud.com
 2. 记录库、卷、运行中的镜像和配置，检查在途任务并暂停 API、调度器、Worker 和 GPU 回传。此时备份 PostgreSQL，保留同一时点的磁盘媒体卷。停写期间重跑 `--copy` 补齐增量，再运行 `pnpm media:migrate-s3 --verify`。核对两份输出的总对象数、视频数、字节数和 `manifestSha256`。校验命令不写桶。遇到缺失、大小或哈希不符时停止切换。
 3. 用同一套 COS 设置启动 API 和 Worker，Web 使用匹配的 `STUDIO_MEDIA_ORIGIN`。先验证旧 URL、退出登录及跨工作区拒绝、Range、视频播放及下载，再验收一次新的媒体写入。保留旧卷和旧镜像。若在重新开放写入前回退，可以还原切换前的存储设置。开放写入后若要改回磁盘，先停写，把新建或修改的 COS 对象按数据库记录反向同步到磁盘，验证原键、大小和 SHA-256 后再切换。回退应用版本和回退存储应分别判断，避免丢失发布后的数据库变更。
 
-若桶已开启 COS 全球加速，可设 `S3_DOWNLOAD_ENDPOINT=https://cos.accelerate.myqcloud.com`，并把 `STUDIO_MEDIA_ORIGIN` 改为 `https://your-bucket-APPID.cos.accelerate.myqcloud.com`。API 会为工作台播放器及视频下载签发有效期 5 分钟的 URL。播放器遇到错误时回到同源路径并恢复播放进度，画布编辑、缩略图和 Worker 仍走地域端点。新桶的默认域名可能以附件方式返回对象，启用前应在目标浏览器验证视频首播、拖动、下载和长会话。COS 全球加速按流量计费。使用备案域名接入中国大陆 CDN 时，需另行配置私有回源和边缘鉴权，并验证缓存遵循工作区权限。
+若桶已开启 COS 全球加速，可设 `S3_DOWNLOAD_ENDPOINT=https://cos.accelerate.myqcloud.com`。在 Web 的 `STUDIO_MEDIA_ORIGIN` 中同时配置地域和加速域名，用空格隔开，例如 `STUDIO_MEDIA_ORIGIN="https://your-bucket-APPID.cos.ap-seoul.myqcloud.com https://your-bucket-APPID.cos.accelerate.myqcloud.com"`。API 签发的 URL 有效期为 5 分钟。全球加速用于视频播放及下载，封面、图片、音频和 Worker 使用地域端点。展示请求失败时回到同源路径，播放器尝试恢复进度。启用前应在目标浏览器验证封面、视频首播、拖动、下载和长会话。COS 全球加速按流量计费。使用备案域名接入中国大陆 CDN 时，需另行配置私有回源和边缘鉴权，并验证缓存遵循工作区权限。
 
 ## 目标栈停写备份与恢复
 

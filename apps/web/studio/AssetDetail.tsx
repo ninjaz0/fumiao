@@ -1,5 +1,11 @@
 import { Fragment, useState, type ReactNode } from "react";
-import { Download, Favorite, ReferenceMedia } from "./AssetMedia";
+import {
+  Download,
+  Favorite,
+  MediaAudio,
+  MediaImage,
+  ReferenceMedia,
+} from "./AssetMedia";
 import {
   CancelGeneration,
   canEdit,
@@ -18,7 +24,6 @@ import {
   H3,
   assetDownloadFilename,
   jobDownloadFilename,
-  mediaURL,
   modelAvailable,
   referenceAsset,
   referenceType,
@@ -32,9 +37,9 @@ const qualityLabels = { low: "草稿", medium: "标准", high: "高清" };
 function DetailImage({ id, alt }: { id: string; alt: string }) {
   const [loaded, setLoaded] = useState(false);
   return (
-    <img
+    <MediaImage
       className={loaded ? "detail-image fm-state-change" : "detail-image"}
-      src={mediaURL(id)}
+      id={id}
       alt={alt}
       onLoad={() => setLoaded(true)}
     />
@@ -250,12 +255,12 @@ export function JobDetail({
           <div className="audio-stage">
             <Icon name="voice" />
             {job.result ? (
-              <audio
+              <MediaAudio
                 key={job.result}
+                id={job.result}
                 className="detail-audio"
                 controls
                 preload="metadata"
-                src={mediaURL(job.result)}
                 aria-label="生成语音"
               />
             ) : (

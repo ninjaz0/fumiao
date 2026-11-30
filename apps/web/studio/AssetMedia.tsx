@@ -1,8 +1,10 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEvent,
+  type ComponentProps,
+  type PointerEvent,
   type SyntheticEvent,
 } from "react";
 import { reducedMotion } from "../app/motion";
@@ -90,34 +92,153 @@ export function Download({
   );
 }
 
-export function useVideoPlayback(
-  source: string,
-  fragment = "",
-  enabled = true,
-) {
+function directMediaURL(source: string) {
+  return source + (source.includes("?") ? "&" : "?") + "delivery=direct";
+}
+
+export function MediaImage({
+  id,
+  variant,
+  onError,
+  ...props
+}: Omit<ComponentProps<"img">, "src"> & { id: string; variant?: "poster" }) {
+  const source = mediaURL(id) + (variant ? "?variant=" + variant : "");
+  const [fallback, setFallback] = useState<string>();
+  return (
+    <img
+      {...props}
+      src={fallback === source ? source : directMediaURL(source)}
+      onError={(event) => {
+        if (fallback !== source) setFallback(source);
+        else onError?.(event);
+      }}
+    />
+  );
+}
+
+export function useMediaPlayback(source: string, fragment = "") {
   const [fallback, setFallback] = useState<string>();
   const resume = useRef<{ source: string; time: number; play: boolean }>(undefined);
-  const accelerated = enabled && fallback !== source;
+  const direct = fallback !== source;
   return {
-    src: source + (accelerated ? "?playback=accelerated" : "") + fragment,
-    onError: accelerated
-      ? ({ currentTarget: video }: SyntheticEvent<HTMLVideoElement>) => {
+    src: (direct ? directMediaURL(source) : source) + fragment,
+    onError: direct
+      ? ({ currentTarget: media }: SyntheticEvent<HTMLMediaElement>) => {
           resume.current = {
             source,
-            time: video.currentTime,
-            play: !video.paused && !video.ended,
+            time: media.currentTime,
+            play: !media.paused && !media.ended,
           };
           setFallback(source);
         }
       : undefined,
-    onLoadedMetadata: ({ currentTarget: video }: SyntheticEvent<HTMLVideoElement>) => {
+    onLoadedMetadata: ({ currentTarget: media }: SyntheticEvent<HTMLMediaElement>) => {
       const retry = resume.current;
       if (!retry || retry.source !== source) return;
       resume.current = undefined;
-      if (retry.time > 0) video.currentTime = Math.min(retry.time, video.duration);
-      if (retry.play) void video.play().catch(() => {});
+      if (retry.time > 0) media.currentTime = Math.min(retry.time, media.duration);
+      if (retry.play) void media.play().catch(() => {});
     },
   };
+}
+
+export function MediaAudio({
+  id,
+  ...props
+}: Omit<ComponentProps<"audio">, "src" | "onError" | "onLoadedMetadata"> & {
+  id: string;
+}) {
+  const playback = useMediaPlayback(mediaURL(id));
+  return <audio {...props} {...playback} />;
+}
+
+function VideoPoster({ id }: { id: string }) {
+  const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+  const [retries, setRetries] = useState(0);
+  useEffect(() => {
+    if (state !== "failed" || retries === 2) return;
+    const timer = window.setTimeout(() => {
+      setRetries(retries + 1);
+      setState("loading");
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [state, retries]);
+
+  return (
+    <span className="asset-video-cover">
+      {state !== "loaded" && (
+        <span className="placeholder-media" aria-hidden="true">
+          <Icon name="film" />
+        </span>
+      )}
+      {state !== "failed" && (
+        <MediaImage
+          id={id}
+          variant="poster"
+          loading="lazy"
+          decoding="async"
+          alt=""
+          onLoad={() => setState("loaded")}
+          onError={() => setState("failed")}
+        />
+      )}
+    </span>
+  );
+}
+
+function HoverVideo({ id, loop }: { id: string; loop: boolean }) {
+  const playback = useMediaPlayback(mediaURL(id), "#t=0.05");
+  return (
+    <video
+      {...playback}
+      className="asset-video-hover"
+      autoPlay
+      muted
+      loop={loop}
+      playsInline
+      aria-hidden="true"
+      ref={(video) => video?.setAttribute("muted", "")}
+      onPlaying={({ currentTarget }) => currentTarget.classList.add("is-playing")}
+      onError={(event) => {
+        event.currentTarget.classList.remove("is-playing");
+        playback.onError?.(event);
+      }}
+    />
+  );
+}
+
+export function VideoCardPreview({
+  id,
+  active = false,
+  loop = false,
+}: {
+  id: string;
+  active?: boolean;
+  loop?: boolean;
+}) {
+  return (
+    <>
+      <VideoPoster key={id} id={id} />
+      {active && <HoverVideo key={"hover:" + id} id={id} loop={loop} />}
+    </>
+  );
+}
+
+export function useHoverVideo(enabled: boolean) {
+  const [hovering, setHovering] = useState(false);
+  return {
+    active: enabled && hovering,
+    onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+      if (enabled && event.pointerType === "mouse" && !reducedMotion())
+        setHovering(true);
+    },
+    onPointerLeave: () => setHovering(false),
+  };
+}
+
+function ReferenceVideo({ id }: { id: string }) {
+  const playback = useMediaPlayback(mediaURL(id), "#t=0.1");
+  return <video {...playback} preload="metadata" controls playsInline />;
 }
 
 export function ReferenceMedia({
@@ -129,43 +250,19 @@ export function ReferenceMedia({
   kind: Asset["kind"];
   controls?: boolean;
 }) {
-  const src = mediaURL(id);
-  const videoPlayback = useVideoPlayback(
-    src,
-    "#t=0.1",
-    controls && kind === "ref_video",
-  );
   if (kind === "ref_video")
-    return (
-      <video
-        {...videoPlayback}
-        preload="metadata"
-        controls={controls}
-        muted={!controls}
-        playsInline
-        ref={(video) => {
-          if (!controls) video?.setAttribute("muted", "");
-        }}
-      />
+    return controls ? (
+      <ReferenceVideo id={id} />
+    ) : (
+      <VideoPoster key={id} id={id} />
     );
   if (kind === "ref_audio")
     return controls ? (
-      <audio src={src} controls />
+      <MediaAudio id={id} controls />
     ) : (
       <span className="h3-audio-thumb">
         <Icon name="voice" />
       </span>
     );
-  return <img src={src} alt="" />;
-}
-
-export function playPreview(event: MouseEvent<HTMLButtonElement>) {
-  if (reducedMotion()) return;
-  void event.currentTarget
-    .querySelector("video")
-    ?.play()
-    .catch(() => {});
-}
-export function pausePreview(event: MouseEvent<HTMLButtonElement>) {
-  event.currentTarget.querySelector("video")?.pause();
+  return <MediaImage id={id} alt="" />;
 }

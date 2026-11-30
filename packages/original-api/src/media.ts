@@ -13,6 +13,7 @@ import { OriginalIdentity, avatars } from "./identity.js";
 import { modifiedSeconds } from "@fumiao/platform/storage.js";
 import {
   collectDerivativeObjectKeys,
+  ensureDerivativeQueued,
   getReadyDerivative,
   type DerivativeVariant,
 } from "@fumiao/platform/derivatives.js";
@@ -137,6 +138,12 @@ export class OriginalMedia {
         objectKey = deriv.object_key;
         mime = deriv.mime;
         usingDerivative = true;
+      } else if (variant === "poster") {
+        // Some older imports and reference uploads have no derivative record yet.
+        if (req.method === "GET" && normalizeMediaMime(mime).startsWith("video/"))
+          await ensureDerivativeQueued(this.p.db, asset.id, mime);
+        res.set("Cache-Control", "private, no-store").status(404).end();
+        return;
       }
     }
     const explicitMetadataName = !usingDerivative
@@ -149,22 +156,24 @@ export class OriginalMedia {
         mime,
         usingDerivative ? undefined : asset.name,
       );
-    // The player can opt in. Editor reads keep their same-origin ranges and validators.
+    // Presentational elements opt in. Editor fetches keep same-origin ranges and validators.
     const destination = req.get("Sec-Fetch-Dest") ?? "";
-    const browserRead = ["image", "audio", "video", "empty"].includes(
-      destination,
-    );
+    const family = normalizeMediaMime(mime).split("/", 1)[0];
+    const display = ["image", "audio", "video"].includes(destination);
+    const direct =
+      display && destination === family && req.query.delivery === "direct";
+    const browserRead = display || destination === "empty";
     const accelerated =
       this.p.storage.acceleratedPlayback &&
       destination === "video" &&
-      normalizeMediaMime(mime).startsWith("video/") &&
+      family === "video" &&
       req.query.playback === "accelerated";
     res.vary("Cookie");
     if (this.p.storage.downloadUrl) res.vary("Sec-Fetch-Dest");
     if (
       this.p.storage.downloadUrl &&
       req.method === "GET" &&
-      (download || !browserRead || accelerated)
+      (download || !browserRead || accelerated || direct)
     ) {
       res.set("Cache-Control", "private, no-store");
       res.status(307).setHeader(

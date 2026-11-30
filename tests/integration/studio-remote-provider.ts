@@ -659,12 +659,12 @@ export async function verifyRemoteProvider(
     );
     await expect(
       page.locator(`#job-${image.id} .asset-preview img`),
-    ).toHaveAttribute("src", "/media/" + imageKey, { timeout: 15_000 });
+    ).toHaveAttribute("src", "/media/" + imageKey + "?delivery=direct", { timeout: 15_000 });
     await page
       .locator(`#job-${image.id} .asset-preview`)
       .click({ timeout: 15_000 });
     const preview = page.locator(".detail-image");
-    await expect(preview).toHaveAttribute("src", "/media/" + imageKey);
+    await expect(preview).toHaveAttribute("src", "/media/" + imageKey + "?delivery=direct");
     await expect(preview).toHaveJSProperty("naturalWidth", 96);
     await page.locator('[data-nav="home"]').first().click();
     await page.reload();

@@ -848,6 +848,77 @@ test("original uploads clean partial objects and rolled-back metadata after stor
   }
 });
 
+test("direct video posters sign only the derivative after media authorization", async () => {
+  const f = await fixture();
+  const app = await createOriginalApp(f.p);
+  try {
+    const workspace = await one(f.db, "SELECT id FROM workspaces WHERE kind='personal' AND owner_id=$1", [f.admin.id]);
+    const id = randomUUID();
+    const publicId = randomUUID().replaceAll("-", "");
+    await f.db.query(
+      "INSERT INTO assets(id,public_id,workspace_id,owner_id,object_key,mime,size,state,original_kind,metadata) VALUES($1,$2,$3,$4,$5,'video/mp4',100,'ready','video','{}')",
+      [id, publicId, workspace.id, f.admin.id, "video-" + id],
+    );
+    const signedKeys: string[] = [];
+    f.p.storage.downloadUrl = async (key, response) => {
+      signedKeys.push(key);
+      assert.equal(response?.mime, "image/jpeg");
+      assert.equal(response?.disposition, "inline");
+      return "https://objects.invalid/" + key;
+    };
+    await app.listen(0, "127.0.0.1");
+    const poster = `${await app.getUrl()}/media/${publicId}?variant=poster`;
+    const direct = poster + "&delivery=direct";
+    const cookie = { cookie: "fm_session=" + f.token };
+    const headers = { ...cookie, "Sec-Fetch-Dest": "image" };
+    const request = (url: string, headers: Record<string, string>) =>
+      fetch(url, { headers, redirect: "manual" });
+
+    const missing = await request(direct, headers);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("cache-control"), "private, no-store");
+    assert.equal((await missing.arrayBuffer()).byteLength, 0);
+    assert.deepEqual(signedKeys, []);
+    assert.equal((await one(f.db, "SELECT state FROM asset_derivatives WHERE asset_id=$1 AND variant='poster'", [id])).state, "pending");
+
+    const key = "deriv-" + id;
+    const jpeg = await sharp(f.bytes).jpeg().toBuffer();
+    await f.p.storage.put(key, jpeg, "image/jpeg");
+    await f.db.query(
+      "UPDATE asset_derivatives SET object_key=$2,width=17,height=13,size=$3,state='ready' WHERE asset_id=$1 AND variant='poster'",
+      [id, key, jpeg.length],
+    );
+    const memberToken = await f.identity.login({ name: "member", password }, "fixture");
+    const denied = await request(direct, { "Sec-Fetch-Dest": "image" });
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.get("location"), null);
+    await denied.body?.cancel();
+    const crossWorkspace = await request(direct, { ...headers, cookie: "fm_session=" + memberToken });
+    assert.equal(crossWorkspace.status, 404);
+    assert.equal(crossWorkspace.headers.get("location"), null);
+    await crossWorkspace.body?.cancel();
+    assert.deepEqual(signedKeys, []);
+
+    const response = await request(direct, headers);
+    assert.equal(response.status, 307);
+    assert.equal(response.headers.get("location"), "https://objects.invalid/" + key);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal((await response.arrayBuffer()).byteLength, 0);
+    for (const proxied of [
+      await request(poster, headers),
+      await request(direct, { ...cookie, "Sec-Fetch-Dest": "empty" }),
+    ]) {
+      assert.equal(proxied.status, 200);
+      assert.equal(proxied.headers.get("content-type"), "image/jpeg");
+      assert.deepEqual(Buffer.from(await proxied.arrayBuffer()), jpeg);
+    }
+    assert.deepEqual(signedKeys, [key]);
+  } finally {
+    await app.close();
+    await f.cleanup();
+  }
+});
+
 test("generated MP4 media serves .mp4 ASCII fallback and UTF-8 filename* for local sendFile, inline save-as, and S3 downloadUrl", async () => {
   const f = await fixture(),
     app = await createOriginalApp(f.p),
@@ -922,6 +993,8 @@ test("generated MP4 media serves .mp4 ASCII fallback and UTF-8 filename* for loc
       signedDirect.searchParams.get("response-content-disposition"),
       expectedInline,
     );
+    assert.equal(signedDirect.searchParams.get("response-cache-control"), "private, no-store");
+    assert.equal(signedDirect.searchParams.get("X-Amz-Expires"), "300");
 
     const s3Embedded = await fetch(`${base}/media/${key}`, {
       headers: { ...cookie, "Sec-Fetch-Dest": "video" },
@@ -936,6 +1009,10 @@ test("generated MP4 media serves .mp4 ASCII fallback and UTF-8 filename* for loc
     const unconfigured = await fetch(playbackPath, { headers: videoHeaders, redirect: "manual" });
     assert.equal(unconfigured.status, 206);
     assert.deepEqual(Buffer.from(await unconfigured.arrayBuffer()), mp4Bytes.subarray(0, 4));
+
+    const directPlayback = await fetch(`${base}/media/${key}?delivery=direct`, { headers: videoHeaders, redirect: "manual" });
+    assert.equal(directPlayback.status, 307);
+    await directPlayback.body?.cancel();
 
     f.p.storage.acceleratedPlayback = true;
     const accelerated = await fetch(playbackPath, { headers: videoHeaders, redirect: "manual" });

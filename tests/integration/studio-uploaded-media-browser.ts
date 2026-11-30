@@ -222,22 +222,15 @@ export async function checkUploadedMediaPreview(
     }
 
     // 1. Verify Composer lightweight preview compatibility & accessible names.
-    for (const [selector, expectedName] of [
-      ["img", "图片预览"],
-      ["video", "视频预览"],
-      ["audio", "音频预览"],
-    ] as const) {
+    for (const media of ["图片", "视频", "音频"]) {
       await page.locator('.composer [data-act="reference"]').click();
-      const row = page
-        .locator('#popover button[data-act="h3-preview"]')
-        .filter({
-          has: page.locator(
-            selector === "audio" ? ".h3-audio-thumb" : selector,
-          ),
-        });
+      const row = page.locator("#popover").getByRole("button", {
+        name: "预览" + media + "1",
+        exact: true,
+      });
       await row.click();
       await expect(dialog).toBeVisible();
-      assert.equal(await dialogAccessibleName(), expectedName);
+      assert.equal(await dialogAccessibleName(), media + "预览");
       await expect(dialog.locator('[data-act="delete-asset"]')).toHaveCount(0);
       await expect(dialog.locator('[data-act="use"]')).toHaveCount(0);
       await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toBeVisible();
