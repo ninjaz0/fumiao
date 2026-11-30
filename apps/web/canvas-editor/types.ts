@@ -111,6 +111,7 @@ export type CanvasNode = {
   parent_id?: string | null;
   stack_collapsed?: boolean;
   edit_template?: boolean;
+  repaint_template?: { reference_id: string; full_size_id: string };
   panoramic?: boolean;
   animated_poster?: boolean;
   poster_ratio?: number;

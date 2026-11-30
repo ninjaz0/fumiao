@@ -8,7 +8,8 @@ import {
   decode as decodeAVIF,
   init as initAVIF,
 } from "@phenomen/libavif-wasm/decode";
-import { avatarFit, referenceImagePixelLimit, referenceSize, resize, type Pixels } from "./resample.js";
+import { referenceImagePixelLimit } from "./limits.js";
+import { avatarFit, referenceSize, resize, type Pixels } from "./resample.js";
 const profile = fileURLToPath(new URL("../srgb.icc", import.meta.url));
 const heifDecoder = fileURLToPath(
   new URL("../native/build/bin/heif-decode", import.meta.url),

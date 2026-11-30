@@ -3166,8 +3166,10 @@ export function CanvasWorkspace({
       return graph;
     };
     validateSource();
-    const { file } = prepared;
+    const { file, fullSizeTemplate } = prepared;
     const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file)) : undefined;
+    if (!aliveRef.current || activeGuide.current !== guided) return;
+    const fullSizeAsset = fullSizeTemplate ? await importWorkbenchFile(fullSizeTemplate, "canvas-png") : undefined;
     if (!aliveRef.current || activeGuide.current !== guided) return;
     const g = validateSource();
     if (!prepared.prompt) {
@@ -3207,6 +3209,7 @@ export function CanvasWorkspace({
           media_id: asset.id,
           use_media: true,
           edit_template: true,
+          ...(fullSizeAsset && { repaint_template: { reference_id: asset.id, full_size_id: fullSizeAsset.id } }),
         }
       : undefined;
     const target = newNode("image", spot.x + (guide ? 430 : 0), spot.y, 1);
@@ -3379,8 +3382,10 @@ export function CanvasWorkspace({
       try {
         ensureDerivedRoom(source.id, 1, 1);
         if (label === "应用重绘结果" && editTemplate?.media_id) {
+          const repaint = editTemplate.repaint_template;
+          const templateMedia = repaint?.reference_id === editTemplate.media_id ? repaint.full_size_id : editTemplate.media_id;
           const [template, result] = await Promise.all([
-            loadRaster(editTemplate.media_id),
+            loadRaster(templateMedia),
             loadRaster(media),
           ]);
           const c = document.createElement("canvas");
@@ -6012,7 +6017,7 @@ export function CanvasWorkspace({
           guided.tool === "图片调色" ? <ColorGradeEdit key={guided.media} media={guided.media} title={guided.source.title} assets={assetItems} pickCanvas={beginGradePick} save={saveGuided}
             initial={colorSessions.current.get(guided.source.id)} remember={settings=>colorSessions.current.set(guided.source.id,settings)}/> :
           guided.tool === "多角度" ? <MultiAngleEdit media={guided.media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
-          <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
+          <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} preserveRepaintSize save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
       </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
       {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>

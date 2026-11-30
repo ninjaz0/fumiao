@@ -11,7 +11,7 @@ import {
   ProviderImageError,
   type ImageImporter,
 } from "@fumiao/image-import/index.js";
-import { referenceImagePixelLimit } from "@fumiao/image-import/resample.js";
+import { referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
 import { fusionLimits } from "@fumiao/web-compat/canvas-workbench.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";

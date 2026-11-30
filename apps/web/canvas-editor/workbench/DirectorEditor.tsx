@@ -965,6 +965,7 @@ function DirectorScene({
                 void import("./import-model")
                   .then((m) => m.importStageModel(f))
                   .then((o) => {
+                    if (!dialog.current?.open) return;
                     if (latest.current.objects.length >= 64)
                       throw new Error("最多放置 64 个对象");
                     if (
@@ -976,7 +977,9 @@ function DirectorScene({
                     patch({ objects: [...latest.current.objects, o] });
                     select(o.id);
                   })
-                  .catch((err) => setError(err.message));
+                  .catch((err) => {
+                    if (dialog.current?.open) setError(err.message);
+                  });
             }}
           />
           <details className="wb-stage-detection">
@@ -1506,8 +1509,12 @@ function DirectorScene({
                 const f = e.target.files?.[0];
                 if (f)
                   void upload(f)
-                    .then((a) => patch({ panorama: a.id }))
-                    .catch((err) => setError(err.message));
+                    .then((a) => {
+                      if (dialog.current?.open) patch({ panorama: a.id });
+                    })
+                    .catch((err) => {
+                      if (dialog.current?.open) setError(err.message);
+                    });
                 e.target.value = "";
               }}
             />

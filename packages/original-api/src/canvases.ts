@@ -532,6 +532,7 @@ export class OriginalCanvases {
         document.nodes
           .flatMap((n) => [
             n.media_id,
+            n.repaint_template?.full_size_id,
             n.workbench?.scene?.panorama,
             n.workbench?.rehearsal?.panorama,
             ...(n.workbench?.items ?? []).map(i=>i.media),

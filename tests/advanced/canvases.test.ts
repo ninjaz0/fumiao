@@ -703,6 +703,32 @@ test("Canvas saves protect references and roll back document, revision and relat
     await f.cleanup();
   }
 });
+test("Canvas keeps a full-size repaint template private and drops it when the reference changes", async (t) => {
+  const f = await canvasesFixture();
+  t.after(() => f.cleanup());
+  const canvas = await f.canvases.create(f.admin, {});
+  const reference = await f.asset("a".repeat(32));
+  const fullSize = await f.asset("b".repeat(32));
+  const replacement = await f.asset("c".repeat(32));
+  const privateAsset = await f.asset("d".repeat(32), "ref", f.memberSpace, f.member);
+  const attachment = { reference_id: reference.public_id, full_size_id: fullSize.public_id };
+  const template = node("guide", "image", { media_id: reference.public_id, edit_template: true, repaint_template: attachment });
+  const save = (revision: number, guide: typeof template) => f.canvases.save(f.admin, canvas.id, {
+    title: canvas.title, expected_revision: revision, document: { nodes: [guide] },
+  });
+  const saved = await save(canvas.revision, template);
+  assert.deepEqual(saved.document.nodes[0].repaint_template, attachment);
+  const media = new OriginalMedia(f.p);
+  await assert.rejects(f.db.transaction((sql) => media.protect(sql, fullSize.id)), /素材正在画布中使用/);
+  await assert.rejects(save(saved.revision, {
+    ...template, repaint_template: { ...attachment, full_size_id: privateAsset.public_id },
+  }), { status: 404 });
+  assert.deepEqual((await f.canvases.get(f.admin, canvas.id)).document.nodes[0].repaint_template, attachment);
+  const replaced = await save(saved.revision, { ...template, media_id: replacement.public_id });
+  assert.equal(replaced.document.nodes[0].repaint_template, undefined);
+  await f.db.transaction((sql) => media.protect(sql, fullSize.id));
+});
+
 test("Linked output protection follows current canvas nodes, including outputs completed after the last save", async () => {
   const f = await canvasesFixture();
   try {

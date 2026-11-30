@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { readFile } from "node:fs/promises";
 import { crc32 } from "node:zlib";
-import { referenceImagePixelLimit } from "./resample.js";
+import { referenceImagePixelLimit } from "./limits.js";
 import {
   ProviderImageError,
   type ProviderImageResult,

@@ -214,12 +214,12 @@ export async function verifyLargeImageEdits(
     const edge = document.edges.find((edge) => edge.source === from);
     return document.nodes.find((node) => node.id === edge?.target);
   };
-  const verifyPng = async (media: string) => {
+  const verifyPng = async (media: string, dimensions = [width, height]) => {
     const response = await api.get("/media/" + media, { headers: { ...headers, Range: "bytes=0-23" } });
     assert.equal(response.status(), 206);
     assert.match(response.headers()["content-type"], /^image\/png/);
     const header = await response.body();
-    assert.deepEqual([header.readUInt32BE(16), header.readUInt32BE(20)], [width, height]);
+    assert.deepEqual([header.readUInt32BE(16), header.readUInt32BE(20)], dimensions);
     return Number(response.headers()["content-range"]?.split("/")[1]);
   };
   const upload = waitForUpload();
@@ -232,8 +232,30 @@ export async function verifyLargeImageEdits(
   const graded = (await linkedImage(source.id))!;
   assert.ok(await verifyPng(graded.media_id!) > 16 * 1024 * 1024);
 
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await page.locator('[data-id="large-grade"] img').first().click({ position: { x: 20, y: 20 } });
+  await toolbar.getByRole("button", { name: "更多工具", exact: true }).click();
+  await toolbar.getByRole("button", { name: "消除笔", exact: true }).click();
+  const eraser = page.getByRole("dialog", { name: "消除笔", exact: true });
+  const brush = eraser.getByLabel("涂抹修改区域");
+  await expect(brush).toHaveJSProperty("width", 850);
+  const editModel = eraser.getByLabel("编辑模型");
+  if (await editModel.count()) await editModel.selectOption("");
+  await brush.click();
+  await eraser.getByRole("button", { name: "创建生成节点" }).click();
+  await expect(eraser).toHaveCount(0, { timeout: 60000 });
+  await expect.poll(async () => (await read()).document.nodes.some((node) => node.edit_template)).toBe(true);
   const current = await read();
-  const result = { ...source, id: "large-repaint", title: "6000×4000 重绘成品", x: 900 };
+  const guide = current.document.nodes.find((node) => node.edit_template)!;
+  const target = current.document.edges.find((edge) => edge.source === guide.id)!.target;
+  await verifyPng(guide.media_id!, [4096, 2731]);
+  assert.equal(guide.repaint_template?.reference_id, guide.media_id);
+  await verifyPng(guide.repaint_template!.full_size_id);
+  const color = await sharp({ create: { width: 96, height: 64, channels: 3, background: "#15ae80" } }).png().toBuffer();
+  const modelImage = await api.post("/api/assets", { headers: { ...headers, "Content-Type": "image/png" }, data: color });
+  assert.equal(modelImage.status(), 200);
+  const modelOutput = await modelImage.json();
   const attached = await api.put(path + "/document", {
     headers,
     data: {
@@ -241,10 +263,9 @@ export async function verifyLargeImageEdits(
       expected_revision: current.revision,
       document: {
         ...current.document,
-        nodes: [...current.document.nodes.map((node) => node.id === graded.id
-          ? { ...node, edit_template: true }
-          : node), result],
-        edges: [...current.document.edges, { id: "result-from-template", source: graded.id, target: result.id }],
+        nodes: current.document.nodes.map((node) => node.id === target
+          ? { ...node, media_id: modelOutput.id, use_media: true }
+          : node),
       },
     },
   });
@@ -252,15 +273,30 @@ export async function verifyLargeImageEdits(
   await page.reload();
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Shift+1");
-  await page.locator('[data-id="large-repaint"]').click({ button: "right", position: { x: 25, y: 20 } });
+  await page.locator(`[data-id="${target}"]`).click({ button: "right", position: { x: 25, y: 20 } });
   await page.locator(".wb-context-media summary").click();
   const composite = waitForUpload();
   await page.getByRole("button", { name: "应用重绘结果", exact: true }).click();
   const applied = await composite;
   assert.equal(applied.status(), 200);
   assert.equal(new URL(applied.url()).searchParams.get("kind"), "canvas-png");
-  await expect.poll(async () => (await linkedImage(result.id))?.media_id).toBeTruthy();
-  assert.ok(await verifyPng((await linkedImage(result.id))!.media_id!) > 16 * 1024 * 1024);
+  await expect.poll(async () => (await linkedImage(target))?.media_id).toBeTruthy();
+  const repainted = (await linkedImage(target))!.media_id!;
+  assert.ok(await verifyPng(repainted) > 16 * 1024 * 1024);
+  const [original, output] = await page.evaluate(async (ids) => Promise.all(ids.map(async (id) => {
+    const image = new Image();
+    image.src = "/media/" + id;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 2;
+    canvas.height = 1;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 8, 8, 1, 1, 0, 0, 1, 1);
+    ctx.drawImage(image, image.width / 2, image.height / 2, 1, 1, 1, 0, 1, 1);
+    return Array.from(ctx.getImageData(0, 0, 2, 1).data);
+  })), [asset.id, repainted]);
+  assert.deepEqual(output.slice(0, 4), original.slice(0, 4));
+  assert.deepEqual(output.slice(4), [21, 174, 128, 255]);
 
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Shift+1");

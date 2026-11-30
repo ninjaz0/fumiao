@@ -185,14 +185,20 @@ export async function normalizeReference(
       }
       args.push("-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-movflags", "+faststart");
     }
-  } else if (kind === "video")
+  } else if (kind === "video") {
+    const displayWidth = "iw*if(gt(sar,0),sar,1)";
+    const fit = `min(1,${sideLimit}/max(${displayWidth},ih))`;
+    // Use the display geometry of the decoded frame before normalizing to square pixels.
+    const scale = reference
+      ? `scale=w='min(${sideLimit},iw)':h='min(${sideLimit},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`
+      : `scale=w='max(2,trunc(${displayWidth}*${fit}/2)*2)':h='max(2,trunc(ih*${fit}/2)*2)'`;
     args.push(
       "-map",
       "0:v:0",
       "-map",
       "0:a:0?",
       "-vf",
-      "scale=w='min("+sideLimit+",iw)':h='min("+sideLimit+",ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps="+fps+",setsar=1",
+      `${scale},fps=${fps},setsar=1`,
       "-c:v",
       "libx264",
       "-preset",
@@ -212,7 +218,7 @@ export async function normalizeReference(
       "-movflags",
       "+faststart",
     );
-  else
+  } else
     args.push(
       "-map",
       "0:a:0",

@@ -120,6 +120,7 @@ export const canvasNodeFields: Fields = {
   dialogue_lines: { ...list(object(dialogueLineFields), 20), optional: true },
   parent_id: { ...identifier, nullable: true, optional: true },
   edit_template: { kind: "boolean", strict: true, optional: true },
+  repaint_template: { ...object({ reference_id: media, full_size_id: media }), optional: true },
   panoramic: { kind: "boolean", strict: true, optional: true },
   animated_poster: { kind: "boolean", strict: true, optional: true },
   poster_ratio: { kind: "float", strict: true, min: Number.MIN_VALUE, optional: true },
@@ -434,6 +435,7 @@ export type CanvasNode = {
   parent_id?: string | null;
   stack_collapsed?: boolean;
   edit_template?: boolean;
+  repaint_template?: { reference_id: string; full_size_id: string };
   panoramic?: boolean;
   animated_poster?: boolean;
   poster_ratio?: number;
@@ -486,6 +488,9 @@ export function canvasDocumentValue(
   for (const node of result.nodes) {
     if (node.reference_order?.length === 0) delete node.reference_order;
     if (node.tags?.length === 0) delete node.tags;
+    if (node.repaint_template &&
+        (node.type !== "image" || !node.edit_template || node.repaint_template.reference_id !== node.media_id))
+      delete node.repaint_template;
     requireValue(node.animated_poster === undefined || node.type === "video", 422, "动态海报须保存在视频节点上");
     requireValue(node.poster_ratio === undefined || node.animated_poster === true, 422, "原图比例须保存在动态海报上");
     if (node.output_size !== undefined) {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { referenceImagePixelLimit } from "@fumiao/original-api/asset-limits";
 import type { Studio } from "../types";
 import { useImageEditGeneration, type PreparedImage } from "./useImageEditGeneration";
 import {
@@ -53,6 +54,7 @@ export function GuidedImageEdit({
   tool,
   media,
   title,
+  preserveRepaintSize = false,
   save,
   studio,
   models,
@@ -60,6 +62,7 @@ export function GuidedImageEdit({
   tool: GuidedTool;
   media: string;
   title: string;
+  preserveRepaintSize?: boolean;
   save: (v: PreparedImage) => Promise<void>;
   studio: Studio;
   models: [string, string][];
@@ -136,9 +139,8 @@ export function GuidedImageEdit({
       ? "创建生成节点"
       : "保存到画布";
   const fit = expand ? 1 : width / sw;
-  function render(limit: number, preview: boolean) {
-    const scale = Math.min(1, limit / Math.max(ow, oh));
-    const cv = createCanvas(ow * scale, oh * scale),
+  function render(canvasWidth: number, canvasHeight: number, preview: boolean) {
+    const cv = createCanvas(canvasWidth, canvasHeight),
       ctx = cv.getContext("2d")!;
     if (!source) return cv;
     const k = cv.width / width,
@@ -159,7 +161,8 @@ export function GuidedImageEdit({
   }
   useEffect(() => {
     if (!source || !view.current) return;
-    const cv = render(850, true);
+    const scale = Math.min(1, 850 / Math.max(ow, oh));
+    const cv = render(ow * scale, oh * scale, true);
     view.current.width = cv.width;
     view.current.height = cv.height;
     view.current.getContext("2d")!.drawImage(cv, 0, 0);
@@ -249,7 +252,6 @@ export function GuidedImageEdit({
           .getImageData(0, 0, mask.width, mask.height)
           .data.some((v, i) => i % 4 === 3 && v > 0);
       if (tool === "消除笔" && !paint) throw new Error("请先涂抹要消除的部分");
-      const out = render(Infinity, false);
       const command = expand
         ? "自然扩展图像中的透明区域，保持原图内容和空间构图。"
         : tool === "消除笔"
@@ -259,20 +261,22 @@ export function GuidedImageEdit({
               ? "依据修改要求重绘透明选区，保留其他区域的原始细节。"
               : "按照修改要求调整整张参考图。"
             : "";
+      const file = tool === "智能改图" && !paint ? undefined : new File(
+        [await png(render(ow, oh, false))], title + " · 编辑模板.png", { type: "image/png" },
+      );
+      // The provider sees only the compact template. Keep a second masked image for local composition.
+      const fullSizeTemplate = preserveRepaintSize && paint &&
+        (ow !== sw || oh !== sh) && sw * sh <= referenceImagePixelLimit
+        ? new File([await png(render(sw, sh, false))], title + " · 原尺寸重绘模板.png", { type: "image/png" })
+        : undefined;
       await save({
         model: model || undefined,
         params: generation.params,
         authorization: submittingPaid ? authorization : undefined,
-        file:
-          tool === "智能改图" && !paint
-            ? undefined
-            : new File(
-                [await png(out)],
-                title + " · " + (command ? "编辑模板" : tool) + ".png",
-                { type: "image/png" },
-              ),
-        width: out.width,
-        height: out.height,
+        file,
+        fullSizeTemplate,
+        width: ow,
+        height: oh,
         prompt: command
           ? [command, paint && guidanceNotes(strokes, mask), prompt.trim()]
               .filter(Boolean)

@@ -389,6 +389,54 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await director.getByRole("button", { name: "返回画布" }).click();
   });
 
+  await t.test("全景图上传完成时保留切换模式后的场景编辑", async () => {
+    const png = await sharp({ create: { width: 64, height: 32, channels: 3, background: "#481" } }).png().toBuffer();
+    const project = await canvases.create(f.admin, { title: "全景上传时切换场景" }, String(f.workspace.public_id));
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { nodes: [{
+        ...newNode("image", 0, 0, 1), id: "importing-stage",
+        workbench: { kind: "director", mode: "dynamic", scene: emptyStage(), rehearsal: emptyStage() },
+      }] },
+    });
+    let release!: () => void;
+    let uploadedId: string;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/assets", async (route) => {
+      await delayed;
+      const stored = await f.p.upload(f.admin, f.workspace.id, png, "image/png");
+      const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [stored.id]);
+      uploadedId = asset.public_id;
+      await route.fulfill({ json: { id: asset.public_id, w: 64, h: 32, kind: "ref" } });
+    }, { times: 1 });
+    try {
+      await page.goto(new URL("/canvas/" + project.id, url).href);
+      await page.getByRole("button", { name: "进入导演台" }).click();
+      await director.getByText("相机与全景", { exact: true }).click();
+      const upload = page.waitForRequest("**/api/assets");
+      const chooser = page.waitForEvent("filechooser");
+      await director.locator(".wb-stage-camera-options").getByRole("button", { name: "导入全景图", exact: true }).click();
+      await (await chooser).setFiles({ name: "晚到的全景图.png", mimeType: "image/png", buffer: png });
+      await upload;
+      await director.getByRole("tab", { name: "静态预演" }).click();
+      await director.getByRole("button", { name: "女性 · 标准", exact: true }).click();
+      const completed = page.waitForResponse("**/api/assets");
+      release();
+      await completed;
+      await expect(director.getByLabel("全景背景").locator(`option[value="${uploadedId!}"]`)).toHaveCount(1);
+      await expect(director.getByRole("tab", { name: "静态预演" })).toHaveAttribute("aria-selected", "true");
+      await director.getByRole("button", { name: "保存场景" }).click();
+      await expect(director.getByRole("button", { name: "保存场景" })).toHaveText("已保存");
+      const stage = (await canvases.get(f.admin, project.id)).document.nodes[0].workbench;
+      assert.equal(stage?.mode, "static");
+      assert.equal(stage?.scene?.objects.length, 1);
+      assert.equal(stage?.rehearsal?.panorama, undefined);
+    } finally {
+      release();
+    }
+  });
+
   await t.test("等待私有全景背景加载才能拍照，重试导出实际背景像素", async () => {
     const red = await sharp({ create: { width: 64, height: 32, channels: 3, background: "#f00000" } }).png().toBuffer();
     const stored = await f.p.upload(f.admin, f.workspace.id, red, "image/png");

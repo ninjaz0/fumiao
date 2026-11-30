@@ -151,6 +151,7 @@ export async function validateCanvasDocument(
       if (!refs.some((ref) => ref.node === node.id && ref.media === media)) refs.push({ node: node.id, media });
     }
     const inputs = new Map<string, string>();
+    if (node.repaint_template) inputs.set(node.repaint_template.full_size_id, "image");
     for (const item of [...node.workbench?.items ?? [], ...node.workbench?.takes ?? []]) {
       requireValue(!inputs.has(item.media) || inputs.get(item.media) === item.kind,
         400, "同一素材的轨道类型不一致");
