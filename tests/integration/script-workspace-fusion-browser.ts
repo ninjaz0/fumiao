@@ -251,6 +251,12 @@ try {
     });
 
     const editPath = `/canvas/${canvasA.id}?workspace=${workspace}`;
+    const mainScriptEntry = page.getByRole("treeitem").filter({ hasText: fileAName });
+    const selectedScriptTab = page.locator(".fm-doc-pane").getByRole("tab", { selected: true });
+    const mainScriptPane = page.locator(".fm-doc-pane").filter({
+      has: page.getByRole("tab", { selected: true }).filter({ hasText: fileAName }),
+    });
+    const syncMainScript = mainScriptPane.getByRole("button", { name: "同步分镜到画布", exact: true });
     await page.goto(editPath);
 
     // 1. Narrow viewport (<= 760px) layout check: switcher does not overlap header or document workspace
@@ -573,11 +579,11 @@ try {
 
     // 3. Sync 01_EP01.md to Canvas (including delayed/failed initial /runs protection!) & test "查看源剧本" in both Rich mode and Source mode
     await page.getByRole("button", { name: "富文本", exact: true }).click();
-    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await syncMainScript.click();
     const syncDialog = page.getByRole("dialog", {
       name: "从剧本拆解并同步至画布",
     });
-    await expect(syncDialog).toBeVisible();
+    await expect(syncDialog).toContainText(fileAName);
     // First sync in grid_preview mode so grid_preview nodes exist on canvasA with media_id=null & active_job=null
     await syncDialog.getByLabel("生成链路").selectOption("grid_preview");
     await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
@@ -646,9 +652,11 @@ try {
       .poll(() => Boolean(releaseHeldRuns), { timeout: 5000 })
       .toBe(true);
     await page.getByRole("tab", { name: "文档" }).click();
-    await page.getByRole("treeitem").filter({ hasText: fileAName }).click();
-    await page.getByRole("button", { name: "同步分镜到画布" }).click();
-    await expect(syncDialog).toBeVisible();
+    // Wait for the initial document to open before selecting the fixture's main script.
+    await expect(selectedScriptTab).toBeVisible();
+    await mainScriptEntry.click();
+    await syncMainScript.click();
+    await expect(syncDialog).toContainText(fileAName);
     await syncDialog.getByLabel("生成链路").selectOption("omni_ref");
     // Click submit WHILE initial /runs request is STILL held in flight (and setBusy(true) state update is pending)!
     const clickSubmitPromise = syncDialog
@@ -680,7 +688,7 @@ try {
     // Re-sync in grid_preview first so S01-02 also has an empty grid_preview node with edges, then test 503 failure
     runsInterceptMode = "passthrough";
     await page.getByRole("tab", { name: "文档" }).click();
-    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await syncMainScript.click();
     await syncDialog.getByLabel("生成链路").selectOption("grid_preview");
     await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
@@ -693,6 +701,7 @@ try {
     const s02Grid = beforeFail503.document.nodes.find(
       (n) =>
         n.extra_params?.script_role === "grid_preview" &&
+        n.extra_params?.script_doc_id === docA.id &&
         n.extra_params?.script_anchor === "S01-02",
     );
     assert.ok(s02Grid, "expected S01-02 grid node before 503 test");
@@ -701,9 +710,10 @@ try {
     runsInterceptMode = "fail_503";
     await page.goto(editPath);
     await page.getByRole("tab", { name: "文档" }).click();
-    await page.getByRole("treeitem").filter({ hasText: fileAName }).click();
-    await page.getByRole("button", { name: "同步分镜到画布" }).click();
-    await expect(syncDialog).toBeVisible();
+    await expect(selectedScriptTab).toBeVisible();
+    await mainScriptEntry.click();
+    await syncMainScript.click();
+    await expect(syncDialog).toContainText(fileAName);
     await syncDialog.getByLabel("生成链路").selectOption("omni_ref");
     await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
@@ -726,23 +736,28 @@ try {
     runsInterceptMode = "passthrough";
 
     // Clear multi-selection, select second shot video node (S01-02), and click "查看源剧本"
+    const secondShot = afterFail503Sync.document.nodes.find((node) =>
+      node.type === "video" && node.extra_params?.script_doc_id === docA.id &&
+      node.extra_params?.script_anchor === "S01-02",
+    );
+    assert.ok(secondShot, "expected the main script's S01-02 video node");
     const secondShotNode = page
       .getByRole("group", { name: /^视频节点 S01-02/ })
-      .first();
+      .and(page.locator(`[data-id="${secondShot.id}"]`));
     await expect(secondShotNode).toBeVisible();
     await page.locator(".react-flow__pane").click({ position: { x: 24, y: 90 } });
     await secondShotNode.click();
     await page.getByRole("button", { name: "查看源剧本" }).click();
 
     // Rich mode highlights the S01-02 action beat
-    const highlightedBeat = page.locator(
+    const highlightedBeat = mainScriptPane.locator(
       '[data-shot-anchor="S01-02"].fm-rich-jump-highlight',
     );
     await expect(highlightedBeat).toBeVisible();
 
-    await page.getByRole("button", { name: "用于本集制作" }).click();
+    await mainScriptPane.getByRole("button", { name: "用于本集制作", exact: true }).click();
     const directorSync = page.getByRole("dialog", { name: "确认本集分镜" });
-    await expect(directorSync).toBeVisible();
+    await expect(directorSync).toContainText(fileAName);
     await directorSync.getByRole("button", { name: "保存并进入导演台" }).click();
     const directorTab = page.getByRole("tab", { name: "导演台" });
     await expect(directorTab).toHaveAttribute("aria-selected", "true");
@@ -760,8 +775,8 @@ try {
     assert.ok(episode);
     assert.equal(episode.script_id, docA.id);
     assert.equal(episode.order_basis, await directorBasis(directorShotIds(savedProduction.document.shots ?? [], episode)));
-    const secondId = await secondShotNode.getAttribute("data-id");
-    assert.ok(secondId && savedProduction.document.director?.shot_ids.includes(secondId));
+    const secondId = secondShot.id;
+    assert.ok(episode.shot_ids.includes(secondId));
     assert.ok(savedProduction.document.edges.some((edge) => edge.source === s02Grid.id && edge.target === secondId));
     const assetImage = page.locator(`.react-flow__node[data-id="${s02Grid.id}"]`);
     await assetImage.click();
