@@ -10,6 +10,9 @@ export function recordingFormat() {
     ].find((t) => MediaRecorder.isTypeSupported(t)) ?? ""
   );
 }
+
+const visibilityError = "录制需要保持当前标签页可见，请返回后重试";
+
 export async function recordCanvas(
   canvas: HTMLCanvasElement,
   seconds: number,
@@ -22,11 +25,12 @@ export async function recordCanvas(
   if (!mimeType || !canvas.captureStream)
     throw new Error("当前浏览器无法录制视频");
   signal.throwIfAborted();
+  if (document.hidden) throw new Error(visibilityError);
   const stream = canvas.captureStream(fps);
-  if (audio) stream.addTrack(audio);
   const chunks: Blob[] = [];
   let frame = 0;
   try {
+    if (audio) stream.addTrack(audio);
     return await new Promise<Blob>((resolve, reject) => {
       const recorder = new MediaRecorder(stream, {
         mimeType,
@@ -35,41 +39,52 @@ export async function recordCanvas(
       const stop = () => {
         if (recorder.state !== "inactive") recorder.stop();
       };
-      const abort = () => {
-        stop();
-        reject(new DOMException("已取消录制", "AbortError"));
-      };
       const cleanup = () => {
         signal.removeEventListener("abort", abort);
+        document.removeEventListener("visibilitychange", visibilityChanged);
         cancelAnimationFrame(frame);
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        recorder.onstop = null;
+      };
+      const fail = (error: unknown) => {
+        cleanup();
+        reject(error);
+        stop();
+      };
+      const abort = () => fail(new DOMException("已取消录制", "AbortError"));
+      const visibilityChanged = () => {
+        if (document.hidden) fail(new Error(visibilityError));
       };
       recorder.ondataavailable = (e) => {
         if (e.data.size) chunks.push(e.data);
       };
-      recorder.onerror = () => {
-        cleanup();
-        reject(new Error("录制失败"));
-      };
+      recorder.onerror = () => fail(new Error("录制失败"));
       recorder.onstop = () => {
         cleanup();
         resolve(new Blob(chunks, { type: mimeType.split(";")[0] }));
       };
       signal.addEventListener("abort", abort, { once: true });
+      document.addEventListener("visibilitychange", visibilityChanged);
       const start = performance.now();
       const tick = () => {
         const t = Math.min(seconds, (performance.now() - start) / 1000);
         try {
+          if (document.hidden) throw new Error(visibilityError);
           draw(t);
         } catch (e) {
-          stop();
-          reject(e);
+          fail(e);
           return;
         }
         if (t >= seconds) stop();
         else frame = requestAnimationFrame(tick);
       };
-      recorder.start();
-      tick();
+      try {
+        recorder.start();
+        tick();
+      } catch (error) {
+        fail(error);
+      }
     });
   } finally {
     cancelAnimationFrame(frame);

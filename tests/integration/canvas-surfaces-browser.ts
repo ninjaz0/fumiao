@@ -480,7 +480,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     }
   });
 
-  await t.test("时间线远端替换同一片段后预览和导出都使用新素材", async () => {
+  await t.test("时间线换源后导出新素材，切到后台时停止发布并可重试", async () => {
     const { rows: [team] } = await f.db.query("SELECT id,public_id FROM workspaces WHERE kind='team'");
     await f.db.query("INSERT INTO members(workspace_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [team.id, f.member.id]);
     const red = await sharp({ create: { width: 160, height: 90, channels: 3, background: "#e02020" } }).png().toBuffer();
@@ -542,13 +542,38 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await finished;
     await expect(dialog.getByText("素材读取失败，检查素材权限后重试")).toHaveCount(0);
 
+    let uploads = 0;
     await page.route("**/api/assets?kind=video", async (route) => {
+      uploads++;
       const bytes = route.request().postDataBuffer()!;
       const id = await store(bytes, "video/mp4");
       await route.fulfill({ json: { id, w: 1280, h: 720, seconds: 0.6, kind: "ref_video" } });
     });
+    const publish = dialog.getByRole("button", { name: "发送到画布", exact: true });
+    await page.evaluate(() => {
+      const capture = HTMLCanvasElement.prototype.captureStream;
+      HTMLCanvasElement.prototype.captureStream = function (rate) {
+        const stream = capture.call(this, rate);
+        HTMLCanvasElement.prototype.captureStream = capture;
+        queueMicrotask(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, value: true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        return stream;
+      };
+    });
+    try {
+      await publish.click();
+      await expect(dialog.getByRole("alert")).toContainText("录制需要保持当前标签页可见");
+      assert.equal(uploads, 0);
+    } finally {
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
     const rendered = page.waitForRequest("**/api/assets?kind=video");
-    await dialog.getByRole("button", { name: "发送到画布", exact: true }).click();
+    await publish.click();
     const rgb = execFileSync("ffmpeg", [
       "-v", "error", "-i", "pipe:0", "-ss", "0.15", "-frames:v", "1",
       "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
