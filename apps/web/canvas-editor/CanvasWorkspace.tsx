@@ -126,7 +126,6 @@ import {
   isCanvasComposerOpen,
   hasCanvasSelectionToolbar,
   resolveBatchShots,
-  resolveCinePopoverPlacement,
   resolveNextShotContinuation,
   reconcileCanvasRightDocks,
   resolveCanvasWorkspaceTop,
@@ -482,81 +481,6 @@ const ZoomPercent = memo(function ZoomPercent() {
 const ZoomCheck = memo(function ZoomCheck({ target }: { target: number }) {
   const { zoom } = useViewport();
   return Math.abs(zoom - target) < 0.01 ? <Check size={14} /> : null;
-});
-
-const FloatingCinematographyPopover = memo(function FloatingCinematographyPopover({
-  anchorNode,
-  panelHeight,
-  windowSize,
-  headerBottom,
-  viewMode,
-  agentDock,
-  agentDockedWidth,
-  mediaPanelRef,
-  value,
-  onChange,
-  onClose,
-}: {
-  anchorNode: Pick<CanvasNode, "x" | "y" | "width" | "height" | "type">;
-  panelHeight: number;
-  windowSize: { w: number; h: number };
-  headerBottom: number;
-  viewMode: "canvas" | "split" | "list";
-  agentDock: boolean;
-  agentDockedWidth: number;
-  mediaPanelRef: React.RefObject<HTMLElement | null>;
-  value?: CinematographySpec | null;
-  onChange: (next: CinematographySpec | null) => void;
-  onClose: () => void;
-}) {
-  const viewport = useViewport();
-  const computedComposer = computeOverlayPositions({
-    viewport,
-    windowSize,
-    node: anchorNode,
-    panelHeight,
-  }).composer;
-  const rect = mediaPanelRef.current?.getBoundingClientRect();
-  const composerLeft = computedComposer?.left ?? rect?.left ?? 76;
-  const composerTop = computedComposer?.top ?? rect?.top;
-  const composerWidth = rect && rect.width > 0 ? rect.width : 520;
-  const composerHeight = rect && rect.height > 0 ? rect.height : panelHeight;
-  const placement = resolveCinePopoverPlacement({
-    composerLeft,
-    composerTop,
-    composerWidth,
-    composerHeight,
-    windowWidth: windowSize.w,
-    windowHeight: windowSize.h,
-    headerBottom,
-    viewMode,
-    agentDock,
-    agentDockedWidth,
-  });
-  const popoverStyle: React.CSSProperties =
-    windowSize.w <= 760
-      ? {}
-      : placement.side === "viewport"
-        ? {
-            top: placement.fixedTop,
-            right: placement.fixedRight,
-            maxHeight: placement.maxHeight,
-          }
-        : {
-            maxHeight: placement.maxHeight,
-          };
-  return (
-    <CinematographyPanel
-      compact
-      floating
-      side={placement.side}
-      verticalAlign={placement.verticalAlign}
-      style={popoverStyle}
-      value={value}
-      onChange={onChange}
-      onClose={onClose}
-    />
-  );
 });
 
 type ContextValue = {
@@ -986,7 +910,7 @@ export function CanvasWorkspace({
     mediaId: string;
     layout: "2x2" | "3x3";
   } | null>(null);
-  const [showCinePanel, setShowCinePanel] = useState(false);
+  const [cinePanelNodeId, setCinePanelNodeId] = useState<string | null>(null);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
   const [pendingProposals, setPendingProposals] = useState(0);
   useEffect(() => {
@@ -1388,9 +1312,6 @@ export function CanvasWorkspace({
   const imagesEnabled = Object.keys(studio.images.models || {}).some(availableModel);
   const rawModelChoices = Object.entries(single?.type==='image' ? studio.images.models || {} : studio.video_models || {}).filter(([model])=>availableModel(model));
   const requestedModel = single?.params.model || (single?.type === 'image' ? (defaultImageModel || 'gpt-image-2.6-sunburst') : defaultVideoModel);
-  useEffect(() => {
-    setShowCinePanel(false);
-  }, [single?.id]);
   const published = (model: string) => Boolean(studio.pricing?.published?.some(entry => entry.model === model && entry.price.kind !== "chat"));
   const selectedModel = published(requestedModel) || rawModelChoices.some(([id])=>id===requestedModel) ? requestedModel : FlowPicker.resolve(studio.model_catalog,requestedModel,availableModel,single?.params) || rawModelChoices[0]?.[0] || '';
   const modelChoices = FlowPicker.grouped(Object.fromEntries(rawModelChoices),studio.model_catalog,availableModel,selectedModel,single?.params);
@@ -2491,6 +2412,7 @@ export function CanvasWorkspace({
   };
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog.fm-cine-panel[open]")) return;
       if (menu === "project") {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -3251,6 +3173,12 @@ export function CanvasWorkspace({
   const openCredits = () => void closeAndLeave("/studio?settings=credits");
   const showComposer =
     single && ["image", "video"].includes(single.type) && !editing;
+  const showCinePanel = cinePanelNodeId !== null && cinePanelNodeId === single?.id;
+  useEffect(() => {
+    if (cinePanelNodeId && (!showComposer || !showCinePanel || surface !== "canvas")) {
+      setCinePanelNodeId(null);
+    }
+  }, [cinePanelNodeId, showComposer, showCinePanel, surface]);
   const composerOpen = isCanvasComposerOpen(single, editing);
   const selectionToolbarOpen = hasCanvasSelectionToolbar(single, editing);
   const mobileMiniMap = windowSize.w <= 760 && composerOpen;
@@ -4574,8 +4502,12 @@ export function CanvasWorkspace({
                     "fm-ui-chip" +
                     (showCinePanel || activeCineCount > 0 ? " active" : "")
                   }
+                  aria-haspopup="dialog"
                   aria-expanded={showCinePanel}
-                  onClick={() => setShowCinePanel((v) => !v)}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    setCinePanelNodeId(single.id);
+                  }}
                 >
                   <Clapperboard size={14} />
                   <span>导演参数</span>
@@ -4604,18 +4536,11 @@ export function CanvasWorkspace({
             );
           })()}
           {showCinePanel && (
-            <FloatingCinematographyPopover
-              anchorNode={single}
-              panelHeight={panelHeight}
-              windowSize={windowSize}
-              headerBottom={workspaceTop}
-              viewMode={viewMode}
-              agentDock={agentDock}
-              agentDockedWidth={agentDockedWidth}
-              mediaPanelRef={mediaPanelRef}
+            <CinematographyPanel
+              key={single.id}
               value={single.cinematography}
               onChange={(cinematography) => edit(single.id, { cinematography })}
-              onClose={() => setShowCinePanel(false)}
+              onClose={() => setCinePanelNodeId(null)}
             />
           )}
           {h3Native?<H3Prompt
@@ -5801,7 +5726,7 @@ export function CanvasWorkspace({
             shots={shots}
             onMove={moveShot}
             onExport={exportShots}
-            onEditShot={(id, patch) => edit(id, patch, false)}
+            onEditShot={(id, patch) => edit(id, patch, "cinematography" in patch)}
             onBatchPrecheck={(nodeIds) => {
               void doc
                 .flush()

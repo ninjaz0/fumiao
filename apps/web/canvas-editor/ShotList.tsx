@@ -274,10 +274,12 @@ export function ShotList({
                       }
                       title="导演镜头参数"
                       aria-label={`镜头 ${index + 1} 导演参数`}
+                      aria-haspopup="dialog"
                       aria-expanded={cineNode === shot.id}
-                      onClick={() =>
-                        setCineNode(cineNode === shot.id ? null : shot.id)
-                      }
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        setCineNode(shot.id);
+                      }}
                     >
                       <Clapperboard size={16} />
                     </button>
@@ -384,7 +386,6 @@ export function ShotList({
 
               {cineNode === shot.id && onEditShot && (
                 <CinematographyPanel
-                  compact
                   value={shot.cinematography}
                   onChange={(cinematography) =>
                     onEditShot(shot.id, { cinematography })
