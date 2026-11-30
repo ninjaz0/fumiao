@@ -79,7 +79,7 @@ const pollHealth = async () => {
   if (checkingHealth || stopping) return;
   checkingHealth = true;
   try {
-    await new QueueHealthPoller(p).refreshEnabled();
+    if (await new QueueHealthPoller(p).refreshEnabled()) void dispatch();
   } catch (error) {
     console.error("Queue health retry pending", (error as Error).name);
   } finally {

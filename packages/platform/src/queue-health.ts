@@ -146,20 +146,20 @@ function activeConnectionPredicate(hasPackages: boolean) {
 
 export class QueueHealthPoller {
   constructor(readonly p: Platform) {}
-  async refresh(id: string) {
+  async refresh(id: string): Promise<boolean> {
     const hasPackages = await hasStudioPackages(this.p.db);
     const current = await one(
       this.p.db,
       `SELECT c.plugin_id,c.plugin_version,c.revision FROM connections c WHERE c.id=$1 AND c.enabled AND to_jsonb(c)->>'sandbox_address_pause' IS NULL ${activeConnectionPredicate(hasPackages)}`,
       [id],
     );
-    if (!current) return;
+    if (!current) return false;
     const plugin = await this.p.registry.resolve(
       this.p.db,
       current.plugin_id,
       current.plugin_version,
     );
-    if (!plugin.queueHealth) return;
+    if (!plugin.queueHealth) return false;
     const token = randomUUID();
     const c = await one(
       this.p.db,
@@ -178,11 +178,12 @@ export class QueueHealthPoller {
         ),
       ],
     );
-    if (!c) return;
+    if (!c) return false;
     const health = await probeHealth(this.p, plugin, c.config);
-    await this.p.db.query(
+    const updated = await one(
+      this.p.db,
       `UPDATE connections SET queue_health=$3,queue_health_revision=$4,queue_refresh_token=NULL,queue_refresh_until=now()+interval '15 seconds'
-       WHERE id=$1 AND queue_refresh_token=$2 AND revision=$4 AND enabled`,
+       WHERE id=$1 AND queue_refresh_token=$2 AND revision=$4 AND enabled RETURNING id`,
       [
         id,
         token,
@@ -190,8 +191,9 @@ export class QueueHealthPoller {
         c.revision,
       ],
     );
+    return Boolean(updated);
   }
-  async refreshEnabled() {
+  async refreshEnabled(): Promise<boolean> {
     const hasPackages = await hasStudioPackages(this.p.db);
     const pending = (
       await this.p.db
@@ -201,14 +203,16 @@ export class QueueHealthPoller {
    AND (c.queue_refresh_until IS NULL OR c.queue_refresh_until<now()) ORDER BY c.id`)
     ).rows;
     let next = 0;
+    let refreshed = false;
     await Promise.all(
       Array.from({ length: Math.min(4, pending.length) }, async () => {
         for (;;) {
           const row = pending[next++];
           if (!row) return;
-          await this.refresh(row.id);
+          if (await this.refresh(row.id)) refreshed = true;
         }
       }),
     );
+    return refreshed;
   }
 }

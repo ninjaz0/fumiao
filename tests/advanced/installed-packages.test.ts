@@ -2827,3 +2827,298 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
     await f.cleanup();
   }
 });
+
+test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-slot concurrency while preserving custom limits, and unlocks multi-account parallel generation", async () => {
+  const f = await setup("063_canvas_director_batch_basis.sql");
+  const v20 = JSON.parse(
+    await readFile("plugins/muse/package/legacy-2.0.0.fmplugin.json", "utf8"),
+  ) as PackageFile;
+  const v21 = await load("muse");
+  const mp4Path = join(f.directory, "muse-migrate-21.mp4");
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=s=32x18:r=8",
+    "-t",
+    "1",
+    "-pix_fmt",
+    "yuv420p",
+    mp4Path,
+  ]);
+  const media = await readFile(mp4Path);
+  let createdTasks = 0;
+  const completedTaskIds = new Set<string>();
+  const fixture = createServer(async (req, res) => {
+    if (req.headers.authorization !== "Bearer muse-key")
+      return void res.writeHead(401).end();
+    if (req.url === "/readyz")
+      return void res.end(
+        '{"status":"ready","accounts":3,"browser_running":true}',
+      );
+    if (req.url === "/v1/models")
+      return void res.end(
+        '{"data":[{"id":"muse-video"},{"id":"muse-image"}]}',
+      );
+    if (req.method === "POST" && req.url === "/v1/videos") {
+      for await (const _ of req) {
+        // consume body
+      }
+      const n = String(++createdTasks).padStart(32, "0");
+      const now = Math.floor(Date.now() / 1000);
+      return void res.end(
+        JSON.stringify({ id: "task_" + n, status: "queued", created_at: now }),
+      );
+    }
+    if (req.url?.startsWith("/v1/videos/task_")) {
+      const id = req.url.slice("/v1/videos/".length);
+      const now = Math.floor(Date.now() / 1000);
+      if (completedTaskIds.has(id))
+        return void res.end(
+          JSON.stringify({
+            id,
+            status: "completed",
+            url: "/v1/media/migrated.mp4",
+            created_at: now,
+            started_at: now,
+            generating_at: now,
+          }),
+        );
+      return void res.end(
+        JSON.stringify({
+          id,
+          status: "processing",
+          created_at: now,
+          started_at: now,
+        }),
+      );
+    }
+    if (req.url === "/v1/media/migrated.mp4") return void res.end(media);
+    res.writeHead(404).end();
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const base =
+    "http://127.0.0.1:" + (fixture.address() as { port: number }).port;
+  const sandboxSend: typeof chatHttp = (url, options) => {
+    assert.equal(url.origin, "https://1.1.1.1");
+    assert.ok(options.lookup);
+    return chatHttp(new URL(url.pathname, base), {
+      ...options,
+      lookup: undefined,
+    });
+  };
+  f.p.registry = new PluginRegistry(undefined, [], sandboxSend);
+  try {
+    await f.packages.install(f.actor, v20);
+    const { id: legacyDefaultConnId } = await f.p.createConnection(
+      f.actor,
+      {
+        name: "Muse 历史默认单并发连接",
+        pluginId: "muse",
+        version: "2.0.0",
+        concurrency: 1,
+        config: { baseUrl: "https://1.1.1.1", apiKey: "muse-key" },
+      },
+      true,
+    );
+    const { id: customLimitConnId } = await f.p.createConnection(
+      f.actor,
+      {
+        name: "Muse 自定义并发连接",
+        pluginId: "muse",
+        version: "2.0.0",
+        concurrency: 4,
+        config: { baseUrl: "https://1.1.1.1", apiKey: "muse-key" },
+      },
+      false,
+    );
+    const catalog = new StudioCatalog(f.db),
+      prices = await catalog.prices();
+    await f.db.transaction((sql) =>
+      catalog.savePrices(
+        sql,
+        Object.fromEntries(prices.items.map((i) => [i.key, 5])),
+        prices.revision,
+      ),
+    );
+    await f.packages.change(f.actor, "muse", 1, "enable");
+    await f.db.query(
+      "UPDATE studio_packages SET update_info=$1::jsonb, checked_at=now() WHERE id='muse'",
+      [JSON.stringify({ id: "muse", version: "2.1.0", package: "muse.fmplugin.json", sha256: "0".repeat(64), notes: "pending" })],
+    );
+    const team = await one(
+      f.db,
+      "SELECT * FROM workspaces WHERE kind='team'",
+    );
+    await f.db.transaction((sql) =>
+      f.p.credit(sql, team.id, 100, randomUUID(), "adjust"),
+    );
+
+    const poller = new QueueHealthPoller(f.p);
+    await poller.refreshEnabled();
+    assert.equal(
+      (
+        await one(f.db, "SELECT queue_health FROM connections WHERE id=$1", [
+          legacyDefaultConnId,
+        ])
+      ).queue_health.capacity,
+      1,
+      "pre-migration Muse 2.0.0 locks capacity to 1 when /v1/queue returns 404",
+    );
+
+    const g = new OriginalGeneration(f.p);
+    const executor = new Executor(f.p);
+    const submitVideo = async (prompt: string) => {
+      const res = await g.submit(
+        f.actor,
+        await g.parse("video", {
+          uid: randomUUID(),
+          model: "muse-video",
+          prompt,
+          ratio: "16:9",
+          seconds: 5,
+        }),
+        String(team.public_id),
+      );
+      return one(f.db, "SELECT * FROM jobs WHERE public_id=$1", [res.id]);
+    };
+
+    const job20Running = await submitVideo("升级前生成中任务");
+    const job20Queued = await submitVideo("升级前排队任务");
+    await Promise.all([
+      executor.execute(job20Running.id),
+      executor.execute(job20Queued.id),
+    ]);
+    assert.equal(
+      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job20Running.id]))
+        .state,
+      "running",
+    );
+    assert.equal(
+      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job20Queued.id]))
+        .state,
+      "queued",
+    );
+
+    // Run database migration (and run twice to verify idempotency)
+    await migrate(f.db);
+    await migrate(f.db);
+
+    const pkgRow = await one(
+      f.db,
+      "SELECT version,previous_version,update_info,checked_at FROM studio_packages WHERE id='muse'",
+    );
+    assert.equal(pkgRow.version, "2.1.0");
+    assert.equal(pkgRow.previous_version, "2.0.0");
+    assert.equal(pkgRow.update_info, null);
+    assert.equal(pkgRow.checked_at, null);
+
+    const connsAfter = await f.p.studioConnections(f.actor);
+    const defaultConn = connsAfter.find((c) => c.id === legacyDefaultConnId)!;
+    const customConn = connsAfter.find((c) => c.id === customLimitConnId)!;
+    assert.equal(defaultConn.plugin_version, "2.1.0");
+    assert.equal(defaultConn.concurrency, 16);
+    assert.equal(customConn.plugin_version, "2.1.0");
+    assert.equal(customConn.concurrency, 4);
+
+    // Canonical equality check: re-installing v21 is a clean no-op, and rollback + re-upgrade succeeds
+    const listedAfterMigrate = (await f.packages.list(f.actor)).find(
+      (p) => p.id === "muse",
+    )!;
+    assert.equal(listedAfterMigrate.version, "2.1.0");
+    assert.equal(listedAfterMigrate.previousVersion, "2.0.0");
+    assert.deepEqual(
+      await f.packages.install(f.actor, v21, listedAfterMigrate.revision),
+      { id: "muse", version: "2.1.0" },
+    );
+    await f.packages.install(f.actor, v20, listedAfterMigrate.revision, true);
+    const listedAfterRollback = (await f.packages.list(f.actor)).find(
+      (p) => p.id === "muse",
+    )!;
+    assert.equal(listedAfterRollback.version, "2.0.0");
+    await f.packages.install(f.actor, v21, listedAfterRollback.revision);
+
+    // Without manual SQL manipulation of queue_refresh_until, refreshEnabled immediately probes 2.1.0
+    await poller.refreshEnabled();
+    const healthAfter = await one(
+      f.db,
+      "SELECT revision,queue_health_revision,queue_health FROM connections WHERE id=$1",
+      [legacyDefaultConnId],
+    );
+    assert.equal(healthAfter.queue_health_revision, healthAfter.revision);
+    assert.equal(healthAfter.queue_health.capacity, 3);
+
+    // Submit 2 new 2.1.0 jobs while job20Running is STILL active -> all 3 accounts run concurrently!
+    const job21A = await submitVideo("升级后并发任务 A");
+    const job21B = await submitVideo("升级后并发任务 B");
+    assert.equal(job21A.plugin_version, "2.1.0");
+    assert.equal(job21B.plugin_version, "2.1.0");
+    await Promise.all([
+      executor.execute(job21A.id),
+      executor.execute(job21B.id),
+    ]);
+    assert.equal(
+      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job21A.id]))
+        .state,
+      "running",
+    );
+    assert.equal(
+      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job21B.id]))
+        .state,
+      "running",
+    );
+    assert.equal(createdTasks, 3, "3 accounts execute 3 video jobs in parallel");
+
+    // Connection updates also clear queue_refresh_until so refreshEnabled probes immediately
+    const latestConn = (await f.p.studioConnections(f.actor)).find(
+      (c) => c.id === legacyDefaultConnId,
+    )!;
+    await f.p.updateConnection(f.actor, legacyDefaultConnId, {
+      revision: latestConn.revision,
+      enabled: true,
+      concurrency: 8,
+    });
+    await poller.refreshEnabled();
+    const refreshedAfterEdit = await one(
+      f.db,
+      "SELECT revision,queue_health_revision,concurrency FROM connections WHERE id=$1",
+      [legacyDefaultConnId],
+    );
+    assert.equal(
+      refreshedAfterEdit.queue_health_revision,
+      refreshedAfterEdit.revision,
+    );
+    assert.equal(refreshedAfterEdit.concurrency, 8);
+
+    // Drain in-flight 2.0.0 and 2.1.0 jobs cleanly with single settlement
+    for (const id of [job20Running.id, job21A.id, job21B.id]) {
+      const r = await one(f.db, "SELECT remote_id FROM jobs WHERE id=$1", [id]);
+      completedTaskIds.add(r.remote_id);
+      await executor.execute(id);
+    }
+    await executor.execute(job20Queued.id);
+    const q20Remote = (
+      await one(f.db, "SELECT remote_id FROM jobs WHERE id=$1", [
+        job20Queued.id,
+      ])
+    ).remote_id;
+    completedTaskIds.add(q20Remote);
+    await executor.execute(job20Queued.id);
+
+    for (const id of [job20Running.id, job20Queued.id, job21A.id, job21B.id]) {
+      const done = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [id]);
+      assert.equal(done.state, "completed", done.error);
+    }
+    assert.equal(
+      Number((await f.p.wallet(f.actor, team.id)).balance),
+      80,
+    );
+  } finally {
+    fixture.closeAllConnections();
+    await new Promise<void>((done) => fixture.close(() => done()));
+    await f.cleanup();
+  }
+});
