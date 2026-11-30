@@ -44,8 +44,10 @@ import {
 import { resolveDialogueInput } from "./dialogue.js";
 import {
   canvasNarrationInput,
+  canvasRawPrompt,
   canvasVisualPayload,
   directorRenderedVoice,
+  resolveCanvasSources,
   resolveCanvasVisualBase,
   resolveDirectorInput,
 } from "./director-inputs.js";
@@ -289,8 +291,9 @@ export class OriginalCanvasRuns {
       requireValue(!allowBusy && !seedOffset, 400, "音频节点只支持单次生成");
       const catalog = await new StudioCatalog(this.p.db).catalog(sql);
       requireValue(catalog[node.params.model]?.kind === "audio", 400, "请选择已启用的音频模型");
-      const text = doc.edges.filter(e => e.target === nid).map(e => doc.nodes.find(n => n.id === e.source)?.text?.trim()).filter(Boolean);
-      const prompt = [...text, node.prompt.trim()].filter(Boolean).join("\n\n");
+      const sources = await resolveCanvasSources(sql, p.id, doc, nid);
+      const text = sources.flatMap(({ kind, value }) => kind === "text" && value ? [value] : []);
+      const prompt = canvasRawPrompt(text, node);
       const draft = parseDraft("audio", {
         uid: uuid5(namespaceUrl, `fumiao:canvas:${p.public_id}:${nid}:${body.uid}`),
         model: node.params.model, prompt, instruction: node.narration_instruction,

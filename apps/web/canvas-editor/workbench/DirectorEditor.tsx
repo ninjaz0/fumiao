@@ -183,6 +183,15 @@ const views = {
   侧面: [6, 1.6, 0],
   俯视: [0, 7, 0.01],
 } satisfies Record<string, Vec3>;
+function stageSnapshot(scene: Stage) {
+  return JSON.stringify(scene, (_key, value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record).sort().map((key) => [key, record[key]]),
+    );
+  });
+}
 function DirectorScene({
   initial,
   modeTab,
@@ -343,11 +352,15 @@ function DirectorScene({
     stage.duration ?? Math.max(20, stage.frames?.at(-1)?.time ?? 0);
   const fps = stage.fps ?? 30;
   onChangeRef.current = onChange;
-  useEffect(() => {
-    if (initial !== latest.current) {
-      latest.current = initial;
-      setStage(initial);
-    }
+  useLayoutEffect(() => {
+    if (
+      initial === latest.current ||
+      stageSnapshot(initial) === stageSnapshot(latest.current)
+    ) return;
+    // Older snapshots can otherwise overwrite a collaborator's changes.
+    history.current = { past: [], future: [] };
+    latest.current = initial;
+    setStage(initial);
   }, [initial]);
   function update(next: Stage, record = true) {
     if (JSON.stringify(latest.current) === JSON.stringify(next)) return;

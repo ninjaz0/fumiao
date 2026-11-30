@@ -772,7 +772,7 @@ export class OriginalCanvases {
         }
       }
       for (const node of document.nodes)
-        if (node.type === "image" || node.type === "video") {
+        if (node.type === "image" || node.type === "video" || node.type === "audio") {
           const inEpisode = episodeMembers.has(node.id);
           node.media_id = inEpisode
             ? ((await this.videoForShot(sql, original.id, node, true))?.public_id ?? null)

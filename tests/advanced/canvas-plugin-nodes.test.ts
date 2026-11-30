@@ -8,6 +8,8 @@ import { StudioPackages } from "@fumiao/platform/studio-packages.js";
 import { StudioUpdates } from "@fumiao/platform/studio-updates.js";
 import { runCanvasPlugin } from "@fumiao/original-api/canvas-plugin-runs.js";
 import { canvasesFixture } from "../helpers/canvases.js";
+import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
+import { canvasText } from "@fumiao/original-api/canvas-values.js";
 
 const legacyShotPrompt = () =>
   readFile(
@@ -215,6 +217,53 @@ test("a sandbox output feeds native video submission and its frozen job inputs",
     await f.db.query("SELECT input FROM jobs WHERE public_id=$1", [job.id])
   ).rows;
   assert.equal(row.input.prompt, "中景：夜间街道\n\n慢速平移");
+});
+
+test("audio runs capture text from connected plugin ports and ordinary text nodes", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(f.cleanup);
+  await ensureBuiltinEdgeTts(f.p);
+  const file = await sample();
+  const packages = new StudioPackages(f.p);
+  await packages.install(f.admin, file);
+  await packages.change(f.admin, file.id, 1, "enable");
+  const [definition] = await canvasNodeEntries(f.db);
+  const audio = { type: "audio", x: 650, y: 0, params: { model: "edge-tts" } };
+  const project = await f.project(
+    [
+      { id: "lines", type: "text", x: 0, y: 0, text: "夜间街道" },
+      {
+        id: "compose",
+        type: "plugin",
+        x: 300,
+        y: 0,
+        extension: { definition, values: { framing: "中景" } },
+      },
+      { id: "video", type: "video", x: 300, y: 240, text: "不应朗读的旧字段" },
+      { ...audio, id: "plugin-only" },
+      { ...audio, id: "with-prompt", prompt: "  灯亮了。  " },
+    ],
+    [
+      { id: "input", source: "lines", target: "compose", targetPort: "script" },
+      { id: "plugin", source: "compose", sourcePort: "prompt", target: "plugin-only" },
+      { id: "plain", source: "lines", target: "with-prompt" },
+      { id: "derived", source: "video", sourcePort: "derivedAudio", target: "with-prompt" },
+      { id: "mixed", source: "compose", sourcePort: "prompt", target: "with-prompt" },
+    ],
+  );
+  const view = await runCanvasPlugin(f.canvases, f.admin, project, "compose", f.body());
+  for (const [node, prompt] of [
+    ["plugin-only", "中景：夜间街道"],
+    ["with-prompt", "夜间街道\n\n中景：夜间街道\n\n灯亮了。"],
+  ]) {
+    const job = await f.runs.generate(f.admin, project, node, f.body({ expected_revision: view.revision }));
+    const { rows: [row] } = await f.db.query(
+      "SELECT j.input,l.inputs FROM jobs j JOIN canvas_job_links l ON l.job_id=j.id WHERE j.public_id=$1",
+      [job.id],
+    );
+    assert.equal(row.input.prompt, prompt);
+    assert.equal(JSON.parse(canvasText(row.inputs)).prompt, prompt);
+  }
 });
 
 test("canvas media ports validate workspace access and roll back failed outputs and plugin data together", async (t) => {
