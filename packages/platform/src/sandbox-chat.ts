@@ -3,7 +3,11 @@ import {
   chatLines,
   ChatTransportError,
 } from "@fumiao/plugin-sdk/chat-transport.js";
-import { ChatProbeError, ChatReplyError } from "@fumiao/plugin-sdk/chat.js";
+import {
+  ChatProbeError,
+  ChatReplyError,
+  configuredChatModels,
+} from "@fumiao/plugin-sdk/chat.js";
 import { decodePythonJson } from "@fumiao/plugin-sdk/json.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import type { Manifest, ProviderPlugin } from "@fumiao/plugin-sdk/index.js";
@@ -43,7 +47,11 @@ const event = z.discriminatedUnion("type", [
       type: z.literal("chunk"),
       text: z.unknown(),
       reason: z.unknown(),
-      toolCalls: z.array(toolFragmentSchema).max(8).optional(),
+      toolCalls: z.array(toolFragmentSchema).max(64).optional(),
+      toolContinuation: z
+        .string()
+        .max(256 * 1024)
+        .optional(),
       usage: z
         .record(z.string().min(1).max(64), integer)
         .refine((value) => Object.keys(value).length <= 32),
@@ -111,12 +119,18 @@ export async function sandboxChat(
       "对话服务默认地址或提供方无效",
     );
     requireValue(!p.credentialFallback, 400, "插件不能声明其他连接的密钥");
+    requireValue(
+      p.responsesModels?.every((id) => p.models.includes(id)) ?? true,
+      400,
+      "Responses 模型须属于当前服务",
+    );
     requirePublicHttps(base);
   }
   function connection(config: Config, model?: string) {
     const provider = providers.get(String(config.provider));
     requireValue(
-      provider && (!model || provider.models.includes(model)),
+      provider &&
+        (!model || configuredChatModels(provider, config).includes(model)),
       400,
       "模型与服务连接不匹配",
     );
@@ -152,11 +166,18 @@ export async function sandboxChat(
     const destination = new URL(plan.path, base);
     if (config.inheritedChatEndpoints) {
       const endpoints = z
-        .object({ probe: z.string(), reply: z.string() })
+        .object({
+          probe: z.string(),
+          reply: z.string(),
+          model: z.string().optional(),
+        })
         .parse(config.inheritedChatEndpoints);
       requireValue(
         destination.href ===
-          (kind === "probe" ? endpoints.probe : endpoints.reply),
+          (kind === "probe" ? endpoints.probe : endpoints.reply) &&
+          (kind === "probe" ||
+            !endpoints.model ||
+            plan.body?.model === endpoints.model),
         403,
         "请求超出共享密钥授权范围",
       );
@@ -199,7 +220,11 @@ export async function sandboxChat(
     try {
       const result =
         response.status === 200
-          ? invoke("probe", await jsonText(response), p.models)
+          ? invoke(
+              "probe",
+              await jsonText(response),
+              configuredChatModels(p, config),
+            )
           : "empty";
       if (result === "unavailable")
         throw new ChatProbeError("连接成功，但当前密钥不可使用所选模型");
@@ -269,7 +294,7 @@ export async function sandboxChat(
           if (linesRead % 128 === 0)
             await new Promise<void>((done) => setImmediate(done));
           signal.throwIfAborted();
-          const value = event.parse(invoke("event", line));
+          const value = event.parse(invoke("event", line, model));
           if (value.type === "done") return;
           if (value.type === "error")
             throw new ChatReplyError(
@@ -290,6 +315,11 @@ export async function sandboxChat(
               usage,
               ...(sandbox.tools && value.toolCalls
                 ? { toolCalls: value.toolCalls }
+                : {}),
+              ...(sandbox.tools &&
+              value.toolContinuation &&
+              connection(config, model).responsesModels?.includes(model)
+                ? { toolContinuation: value.toolContinuation }
                 : {}),
             };
           }
@@ -314,7 +344,7 @@ export async function sandboxChat(
           502,
           "标题请求失败",
         );
-        return titles.parse(invoke("title", await jsonText(response)));
+        return titles.parse(invoke("title", await jsonText(response), model));
       } finally {
         response.close();
       }

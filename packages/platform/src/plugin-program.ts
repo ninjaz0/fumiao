@@ -1,6 +1,11 @@
 import { getQuickJS, type QuickJSWASMModule } from "quickjs-emscripten";
 import { DomainError, requireValue } from "./security.js";
 
+const threadCpuMs = () => {
+  const usage = process.threadCpuUsage();
+  return (usage.user + usage.system) / 1000;
+};
+
 // Guest programs receive JSON only. No host objects, credentials, filesystem,
 // network, timers or process bindings are installed in the interpreter.
 export async function loadProgram(source: string) {
@@ -17,8 +22,13 @@ function invoke(
   const rt = engine.newRuntime();
   rt.setMemoryLimit(16 * 1024 * 1024);
   rt.setMaxStackSize(256 * 1024);
-  const deadline = performance.now() + 100;
-  rt.setInterruptHandler(() => performance.now() > deadline);
+  const cpuStart = threadCpuMs();
+  const wallDeadline = performance.now() + programLimits.wallMs;
+  rt.setInterruptHandler(
+    () =>
+      threadCpuMs() - cpuStart > programLimits.cpuMs ||
+      performance.now() > wallDeadline,
+  );
   const ctx = rt.newContext();
   try {
     const code =
@@ -79,8 +89,11 @@ export async function runProgram(
   rt.setMaxStackSize(256 * 1024);
   let spent = 0;
   let slice = 0;
+  const wallDeadline = performance.now() + programLimits.wallMs;
   rt.setInterruptHandler(
-    () => spent + performance.now() - slice > programLimits.cpuMs,
+    () =>
+      spent + threadCpuMs() - slice > programLimits.cpuMs ||
+      performance.now() > wallDeadline,
   );
   const ctx = rt.newContext();
   const abort = new AbortController();
@@ -92,11 +105,11 @@ export async function runProgram(
   let unclaimed:
     { error?: { dispose(): void }; value?: { dispose(): void } } | undefined;
   const guest = <T>(run: () => T) => {
-    slice = performance.now();
+    slice = threadCpuMs();
     try {
       return run();
     } finally {
-      spent += performance.now() - slice;
+      spent += threadCpuMs() - slice;
     }
   };
   const bridge = ctx.newFunction("__host", (nameHandle, argsHandle) => {

@@ -127,8 +127,7 @@ export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   tokenRule("GET", "/api/storyboard-exports/:key/subtitles", "canvas:read", "Canvas", "导出画布分镜字幕 (SRT/VTT)"),
   tokenRule("POST", "/api/canvases/:key/batch-precheck", "canvas:read", "Canvas", "工作流组或选中节点的只读 Precheck 预检与积分确认"),
   // Canvas proposals (token may read & propose, NEVER self-apply/approve!)
-  tokenRule("GET", "/api/canvases/:key/proposals", "canvas:read", "Agent", "列出画布 Agent 变更提案"),
-  tokenRule("POST", "/api/canvases/:key/proposals", "canvas:propose", "Agent", "提交提案式画布变更集（不自动改图、不自动扣费）"),
+  tokenRule("GET", "/api/canvases/:key/proposals", "canvas:read", "Agent", "读取历史画布提案"),
   // Paid generation actions (require job:submit AND pass in-tx F031 Agent policy)
   tokenRule("POST", "/api/canvases/:key/batch-runs", "job:submit", "Canvas", "按环节提交工作流组局部重跑（受 F031 策略管控）", true),
   tokenRule("POST", "/api/canvases/:key/bgm", "job:submit", "Canvas", "提交画布项目级 AI 配乐生成任务（受 F031 策略与 F015 预算管控）", true),
@@ -140,6 +139,7 @@ export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   tokenRule("POST", "/api/canvases/:key/nodes/:node/tail-frame", "canvas:write", "Canvas", "抽取分镜尾帧作为衔接素材"),
   tokenRule("POST", "/api/canvases/:key/nodes/:node/grid-crop", "asset:write", "Canvas", "裁切宫格图单格并入库"),
   // Direct generation & job lifecycle (matching real Nest routes)
+  tokenRule("POST", "/api/canvases/:key/nodes/:node/grid-split", "asset:write", "Canvas", "拆分宫格并保存独立图片"),
   tokenRule("POST", "/api/jobs", "job:submit", "Jobs", "提交视频生成任务（受 F031 策略管控）", true),
   tokenRule("POST", "/api/image-jobs", "job:submit", "Jobs", "提交图片生成任务（受 F031 策略管控）", true),
   tokenRule("POST", "/api/audio-jobs", "job:submit", "Jobs", "提交音频/配音生成任务（受 F031 策略管控）", true),
@@ -149,9 +149,8 @@ export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   tokenRule("POST", "/api/assets", "asset:write", "Assets", "上传素材文件到当前工作区"),
   tokenRule("DELETE", "/api/assets/:key", "asset:write", "Assets", "删除当前工作区素材"),
   tokenRule("GET", "/media/:key", "asset:read", "Assets", "读取工作区私有媒体（支持 Range）"),
-  // Asset packs
-  tokenRule("GET", "/api/asset-packs", "pack:read", "Assets", "列出当前工作区及全局只读资产包"),
-  tokenRule("POST", "/api/asset-packs/:key/turnaround", "job:submit", "Assets", "生成角色三视图/设定图（受 F031 策略管控）", true),
+  // Read-only access to historical asset packs
+  tokenRule("GET", "/api/asset-packs", "pack:read", "Assets", "读取当前工作区可访问的历史素材包"),
   // Workspace skills
   tokenRule("GET", "/api/skills", "skill:read", "Skills", "列出当前工作区 SKILL.md 技能包"),
   tokenRule("POST", "/api/skills", "skill:write", "Skills", "创建或导入 SKILL.md 技能"),

@@ -1,5 +1,7 @@
 import { parseBody, type Fields } from "./validation.js";
 export const chatContextFields: Fields = {
+  canvas_assistant: { kind: "boolean", optional: true },
+  selected_node_ids: { kind: "list", item: {kind: "string", max: 80}, max: 400, optional: true },
   project: { kind: "string", max: 80 },
   node: { kind: "string", max: 80, default: "" },
   expected_revision: { kind: "integer", min: 1 },
@@ -21,6 +23,12 @@ export const chatCreateFields: Fields = {
 export const chatRenameFields: Fields = {
   title: { kind: "string", min: 1, max: 80 },
   expected_revision: { kind: "integer", min: 1 },
+};
+export const chatVideoRetryFields: Fields = {
+  message: { kind: "integer", gt: 0 },
+  call: { kind: "string", min: 1, max: 512 },
+  node: { kind: "string", min: 1, max: 80 },
+  uid: { kind: "uuid" },
 };
 export const chatQuoteFields: Fields = {
   cid: { kind: "string", max: 32, nullable: true, default: null },
@@ -56,6 +64,8 @@ export type ChatContextInput = {
   node: string;
   expected_revision: number;
   writeback: boolean;
+  canvas_assistant?: boolean;
+  selected_node_ids?: string[];
   script_ids?: string[];
   node_ids?: string[];
 } | null;

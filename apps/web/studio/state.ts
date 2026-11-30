@@ -607,7 +607,7 @@ export const selectedModel = (draft: Draft) =>
 export const isH3 = (draft: Draft) => draft.kind === "video" && !!draft.h3;
 export const modelForm = (state: StudioState, draft: Draft) =>
   state.model_forms?.[selectedModel(draft)];
-export const promptLimit = (draft: Draft) =>
+export const promptLimit = (draft: Pick<Draft, "kind">) =>
   draft.kind === "audio" ? 300 : 12000;
 export const imageQualityLabels = { low: "草稿", medium: "标准", high: "高清" };
 export const creationOptions = [
@@ -1137,19 +1137,6 @@ export function syncDraftReferences(
         draft: { ...nextSession.draft, prompt },
       };
 }
-export function mergeAssetPackAssets<T extends { id: string }>(
-  loaded: T[],
-  uploaded: T[],
-): T[] {
-  const seen = new Set<string>();
-  const merged: T[] = [];
-  for (const item of [...uploaded, ...loaded]) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    merged.push(item);
-  }
-  return merged;
-}
 export function hasDraftPacks(session: DraftSession) {
   return Boolean(
     session.draft.packs?.length ||
@@ -1606,6 +1593,15 @@ export function referenceIssue(
     if (files.length > max) return `最多选择 ${max} 个${label}参考`;
     if (
       type !== "Picture" &&
+      files.some(
+        (asset) =>
+          (asset?.seconds || 0) < (form.references.minSeconds ?? 2) - 0.01 ||
+          (asset?.seconds || 0) > form.references.maxSeconds! + 0.05,
+      )
+    )
+      return `参考${label}单段时长需为 ${form.references.minSeconds ?? 2}–${form.references.maxSeconds} 秒`;
+    if (
+      type !== "Picture" &&
       files.reduce((total, asset) => total + (asset?.seconds || 0), 0) >
         form.references.maxSeconds! + 0.05
     )
@@ -1619,6 +1615,13 @@ export function referenceIssue(
     )
       return "生成时长不能短于参考视频，请调整时长";
   }
+  if (
+    h3.video_audio?.some((id) => {
+      const asset = referenceAsset(state, id);
+      return !asset || referenceType(state, id) !== "Video" || asset.has_audio === false;
+    })
+  )
+    return "所选视频没有可引用的声音";
   return "";
 }
 export function flowIssue(
@@ -1878,6 +1881,17 @@ export function quote(state: StudioState, draft: Draft, offered?: MediaQuote) {
   const values = form?.parameterObject
     ? (draft.params ?? {})
     : draftValues(draft);
+  return quoteLegacyModel(state, model, values);
+}
+
+export function quoteLegacyModel(
+  state: Pick<StudioState, "model_forms" | "credits"> & {
+    pricing?: { items: Pick<StudioState["pricing"]["items"][number], "key" | "amount">[] };
+  },
+  model: string,
+  values: FormValues,
+) {
+  const form = state.model_forms?.[model];
   const tiers = form?.tiers.filter((t) => matches(t.when, values));
   const tier = tiers?.length === 1 ? tiers[0].tier : undefined;
   const amount =

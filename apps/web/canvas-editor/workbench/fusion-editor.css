@@ -1,0 +1,664 @@
+.cv-dialog.wb-oncanvas:has(> .wb-fusion-editor) {
+  max-height: calc(100dvh - 16px);
+  padding: 0;
+  overflow: visible;
+}
+.wb-oncanvas:has(> .wb-fusion-editor) > .dialog-head {
+  top: 0;
+  right: 2px;
+  opacity: 0;
+}
+.wb-oncanvas:has(> .wb-fusion-editor) > .dialog-head:is(:hover, :focus-within) {
+  opacity: 1;
+}
+.wb-fusion-editor {
+  position: relative;
+  color: var(--cv-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.wb-fusion-inline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.wb-fusion-preview {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+}
+.wb-fusion-editor :where(.wb-fusion-bar, .wb-fusion-menu, .wb-fusion-prompt, .wb-fusion-full-header,
+  .wb-fusion-sidebar, .wb-fusion-subdialog > header, .wb-fusion-assets, .wb-fusion-center-add) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 7px;
+  min-width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wb-fusion-editor :where(.wb-fusion-bar, .wb-fusion-menu, .wb-fusion-prompt, .wb-fusion-full-header,
+  .wb-fusion-sidebar, .wb-fusion-subdialog > header, .wb-fusion-assets) button:is(:hover:not(:disabled), [aria-expanded="true"], [aria-pressed="true"]) {
+  background: var(--cv-hover, #f1f1f1);
+}
+.wb-fusion-editor button:disabled {
+  opacity: .38;
+  cursor: default;
+}
+.wb-fusion-editor :is(button, textarea, input, select):focus-visible {
+  outline: 2px solid var(--cv-focus, #3585be);
+  outline-offset: 2px;
+}
+.wb-fusion-bar, .wb-fusion-prompt, .wb-fusion-menu {
+  box-sizing: border-box;
+  border: 1px solid var(--cv-line, #e8e8e8);
+  background: var(--cv-surface, #fff);
+  color: var(--cv-text);
+  box-shadow: 0 4px 16px #1c202011;
+}
+.wb-fusion-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px;
+  width: max-content;
+  max-width: calc(100vw - 12px);
+  border-radius: 11px;
+}
+.wb-fusion-annotation {
+  position: relative;
+  z-index: 4;
+}
+.wb-fusion-separator {
+  display: inline-block;
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--cv-line);
+}
+.wb-fusion-anchor, .wb-fusion-split {
+  position: relative;
+  display: inline-flex;
+}
+.wb-fusion-editor .wb-fusion-center-add {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.wb-fusion-editor .wb-fusion-center-add > button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid #ffffff88;
+  border-radius: 50%;
+  background: #ffffffed;
+  color: #242424;
+  box-shadow: 0 2px 8px #0002;
+}
+.wb-fusion-center-add > button > svg {
+  width: 20px;
+  height: 20px;
+}
+.wb-fusion-editor .wb-fusion-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+.wb-fusion-empty > span {
+  color: var(--cv-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.wb-fusion-editor .wb-fusion-empty > button {
+  width: auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--cv-line);
+  border-radius: 8px;
+  background: var(--cv-surface);
+  color: var(--cv-text);
+}
+.wb-fusion-preview[data-empty] button.fusion-art-handle {
+  display: none;
+}
+.wb-fusion-menu {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  padding: 5px;
+  min-width: 142px;
+  max-width: calc(100vw - 16px);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #18181821;
+  text-align: left;
+}
+.wb-fusion-editor .wb-fusion-menu button {
+  justify-content: flex-start;
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+}
+.wb-fusion-menu hr {
+  width: 100%;
+  height: 1px;
+  margin: 3px 0;
+  border: 0;
+  background: var(--cv-line);
+}
+.wb-fusion-center-add .wb-fusion-menu {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.wb-fusion-layer-tools .wb-fusion-menu, .wb-fusion-prompt .wb-fusion-menu,
+.wb-fusion-split .wb-fusion-menu {
+  right: 0;
+  left: auto;
+}
+.wb-fusion-prompt .wb-fusion-mode .wb-fusion-menu {
+  left: 0;
+  right: auto;
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.wb-fusion-annotation .wb-fusion-settings, .wb-fusion-fullscreen .wb-fusion-annotation .wb-fusion-menu,
+.wb-fusion-import .wb-fusion-menu {
+  top: auto;
+  bottom: calc(100% + 7px);
+}
+.wb-fusion-settings {
+  width: max-content;
+  padding: 10px;
+  gap: 10px;
+}
+.wb-fusion-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.wb-fusion-settings input[type="color"] {
+  width: 26px;
+  height: 23px;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+.wb-fusion-settings input[type="range"] {
+  width: 84px;
+  accent-color: var(--cv-text);
+}
+.wb-fusion-settings select {
+  max-width: 160px;
+  border: 1px solid var(--cv-line);
+  border-radius: 5px;
+  padding: 4px;
+  background: var(--cv-surface);
+  color: inherit;
+}
+.wb-fusion-color i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0002;
+}
+.wb-fusion-prompt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(680px, 100%);
+  min-height: 56px;
+  margin-top: 4px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 15px;
+}
+.wb-fusion-prompt textarea {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 50px;
+  height: 32px;
+  margin: 0;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 4px;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 20px;
+}
+.wb-fusion-prompt textarea::placeholder {
+  color: var(--cv-muted);
+}
+.wb-fusion-price {
+  overflow: hidden;
+  max-width: 22%;
+  color: var(--cv-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-fusion-editor button.wb-fusion-primary,
+.wb-fusion-editor .wb-fusion-split > button {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  background: var(--cv-button, #191919);
+  color: var(--cv-on-button, #fff);
+  font-weight: 500;
+}
+.wb-fusion-editor button.wb-fusion-primary:is(:hover:not(:disabled), [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--cv-button, #191919) 88%, var(--cv-surface));
+}
+.wb-fusion-editor .wb-fusion-draft {
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-fusion-editor .wb-fusion-merge {
+  margin-left: auto;
+}
+.wb-fusion-submit {
+  position: relative;
+  display: inline-flex;
+}
+.wb-fusion-submit > [role="tooltip"] {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: none;
+  width: max-content;
+  max-width: 72vw;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--cv-button);
+  color: var(--cv-on-button);
+  font-size: 12px;
+}
+.wb-fusion-submit:hover > [role="tooltip"] {
+  display: block;
+}
+.wb-fusion-editor .wb-fusion-status {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 8px);
+  left: 50%;
+  box-sizing: border-box;
+  max-width: min(90vw, 650px);
+  margin: 0;
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  border: 1px solid var(--cv-line);
+  border-radius: 8px;
+  background: var(--cv-surface);
+  color: var(--cv-muted);
+  box-shadow: var(--cv-shadow);
+}
+.wb-fusion-editor [role="alert"].wb-fusion-status {
+  color: var(--cv-danger);
+}
+.wb-fusion-fullscreen {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: #f7f8fa;
+  color: var(--cv-text);
+  font: inherit;
+}
+.wb-fusion-fullscreen::backdrop {
+  background: #f7f8fa;
+}
+:root[data-theme="dark"] .wb-fusion-fullscreen,
+:root[data-theme="dark"] .wb-fusion-fullscreen::backdrop {
+  background: var(--cv-bg);
+}
+.wb-fusion-full-body {
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr);
+  height: 100%;
+}
+.wb-fusion-full-header, .wb-fusion-subdialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wb-fusion-full-header {
+  position: relative;
+  z-index: 5;
+  box-sizing: border-box;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--cv-line);
+  background: var(--cv-surface);
+}
+.wb-fusion-full-header > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wb-fusion-full-header h2, .wb-fusion-subdialog h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.wb-fusion-editor .wb-fusion-full-header > div:first-child > button {
+  background: transparent;
+}
+.wb-fusion-editor .wb-fusion-split > button {
+  background: var(--cv-hover);
+  color: var(--cv-text);
+}
+.wb-fusion-editor .wb-fusion-split > button:is(:hover:not(:disabled), [aria-expanded="true"]) {
+  background: var(--cv-selected);
+}
+.wb-fusion-editor .wb-fusion-split > button:first-child {
+  border-radius: 9px 0 0 9px;
+}
+.wb-fusion-editor .wb-fusion-split > button:nth-child(2) {
+  min-width: 28px;
+  padding: 0 6px;
+  border-left: 1px solid var(--cv-line);
+  border-radius: 0 9px 9px 0;
+}
+.wb-fusion-workarea {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.wb-fusion-sidebar {
+  position: relative;
+  z-index: 3;
+  box-sizing: border-box;
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 4px 0 12px 12px;
+  padding: 12px 8px 8px;
+  border: 1px solid var(--cv-line);
+  border-radius: 14px;
+  background: var(--cv-surface);
+}
+.wb-fusion-sidebar h3 {
+  margin: 2px 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wb-fusion-layer-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.wb-fusion-layer {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 4px;
+  border-radius: 9px;
+}
+.wb-fusion-layer:hover, .wb-fusion-layer[data-selected] {
+  background: var(--cv-hover);
+}
+.wb-fusion-editor .wb-fusion-layer .wb-fusion-layer-name {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 9px;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+}
+.wb-fusion-layer-name img {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 5px;
+  background: var(--cv-hover);
+  object-fit: cover;
+}
+.wb-fusion-layer-name span, .wb-fusion-asset span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-fusion-layer[data-hidden] .wb-fusion-layer-name {
+  opacity: .5;
+}
+.wb-fusion-layer > button:last-child {
+  color: var(--cv-muted);
+}
+.wb-fusion-import {
+  margin-top: 6px;
+}
+.wb-fusion-editor .wb-fusion-import > button {
+  width: 100%;
+  height: 34px;
+  background: var(--cv-bg);
+}
+.wb-fusion-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.wb-fusion-stage {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: size;
+}
+.wb-fusion-scroll-area {
+  --fusion-fit-height: calc(100cqh - 112px);
+  --fusion-fit-width: min(calc(100cqw - 90px), calc(var(--fusion-fit-height) * var(--fusion-aspect)));
+  --fusion-drawn-width: calc(var(--fusion-fit-width) * var(--fusion-zoom));
+  --fusion-drawn-height: calc(var(--fusion-drawn-width) / var(--fusion-aspect));
+  width: max(100%, calc(var(--fusion-drawn-width) + 90px));
+  height: max(100%, calc(var(--fusion-drawn-height) + 112px));
+  box-sizing: border-box;
+  padding-block: 21px 91px;
+  display: grid;
+  place-items: center;
+}
+.wb-fusion-scroll-area > .wb-fusion-preview {
+  width: var(--fusion-drawn-width);
+  height: var(--fusion-drawn-height);
+}
+.wb-fusion-bottom {
+  position: absolute;
+  z-index: 3;
+  right: 8px;
+  bottom: 18px;
+  left: 8px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.wb-fusion-bottom > * {
+  pointer-events: auto;
+}
+.wb-fusion-full-prompt {
+  position: absolute;
+  z-index: 4;
+  top: 10px;
+  right: 12px;
+  width: min(680px, calc(100% - 24px));
+}
+.wb-fusion-fullscreen .wb-fusion-status {
+  position: fixed;
+  top: auto;
+  bottom: 72px;
+}
+.wb-fusion-editor .wb-fusion-zoom {
+  min-width: 56px;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.wb-fusion-zoom-menu {
+  min-width: 92px;
+  max-height: min(340px, 60dvh);
+  overflow: auto;
+}
+.wb-fusion-editor .wb-fusion-zoom-menu button {
+  justify-content: space-between;
+}
+.wb-fusion-subdialog {
+  box-sizing: border-box;
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100dvh - 36px);
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid var(--cv-line);
+  border-radius: 15px;
+  background: var(--cv-surface);
+  color: var(--cv-text);
+  box-shadow: 0 14px 60px #14141422;
+}
+.wb-fusion-subdialog::backdrop {
+  background: #14141440;
+}
+.wb-fusion-subdialog > header {
+  margin-bottom: 14px;
+}
+.wb-fusion-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--cv-line);
+  border-radius: 9px;
+  color: var(--cv-muted);
+}
+.wb-fusion-search input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cv-text);
+  font: inherit;
+}
+.wb-fusion-assets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  align-content: start;
+  gap: 8px;
+  max-height: 52dvh;
+  margin-top: 14px;
+  overflow: auto;
+}
+.wb-fusion-editor .wb-fusion-assets .wb-fusion-asset {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  height: auto;
+  padding: 4px;
+  text-align: left;
+}
+.wb-fusion-asset img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.22;
+  border-radius: 6px;
+  background: var(--cv-bg);
+  object-fit: cover;
+}
+.wb-fusion-asset span {
+  display: block;
+  line-height: 20px;
+}
+.wb-fusion-layer-editor {
+  width: min(800px, calc(100vw - 24px));
+}
+@media (max-width: 720px) {
+  .wb-fusion-editor :is(.wb-fusion-layer-tools, .wb-fusion-annotation) button span {
+    display: none;
+  }
+  .wb-fusion-editor :is(.wb-fusion-layer-tools, .wb-fusion-annotation) .wb-fusion-menu button span {
+    display: inline;
+  }
+  .wb-fusion-layer-tools, .wb-fusion-annotation {
+    gap: 1px;
+  }
+  .wb-fusion-editor .wb-fusion-bar > button, .wb-fusion-editor .wb-fusion-bar > div > button {
+    min-width: 26px;
+    padding: 0 5px;
+  }
+  .wb-fusion-sidebar {
+    flex-basis: 164px;
+  }
+  .wb-fusion-prompt {
+    gap: 4px;
+    padding-inline: 10px 6px;
+  }
+}
+@media (max-width: 580px) {
+  .wb-fusion-sidebar {
+    position: absolute;
+    z-index: 6;
+    top: 56px;
+    bottom: 0;
+    left: 0;
+    width: min(220px, 62vw);
+    box-shadow: 0 6px 18px #0001;
+  }
+  .wb-fusion-full-header {
+    padding: 0 8px;
+  }
+  .wb-fusion-full-header > div {
+    gap: 3px;
+  }
+  .wb-fusion-scroll-area {
+    --fusion-fit-width: min(calc(100cqw - 40px), calc(var(--fusion-fit-height) * var(--fusion-aspect)));
+    width: max(100%, calc(var(--fusion-drawn-width) + 40px));
+  }
+  .wb-fusion-editor .wb-fusion-separator {
+    margin: 0 1px;
+  }
+  .wb-fusion-fullscreen .wb-fusion-layer-tools > button, .wb-fusion-fullscreen .wb-fusion-layer-tools > div > button {
+    min-width: 23px;
+  }
+  .wb-fusion-price {
+    max-width: 14%;
+  }
+}

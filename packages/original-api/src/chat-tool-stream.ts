@@ -48,6 +48,7 @@ export async function* chatToolStream(
     const batch = new ChatToolCalls();
     let text = "",
       reason: unknown = "",
+      toolContinuation: string | undefined,
       usage = previous;
     for await (const item of adapter.chatStream!({
       ...request,
@@ -55,6 +56,7 @@ export async function* chatToolStream(
       ...(specs.length ? { tools: specs } : {}),
     })) {
       if (item.toolCalls) batch.append(item.toolCalls);
+      if (item.toolContinuation) toolContinuation = item.toolContinuation;
       if (typeof item.text === "string") text += item.text;
       if (pythonTruthy(item.reason)) reason = item.reason;
       if (item.usage && Object.keys(item.usage).length)
@@ -76,6 +78,7 @@ export async function* chatToolStream(
       role: "assistant",
       content: text,
       tool_calls: prepared.map((item) => item.call),
+      ...(toolContinuation ? { toolContinuation } : {}),
     });
     for (const { tool, call, args } of prepared) {
       const content = await executeChatTool(

@@ -24,6 +24,7 @@ export async function prepareSubmission(
     referencePacks: unknown[];
   },
   workspace: string,
+  authorizedAssetIds?: ReadonlySet<string>,
 ) {
   const plugin = await p.registry.resolve(
     sql,
@@ -54,8 +55,11 @@ export async function prepareSubmission(
     for (const id of [...new Set(ids)].sort()) {
       const a = await one(
         sql,
-        `SELECT a.id,a.mime,a.original_kind,a.size,a.metadata,r.seconds,r.fps,r.has_audio,r.name FROM assets a LEFT JOIN asset_reference_media r ON r.asset_id=a.id WHERE a.id=$1 AND a.workspace_id=$2 AND a.state='ready' FOR KEY SHARE OF a`,
-        [id, workspace],
+        `SELECT a.id,a.mime,a.original_kind,a.size,a.metadata,r.seconds,r.fps,r.has_audio,r.name
+         FROM assets a LEFT JOIN asset_reference_media r ON r.asset_id=a.id
+         WHERE a.id=$1 AND (a.workspace_id=$2 OR a.id=ANY($3::uuid[])) AND a.state='ready'
+         FOR KEY SHARE OF a`,
+        [id, workspace, authorizedAssetIds ? [...authorizedAssetIds] : []],
       );
       requireValue(a, 404, "参考素材不可访问");
       assets.push({

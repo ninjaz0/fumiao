@@ -7,11 +7,12 @@ import { CanvasModels } from "@fumiao/platform/canvas-models.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { createTailFrameAsset } from "@fumiao/platform/tail-frame.js";
-import { cropGridCell } from "@fumiao/platform/grid-crop.js";
+import { cropGridCell, splitGrid } from "@fumiao/platform/grid-crop.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   canvasConflict,
   directorScriptConflict,
+  keepsDirectorMedia,
   type DirectorProduction,
 } from "@fumiao/web-compat/director.js";
 export { canvasConflict };
@@ -20,6 +21,7 @@ import { archiveEntry, nativeOutputIndex, OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import {
   canvasGridCropFields,
+  canvasGridSplitFields,
   canvasNewFields,
   canvasExactRevisionFields,
   parseCanvasDocument,
@@ -44,7 +46,7 @@ const selectProject = `SELECT d.*,c.title AS original_title,c.document,c.created
   w.public_id AS workspace_number,u.public_id AS owner_number,e.public_id AS editor_number
   FROM documents d JOIN workspaces w ON w.id=d.workspace_id JOIN users u ON u.id=d.owner_id
   LEFT JOIN canvas_documents c ON c.project_id=d.id LEFT JOIN users e ON e.id=c.last_editor`;
-const selectNodeJob = `SELECT j.state,a.public_id AS result FROM canvas_job_links l
+const selectNodeJob = `SELECT j.state,a.public_id AS result,l.fallback_media_id FROM canvas_job_links l
   JOIN jobs j ON j.id=l.job_id AND j.deleted_at IS NULL
   LEFT JOIN LATERAL (SELECT a.public_id FROM job_assets r JOIN assets a ON a.id=r.asset_id
     WHERE r.job_id=j.id AND r.role='output' ORDER BY ${nativeOutputIndex},a.created_at,a.public_id LIMIT 1) a ON true`;
@@ -69,7 +71,8 @@ export async function canvasNodeMedia(
     [project, node.id, ...(node.active_job ? [node.active_job] : [])],
   );
   if (!row) return adoptedOnly || (fixedInput && node.active_job) ? null : node.media_id;
-  return row.state === "completed" && row.result ? row.result : null;
+  if (row.state === "completed" && row.result) return row.result;
+  return node.active_job ? null : row.fallback_media_id;
 }
 type ShotVideo = {
   id: string;
@@ -78,6 +81,7 @@ type ShotVideo = {
   mime: string;
   size: string | number;
 };
+type ScriptSaveGuard = { id?: string; revision: number };
 
 function canManageCanvas(ownerId: string, user: Actor) {
   return ownerId === user.id || user.role === "admin";
@@ -171,6 +175,19 @@ export class OriginalCanvases {
   async get(user: Actor, key: string) {
     return this.p.db.transaction(async (sql) => {
       await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      return this.publicProject(await this.project(sql, user, key), user);
+    });
+  }
+  async changes(user: Actor, key: string, since: string | null) {
+    requireValue(since !== null && /^\d{1,10}$/.test(since), 400, "画布版本无效");
+    requireValue(!key.includes("\0"), 404, "画布不存在或已删除");
+    return this.p.db.transaction(async (sql) => {
+      await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      const row = await one(sql,
+        "SELECT revision,workspace_id FROM documents WHERE public_id=$1 AND kind='canvas' AND NOT deleted", [key]);
+      requireValue(row, 404, "画布不存在或已删除");
+      await this.library.access(sql, user, {kind:"asset",row}, row.workspace_id);
+      if (row.revision === Number(since)) return {revision:row.revision};
       return this.publicProject(await this.project(sql, user, key), user);
     });
   }
@@ -296,8 +313,9 @@ export class OriginalCanvases {
       position: string;
       state: string;
       result: string | null;
+      fallback_media_id: string | null;
     }>(
-      `SELECT n.position,j.state,j.result
+      `SELECT n.position,j.state,j.result,j.fallback_media_id
       FROM unnest($1::uuid[], $2::text[], $3::bigint[]) WITH ORDINALITY
         AS n(project_id,node,active_job,position)
       CROSS JOIN LATERAL (
@@ -312,11 +330,13 @@ export class OriginalCanvases {
         pending.map(({ node }) => node.active_job),
       ],
     );
-    for (const { position, state, result } of rows)
+    for (const { position, state, result, fallback_media_id } of rows) {
+      const { node } = pending[Number(position) - 1];
       media.set(
-        pending[Number(position) - 1].node,
-        state === "completed" ? result : null,
+        node,
+        state === "completed" && result ? result : node.active_job ? null : fallback_media_id,
       );
+    }
     return media;
   }
   async videoForShot(
@@ -329,7 +349,7 @@ export class OriginalCanvases {
     const key = await this.mediaForNode(sql, project, node, adoptedOnly);
     const { rows } = await sql.query<ShotVideo>(
       `SELECT id,public_id,workspace_id,mime,size FROM assets
-       WHERE public_id=$1 AND original_kind='video' AND state='ready' FOR SHARE${assetLock === "nowait" ? " NOWAIT" : ""}`,
+       WHERE public_id=$1 AND (original_kind='video' OR original_kind='ref_video') AND state='ready' FOR SHARE${assetLock === "nowait" ? " NOWAIT" : ""}`,
       [key],
     );
     return rows[0];
@@ -350,8 +370,9 @@ export class OriginalCanvases {
         ) j ON true
         JOIN assets a ON a.public_id=CASE
           WHEN n.use_media OR j.state IS NULL THEN n.media_id
-          WHEN j.state='completed' THEN j.result
-        END AND a.original_kind='video' AND a.state='ready'
+          WHEN j.state='completed' AND j.result IS NOT NULL THEN j.result
+          WHEN n.active_job IS NULL THEN j.fallback_media_id
+        END AND a.original_kind IN ('video','ref_video') AND a.state='ready'
         ORDER BY n.position FOR SHARE OF a NOWAIT`,
         [
           project,
@@ -511,6 +532,11 @@ export class OriginalCanvases {
         document.nodes
           .flatMap((n) => [
             n.media_id,
+            n.repaint_template?.full_size_id,
+            n.workbench?.scene?.panorama,
+            n.workbench?.rehearsal?.panorama,
+            ...(n.workbench?.items ?? []).map(i=>i.media),
+            ...(n.workbench?.takes ?? []).map(t=>t.media),
             ...(n.extension?.definition.outputs.flatMap((p) =>
               p.kind !== "text" && n.extension?.result
                 ? [n.extension.result[p.id]]
@@ -563,7 +589,15 @@ export class OriginalCanvases {
           : undefined;
       },
       pack: async (key) => {
-        await this.packs.get(sql, user, key, row.workspace_id);
+        await this.packs.get(
+          sql,
+          user,
+          key,
+          row.workspace_id,
+          /^[a-f0-9]{32}$/.test(key),
+          "share",
+          true,
+        );
       },
       voice: async (node, key) => {
         const voice = await one(
@@ -600,13 +634,30 @@ export class OriginalCanvases {
       [key, workspaceId],
     );
   }
+  private async checkScriptRevision(
+    sql: Sql,
+    user: Actor,
+    workspace: string,
+    id: string,
+    revision: number,
+    exact: boolean,
+  ) {
+    const script = await this.directorScript(sql, workspace, id);
+    requireValue(script, 404, "主剧本文档不存在或无权访问");
+    await this.library.access(sql, user, { kind: "asset", row: script }, workspace);
+    requireValue(
+      exact ? revision === script.revision : revision <= script.revision,
+      409,
+      exact ? directorScriptConflict : "主剧本文档版本不存在",
+    );
+  }
   async references(
     sql: Sql,
     user: Actor,
     row: any,
     document: CanvasDocument,
     previousDirector: DirectorProduction | null = canvasDocumentJson(row.document).director ?? null,
-    expectedScriptRevision?: number,
+    scriptGuard?: ScriptSaveGuard,
   ) {
     await validateCanvasDefinitions(
       sql,
@@ -622,33 +673,23 @@ export class OriginalCanvases {
       previousDirector ?? undefined,
     );
     const director = document.director;
-    if (expectedScriptRevision !== undefined) {
-      requireValue(director?.script_revision === expectedScriptRevision, 400, "本集剧本版本与同步预览不一致");
-    }
+    const directorGuard = scriptGuard && scriptGuard.id === undefined;
+    if (scriptGuard?.id)
+      await this.checkScriptRevision(sql, user, row.workspace_id, scriptGuard.id, scriptGuard.revision, true);
+    if (directorGuard)
+      requireValue(director?.script_revision === scriptGuard.revision, 400, "本集剧本版本与同步预览不一致");
     if (
       director &&
-      (expectedScriptRevision !== undefined || director.script_id !== previousDirector?.script_id ||
+      (directorGuard || director.script_id !== previousDirector?.script_id ||
         director.script_revision !== previousDirector.script_revision)
     ) {
-      const script = await this.directorScript(
-        sql,
-        row.workspace_id,
-        director.script_id,
-      );
-      requireValue(script, 404, "主剧本文档不存在或无权访问");
-      await this.library.access(
+      await this.checkScriptRevision(
         sql,
         user,
-        { kind: "asset", row: script },
         row.workspace_id,
-      );
-      if (expectedScriptRevision !== undefined) {
-        requireValue(director.script_revision === script.revision, 409, directorScriptConflict);
-      }
-      requireValue(
-        director.script_revision <= script.revision,
-        409,
-        "主剧本文档版本不存在",
+        director.script_id,
+        director.script_revision,
+        Boolean(directorGuard),
       );
     }
     await sql.query("DELETE FROM canvas_media_refs WHERE project_id=$1", [
@@ -687,7 +728,7 @@ export class OriginalCanvases {
         409,
         canvasConflict,
       );
-      return this.saveLocked(sql, user, row, title, body.document, body.expected_script_revision);
+      return this.saveLocked(sql, user, row, title, body.document, body.scriptGuard);
     });
   }
   async saveLocked(
@@ -696,9 +737,20 @@ export class OriginalCanvases {
     row: Record<string, any>,
     title: string,
     document: CanvasDocument,
-    expectedScriptRevision?: number,
+    scriptGuard?: ScriptSaveGuard,
   ) {
-    await this.references(sql, user, row, document, undefined, expectedScriptRevision);
+    await this.references(sql, user, row, document, undefined, scriptGuard);
+    const saved = await this.writeDocumentLocked(sql, user, row, title, document);
+    await this.nodes(sql, row.id, document);
+    return saved;
+  }
+  private async writeDocumentLocked(
+    sql: Sql,
+    user: Actor,
+    row: Record<string, any>,
+    title: string,
+    document: CanvasDocument,
+  ) {
     const stamp = Math.floor(this.clock());
     await sql.query(
       "UPDATE canvas_documents SET title=$2,document=$3,updated=$4,last_editor=$5 WHERE project_id=$1",
@@ -714,13 +766,50 @@ export class OriginalCanvases {
       "UPDATE documents SET revision=revision+1,updated_at=to_timestamp($2) WHERE id=$1",
       [row.id, stamp],
     );
-    await this.nodes(sql, row.id, document);
     return {
       revision: row.revision + 1,
-      updated: Math.floor(this.clock()),
+      updated: stamp,
       title,
       document,
     };
+  }
+  async followBatchMediaLocked(
+    sql: Sql,
+    user: Actor,
+    row: Record<string, any>,
+    accepted: ReadonlyMap<string, number>,
+  ): Promise<number | undefined> {
+    const document = parseCanvasDocument(canvasDocumentJson(row.document));
+    const targets = document.nodes.filter((node) =>
+      accepted.has(node.id) && node.use_media && !node.active_job &&
+      !keepsDirectorMedia(document, node),
+    );
+    if (!targets.length) return;
+    // Only switch if the accepted job is still latest. Save the current preview
+    // alongside it even when recovering a receipt from before the migration.
+    const { rows } = await sql.query<{ node: string }>(
+      `UPDATE canvas_job_links link SET fallback_media_id=target.media_id
+       FROM unnest($2::text[], $3::bigint[], $4::text[]) AS target(node, job, media_id)
+       JOIN LATERAL (
+         SELECT l.id,j.public_id FROM canvas_job_links l
+         JOIN jobs j ON j.id=l.job_id AND j.deleted_at IS NULL
+         WHERE l.project_id=$1 AND l.node=target.node ORDER BY l.id DESC LIMIT 1
+       ) latest ON latest.public_id=target.job WHERE link.id=latest.id
+       RETURNING target.node`,
+      [
+        row.id,
+        targets.map(({ id }) => id),
+        targets.map(({ id }) => accepted.get(id)!),
+        targets.map(({ media_id }) => media_id),
+      ],
+    );
+    if (!rows.length) return;
+    const following = new Set(rows.map(({ node }) => node));
+    for (const node of targets)
+      if (following.has(node.id)) node.use_media = false;
+    // The node keeps the existing asset reference while following its newest run.
+    const saved = await this.writeDocumentLocked(sql, user, row, canvasText(row.original_title), document);
+    return saved.revision;
   }
   async duplicate(user: Actor, key: string) {
     return this.p.db.transaction(async (sql) => {
@@ -754,7 +843,7 @@ export class OriginalCanvases {
         }
       }
       for (const node of document.nodes)
-        if (node.type === "image" || node.type === "video") {
+        if (node.type === "image" || node.type === "video" || node.type === "audio") {
           const inEpisode = episodeMembers.has(node.id);
           node.media_id = inEpisode
             ? ((await this.videoForShot(sql, original.id, node, true))?.public_id ?? null)
@@ -876,15 +965,8 @@ export class OriginalCanvases {
       };
     });
   }
-  /** F019: Crop a single cell from a 2x2 or 3x3 grid preview image node into a ready ref asset. */
-  async gridCrop(user: Actor, key: string, nodeId: string, value: unknown) {
-    const body = parseBody(value, canvasGridCropFields, true) as {
-      rows: 2 | 3;
-      cols: 2 | 3;
-      row: number;
-      col: number;
-    };
-    const source = await this.p.db.transaction(async (sql) => {
+  private async gridSource(user: Actor, key: string, nodeId: string) {
+    return this.p.db.transaction(async (sql) => {
       const project = await this.project(sql, user, key);
       const doc = parseCanvasDocument(canvasDocumentJson(project.document));
       const node = doc.nodes.find((n) => n.id === nodeId);
@@ -908,6 +990,7 @@ export class OriginalCanvases {
         project.workspace_id,
       );
       return {
+        ownerId: user.id,
         sourceAssetId: String(asset.id),
         sourcePublicId: String(asset.public_id),
         sourceObjectKey: String(asset.object_key),
@@ -915,9 +998,19 @@ export class OriginalCanvases {
         workspaceId: String(project.workspace_id),
       };
     });
+  }
+  async gridSplit(user: Actor, key: string, nodeId: string, value: unknown) {
+    const body = parseBody(value, canvasGridSplitFields, true) as {rows:number;cols:number;media_id:string};
+    const source = await this.gridSource(user,key,nodeId);
+    requireValue(source.sourcePublicId === body.media_id,409,"源图片已更换，请重新打开宫格切分");
+    const assets = await splitGrid(this.p,{...source,rows:body.rows,cols:body.cols});
+    return {cells:assets.map(({public_id:asset_id,width,height,row,col})=>({asset_id,width,height,row,col}))};
+  }
+  async gridCrop(user: Actor, key: string, nodeId: string, value: unknown) {
+    const body = parseBody(value, canvasGridCropFields, true) as {rows:2|3;cols:2|3;row:number;col:number};
+    const source = await this.gridSource(user,key,nodeId);
     const cropped = await cropGridCell(this.p, {
       ...source,
-      ownerId: user.id,
       rows: body.rows,
       cols: body.cols,
       row: body.row,

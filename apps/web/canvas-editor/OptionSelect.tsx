@@ -49,8 +49,9 @@ export function OptionSelect<T extends string = string>({
     const trigger = buttonRef.current;
     const menuEl = menuRef.current;
     if (!trigger || !menuEl) return;
+    const { top, bottom, left, width } = trigger.getBoundingClientRect();
     const floating = resolveOptionMenuFloatingRect({
-      triggerRect: trigger.getBoundingClientRect(),
+      triggerRect: { top, bottom, left, width: variant === "chip" ? Math.max(width, 136) : width },
       windowWidth: window.innerWidth,
       windowHeight: window.innerHeight,
       preferredDirection: direction,
@@ -83,7 +84,7 @@ export function OptionSelect<T extends string = string>({
         menuEl.style.bottom = `${Math.round(floating.bottom + dy)}px`;
       }
     }
-  }, [direction]);
+  }, [direction, variant]);
 
   useLayoutEffect(() => {
     if (open) updateFloatingPosition();

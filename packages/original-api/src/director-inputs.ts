@@ -1,4 +1,5 @@
-import { canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports.js";
+import { orderedCanvasRefs } from "@fumiao/web-compat/canvas-references.js";
+import { isCanvasDerivedPort, canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
 import { edgeSpeechSettings } from "@fumiao/platform/tts/edge-plugin.js";
@@ -85,7 +86,7 @@ async function lockDirectorSourceJobs(sql: Sql, project: InputProject, document:
   const nodes = new Map(document.nodes.map((node) => [node.id, node]));
   const pinned = document.edges.flatMap((edge) => {
     const source = nodes.get(edge.source);
-    return edge.target === target.id && source?.active_job && !source.extension && !source.use_media &&
+    return edge.target === target.id && !edge.targetPort && !isCanvasDerivedPort(edge.sourcePort) && source?.active_job && !source.extension && !source.use_media &&
       canvasSourceKind(source, edge.sourcePort) !== "text" ? [source] : [];
   });
   const flow = target.type === "video" ? target.params.flow_source_job : null;
@@ -118,14 +119,15 @@ export async function resolveCanvasSources(
   const nodes = new Map(document.nodes.map((node) => [node.id, node]));
   const sources: {
     node: CanvasNode;
-    kind: "text" | "image";
+    kind: "text" | "image" | "audio" | "video";
     value: string | null;
   }[] = [];
   for (const edge of document.edges) {
-    if (edge.target !== nodeId) continue;
+    if (edge.target !== nodeId || edge.targetPort) continue;
     const node = nodes.get(edge.source);
     if (!node) continue;
-    const kind = canvasSourceKind(node, edge.sourcePort) === "text" ? "text" : "image";
+    const kind = canvasSourceKind(node, edge.sourcePort);
+    if (!kind) continue;
     const output = edge.sourcePort && node.extension?.result?.[edge.sourcePort];
     const value = kind === "text"
       ? pythonStrip(node.extension ? output || "" : node.text)
@@ -151,6 +153,24 @@ function canvasVisualPrompt(raw: string, node: CanvasNode) {
 
 type CanvasVisualBase = Awaited<ReturnType<typeof resolveCanvasVisualBase>>;
 
+export function canvasTailReferences(node: CanvasNode, refs: string[]) {
+  const { h3, h3_refs } = node.params;
+  const frameRefs = node.generation_mode === "first_last_frame"
+    ? [h3?.first_frame, h3?.last_frame].filter((id): id is string => Boolean(id))
+    : node.generation_mode === "omni_ref" ? h3_refs : [];
+  return [...refs, ...frameRefs];
+}
+
+export function canvasWithTailFrame(base: CanvasVisualBase, frame: string): CanvasVisualBase {
+  if (base.rule?.nativeH3) {
+    return {
+      ...base,
+      native: { ...(base.native ?? { last_frame: null, video_audio: [] }), mode: "frames", first_frame: frame },
+    };
+  }
+  return base.refs.includes(frame) ? base : { ...base, refs: [frame, ...base.refs] };
+}
+
 export async function resolveCanvasVisualBase(
   sql: Sql,
   projectId: string,
@@ -169,7 +189,9 @@ export async function resolveCanvasVisualBase(
       text.push(value);
       sources.push({ node: source.id, text: value });
     } else {
-      requireValue(value, 409, `参考图片“${source.title || "图片"}”尚未就绪`);
+      const label = { image: "图片", video: "视频", audio: "音频" }[kind];
+      requireValue(value, 409, `参考${label}“${source.title || label}”尚未就绪`);
+      if (source.workbench?.kind === "subject" && pythonStrip(source.prompt)) text.push(pythonStrip(source.prompt));
       if (!refs.includes(value)) refs.push(value);
       sources.push({ node: source.id, media: value });
     }
@@ -201,6 +223,13 @@ export async function resolveCanvasVisualBase(
       native = { ...empty, video_audio: native?.video_audio ?? [], mode: "reference" };
     }
   }
+  if (linked.some(({ kind }) => kind === "video" || kind === "audio")) {
+    requireValue(
+      node.type === "video" && Boolean(rule?.nativeH3) && native?.mode === "reference",
+      400,
+      "当前模型仅支持图片与文本参考，请切换为 MiniMax H3 全能参考或移除音视频连线",
+    );
+  }
   return { prompt, refs, sources, model, rule, native, linked, builtin };
 }
 
@@ -225,6 +254,8 @@ export function canvasVisualPayload(node: CanvasNode, base: CanvasVisualBase, se
       400, "请先移除 H3 参考素材后切换模型生成",
     );
   }
+  if (native?.mode === "reference" || node.generation_mode === "omni_ref")
+    refs = orderedCanvasRefs(refs,node.reference_order);
   const rawExtra =
     node.extra_params &&
     typeof node.extra_params === "object" &&
@@ -352,11 +383,14 @@ export async function resolveDirectorInput(
   ])];
   let referenceMedia: DirectorShotInputs["references"] = [];
   if (mediaToCheck.length) {
+    const packAuthorized = expanded.snapshots.flatMap((s) => s.media);
     const { rows } = await sql.query<{ id: string; mime: string }>(
       `SELECT public_id AS id,mime FROM assets
-       WHERE public_id=ANY($1::text[]) AND workspace_id=$2 AND state='ready'
+       WHERE public_id=ANY($1::text[])
+         AND (workspace_id=$2 OR public_id=ANY($3::text[]))
+         AND state='ready'
        ORDER BY id ${options?.lock ? `FOR SHARE${options.nowaitAssets ? " NOWAIT" : ""}` : ""}`,
-      [mediaToCheck, project.workspace_id],
+      [mediaToCheck, project.workspace_id, packAuthorized],
     );
     requireValue(rows.length === mediaToCheck.length, 409, "有参考素材已删除或不可访问，请重新选择");
     const mediaById = new Map(rows.map((row) => [row.id, row]));

@@ -13,6 +13,7 @@ import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { gpuCanvas } from "@fumiao/plugin-gpu/canvas.js";
 import { OriginalJobs } from "@fumiao/original-api/jobs.js";
+import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { databaseFixture } from "../helpers/database.js";
 
 test("Canvas candidates freeze two plugin tasks, holds and links atomically; retries preserve their original identity and inputs", async () => {
@@ -106,6 +107,59 @@ test("Canvas candidates freeze two plugin tasks, holds and links atomically; ret
   } finally {
     await f.cleanup();
   }
+});
+
+test("Canvas candidates require the confirmed media sequence at admission and replay accepted edits after the source changes", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(f.cleanup);
+  const original = await f.asset("a".repeat(32));
+  const replacement = await f.asset("b".repeat(32));
+  const fixed = await f.asset("c".repeat(32));
+  const pack = await new OriginalPacks(f.p).save(f.admin, {
+    name: "字样参考",
+    purpose: "subject",
+    media: [fixed.public_id],
+  });
+  const project = await f.project([
+    { id: "source", type: "image", x: 0, y: 0 },
+    {
+      id: "edit", type: "image", x: 300, y: 0,
+      prompt: "修改原图的文字", asset_packs: [{ id: pack.id, revision: pack.revision }],
+    },
+  ], [{ id: "e", source: "source", target: "edit" }]);
+  async function publish(publicId: number, assetId: string) {
+    await f.job(publicId, "image", "completed", assetId);
+    await f.link(project, "source", publicId);
+  }
+  function admission() {
+    return one(f.db, `SELECT balance,held,
+      (SELECT count(*) FROM jobs) AS jobs,
+      (SELECT count(*) FROM ledger) AS ledger,
+      (SELECT count(*) FROM outbox) AS outbox,
+      (SELECT count(*) FROM canvas_run_batches) AS receipts
+      FROM wallets WHERE workspace_id=$1`, [f.workspace.id]);
+  }
+  await publish(1001, original.id);
+  const body = f.body({ count: 2 });
+  const confirmed = [original.public_id, fixed.public_id];
+  await publish(1002, replacement.id);
+  assert.equal((await f.canvases.get(f.admin, project)).revision, body.expected_revision);
+  const before = await admission();
+  const submit = (expected_refs: string[]) =>
+    f.runs.candidates(f.admin, project, "edit", { ...body, expected_refs });
+  for (const stale of [confirmed, [fixed.public_id, replacement.public_id], [replacement.public_id], []]) {
+    await assert.rejects(submit(stale), { status: 409 });
+    assert.deepEqual(await admission(), before);
+  }
+  const current = [replacement.public_id, fixed.public_id];
+  const accepted = await submit(current);
+  assert.equal(accepted.ids.length, 2);
+  const jobs = await f.db.query("SELECT original_view FROM jobs WHERE public_id=ANY($1::bigint[])", [accepted.ids]);
+  assert.deepEqual(jobs.rows.map(job => job.original_view.refs), [current, current]);
+  await publish(1003, original.id);
+  const after = await admission();
+  assert.deepEqual(await submit(current), accepted);
+  assert.deepEqual(await admission(), after);
 });
 
 test("An insufficient second candidate or late link failure rolls back jobs, wallet, ledger, events and outbox", async () => {
@@ -392,4 +446,26 @@ test("Listing canvas runs succeeds on blank canvases and partial canvasSubmissio
   } finally {
     await v3.cleanup();
   }
+});
+
+test("native audio nodes use the project's enabled model, incoming text, original receipt and retry scope",async()=>{
+  const f=await canvasRunsFixture();
+  try{
+    const id=await f.project([{id:"script",type:"text",x:0,y:0,text:"节拍"},
+      {id:"sound",type:"audio",x:240,y:0,prompt:"旁白",params:{model:"breeze-tts-2"}}],[{id:"e",source:"script",target:"sound"}]);
+    const body=f.body({max_charge:"2"});
+    await assert.rejects(f.runs.generate(f.member,id,"sound",body),{status:404});
+    await assert.rejects(
+      f.runs.generate(f.admin,id,"sound",f.body({max_charge:"1"})),
+      {status:409},
+    );
+    assert.deepEqual((await f.runs.list(f.admin,id)).runs,[]);
+    assert.equal(Number((await one(f.db,"SELECT held FROM wallets WHERE workspace_id=$1",[f.workspace.id])).held),0);
+    const accepted=await f.runs.generate(f.admin,id,"sound",body);
+    const job=await one(f.db,"SELECT kind,input FROM jobs WHERE public_id=$1",[accepted.id]);
+    assert.equal(job.kind,"audio");assert.equal(job.input.prompt,"节拍\n\n旁白");
+    assert.deepEqual(await f.runs.generate(f.admin,id,"sound",body),{id:accepted.id});
+    const links=(await f.runs.list(f.admin,id)).runs;
+    assert.equal(links.length,1);assert.equal(links[0].canvas_node,"sound");
+  }finally{await f.cleanup()}
 });

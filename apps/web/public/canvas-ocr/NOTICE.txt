@@ -1,0 +1,9 @@
+Tesseract.js and tesseract.js-core 7.0.0 provide the browser worker and LSTM WebAssembly runtimes.
+The original Apache 2.0 license and bundled worker notices are included in 7.0.0/.
+https://github.com/naptha/tesseract.js
+https://github.com/naptha/tesseract.js-core
+
+English and Simplified Chinese models are the unmodified 4.0.0_best_int files from
+@tesseract.js-data/eng and @tesseract.js-data/chi_sim, both version 1.0.0.
+https://github.com/naptha/tessdata
+https://github.com/tesseract-ocr/tessdata_best

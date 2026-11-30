@@ -1,3 +1,4 @@
+import { canvasActions } from "@fumiao/web-compat/canvas-assistant.js";
 import { listedStudioCatalog } from "@fumiao/platform/studio-plugin-profile.js";
 import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
@@ -21,23 +22,27 @@ import {
   type NativeChatSnapshot,
 } from "./chat-billing.js";
 import { snapshotTurnSkills } from "./skills.js";
-import { ChatProviders } from "@fumiao/platform/chat-providers.js";
+import { ChatProviders, preferredOfficialChat } from "@fumiao/platform/chat-providers.js";
 import { chatBytes, chatText, chatJson } from "@fumiao/platform/chat-values.js";
 import {
   pythonStrip,
   pythonWhitespace,
 } from "@fumiao/plugin-sdk/python-values.js";
-import { OriginalIdentity } from "./identity.js";
+import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import {
   chatCreateFields,
   chatRenameFields,
+  chatVideoRetryFields,
   parseChatSend,
   type ChatContextInput,
 } from "./chat-draft.js";
 import { detectBoundCanvasProject, freezeChatTools } from "./chat-tools.js";
 import { chatCanvasContext } from "./chat-canvas.js";
+import { canvasRetryActions } from "./canvas-assistant.js";
+import { OriginalCanvases } from "./canvases.js";
+import { canvasBatchItemUid, canvasBatchRequestHash } from "./batch-precheck.js";
 export type ChatFinish = {
   state: "complete" | "failed" | "stopped" | "interrupted";
   text?: string;
@@ -118,6 +123,51 @@ export class OriginalChats {
         [row.id],
       )
     ).rows;
+    const videoActions = records.flatMap((m) =>
+      m.role === "assistant"
+        ? canvasActions(m.context).filter((a) => a.video)
+        : [],
+    );
+    if (videoActions.length) {
+      const { rows: receipts } = await sql.query(
+        `SELECT root.uid AS root_uid, COALESCE(root.assistant_retry_uid, root.uid) AS uid,
+                attempt.response, d.public_id AS project, u.public_id AS owner
+         FROM canvas_batch_runs root
+         JOIN documents d ON d.id=root.project_id JOIN users u ON u.id=root.owner_id
+         LEFT JOIN canvas_batch_runs attempt ON attempt.owner_id=root.owner_id AND attempt.project_id=root.project_id
+           AND attempt.uid=COALESCE(root.assistant_retry_uid, root.uid) AND attempt.status='completed'
+         WHERE d.workspace_id=$1 AND root.uid=ANY($2::uuid[])`,
+        [row.workspace_id, videoActions.map((action) => action.video!.uid)],
+      );
+      const byCard = new Map(
+        receipts.map((r) => [
+          r.project + ":" + r.owner + ":" + r.root_uid,
+          r,
+        ]),
+      );
+      for (const message of records) {
+        if (message.role !== "assistant") continue;
+        const actions = canvasActions(message.context);
+        for (const action of actions) {
+          const video = action.video;
+          if (!video) continue;
+          const receipt = byCard.get(
+            action.project + ":" + video.owner + ":" + video.uid,
+          );
+          if (!receipt) continue;
+          video.uid = receipt.uid;
+          const result = receipt.response;
+          const job = result?.submitted?.find(
+            (item: { node: string }) => item.node === video.node,
+          );
+          if (job) video.job = job.job_id;
+          else if (Array.isArray(result?.submitted) && result.submitted.length === 0)
+            video.retryReason = result.skipped?.[0]?.reason || "视频未提交";
+        }
+        if (actions.length)
+          message.context = JSON.stringify({ canvas_actions: actions });
+      }
+    }
     return {
       conversation: await this.publicChat(sql, row, actor),
       messages: records.map((m) => ({
@@ -191,6 +241,47 @@ export class OriginalChats {
       );
     });
   }
+  async retryCanvasVideo(actor: OriginalActor, key: string, value: unknown, selected?: string) {
+    const body = parseBody(value, chatVideoRetryFields, true);
+    return this.p.db.transaction(async (sql) => {
+      const workspace = await this.identity.activeWorkspace(sql, actor, selected);
+      const chat = await this.access(sql, actor, key, workspace.id, { lock: true });
+      const message = await one(sql,
+        `SELECT context FROM chat_messages WHERE conversation_id=$1 AND public_id=$2
+           AND role='assistant' AND NOT superseded`, [chat.id, body.message]);
+      const action = message && canvasActions(message.context).find(item =>
+        item.call === body.call && item.video && item.video.node === body.node && item.video.owner === Number(actor.public_id));
+      requireValue(action?.video, 404, "视频确认卡片不存在或无权访问");
+      const video = action.video;
+      const project = await new OriginalCanvases(this.p).project(sql, actor, action.project, true);
+      requireValue(project.workspace_id === workspace.id, 404, "视频确认卡片不存在或无权访问");
+      const batch = (uid: string) => one(sql,
+        `SELECT request_hash, status, response, assistant_retry_uid FROM canvas_batch_runs
+         WHERE owner_id=$1 AND project_id=$2 AND uid=$3`, [actor.id, project.id, uid]);
+      const root = await batch(video.uid);
+      requireValue(root, 409, "只能重试明确未接单的视频请求");
+      const active = root.assistant_retry_uid ?? video.uid;
+      if (body.uid === active) {
+        const attempt = active === video.uid ? root : await batch(active);
+        const requestHash = canvasBatchRequestHash({ node_ids: [video.node], stages: ["video"] });
+        requireValue(attempt?.status === "completed" && attempt.request_hash === requestHash &&
+          Array.isArray(attempt.response?.submitted) && attempt.response.submitted.length === 0,
+        409, "只能重试明确未接单的视频请求");
+        const accepted = await one(sql,
+          `SELECT 1 FROM canvas_job_links WHERE owner_id=$1 AND project_id=$2 AND uid=$3`,
+          [actor.id, project.id, canvasBatchItemUid(active, action.project, video.node, "video")]);
+        requireValue(!accepted, 409, "视频已接单，请查看已有任务");
+        await sql.query(
+          `UPDATE canvas_batch_runs SET assistant_retry_uid=$4 WHERE owner_id=$1 AND project_id=$2 AND uid=$3`,
+          [actor.id, project.id, video.uid, randomUUID()]);
+        await sql.query("UPDATE chat_conversations SET revision=revision+1 WHERE id=$1", [chat.id]);
+      }
+      return {
+        ...(await this.snapshot(sql, await this.access(sql, actor, key, workspace.id), actor)),
+        canvas_revision: Number(project.revision),
+      };
+    });
+  }
   async requireAccess(actor: Actor, key: string, selected?: string) {
     await this.p.db.transaction(async (sql) => {
       await sql.query(
@@ -212,17 +303,19 @@ export class OriginalChats {
   ) {
     const body = parseBody(value, chatCreateFields, true);
     const create = async (sql: Sql) => {
-      const models = await this.models(sql),
-        model = body.model ?? models[0]?.id;
+      const models = await this.models(sql);
+      const workspace = await this.identity.activeWorkspace(sql, actor, selected);
+      const preferred = !body.model && models.some((m) => m.descriptor.default_agent)
+        ? preferredOfficialChat(
+            await new ChatProviders(this.p).read(sql),
+            await new StudioCatalog(this.p.db).effective(sql, workspace.id),
+          )
+        : undefined;
+      const model = body.model ?? preferred ?? models[0]?.id;
       requireValue(
         models.some((m) => m.id === model),
         400,
         "未知对话模型",
-      );
-      const workspace = await this.identity.activeWorkspace(
-        sql,
-        actor,
-        selected,
       );
       await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
         "chat-create:" + workspace.id,
@@ -687,9 +780,15 @@ export class OriginalChats {
         );
       }
       let userMessage: string;
+      let assistantContext = "{}";
       if (body.retry) {
         const last = await retryTarget(sql, chat.id, body.retry);
         userMessage = last.reply_to;
+        const actions = native?.retryActions ?? await canvasRetryActions(sql, chat.id, userMessage);
+        if (actions.length) assistantContext = JSON.stringify({
+          canvas_actions: actions,
+          inherited_canvas_actions: actions.length,
+        });
         await sql.query(
           "UPDATE chat_messages SET superseded=true WHERE id=$1",
           [last.id],
@@ -714,8 +813,8 @@ export class OriginalChats {
       const assistantMessage = (
         await one(
           sql,
-          "INSERT INTO chat_messages(conversation_id,role,state,model,created,reply_to) VALUES($1,'assistant','running',$2,$3,$4) RETURNING id",
-          [chat.id, body.model, stamp, userMessage],
+          "INSERT INTO chat_messages(conversation_id,role,state,model,created,reply_to,context) VALUES($1,'assistant','running',$2,$3,$4,$5) RETURNING id",
+          [chat.id, body.model, stamp, userMessage, assistantContext],
         )
       ).id;
       const common = [

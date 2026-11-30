@@ -241,6 +241,26 @@ test("Studio lists packs in order with a fixed database read count", async (t) =
     reads: 3,
   });
   const first = await f.packs.save(f.admin, f.draft, f.selected);
+  for (const [method, suffix, body] of [
+    ["POST", "", f.draft],
+    ["PUT", `/${first.id}`, { ...f.draft, expected_revision: first.revision }],
+    ["DELETE", `/${first.id}`, undefined],
+    ["POST", `/${first.id}/lock`, {}],
+    ["POST", `/${first.id}/unlock`, {}],
+    ["PUT", `/${first.id}/scope`, { scope: "global" }],
+    ["POST", `/${first.id}/turnaround`, {}],
+  ] as const) {
+    const response = await fetch(endpoint + suffix, {
+      method,
+      headers: {
+        "Content-Type": "application/json", Origin: process.env.PUBLIC_URL || "http://localhost:3000",
+        Cookie: "fm_session=" + token, "X-Workspace-Id": f.selected,
+      },
+      body: body && JSON.stringify(body),
+    });
+    assert.equal(response.status, 410, method + " " + suffix);
+    assert.match((await response.json()).detail, /素材包功能已下线/);
+  }
   const onePack = await list();
   assert.equal(onePack.status, 200);
   assert.deepEqual(onePack.body, { packs: [first], purposes: packPurposes });

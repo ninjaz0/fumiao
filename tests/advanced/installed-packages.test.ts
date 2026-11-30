@@ -563,7 +563,8 @@ test("sandbox chat import freezes the program, requires HTTP and secrets, and re
       undefined,
     );
     const changed = structuredClone(file);
-    changed.version = "2.1.1";
+    const [major, minor, patch] = file.version.split(".").map(Number);
+    changed.version = `${major}.${minor}.${patch + 1}`;
     const chat = changed.manifest!.chat as { sandbox: { program: string } };
     chat.sandbox.program += " ";
     const [installed] = await f.packages.list(f.actor);

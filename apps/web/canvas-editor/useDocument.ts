@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { canvasConflict } from "@fumiao/web-compat/director.js";
+import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
 import { api, ApiError } from "./api";
 import { draftEquals } from "./performance";
-import type { Draft, Project } from "./types";
+import { canvasResolution, type Doc, type Draft, type Project } from "./types";
 const clone = <T>(v: T): T => structuredClone(v);
-type ScriptSaveGuard = { script_id: string; script_revision: number };
+function draftForPersistence(draft: Draft): Draft {
+  let changed = false;
+  const nodes = draft.document.nodes.map((node) => {
+    if (node.tags?.length !== 0 && node.reference_order?.length !== 0) return node;
+    changed = true;
+    const copy = { ...node };
+    if (copy.tags?.length === 0) delete copy.tags;
+    if (copy.reference_order?.length === 0) delete copy.reference_order;
+    return copy;
+  });
+  return changed ? { ...draft, document: { ...draft.document, nodes } } : draft;
+}
+export type ScriptSyncSource = { id: string; revision: number; name: string };
+type ScriptSaveGuard = { script_id: string; script_revision: number; script_name?: string };
+type AssistantUndo = { baseRevision: number; confirmedRevision: number; priorUndo: Draft[]; before?: Draft };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
-  guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision,
+  (guard.script_name !== undefined ||
+    (guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision)),
 );
 export function useDocument(project: Project, userId: number) {
   const [editorId] = useState(() => {
@@ -32,6 +47,11 @@ export function useDocument(project: Project, userId: number) {
       const saved = JSON.parse(localStorage.getItem(key) || "null") as
         | { draft: Draft; revision: number; scriptGuard?: ScriptSaveGuard }
         | null;
+      // Older tabs could cache a provider's display label after switching models.
+      for (const node of saved?.draft?.document?.nodes ?? []) {
+        if (String(node.params?.resolution) === "原生")
+          node.params.resolution = canvasResolution(node.params.resolution);
+      }
       if (
         saved?.draft &&
         saved.draft.document.schemaVersion === 1 &&
@@ -53,6 +73,12 @@ export function useDocument(project: Project, userId: number) {
     serial = useRef(initial.current.dirty ? 1 : 0),
     ack = useRef(0);
   const hasUnsavedChanges = useCallback(() => serial.current !== ack.current, []);
+  // A pointer drag or inline text edit may hold unsaved input outside the document.
+  const localInteractions = useRef(0);
+  const deferRemoteRefresh = useCallback(() => {
+    localInteractions.current++;
+    return () => { localInteractions.current--; };
+  }, []);
   const [status, setStatus] = useState(
     initial.current.conflict
       ? "conflict"
@@ -67,6 +93,7 @@ export function useDocument(project: Project, userId: number) {
   const undo = useRef<Draft[]>([]),
     redo = useRef<Draft[]>([]),
     [historyTick, setHistoryTick] = useState(0);
+  const pendingAssistantUndo = useRef<AssistantUndo | null>(null);
   const [error, setError] = useState(""),
     alive = useRef(true),
     rememberTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -81,7 +108,7 @@ export function useDocument(project: Project, userId: number) {
       } else {
         localStorage.setItem(
           key,
-          JSON.stringify({ revision: revision.current, draft: ref.current, scriptGuard: scriptGuard.current }),
+          JSON.stringify({ revision: revision.current, draft: draftForPersistence(ref.current), scriptGuard: scriptGuard.current }),
         );
       }
       return true;
@@ -102,14 +129,17 @@ export function useDocument(project: Project, userId: number) {
     }, 300);
   }, [remember]);
   const apply = useCallback(
-    (next: Draft, history = true) => {
-      if (draftEquals(ref.current, next)) return;
-      if (history) {
+    (next: Draft, history = true, guard?: ScriptSaveGuard) => {
+      const changed = !draftEquals(ref.current, next);
+      if (!changed && !guard) return;
+      pendingAssistantUndo.current = null;
+      if (changed && history) {
         undo.current.push(clone(ref.current));
         undo.current = undo.current.slice(-80);
         redo.current = [];
         setHistoryTick((n) => n + 1);
       }
+      if (guard) scriptGuard.current = guard;
       ref.current = next;
       serial.current++;
       setValue(next);
@@ -150,22 +180,17 @@ export function useDocument(project: Project, userId: number) {
     },
     [apply, end],
   );
-  const flush = useCallback(async (expectedScriptRevision?: number): Promise<number> => {
-    if (expectedScriptRevision !== undefined && serial.current !== ack.current) {
-      const director = ref.current.document.director;
-      if (!director || director.script_revision !== expectedScriptRevision) throw new Error("本集剧本版本与同步预览不一致");
-      scriptGuard.current = { script_id: director.script_id, script_revision: expectedScriptRevision };
-      remember();
-    }
+  const flush = useCallback(async (): Promise<number> => {
     if (blocked.current) throw new Error("请先处理保存冲突");
     if (busy.current) {
       await busy.current;
       return flush();
     }
     if (serial.current === ack.current) return revision.current;
-    const snapshot = clone(ref.current),
+    const snapshot = clone(draftForPersistence(ref.current)),
       seq = serial.current,
       guard = scriptGuard.current;
+    const source = guardMatchesDraft(guard, snapshot) ? guard : undefined;
     setStatus("saving");
     setError("");
     const work = api<Draft & { revision: number }>(
@@ -173,7 +198,10 @@ export function useDocument(project: Project, userId: number) {
       {
         ...snapshot,
         expected_revision: revision.current,
-        ...(guard && guardMatchesDraft(guard, snapshot) ? { expected_script_revision: guard.script_revision } : {}),
+        ...(source && {
+          expected_script_revision: source.script_revision,
+          ...(source.script_name !== undefined && { expected_script_id: source.script_id }),
+        }),
       },
       "PUT",
     )
@@ -198,11 +226,18 @@ export function useDocument(project: Project, userId: number) {
         return revision.current;
       })
       .catch((e) => {
-        const conflict =
-          e instanceof ApiError && e.status === 409 && e.message === canvasConflict;
-        const saveError = conflict
-          ? new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status)
-          : e;
+        let saveError = e;
+        let conflict = false;
+        if (e instanceof ApiError && e.status === 409) {
+          if (e.message === canvasConflict) {
+            conflict = true;
+            saveError = new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status);
+          } else if (source && e.message === directorScriptConflict) {
+            conflict = true;
+            const script = source.script_name ? `源剧本「${source.script_name}」` : "源剧本";
+            saveError = new ApiError(script + "已更新，旧画布草稿保存在本机。可先下载本地副本，再重新载入画布。", e.status);
+          }
+        }
         if (alive.current) {
           if (conflict) {
             blocked.current = true;
@@ -220,6 +255,17 @@ export function useDocument(project: Project, userId: number) {
     if (serial.current !== ack.current) return flush();
     return revision.current;
   }, [project.id, remember]);
+  const syncScript = useCallback(async (source: ScriptSyncSource, update: (document: Doc) => Doc) => {
+    if (blocked.current) throw new Error("请先处理保存冲突");
+    if (scriptGuard.current) await flush();
+    const current = ref.current;
+    apply({ ...current, document: update(current.document) }, true, {
+      script_id: source.id,
+      script_revision: source.revision,
+      script_name: source.name,
+    });
+    return flush();
+  }, [apply, flush]);
   useEffect(() => {
     if (status !== "dirty") return;
     const timer = setTimeout(() => {
@@ -227,6 +273,55 @@ export function useDocument(project: Project, userId: number) {
     }, 800);
     return () => clearTimeout(timer);
   }, [value, status, historyTick, flush]);
+  const applyRemoteRefresh = useCallback((update: Project) => {
+    // A whole-document undo against the new revision would erase another member's edits.
+    undo.current = [];
+    redo.current = [];
+    const pending = pendingAssistantUndo.current;
+    if (pending) {
+      // The first refresh leaves one snapshot until receipts account for all of its revisions.
+      pending.before ??= clone(ref.current);
+      if (update.revision <= pending.confirmedRevision) undo.current = [...pending.priorUndo, pending.before];
+    }
+    ref.current = { title: update.title, document: update.document };
+    revision.current = update.revision;
+    setHistoryTick((n) => n + 1);
+    setValue(ref.current);
+  }, []);
+  const refreshFromRemote = useCallback(async () => {
+    function canReceive() {
+      return alive.current && !document.hidden && !blocked.current && !busy.current &&
+        !gesture.current && !localInteractions.current && serial.current === ack.current;
+    }
+    if (!canReceive()) return;
+    const started = serial.current, version = revision.current;
+    try {
+      const update = await api<Project | {revision:number}>(
+        `/api/canvases/${project.id}/changes?since=${version}`,
+      );
+      if (!canReceive() || started !== serial.current || version !== revision.current ||
+          !("document" in update) || update.revision <= version) return;
+      applyRemoteRefresh(update);
+    } catch {
+      // Keep the last confirmed revision offline and resume on the next tick or focus.
+    }
+  }, [project.id, applyRemoteRefresh]);
+  useEffect(() => {
+    let fetching = false;
+    const check = () => {
+      if (fetching) return;
+      fetching = true;
+      void refreshFromRemote().finally(() => { fetching = false; });
+    };
+    const interval = window.setInterval(check, 2500);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange",check);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange",check);
+    };
+  }, [refreshFromRemote]);
   useEffect(() => {
     alive.current = true;
     const persistPending = () => {
@@ -260,14 +355,22 @@ export function useDocument(project: Project, userId: number) {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [remember]);
-  const acceptRemote = (result: Project, expectedDraft: string, operation = "采用回答") => {
+  const acceptRemote = (result: Project, expectedDraft: string, operation = "采用回答", assistant?: AssistantUndo) => {
+    if (result.revision <= revision.current) return;
     if (JSON.stringify(ref.current) !== expectedDraft) {
       if (serial.current === ack.current) serial.current++;
       blocked.current = true; setStatus("conflict");
       setError(operation + "期间画布发生了修改，请先处理保存冲突。");
       remember(); throw new Error("画布有新的本地修改，请先处理保存冲突");
     }
-    undo.current.push(clone(ref.current)); redo.current = []; setHistoryTick(n => n + 1);
+    if (assistant) {
+      assistant.before ??= clone(ref.current);
+      undo.current = [...assistant.priorUndo, assistant.before];
+    } else {
+      pendingAssistantUndo.current = null;
+      undo.current.push(clone(ref.current));
+    }
+    redo.current = []; setHistoryTick(n => n + 1);
     revision.current = result.revision; ref.current = {title: result.title, document: result.document};
     setValue(ref.current); serial.current++; ack.current = serial.current; setStatus("saved"); remember();
   };
@@ -277,6 +380,46 @@ export function useDocument(project: Project, userId: number) {
     localStorage.removeItem(key);
     location.reload();
   };
+  const prepareAssistantUndo = (baseRevision: number) => {
+    if (!alive.current || baseRevision !== revision.current || busy.current || blocked.current ||
+        hasUnsavedChanges() || pendingAssistantUndo.current?.baseRevision === baseRevision) return;
+    pendingAssistantUndo.current = { baseRevision, confirmedRevision: baseRevision, priorUndo: undo.current.slice(-79) };
+  };
+  const confirmAssistantUndo = (firstRevision: number, target: number) => {
+    const pending = pendingAssistantUndo.current;
+    if (!pending || firstRevision > pending.baseRevision + 1 || target <= pending.confirmedRevision ||
+        blocked.current || hasUnsavedChanges()) return;
+    pending.confirmedRevision = target;
+    if (!pending.before || target !== revision.current) return;
+    undo.current = [...pending.priorUndo, pending.before];
+    setHistoryTick((n) => n + 1);
+  };
+  const syncAssistantRevision = async (firstRevision: number, target: number) => {
+    if (!alive.current) return;
+    confirmAssistantUndo(firstRevision, target);
+    const version = revision.current;
+    if (target <= version) return;
+    const started = serial.current;
+    const before = JSON.stringify(ref.current);
+    const saved = await api<Project>(`/api/canvases/${project.id}`);
+    if (!alive.current || saved.revision < target || saved.revision <= revision.current || busy.current) return;
+    if (hasUnsavedChanges() || blocked.current) {
+      blocked.current = true;
+      setStatus("conflict");
+      setError("助手已更新画布，本地修改已保留。");
+      remember();
+      throw new Error("助手已更新画布，本地修改已保留。");
+    }
+    if (gesture.current || localInteractions.current) return;
+    // Whole-document undo requires the receipt to account for every revision applied here.
+    if (saved.revision === target && firstRevision <= version + 1 &&
+        revision.current === version && serial.current === started) {
+      const pending = pendingAssistantUndo.current;
+      acceptRemote(saved, before, "助手编辑", pending && pending.confirmedRevision >= target ? pending : undefined);
+    } else {
+      applyRemoteRefresh(saved);
+    }
+  };
   const leave = (url: string) => {
     allowUnload.current = true;
     location.assign(url);
@@ -285,20 +428,26 @@ export function useDocument(project: Project, userId: number) {
     value,
     ref,
     revision,
+    editVersion: serial,
     change,
     begin,
     end,
     travel,
     flush,
+    syncScript,
     remember,
     leave,
     status,
     error,
     reload,
     acceptRemote,
+    refreshFromRemote,
+    prepareAssistantUndo,
+    syncAssistantRevision,
     canUndo: undo.current.length > 0,
     canRedo: redo.current.length > 0,
     dirty: hasUnsavedChanges(),
     hasUnsavedChanges,
+    deferRemoteRefresh,
   };
 }

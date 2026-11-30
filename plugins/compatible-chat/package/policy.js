@@ -6,6 +6,7 @@ import {
 } from "@fumiao/plugin-chat/policy.js";
 import { pythonJsonText } from "@fumiao/plugin-sdk/json.js";
 import { pythonStrip, pythonTruthy } from "@fumiao/plugin-sdk/python-values.js";
+import { responsesEvent, responsesRequest, responsesTitle, solModel } from "./responses.js";
 
 // QuickJS lacks the JSON.parse reviver's source argument. This parallel tree
 // keeps each numeric token's spelling, including values beyond 2^53 and 1.0.
@@ -38,6 +39,7 @@ function numberSources(text) {
 export default {
   request(kind, input) {
     if (kind === "probe") return { path: "models" };
+    if (input.model === solModel) return responsesRequest(kind, input);
     const request = { ...input, config: { provider: input.provider } };
     return {
       path: "chat/completions",
@@ -50,7 +52,7 @@ export default {
           : chatTitlePayload(request),
     };
   },
-  event(line) {
+  event(line, model) {
     if (!line.startsWith("data:")) return { type: "skip" };
     const data = pythonStrip(line.slice(5));
     if (data === "[DONE]") return { type: "done" };
@@ -62,6 +64,7 @@ export default {
       return { type: "error", code: "format" };
     }
     record(item);
+    if (model === solModel) return responsesEvent(item, sources);
     if (pythonTruthy(item.error)) return { type: "error", code: "upstream" };
     const choices = pythonTruthy(item.choices) ? item.choices : [];
     if (!Array.isArray(choices)) throw Error("Invalid choices");
@@ -93,8 +96,9 @@ export default {
       ...(delta.tool_calls == null ? {} : { toolCalls: delta.tool_calls }),
     };
   },
-  title(body) {
-    return chatTitleResult(pythonJsonText(body));
+  title(body, model) {
+    const parsed = pythonJsonText(body);
+    return model === solModel ? responsesTitle(parsed) : chatTitleResult(parsed);
   },
   probe(body, models) {
     const root = record(pythonJsonText(body));
