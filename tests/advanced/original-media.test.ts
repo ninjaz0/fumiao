@@ -700,6 +700,39 @@ test("the clip deadline aborts a paused output and releases its temporary file a
     await finished;
   }
 
+  await t.test("a client that closes during access checks never starts loading the clip", async (t) => {
+    const checking = deferred();
+    const resume = deferred();
+    const resource = f.media.resource.bind(f.media);
+    t.mock.method(f.media, "resource", async (...args: Parameters<typeof resource>) => {
+      checking.resolve();
+      await resume.promise;
+      return resource(...args);
+    }, { times: 1 });
+    const reads = t.mock.method(f.p.storage, "stream");
+    const output = new Writable({
+      write(_chunk, _encoding, done) { done(); },
+    });
+    const editing = send(output).then(() => null, (error: unknown) => error);
+    try {
+      await Promise.race([checking.promise, editing.then(error => {
+        throw error ?? new Error("Expected a pending permission check");
+      })]);
+      const closed = once(output, "close");
+      output.destroy();
+      await closed;
+      resume.resolve();
+      const outcome = await editing;
+      assert.equal(reads.mock.callCount(), 0, "a disconnected request must not fetch source media");
+      assert.ok(outcome instanceof Error);
+      assert.equal(outcome.name, "AbortError");
+    } finally {
+      resume.resolve();
+      output.destroy();
+      await editing;
+    }
+  });
+
   await Promise.all([0, 1].map(async () => {
     let bytes = 0;
     await send(new Writable({

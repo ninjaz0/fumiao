@@ -99,28 +99,39 @@ export class OriginalMedia {
     requireValue(false, 404, "内容不存在或无权访问");
     return asset;
   }
-  async editClip(user:Actor, key:string, selected:string|undefined, body:unknown, req:Request, res:Response) {
-    const workspace=await this.identity.activeWorkspace(this.p.db,user,selected);
-    const asset=await this.resource(this.p.db,user,key,workspace.id);
-    requireValue(/^(audio|video)\//.test(asset.mime),400,"请选择音频或视频素材");
-    const controller=new AbortController();
+  async editClip(user: Actor, key: string, selected: string | undefined, body: unknown, req: Request, res: Response) {
+    const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
-    const cancel=()=>{if(!res.writableEnded)controller.abort();};
-    req.once("aborted",cancel);
-    res.once("close",cancel);
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    req.once("aborted", cancel);
+    res.once("close", cancel);
     try {
-      await renderCanvasMedia(this.p.storage,{object_key:asset.object_key,size:Number(asset.size)},body,
-        signal,async(path,mime,size)=>{
+      if (req.aborted || res.destroyed) controller.abort();
+      signal.throwIfAborted();
+      const workspace = await this.identity.activeWorkspace(this.p.db, user, selected);
+      signal.throwIfAborted();
+      const asset = await this.resource(this.p.db, user, key, workspace.id);
+      signal.throwIfAborted();
+      requireValue(/^(audio|video)\//.test(asset.mime), 400, "请选择音频或视频素材");
+      await renderCanvasMedia(
+        this.p.storage, { object_key: asset.object_key, size: Number(asset.size) }, body, signal,
+        async (path, mime, size) => {
           signal.throwIfAborted();
-          await this.identity.activeWorkspace(this.p.db,user,selected);
-          await this.resource(this.p.db,user,key,workspace.id);
+          await this.identity.activeWorkspace(this.p.db, user, selected);
           signal.throwIfAborted();
-          res.status(200).set({"Content-Type":mime,"Content-Length":String(size),"Cache-Control":"private, no-store"});
-          await pipeline(createReadStream(path),res,{signal});
-        });
+          await this.resource(this.p.db, user, key, workspace.id);
+          signal.throwIfAborted();
+          res.status(200).set({
+            "Content-Type": mime,
+            "Content-Length": String(size),
+            "Cache-Control": "private, no-store",
+          });
+          await pipeline(createReadStream(path), res, { signal });
+        },
+      );
     } finally {
-      req.off("aborted",cancel);
-      res.off("close",cancel);
+      req.off("aborted", cancel);
+      res.off("close", cancel);
     }
   }
   async serve(
