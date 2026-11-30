@@ -2514,7 +2514,8 @@ export function CanvasWorkspace({
       placeDerived(source,fg,size,source.title.slice(0,70)+" · 主体");
     } else {
       const graph=doc.ref.current.document;
-      const scale=Math.min(320/size.width,260/size.height),w=Math.max(80,Math.round(size.width*scale)),h=Math.max(80,Math.round(size.height*scale));
+      const scale = Math.min(320 / size.width, 260 / size.height);
+      const { width: w, height: h } = mediaNodeSize(size.width * scale, size.height * scale, 320);
       const origin=freePosition(graph.nodes,source.x+source.width+100,source.y,w*2+120,h*2+50);
       const images=[bg,fg].map((a,i)=>({...newNode("image",origin.x,origin.y+i*(h+50),1),
         title:source.title.slice(0,70)+(i===0?" · 背景":" · 主体"),media_id:a.id,use_media:true,width:w,height:h}));
@@ -3817,7 +3818,7 @@ export function CanvasWorkspace({
               i +
               1,
           ),
-          title: a.title,
+          title: [...a.title].slice(0, 80).join(""),
           media_id: a.id,
           width: 360,
           height,

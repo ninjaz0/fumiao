@@ -144,7 +144,7 @@ export class OriginalUploads {
         workspace.id,
       );
       requireValue(
-        asset.original_kind === "video",
+        asset.original_kind === "video" || asset.original_kind === "ref_video",
         404,
         "内容不存在或无权访问",
       );

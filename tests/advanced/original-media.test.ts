@@ -739,6 +739,33 @@ test("private animated posters download a complete looping GIF with the video's 
   }
   const records = await one(f.db, "SELECT (SELECT count(*)::int FROM assets) AS assets,(SELECT count(*)::int FROM jobs) AS jobs");
   assert.deepEqual(records, { assets: 3, jobs: 0 });
+  await t.test("authorized uploaded-video frame provenance", async () => {
+    const imageFrame = await sharp({ create: { width: 16, height: 24, channels: 3, background: "#f00" } }).jpeg().toBuffer();
+    const saveFrame = (source: string, auth = headers) => forward(
+      new Request("http://studio.test/api/assets", {
+        method: "POST",
+        headers: {
+          ...auth,
+          "Content-Type": "image/jpeg",
+          "X-Frame-Source": source,
+          "X-Frame-Time": "0.5",
+        },
+        body: new Uint8Array(imageFrame),
+      }),
+      base,
+    );
+    assert.equal((await saveFrame(id, { ...headers, "X-Workspace-Id": String(team.public_id) })).status, 404);
+    const savedFrame = await saveFrame(id);
+    assert.equal(savedFrame.status, 200);
+    const { id: frameId } = await savedFrame.json();
+    const provenance = await one(f.db,
+      "SELECT p.source_public_id, p.frame_seconds FROM asset_provenance p JOIN assets a ON a.id=p.asset_id WHERE a.public_id=$1",
+      [frameId],
+    );
+    assert.equal(provenance.source_public_id, id);
+    assert.equal(Number(provenance.frame_seconds), 0.5);
+    assert.equal((await saveFrame(frameId)).status, 404);
+  });
 });
 
 test("fusion exports accept large private PNGs through the gateway and preserve normal upload limits", async () => {

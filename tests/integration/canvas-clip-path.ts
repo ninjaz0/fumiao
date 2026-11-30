@@ -20,6 +20,7 @@ export async function verifyCanvasClip(
   const temp = await mkdtemp(join(tmpdir(), "canvas-clip-"));
   const headers = { Origin: origin, "X-Workspace-Id": String(workspace) };
   const api = context.request;
+  const originalName = "🎬".repeat(81) + "-原文件.mp4";
   try {
     const source = join(temp, "source.mp4");
     execFileSync("ffmpeg", [
@@ -54,7 +55,7 @@ export async function verifyCanvasClip(
     const upload = await api.post("/api/assets?kind=video", {
       headers: {
         ...headers,
-        "X-File-Name": "clip.mp4",
+        "X-File-Name": encodeURIComponent(originalName),
         "Content-Type": "video/mp4",
       },
       data: await readFile(source),
@@ -256,7 +257,8 @@ export async function verifyCanvasClip(
     const extend = page.getByRole("button", { name: "视频延长", exact: true });
     if (await extend.isEnabled()) {
       await extend.click();
-      const player = page.locator(".cv-dialog video").last();
+      const preview = page.getByRole("dialog", { name: node.title, exact: true });
+      const player = preview.locator("video");
       await expect
         .poll(() =>
           player.evaluate(
@@ -265,15 +267,31 @@ export async function verifyCanvasClip(
           ),
         )
         .toBe(true);
-      await page.keyboard.press("Escape");
+      const uploadedFrame = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/assets" &&
+        response.request().method() === "POST" &&
+        response.request().headers()["x-frame-source"] === id,
+      );
+      await preview.getByRole("button", { name: /用作.*下一镜头首帧/ }).click();
+      const receipt = await uploadedFrame;
+      assert.equal(receipt.status(), 200, await receipt.text());
+      const { id: frameMedia } = await receipt.json();
+      await expect(preview).toHaveCount(0);
+      await expect.poll(async () => {
+        const { document } = await read();
+        const frame = document.nodes.find((n) => n.media_id === frameMedia);
+        const next = document.nodes.find((n) => n.title === "下一镜头");
+        return document.edges.some((edge) => edge.source === frame?.id && edge.target === next?.id);
+      }).toBe(true);
+      console.log("PASS uploaded video continuation saves the selected frame and links it to the next shot");
       await pickFilm();
-    } else {
-      await page.getByRole("button",{name:"更多工具",exact:true}).click();
     }
     const reshootButton = page.getByRole("button", {
       name: "局部重拍",
       exact: true,
     });
+    if (!(await reshootButton.isVisible()))
+      await page.getByRole("button", { name: "更多工具", exact: true }).click();
     if (await reshootButton.isEnabled()) {
       await reshootButton.click();
       const retake = page.getByRole("dialog", {
@@ -493,6 +511,18 @@ export async function verifyCanvasClip(
     const gifInfo = JSON.parse(execFileSync("ffprobe", ["-v","error","-show_entries","stream=codec_name,width,height,nb_frames","-of","json",filename], { encoding: "utf8" }));
     assert.deepEqual([gifInfo.streams[0].codec_name, gifInfo.streams[0].width, gifInfo.streams[0].height], ["gif", 120, 120]);
     assert.ok(Number(gifInfo.streams[0].nb_frames) > 1);
+    const existing = new Set((await read()).document.nodes.map((n) => n.id));
+    await page.getByRole("button", { name: "资产管理", exact: true }).click();
+    const manager = page.getByRole("complementary", { name: "资产管理" });
+    await manager.getByRole("tab", { name: "全部资产" }).click();
+    await manager.getByRole("searchbox", { name: "搜索资产" }).fill(originalName);
+    await manager.getByRole("button", { name: originalName + "的操作", exact: true }).click();
+    await manager.getByRole("menuitem", { name: "添加到画布" }).click();
+    await expect.poll(async () => {
+      const document = (await read()).document;
+      return document.nodes.find((n) => !existing.has(n.id) && n.media_id === id)?.title;
+    }).toBe("🎬".repeat(80));
+    console.log("PASS asset manager preserves the filename and saves a valid 80-character canvas title");
     console.log("PASS animated poster loop and private multi-frame GIF download at the source image aspect ratio");
     console.log(
       "PASS private video edits, multi-segment reverse, rotated pixels, speed, extracted audio, positioned timeline tracks and timed subtitles in the rendered MP4",

@@ -1179,30 +1179,36 @@ try {
         const response=await context.request.get(`/api/canvases/${newCanvasId}`,{headers});
         return (await response.json()).title;
       }).toBe("海岸片场 · 初稿");
-      let releaseRevision: (() => void) | undefined;
+      await expect(page.locator(".save-state")).toHaveText("已保存");
       const projectUrl = `/api/canvases/${newCanvasId}`;
-      await page.route(
-        "**" + projectUrl,
-        async (route) => {
-          const response = await route.fetch();
-          await new Promise<void>((resolve) => {
-            releaseRevision = resolve;
-          });
-          await route.fulfill({ response });
-        },
-        { times: 1 },
-      );
-      await rename();
-      await expect
-        .poll(() => Boolean(releaseRevision), { timeout: 20000 })
-        .toBe(true);
+      const pollingUrl = "**" + projectUrl + "/changes?*";
+      await page.route(pollingUrl, async (route) => {
+        const since = new URL(route.request().url()).searchParams.get("since");
+        await route.fulfill({ json: { revision: Number(since) } });
+      });
+      let releaseRevision!: () => void;
+      const pendingRevision = new Promise<void>((resolve) => { releaseRevision = resolve; });
+      let readRevision = false;
+      await page.route("**" + projectUrl, async (route) => {
+        const response = await route.fetch();
+        if (!readRevision && response.ok() && (await response.json()).title === "海岸片场") {
+          readRevision = true;
+          await pendingRevision;
+        }
+        await route.fulfill({ response });
+      });
       try {
+        await rename();
+        await expect.poll(() => readRevision, { timeout: 20000 }).toBe(true);
         await title.fill("正在编辑的海岸片场");
+        releaseRevision();
+        await expect(page.locator(".save-state")).toHaveText("保存冲突");
       } finally {
-        releaseRevision!();
+        releaseRevision();
+        await page.unroute(pollingUrl);
       }
-      await expect(page.locator(".save-state")).toHaveText("保存冲突");
       await expect(title).toHaveValue("正在编辑的海岸片场");
+      await page.unroute("**" + projectUrl);
       await page.reload();
       await expect(title).toHaveValue("正在编辑的海岸片场");
       await expect(page.locator(".save-state")).toHaveText("保存冲突");

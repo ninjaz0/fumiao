@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import sharp from "sharp";
 import {verifyGuidedImage} from "./canvas-finished-image-path.js";
 import { verifyLargeColorGrade } from "./canvas-color-grade-path.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
@@ -143,4 +144,51 @@ export async function verifyCanvasCutout(
   );
   await verifyGuidedImage(page, origin, workspace, p.id, source);
   await verifyLargeColorGrade(page, origin, workspace);
+  await verifyLayerSizes(page, origin, workspace);
+}
+
+export async function verifyLayerSizes(page: Page, origin: string, workspace: number) {
+  const headers = { Origin: origin, "X-Workspace-Id": String(workspace) };
+  const api = page.request;
+  for (const [width, height] of [[1080, 1920], [1920, 480]]) {
+    const image = await sharp({ create: { width, height, channels: 3, background: "#245580" } }).png().toBuffer();
+    const upload = await api.post("/api/assets", {
+      headers: { ...headers, "Content-Type": "image/png" }, data: image,
+    });
+    assert.equal(upload.status(), 200);
+    const { id: media } = await upload.json();
+    const title = `图层 ${width}×${height}`;
+    const project: Project = await (await api.post("/api/canvases", { headers, data: { title } })).json();
+    const source = { ...newNode("image", 0, 0, 1), id: "split-image", title, media_id: media, use_media: true };
+    const path = "/api/canvases/" + project.id;
+    const saved = await api.put(path + "/document", {
+      headers,
+      data: {
+        title, expected_revision: project.revision,
+        document: { schemaVersion: 1, nodes: [source], edges: [] },
+      },
+    });
+    assert.equal(saved.status(), 200);
+    await page.goto("/canvas/" + project.id + "?workspace=" + workspace);
+    await page.locator('[data-id="split-image"]').click({ position: { x: 24, y: 20 } });
+    await page.getByRole("button", { name: "图层分离", exact: true }).click();
+    const cutout = page.getByRole("dialog", { name: "图层分离", exact: true });
+    await cutout.getByRole("button", { name: "补选", exact: true }).click();
+    const mask = cutout.getByLabel("主体选区");
+    const previewWidth = Math.round(width * Math.min(1, 960 / Math.max(width, height)));
+    await expect(mask).toHaveJSProperty("width", previewWidth);
+    await mask.click();
+    await cutout.getByRole("button", { name: "保存主体与背景图层" }).click();
+    const layers = page.getByRole("dialog", { name: "图层编辑", exact: true });
+    await layers.getByRole("button", { name: "返回画布" }).click();
+    const read = async (): Promise<Project> => (await api.get(path, { headers })).json();
+    await expect.poll(async () => (await read()).document.nodes.length).toBe(4);
+    const { document } = await read();
+    const outputs = document.nodes.filter((n) => n.id !== source.id && n.media_id);
+    assert.equal(outputs.length, 2);
+    assert.ok(outputs.every((n) => n.width >= 160 && n.height >= 100));
+    await page.reload();
+    await expect(page.locator('[data-id="split-image"]')).toBeVisible();
+  }
+  console.log("PASS portrait and ultra-wide background and foreground layers save and reload with valid canvas node sizes");
 }
