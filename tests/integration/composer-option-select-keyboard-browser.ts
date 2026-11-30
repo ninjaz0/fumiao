@@ -409,6 +409,7 @@ test(
       };
       await select("光影", "不限定", "黄金时刻");
       await remoteUpdate({ lens: "85mm人像" });
+      await expect(dialog.getByRole("button", { name: "导演参数-焦段：85mm人像" })).toBeVisible();
       await dialog.getByRole("button", { name: "应用" }).click();
       await expect(dialog).toHaveCount(0);
       assert.deepEqual(JSON.parse((await saved.textContent())!), {
@@ -432,6 +433,30 @@ test(
         shot_size: "特写", mood: "复古胶片", lighting: "历史光影", lens: "85mm人像",
       });
       await expect(changes).toHaveText("3");
+
+      await trigger.click();
+      await select("光影", "历史光影", "自然日光");
+      await remoteUpdate({ lighting: "暖光草案" });
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("暖光草案");
+      await select("光影", "自然日光", "历史光影");
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(saved).toContainText("历史光影");
+      await expect(changes).toHaveText("4");
+
+      await trigger.click();
+      await select("光影", "历史光影", "黄金时刻");
+      await remoteUpdate({ lighting: "夜间补光" });
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("夜间补光");
+      await dialog.getByRole("button", { name: "重置" }).click();
+      const apply = dialog.getByRole("button", { name: "应用" });
+      await expect(apply).toBeFocused();
+      await apply.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(saved).toHaveText("null");
+      await expect(changes).toHaveText("5");
     } finally {
       try {
         await browser?.close();

@@ -1025,7 +1025,7 @@ export function CanvasWorkspace({
     layout: "2x2" | "3x3";
   } | null>(null);
   const splittingGrid = useRef(false);
-  const [showCinePanel, setShowCinePanel] = useState(false);
+  const [cinePanelNodeId, setCinePanelNodeId] = useState<string | null>(null);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
   const [surface, setSurface] = useState<"canvas" | "document">("canvas");
   const [scriptWorkspaceMounted, setScriptWorkspaceMounted] = useState(false);
@@ -1254,9 +1254,6 @@ export function CanvasWorkspace({
   const imagesEnabled = Object.keys(studio.images.models || {}).some(availableModel);
   const rawModelChoices = Object.entries(single?.type==='image' ? studio.images.models || {} : studio.video_models || {}).filter(([model])=>availableModel(model));
   const requestedModel = single?.params.model || (single?.type === 'image' ? (defaultImageModel || 'gpt-image-2.6-sunburst') : defaultVideoModel);
-  useEffect(() => {
-    setShowCinePanel(false);
-  }, [single?.id]);
   const published = (model: string) => Boolean(studio.pricing?.published?.some(entry => entry.model === model && entry.price.kind !== "chat"));
   const selectedModel = published(requestedModel) || rawModelChoices.some(([id])=>id===requestedModel) ? requestedModel : FlowPicker.resolve(studio.model_catalog,requestedModel,availableModel,single?.params) || rawModelChoices[0]?.[0] || '';
   const modelChoices = FlowPicker.grouped(Object.fromEntries(rawModelChoices),studio.model_catalog,availableModel,selectedModel,single?.params);
@@ -3640,6 +3637,7 @@ export function CanvasWorkspace({
   };
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog.fm-cine-panel[open]")) return;
       if (activeAudioEdit.current && e.key === "Escape" && !menu) {
         e.preventDefault();
         closeAudioEdit();
@@ -4314,6 +4312,12 @@ export function CanvasWorkspace({
   const openCredits = () => void closeAndLeave("/studio?settings=credits");
   const showComposer =
     single && !single.workbench && ["image", "video"].includes(single.type) && !editing && !guided;
+  const showCinePanel = cinePanelNodeId !== null && cinePanelNodeId === single?.id;
+  useEffect(() => {
+    if (cinePanelNodeId && (!showComposer || !showCinePanel || surface !== "canvas")) {
+      setCinePanelNodeId(null);
+    }
+  }, [cinePanelNodeId, showComposer, showCinePanel, surface]);
   const composerOpen = !guided && isCanvasComposerOpen(single, editing);
   const selectionToolbarOpen = !guided && hasCanvasSelectionToolbar(single, editing);
   const mobileMiniMap = windowSize.w <= 760 && composerOpen;
@@ -5359,7 +5363,7 @@ export function CanvasWorkspace({
                   aria-expanded={showCinePanel}
                   onClick={(event) => {
                     event.currentTarget.focus({ preventScroll: true });
-                    setShowCinePanel(true);
+                    setCinePanelNodeId(single.id);
                   }}
                 >
                   <Clapperboard size={14} />
@@ -5393,7 +5397,7 @@ export function CanvasWorkspace({
               key={single.id}
               value={single.cinematography}
               onChange={(cinematography) => edit(single.id, { cinematography })}
-              onClose={() => setShowCinePanel(false)}
+              onClose={() => setCinePanelNodeId(null)}
             />
           )}
           {h3Native?<H3Prompt

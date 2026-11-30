@@ -10,6 +10,9 @@ import { CinematographyPreview } from "./CinematographyPreview";
 import { OptionSelect } from "./OptionSelect";
 import type { CinematographySpec } from "./types";
 
+type CinematographyField = keyof CinematographySpec;
+type FieldEdits = Partial<Record<CinematographyField, { before: string; after: string }>>;
+
 export function CinematographyPanel({
   value,
   onChange,
@@ -20,10 +23,20 @@ export function CinematographyPanel({
   onClose: () => void;
 }) {
   const [initial] = useState(value ?? null);
-  const [draft, setDraft] = useState(initial);
-  const [conflict, setConflict] = useState("");
+  const [edits, setEdits] = useState<FieldEdits>({});
+  const [conflicts, setConflicts] = useState<CinematographySpec>({});
+  const saved = value ?? null;
+  const savedValue = (key: CinematographyField) => saved?.[key]?.trim() ?? "";
+  let draft = saved;
+  for (const { key } of CINEMATOGRAPHY_DIMENSIONS) {
+    const edit = edits[key];
+    if (edit && edit.after !== savedValue(key)) {
+      draft = updateCinematographyField(draft, key, edit.after);
+    }
+  }
   const activeCount = countActiveCinematography(draft);
   const ref = useRef<HTMLDialogElement>(null);
+  const applyButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
   useLayoutEffect(() => {
@@ -33,28 +46,47 @@ export function CinematographyPanel({
   }, []);
 
   function applyDraft() {
-    let next = value ?? null;
-    let changed = false;
-    const conflicts: string[] = [];
-    for (const { key, label } of CINEMATOGRAPHY_DIMENSIONS) {
-      const original = initial?.[key]?.trim() ?? "";
-      const edited = draft?.[key]?.trim() ?? "";
-      const saved = value?.[key]?.trim() ?? "";
-      if (edited === original || edited === saved) continue;
-      if (saved !== original) {
-        conflicts.push(`${label}（${saved || "不限定"}）`);
-        continue;
+    const latestConflicts: CinematographySpec = {};
+    for (const { key } of CINEMATOGRAPHY_DIMENSIONS) {
+      const edit = edits[key];
+      const latest = savedValue(key);
+      if (edit && edit.after !== latest && edit.before !== latest) {
+        latestConflicts[key] = latest;
       }
-      next = updateCinematographyField(next, key, edited);
-      changed = true;
     }
-    if (conflicts.length) {
-      setConflict(`画布已更新${conflicts.join("、")}。你的调整已保留。核对后选回已保存的冲突值，即可应用其他调整。`);
+    if (Object.keys(latestConflicts).length) {
+      setConflicts(latestConflicts);
       return;
     }
-    if (changed) onChange(next);
+    if (draft !== saved) onChange(draft);
     onClose();
   }
+
+  function adjust(key: CinematographyField, after: string) {
+    const latest = savedValue(key);
+    setEdits((previous) => ({
+      ...previous,
+      [key]: {
+        before: conflicts[key] === latest ? latest : (previous[key]?.before ?? latest),
+        after,
+      },
+    }));
+    const remaining = { ...conflicts };
+    delete remaining[key];
+    setConflicts(remaining);
+  }
+
+  function reset() {
+    applyButton.current?.focus({ preventScroll: true });
+    setConflicts({});
+    setEdits(Object.fromEntries(CINEMATOGRAPHY_DIMENSIONS.map(({ key }) => [
+      key, { before: savedValue(key), after: "" },
+    ])));
+  }
+
+  const conflictLabels = CINEMATOGRAPHY_DIMENSIONS.flatMap(({ key, label }) =>
+    conflicts[key] === undefined ? [] : [`${label}（${conflicts[key] || "不限定"}）`],
+  );
 
   return (
     <dialog
@@ -87,10 +119,7 @@ export function CinematographyPanel({
       <div className="fm-cine-grid">
         {CINEMATOGRAPHY_DIMENSIONS.map((dim, index) => {
           const current = draft?.[dim.key]?.trim() ?? "";
-          const saved = value?.[dim.key]?.trim();
-          const options = saved && !dim.options.includes(saved)
-            ? [...dim.options, saved]
-            : dim.options;
+          const options = [...new Set([...dim.options, savedValue(dim.key), current].filter(Boolean))];
           return (
             <OptionSelect
               key={dim.key}
@@ -101,25 +130,23 @@ export function CinematographyPanel({
               active={Boolean(current)}
               direction={index >= 3 ? "up" : "down"}
               options={buildCinematographyOptions(options, initial?.[dim.key])}
-              onChange={(next) => {
-                setConflict("");
-                setDraft((previous) => updateCinematographyField(previous, dim.key, next));
-              }}
+              onChange={(next) => adjust(dim.key, next)}
             />
           );
         })}
       </div>
 
-      {conflict && <p className="error" role="alert">{conflict}</p>}
+      {conflictLabels.length > 0 && (
+        <p className="error" role="alert">
+          画布已更新{conflictLabels.join("、")}。你的调整已保留。请重新选择冲突项，再点击应用。
+        </p>
+      )}
       <div className="fm-cine-footer">
         <button
           type="button"
           className="secondary fm-cine-reset"
           disabled={!activeCount}
-          onClick={() => {
-            setConflict("");
-            setDraft(null);
-          }}
+          onClick={reset}
         >
           <RotateCcw size={14} aria-hidden="true" />
           重置
@@ -129,6 +156,7 @@ export function CinematographyPanel({
             取消
           </button>
           <button
+            ref={applyButton}
             type="button"
             className="primary"
             onClick={applyDraft}
