@@ -189,7 +189,7 @@ test("video URLs use the public signing endpoint without changing other media UR
   assert.equal(video.searchParams.get("X-Amz-Expires"), "300");
   assert.equal(
     video.searchParams.get("response-cache-control"),
-    "private, no-store",
+    "private, max-age=300",
   );
   const image = new URL(
     await storage.downloadUrl("image", { mime: "image/png" }),

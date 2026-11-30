@@ -28,7 +28,7 @@ import {
 } from "@fumiao/plugin-sdk/index.js";
 import { requireValue } from "./security.js";
 import { inspectProviderOutput } from "./provider-output.js";
-import { inspectMedia } from "./media.js";
+import { ensureFastStartMp4, inspectMedia } from "./media.js";
 import { artifactCapacity } from "./capacity.js";
 import { JobTiming } from "./timing.js";
 import {
@@ -1295,6 +1295,11 @@ export class Executor {
       } else
         metadata = await inspectMedia(bytes, job.kind, Boolean(outputPolicy));
       metadata.outputIndex = index;
+      if (job.kind === "video") {
+        bytes = Buffer.from(
+          await ensureFastStartMp4(bytes, metadata.mime, signal),
+        );
+      }
       await artifactCapacity(p.db, p.storage, job.id, bytes.length);
       const id = randomUUID(),
         key = `${job.id}-${index}-${id}`;

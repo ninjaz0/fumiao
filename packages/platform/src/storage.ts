@@ -60,6 +60,7 @@ export interface Storage {
       filename?: string;
       disposition?: ContentDispositionType;
     },
+    nowMs?: number,
   ): Promise<string>;
 }
 export class DiskStorage implements Storage {
@@ -147,10 +148,17 @@ export class DiskStorage implements Storage {
     }
   }
 }
+const MAX_STAT_CACHE_ENTRIES = 4096;
+const SIGNING_WINDOW_MS = 60_000;
+
 export class S3Storage implements Storage {
   client: S3Client;
   private readonly downloadClient?: S3Client;
   private readonly cosEndpoint: boolean;
+  private readonly statCache = new Map<
+    string,
+    { size: number; mime?: string; modified?: number }
+  >();
   constructor(private bucket: string) {
     const endpoint = process.env.S3_ENDPOINT || undefined;
     this.cosEndpoint =
@@ -172,6 +180,7 @@ export class S3Storage implements Storage {
     return this.downloadClient !== undefined;
   }
   async put(key: string, data: Uint8Array, mime: string) {
+    this.statCache.delete(key);
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -180,6 +189,7 @@ export class S3Storage implements Storage {
         ContentType: mime,
       }),
     );
+    this.statCache.delete(key);
   }
   async putFile(key: string, path: string, mime: string, signal?: AbortSignal) {
     await this.uploadFile(key, path, mime, false, signal);
@@ -220,7 +230,9 @@ export class S3Storage implements Storage {
           { step: "build" },
         );
       }
+      this.statCache.delete(key);
       await this.client.send(command, { abortSignal: signal });
+      this.statCache.delete(key);
     } finally {
       body.destroy();
       await file.close();
@@ -233,22 +245,36 @@ export class S3Storage implements Storage {
     return (await result.Body?.transformToByteArray())!;
   }
   async stat(key: string) {
+    const cached = this.statCache.get(key);
+    if (cached) {
+      this.statCache.delete(key);
+      this.statCache.set(key, cached);
+      return cached;
+    }
     const result = await this.client.send(
       new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
     );
-    return {
+    const entry = {
       size: result.ContentLength!,
       mime: result.ContentType,
       modified: result.LastModified
         ? result.LastModified.getTime() / 1000
         : undefined,
     };
+    this.statCache.set(key, entry);
+    if (this.statCache.size > MAX_STAT_CACHE_ENTRIES) {
+      const oldest = this.statCache.keys().next().value;
+      if (oldest !== undefined) this.statCache.delete(oldest);
+    }
+    return entry;
   }
   async remove(key: string, signal?: AbortSignal) {
+    this.statCache.delete(key);
     await this.client.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
       { abortSignal: signal },
     );
+    this.statCache.delete(key);
   }
   async stream(
     key: string,
@@ -273,17 +299,21 @@ export class S3Storage implements Storage {
       filename?: string;
       disposition?: ContentDispositionType;
     },
+    nowMs = Date.now(),
   ) {
     const accelerated = normalizeMediaMime(response?.mime).startsWith("video/")
       ? this.downloadClient
       : undefined;
+    const signingDate = new Date(
+      Math.floor(nowMs / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS,
+    );
     return getSignedUrl(
       accelerated ?? this.client,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
         ...(accelerated || response?.disposition === "inline"
-          ? { ResponseCacheControl: "private, no-store" }
+          ? { ResponseCacheControl: "private, max-age=300" }
           : {}),
         ...(response ? { ResponseContentType: response.mime } : {}),
         ...(response?.filename
@@ -295,7 +325,7 @@ export class S3Storage implements Storage {
             }
           : {}),
       }),
-      { expiresIn: 300 },
+      { expiresIn: 300, signingDate },
     );
   }
 }

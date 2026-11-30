@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { DirectVideo } from "../app/media-playback";
 import {videoSeconds,type Job} from "./types";
 
 function describe(job: Job) {
@@ -81,7 +82,7 @@ export function VideoVersions({ runs, adopted, disabled, onAdopt }: {
               ))}
             </select>
           </label>
-          <video key={job.id} ref={index === 0 ? leftPlayer : rightPlayer} src={"/media/" + job.result + "#t=0.05"}
+          <DirectVideo key={job.id} ref={index === 0 ? leftPlayer : rightPlayer} source={"/media/" + job.result} fragment="#t=0.05"
             controls playsInline muted={index === 1} preload="metadata" />
           <button className={job.id === adopted ? "secondary version-adopt" : "primary version-adopt"}
             disabled={disabled || job.id === adopted}

@@ -849,7 +849,7 @@ test("generated MP4 media serves .mp4 ASCII fallback and UTF-8 filename* for loc
       signedDirect.searchParams.get("response-content-disposition"),
       expectedInline,
     );
-    assert.equal(signedDirect.searchParams.get("response-cache-control"), "private, no-store");
+    assert.equal(signedDirect.searchParams.get("response-cache-control"), "private, max-age=300");
     assert.equal(signedDirect.searchParams.get("X-Amz-Expires"), "300");
 
     const s3Embedded = await fetch(`${base}/media/${key}`, {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, BookOpen, Crosshair, ListVideo, Plus, X } from "lucide-react";
+import { DirectVideo } from "../app/media-playback";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { canvasTailSourceId, directorAdoptionBasis, directorAudioEvidenceMismatch, directorAudioTargets, directorBasis, directorMissingApproval, directorShotIds, directorTargetKey, directorVideoSelection, episodeMaxSeconds, episodeMaxShots, type DirectorAudioInputs, type DirectorShotInputs, type DirectorTarget, type DirectorVideoSelection } from "@fumiao/web-compat/director.js";
 import { Composition } from "./Composition";
@@ -548,7 +549,7 @@ export function DirectorDesk({
                       : savedState?.adoption_basis && inspected ? "本镜分镜或素材已变更，视频待确认"
                       : inspected ? "正在使用画布选定的视频，请确认用于本集" : "正在核对已采用的视频"}
                       {adopted.job && ` · #${adopted.job.id}`}</p>
-                    <video src={`/media/${adopted.media}`} controls playsInline preload="metadata" />
+                    <DirectVideo source={`/media/${adopted.media}`} controls playsInline preload="metadata" />
                     {!adoptionConfirmed && adopted.pin && <button type="button" className="secondary"
                       disabled={pending || !inputs?.adoption_input_basis || Boolean(missingApproval)}
                       onClick={() => adopt(adopted.pin!, true)}>确认沿用已采用视频</button>}
@@ -556,7 +557,7 @@ export function DirectorDesk({
                   </div>}
                   {!adopted?.media && !candidates.length && <p>完成的视频候选会显示在这里。</p>}
                   {candidates.length === 1 && candidates[0].id !== adopted?.job?.id && <div className="fm-director-approved-video">
-                    <video src={`/media/${candidates[0].result}`} controls playsInline preload="metadata" />
+                    <DirectVideo source={`/media/${candidates[0].result}`} controls playsInline preload="metadata" />
                     <button type="button" className="primary"
                       disabled={pending || !storyConfirmed || !materialConfirmed}
                       onClick={() => adopt({ job_id: candidates[0].id })}>采用此视频</button>

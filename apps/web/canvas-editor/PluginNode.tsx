@@ -3,6 +3,7 @@ import type {
   CanvasNodeEntry,
 } from "@fumiao/plugin-sdk/canvas-nodes";
 import { Handle, Position } from "@xyflow/react";
+import { DirectVideo } from "../app/media-playback";
 
 export function PluginNodePorts({
   definition,
@@ -52,9 +53,9 @@ export function PluginNodeOutputs({
         if (p.kind === "audio")
           return <audio key={p.id} src={src} controls aria-label={p.title} />;
         return (
-          <video
+          <DirectVideo
             key={p.id}
-            src={src}
+            source={src}
             preload="metadata"
             controls
             aria-label={p.title}

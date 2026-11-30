@@ -5,11 +5,13 @@ import {
   useState,
   type ComponentProps,
   type PointerEvent,
-  type SyntheticEvent,
 } from "react";
+import { directMediaURL, useMediaPlayback } from "../app/media-playback";
 import { reducedMotion } from "../app/motion";
 import { Icon } from "./Icon";
 import { mediaURL, type Asset } from "./state";
+
+export { useMediaPlayback };
 
 export function useCardClasses(
   saved: boolean,
@@ -92,10 +94,6 @@ export function Download({
   );
 }
 
-function directMediaURL(source: string) {
-  return source + (source.includes("?") ? "&" : "?") + "delivery=direct";
-}
-
 export function MediaImage({
   id,
   variant,
@@ -114,32 +112,6 @@ export function MediaImage({
       }}
     />
   );
-}
-
-export function useMediaPlayback(source: string, fragment = "") {
-  const [fallback, setFallback] = useState<string>();
-  const resume = useRef<{ source: string; time: number; play: boolean }>(undefined);
-  const direct = fallback !== source;
-  return {
-    src: (direct ? directMediaURL(source) : source) + fragment,
-    onError: direct
-      ? ({ currentTarget: media }: SyntheticEvent<HTMLMediaElement>) => {
-          resume.current = {
-            source,
-            time: media.currentTime,
-            play: !media.paused && !media.ended,
-          };
-          setFallback(source);
-        }
-      : undefined,
-    onLoadedMetadata: ({ currentTarget: media }: SyntheticEvent<HTMLMediaElement>) => {
-      const retry = resume.current;
-      if (!retry || retry.source !== source) return;
-      resume.current = undefined;
-      if (retry.time > 0) media.currentTime = Math.min(retry.time, media.duration);
-      if (retry.play) void media.play().catch(() => {});
-    },
-  };
 }
 
 export function MediaAudio({

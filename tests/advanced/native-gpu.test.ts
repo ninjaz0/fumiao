@@ -10,6 +10,7 @@ import { databaseFixture } from "../helpers/database.js";
 import { one } from "@fumiao/platform/db.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
+import { needsMp4FastStart } from "@fumiao/platform/media.js";
 import { GpuGateway } from "@fumiao/platform/gpu.js";
 import { gpuNative } from "@fumiao/plugin-gpu/native.js";
 import { gpuReferences } from "@fumiao/plugin-gpu/references.js";
@@ -542,10 +543,10 @@ test("native completion verifies receipt and actual codecs before publishing, an
     assert.equal(run.valid, false);
     assert.equal(asset.metadata.sampling_steps, 4);
     assert.equal(asset.metadata.fast_mode, true);
-    assert.deepEqual(
-      Buffer.from(await f.p.storage.read(asset.object_key)),
-      bytes,
-    );
+    assert.equal(needsMp4FastStart(bytes, "video/mp4"), true);
+    const stored = Buffer.from(await f.p.storage.read(asset.object_key));
+    assert.equal(needsMp4FastStart(stored, "video/mp4"), false);
+    assert.equal(stored.byteLength, Number(asset.size));
     assert.equal(
       Number((await f.p.wallet(f.admin, f.admin.workspaceId)).held),
       0,

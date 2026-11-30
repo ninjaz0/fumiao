@@ -72,13 +72,21 @@ export function originalUI() {
   }
   return instance;
 }
+export function studioMediaOrigins(
+  raw = process.env.STUDIO_MEDIA_ORIGIN ?? "",
+): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((url) => new URL(url).origin),
+    ),
+  );
+}
 export function originalHeaders(type: string) {
-  const media = (process.env.STUDIO_MEDIA_ORIGIN ?? "")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((url) => new URL(url).origin)
-    .join(" ");
+  const media = studioMediaOrigins().join(" ");
   return new Headers({
     "content-type": type,
     "cache-control": "private, no-store",
