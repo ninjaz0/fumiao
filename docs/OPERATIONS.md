@@ -40,6 +40,26 @@ Studio 内嵌的图片、音频和视频支持浏览器私有缓存。普通刷�
 
 备份包含 PostgreSQL、对象存储、加密密钥和部署配置。定期演练还原，禁止仅备份 Redis。上传后数据库提交失败可能产生未引用媒体对象，清理应以数据库引用核对并保留宽限期；当前未附带自动对象垃圾回收器。
 
+## 从私有磁盘卷切换到腾讯云 COS
+
+创建与服务器同地域的私有桶。迁移目标桶保持关闭版本控制，使 COS 的同键防覆盖条件生效。用独立服务身份授权当前桶的对象读取、元数据查询、写入及删除。把以下配置放在镜像构建目录之外的受限环境文件中，`AWS_ACCESS_KEY_ID` 和 `AWS_SECRET_ACCESS_KEY` 分别使用该身份的 SecretId 和 SecretKey。
+
+```dotenv
+S3_BUCKET=your-bucket-APPID
+S3_ENDPOINT=https://cos.ap-seoul.myqcloud.com
+S3_REGION=ap-seoul
+S3_PATH_STYLE=false
+AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED
+AWS_RESPONSE_CHECKSUM_VALIDATION=WHEN_REQUIRED
+STUDIO_MEDIA_ORIGIN=https://your-bucket-APPID.cos.ap-seoul.myqcloud.com
+```
+
+1. 上线前从生产服务器验证桶的写入、读回、Range、签名下载和匿名拒绝。保持现有 API 与 Worker 使用磁盘。以包含迁移命令的新镜像启动一次性的容器，在该容器提供 `DATABASE_URL`、私有 COS 配置，并只读挂载现有媒体卷到 `MEDIA_DIRECTORY`。运行 `pnpm media:migrate-s3 --copy`。命令读取数据库中的资产、头像、已完成的派生对象及已提交大小和 MIME 的在途暂存对象，按原键和 MIME 发送。它逐个流式比对字节数及 SHA-256，遇到同键不同内容时退出并保留两边文件。
+2. 记录库、卷、运行中的镜像和配置，检查在途任务并暂停 API、调度器、Worker 和 GPU 回传。此时备份 PostgreSQL，保留同一时点的磁盘媒体卷。停写期间重跑 `--copy` 补齐增量，再运行 `pnpm media:migrate-s3 --verify`。核对两份输出的总对象数、视频数、字节数和 `manifestSha256`。校验命令不写桶。遇到缺失、大小或哈希不符时停止切换。
+3. 用同一套 COS 设置启动 API 和 Worker，Web 使用匹配的 `STUDIO_MEDIA_ORIGIN`。先验证旧 URL、退出登录及跨工作区拒绝、Range、视频播放及下载，再验收一次新的媒体写入。保留旧卷和旧镜像。若在重新开放写入前回退，可以还原切换前的存储设置。开放写入后若要改回磁盘，先停写，把新建或修改的 COS 对象按数据库记录反向同步到磁盘，验证原键、大小和 SHA-256 后再切换。回退应用版本和回退存储应分别判断，避免丢失发布后的数据库变更。
+
+若桶已开启 COS 全球加速，可设 `S3_DOWNLOAD_ENDPOINT=https://cos.accelerate.myqcloud.com`，并把 `STUDIO_MEDIA_ORIGIN` 改为 `https://your-bucket-APPID.cos.accelerate.myqcloud.com`。API 会为工作台播放器及视频下载签发有效期 5 分钟的 URL。播放器遇到错误时回到同源路径并恢复播放进度，画布编辑、缩略图和 Worker 仍走地域端点。新桶的默认域名可能以附件方式返回对象，启用前应在目标浏览器验证视频首播、拖动、下载和长会话。COS 全球加速按流量计费。使用备案域名接入中国大陆 CDN 时，需另行配置私有回源和边缘鉴权，并验证缓存遵循工作区权限。
+
 ## 目标栈停写备份与恢复
 
 1. 关闭写入入口，停止 API、调度器和 worker，并停止 GPU 节点回传。记录 PostgreSQL 中待处理任务的状态、上游任务 ID、回执及租约。计划停机时可先排空任务再停进程。

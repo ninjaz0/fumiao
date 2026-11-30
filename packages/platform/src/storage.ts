@@ -7,13 +7,14 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { once } from "node:events";
-import { createReadStream, createWriteStream } from "node:fs";
+import { constants, createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
 import {
   mkdir,
   readFile,
   writeFile,
+  open,
   stat,
   statfs,
   unlink,
@@ -22,6 +23,7 @@ import { join } from "node:path";
 import { DomainError } from "./security.js";
 import {
   contentDisposition,
+  normalizeMediaMime,
   type ContentDispositionType,
 } from "@fumiao/plugin-sdk/media-filename.js";
 /** Convert seconds and nanoseconds separately, preserving source FileResponse validators. */
@@ -50,6 +52,7 @@ export interface Storage {
     signal?: AbortSignal,
   ): Promise<Readable>;
   availableBytes?(): Promise<number>;
+  acceleratedPlayback?: boolean;
   downloadUrl?(
     key: string,
     response?: {
@@ -146,12 +149,27 @@ export class DiskStorage implements Storage {
 }
 export class S3Storage implements Storage {
   client: S3Client;
+  private readonly downloadClient?: S3Client;
+  private readonly cosEndpoint: boolean;
   constructor(private bucket: string) {
-    this.client = new S3Client({
-      endpoint: process.env.S3_ENDPOINT,
+    const endpoint = process.env.S3_ENDPOINT || undefined;
+    this.cosEndpoint =
+      !!endpoint &&
+      /^cos\.[a-z0-9-]+\.myqcloud\.com$/.test(new URL(endpoint).hostname);
+    const config = {
       region: process.env.S3_REGION || "us-east-1",
       forcePathStyle: process.env.S3_PATH_STYLE === "true",
-    });
+    };
+    this.client = new S3Client({ ...config, endpoint });
+    if (process.env.S3_DOWNLOAD_ENDPOINT) {
+      this.downloadClient = new S3Client({
+        ...config,
+        endpoint: process.env.S3_DOWNLOAD_ENDPOINT,
+      });
+    }
+  }
+  get acceleratedPlayback() {
+    return this.downloadClient !== undefined;
   }
   async put(key: string, data: Uint8Array, mime: string) {
     await this.client.send(
@@ -164,22 +182,48 @@ export class S3Storage implements Storage {
     );
   }
   async putFile(key: string, path: string, mime: string, signal?: AbortSignal) {
+    await this.uploadFile(key, path, mime, false, signal);
+  }
+  async putFileIfMissing(key: string, path: string, mime: string) {
+    await this.uploadFile(key, path, mime, true);
+  }
+  private async uploadFile(
+    key: string,
+    path: string,
+    mime: string,
+    createOnly: boolean,
+    signal?: AbortSignal,
+  ) {
     signal?.throwIfAborted();
-    const size = (await stat(path)).size,
-      body = createReadStream(path);
+    const file = await open(
+      path,
+      constants.O_RDONLY | (createOnly ? constants.O_NOFOLLOW : 0),
+    );
+    const body = file.createReadStream();
     try {
-      await this.client.send(
-        new PutObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-          Body: body,
-          ContentLength: size,
-          ContentType: mime,
-        }),
-        { abortSignal: signal },
-      );
+      const command = new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentLength: (await file.stat()).size,
+        ContentType: mime,
+        IfNoneMatch: createOnly && !this.cosEndpoint ? "*" : undefined,
+      });
+      if (createOnly && this.cosEndpoint) {
+        // COS accepts the S3 precondition header without enforcing it.
+        command.middlewareStack.add(
+          (next) => async (args) => {
+            const request = args.request as { headers: Record<string, string> };
+            request.headers["x-cos-forbid-overwrite"] = "true";
+            return next(args);
+          },
+          { step: "build" },
+        );
+      }
+      await this.client.send(command, { abortSignal: signal });
     } finally {
       body.destroy();
+      await file.close();
     }
   }
   async read(key: string) {
@@ -230,11 +274,15 @@ export class S3Storage implements Storage {
       disposition?: ContentDispositionType;
     },
   ) {
+    const accelerated = normalizeMediaMime(response?.mime).startsWith("video/")
+      ? this.downloadClient
+      : undefined;
     return getSignedUrl(
-      this.client,
+      accelerated ?? this.client,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
+        ...(accelerated ? { ResponseCacheControl: "private, no-store" } : {}),
         ...(response ? { ResponseContentType: response.mime } : {}),
         ...(response?.filename
           ? {
