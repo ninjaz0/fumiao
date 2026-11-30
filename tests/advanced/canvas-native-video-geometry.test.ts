@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { renderCanvasMedia } from "@fumiao/platform/canvas-media-edit.js";
+import { DomainError } from "@fumiao/platform/security.js";
 import { DiskStorage } from "@fumiao/platform/storage.js";
 import { mediaCommand, normalizeReference } from "@fumiao/plugin-gpu/reference-media.js";
 
@@ -159,7 +160,7 @@ test("video trim requires a video frame when the audio track sets the container 
       renderCanvasMedia(storage, { object_key: "truncated-body", size: (await stat(truncated)).size }, { output: "video", start: 0, end: 1.8 }, signal, async () => {
         assert.fail("corrupted stream must fail with DomainError");
       }),
-      (err: unknown) => typeof err === "object" && err !== null && "status" in err && Number((err as { status: number }).status) === 400,
+      (err: unknown) => err instanceof DomainError && (err.status === 400 || err.status === 413),
     );
   });
   const delayed = await fixture("delayed-video", "mp4", { videoDelay: 2 });
