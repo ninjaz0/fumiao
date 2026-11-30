@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import sharp from "sharp";
 import { migrate } from "@fumiao/platform/db.js";
+import { GpuGateway } from "@fumiao/platform/gpu.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { sandboxChat } from "@fumiao/platform/sandbox-chat.js";
 import { StudioPackages } from "@fumiao/platform/studio-packages.js";
@@ -25,6 +26,7 @@ import { ChatToolCalls } from "@fumiao/original-api/chat-tools.js";
 import { OriginalChats } from "@fumiao/original-api/chats.js";
 import { resolveCanvasSources } from "@fumiao/original-api/director-inputs.js";
 import { OriginalEstimates } from "@fumiao/original-api/estimate.js";
+import { OriginalGeneration } from "@fumiao/original-api/generation.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { OriginalMedia } from "@fumiao/original-api/media.js";
 import { SESSION_ONLY_OPENAPI_ROUTES } from "@fumiao/original-api/openapi.js";
@@ -409,6 +411,96 @@ test("H3 omni supports global pack images and connected generated video & audio 
   const preparedFiles = submittedJob.input.params.h3_inputs.files;
   assert.equal(preparedFiles.find((x: any) => x.kind === "video")?.fps, 24);
   assert.equal(preparedFiles.find((x: any) => x.kind === "audio")?.suffix, "wav");
+
+  // Execution-layer claim + reference fetch must succeed for cross-workspace global-pack asset
+  const { rows: [gpuConn] } = await f.db.query(
+    "SELECT id FROM connections WHERE plugin_id='gpu' AND enabled=true LIMIT 1",
+  );
+  const gateway = new GpuGateway(f.p);
+  const pair = await gateway.pair(f.admin, { connectionId: String(gpuConn.id) });
+  const workerNode = await gateway.enroll({
+    code: pair.code,
+    name: "global-pack-h3-worker",
+    models: ["MiniMax H3"],
+  });
+  await gateway.heartbeat(workerNode.token, {
+    context: { workflow: "h3-v6", runtime_id: "t1", hardware: "gpu" },
+    queue: { stage: "ready", ready_models: ["MiniMax H3"], video_steps: [4, 20], can_accept: true },
+  });
+  const claimed = (await gateway.claim(workerNode.token)).job!;
+  assert.equal(claimed.id, sub.ids[0]);
+  const fetchedGlobalRef = await gateway.reference(workerNode.token, sub.ids[0], packImgPub);
+  assert.equal(fetchedGlobalRef.public_id, packImgPub);
+
+  // /studio estimate & re-generate ("再次生成") with global-pack image in refs and asset_packs=[]
+  const reEst = await new OriginalEstimates(f.p).read(
+    f.admin,
+    {
+      kind: "video",
+      model: "MiniMax H3",
+      quality: 480,
+      seconds: 5,
+      ratio: "16:9",
+      refs: [vPub, aPub, packImgPub],
+      h3: { mode: "reference", video_audio: [vPub] },
+    },
+    String(f.workspace.public_id),
+  );
+  assert.ok(reEst.duration);
+  const gen = new OriginalGeneration(f.p);
+  const reSubUid = randomUUID();
+  const reSub = await gen.submit(
+    f.admin,
+    {
+      uid: reSubUid,
+      kind: "video",
+      model: "MiniMax H3",
+      prompt: "regenerate global pack shot",
+      ratio: "16:9",
+      quality: 480,
+      seconds: 5,
+      seed: null,
+      parent: null,
+      refs: [vPub, aPub, packImgPub],
+      asset_packs: [],
+      provided: ["seconds"],
+      price_revision: Number(pol.price_revision),
+      h3: { mode: "reference", first_frame: null, last_frame: null, video_audio: [vPub], fast: false },
+    },
+    String(f.workspace.public_id),
+  );
+  assert.ok(reSub.id > 0);
+
+  // Idempotent uid replay after deleting a 30fps H3 ref_video upload must return the existing job
+  const fps30Bytes = makeMp4Bytes({ fps: 30, seconds: 2.5, audio: true });
+  const fps30Asset = await f.p.upload(f.admin, f.workspace.id, fps30Bytes, "video/mp4");
+  await f.db.query("UPDATE assets SET original_kind='ref_video' WHERE id=$1", [fps30Asset.id]);
+  const { rows: [fps30Row] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [fps30Asset.id]);
+  await f.db.query(
+    "INSERT INTO asset_reference_media(asset_id, seconds, fps, has_audio, name) VALUES ($1, 2.5, 30, true, '30fps.mp4') ON CONFLICT (asset_id) DO UPDATE SET fps=30, seconds=2.5, has_audio=true",
+    [fps30Asset.id],
+  );
+  const replayUid = randomUUID();
+  const replayDraft = {
+    uid: replayUid,
+    kind: "video" as const,
+    model: "MiniMax H3",
+    prompt: "30fps replay test",
+    ratio: "16:9" as const,
+    quality: 480 as const,
+    seconds: 5,
+    seed: null,
+    parent: null,
+    refs: [String(fps30Row.public_id)],
+    asset_packs: [],
+    provided: ["seconds"],
+    price_revision: Number(pol.price_revision),
+    h3: { mode: "reference" as const, first_frame: null, last_frame: null, video_audio: [], fast: false },
+  };
+  const first30 = await gen.submit(f.admin, replayDraft, String(f.workspace.public_id));
+  await new OriginalMedia(f.p).remove(f.admin, String(fps30Row.public_id), String(f.workspace.public_id));
+  const replayed30 = await gen.submit(f.admin, replayDraft, String(f.workspace.public_id));
+  assert.equal(replayed30.id, first30.id);
 });
 
 test("surrogate-safe code-point truncation, update_edge port clearing, layerSize cap, and OpenAPI session routes", async (t) => {
@@ -537,7 +629,10 @@ test("migration 063->065 upgrades legacy video action cards, supports multi-atte
   const runs = new OriginalCanvasRuns(f.p);
 
   const canvasId = await f.project(
-    [{ id: "v1", type: "video", title: "重试镜头", x: 0, y: 0, prompt: "rainy neon street" }],
+    [
+      { id: "v1", type: "video", title: "重试镜头", x: 0, y: 0, prompt: "rainy neon street" },
+      { id: "tl_wb", type: "video", title: "时间线", x: 300, y: 0, workbench: { kind: "timeline", ratio: "16:9", tracks: [[], []] } },
+    ],
     [],
     String(f.workspace.public_id),
     f.admin,
@@ -603,6 +698,33 @@ test("migration 063->065 upgrades legacy video action cards, supports multi-atte
   );
   assert.equal(forbiddenWrite.ok, false);
   assert.equal(forbiddenWrite.status, 403);
+
+  // Assistant=true fm_generate_canvas_video on a timeline workbench node must fail with 400
+  await f.db.query(
+    "UPDATE chat_messages SET context = jsonb_set(context, '{canvas_assistant}', 'true'::jsonb) WHERE id = $1",
+    [userMsgId],
+  );
+  const timelineRejected = JSON.parse(
+    await runCanvasChatTool(
+      chatExec,
+      turnId,
+      lease,
+      {
+        name: "fm_generate_canvas_video",
+        description: "",
+        parameters: {},
+        source: "builtin",
+        builtin: "generate_canvas_video",
+        boundProject: canvasId,
+      } as any,
+      "c_tl",
+      { node_id: "tl_wb" },
+      new AbortController().signal,
+    ),
+  );
+  assert.equal(timelineRejected.ok, false);
+  assert.equal(timelineRejected.status, 400);
+
   await f.db.query("UPDATE chat_turns SET state='complete' WHERE id=$1", [turnId]);
 
   // Legacy card (no `attempts` field) + two consecutive skipped batch runs -> two consecutive retryCanvasVideo rotations!

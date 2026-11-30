@@ -14,6 +14,7 @@ import { capacity, JOB_RESERVE } from "@fumiao/platform/capacity.js";
 import { executableJob } from "@fumiao/platform/retired-jobs.js";
 import { expandOriginalPacks, originalTask } from "./generation-inputs.js";
 import { acceptTask, type AcceptTaskMeta } from "@fumiao/platform/accept.js";
+import { enforceAgentPolicyInTx } from "@fumiao/platform/agent-policy.js";
 import {
   ensureH3ReferenceAudioAsset,
   ensureH3ReferenceVideoAsset,
@@ -60,6 +61,21 @@ function verifyConfirmedRefs(meta: SubmissionMeta | undefined, refs: readonly st
   );
 }
 
+async function hasGlobalPackImageRead(sql: Sql, row: Record<string, any>) {
+  if (row.original_kind !== "ref") return false;
+  return Boolean(
+    await one(
+      sql,
+      `SELECT 1 FROM document_assets da
+       JOIN documents d ON d.id=da.document_id
+       JOIN asset_pack_meta m ON m.pack_id=d.id
+       WHERE da.asset_id=$1 AND d.kind='pack' AND NOT d.deleted AND m.scope='global'
+       LIMIT 1`,
+      [row.id],
+    ),
+  );
+}
+
 export class OriginalGeneration {
   constructor(readonly p: Platform) {}
   async parse(kind: OriginalDraft["kind"], value: unknown) {
@@ -90,10 +106,13 @@ export class OriginalGeneration {
   async prewarmH3DerivedVideos(
     user: OriginalActor,
     value: {
+      uid?: string;
       kind: OriginalDraft["kind"];
       model: string;
+      prompt?: string;
       seconds?: number;
       refs: string[];
+      asset_packs?: OriginalDraft["asset_packs"];
       h3?: OriginalDraft["h3"];
     },
     selected?: string,
@@ -104,13 +123,72 @@ export class OriginalGeneration {
       !["", "MiniMax H3"].includes(value.model)
     )
       return;
-    const ids = [...new Set(value.refs.map((id) => id.toLowerCase()))];
-    if (!ids.length) return;
+    const modelId = value.model || "MiniMax H3";
     const workspace = await new OriginalIdentity(this.p).activeWorkspace(
       this.p.db,
       user,
       selected,
     );
+    if (user.tokenId || user.agentAction) {
+      try {
+        await enforceAgentPolicyInTx(this.p.db, String(workspace.id), {
+          approvedProposalId: user.agentAction?.approvedProposalId ?? null,
+        });
+      } catch {
+        return;
+      }
+    }
+    if (value.uid) {
+      const existing = await one(
+        this.p.db,
+        `SELECT id FROM jobs
+         WHERE deleted_at IS NULL
+           AND (original_uid = $1 OR (owner_id = $2 AND catalog_id = $3 AND studio_client_uid = $4))
+         LIMIT 1`,
+        [`${user.public_id}-${value.uid}`, user.id, modelId, value.uid],
+      );
+      if (existing) return;
+    }
+    const catalog = (await new StudioCatalog(this.p.db).catalog(this.p.db))[modelId];
+    if (!catalog) return;
+    if (await hasStudioPackages(this.p.db)) {
+      const pluginAccepts = await one(
+        this.p.db,
+        "SELECT studio_plugin_accepts($1) AS ok",
+        [catalog.plugin_id],
+      );
+      if (!pluginAccepts?.ok) return;
+    }
+    const modelAllowed = await one(
+      this.p.db,
+      "SELECT studio_model_allowed($1,$2) AS allowed",
+      [modelId, workspace.id],
+    );
+    if (!modelAllowed?.allowed) return;
+    let effectiveRefs = value.refs;
+    const packAuthorized = new Set<string>();
+    if (value.asset_packs?.length) {
+      try {
+        const expanded = await expandOriginalPacks(
+          this.p.db,
+          workspace.id,
+          {
+            prompt: value.prompt ?? "",
+            refs: [...value.refs],
+            asset_packs: [...value.asset_packs],
+          } as OriginalDraft,
+          false,
+        );
+        effectiveRefs = expanded.refs;
+        for (const s of expanded.snapshots) {
+          for (const m of s.media) packAuthorized.add(m.toLowerCase());
+        }
+      } catch {
+        return;
+      }
+    }
+    const ids = [...new Set(effectiveRefs.map((id) => id.toLowerCase()))];
+    if (!ids.length) return;
     const { rows } = await this.p.db.query(
       `SELECT a.*, r.seconds, r.fps, r.has_audio, r.name,
               drv.seconds AS drv_seconds, drv.fps AS drv_fps, drv.has_audio AS drv_has_audio
@@ -133,7 +211,7 @@ export class OriginalGeneration {
     const byPub = new Map(rows.map((row) => [String(row.public_id), row]));
     for (const id of ids) {
       const row = byPub.get(id);
-      if (row) {
+      if (row && !packAuthorized.has(id) && !(await hasGlobalPackImageRead(this.p.db, row))) {
         await new OriginalLibrary(this.p).access(
           this.p.db,
           user,
@@ -149,7 +227,7 @@ export class OriginalGeneration {
       video: "video",
       audio: "audio",
     } as const;
-    const items = value.refs.map((rawId) => {
+    const items = effectiveRefs.map((rawId) => {
       const id = rawId.toLowerCase();
       const row = byPub.get(id);
       requireValue(
@@ -434,6 +512,7 @@ export class OriginalGeneration {
             draft,
             !quoting,
             Boolean(meta?.tailParentJobId),
+            new Set(snapshots.flatMap((s) => s.media)),
           );
           requireValue(pythonStrip(draft.prompt), 400, "请输入提示词");
           const binding = await directorBasis({
@@ -593,7 +672,7 @@ export class OriginalGeneration {
           plan.missing.status,
           plan.missing.message,
         );
-        if (!packAuthorizedMedia.has(id)) {
+        if (!packAuthorizedMedia.has(id) && !(await hasGlobalPackImageRead(sql, row))) {
           await new OriginalLibrary(this.p).access(
             sql,
             user,

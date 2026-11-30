@@ -560,7 +560,9 @@ export async function renderCanvasMedia(
       error instanceof Error &&
       (error.message === "Media process failed" ||
         error.message === "Media decoder reported an error" ||
-        error.message === "Media inspection output exceeded limit")
+        error.message === "Media inspection output exceeded limit" ||
+        error.message === "Media probe output exceeds limit" ||
+        error.message === "Media process output exceeds limit")
     )
       throw new DomainError(400, "素材格式不受支持或媒体文件已损坏");
     throw error;

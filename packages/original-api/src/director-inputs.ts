@@ -383,11 +383,14 @@ export async function resolveDirectorInput(
   ])];
   let referenceMedia: DirectorShotInputs["references"] = [];
   if (mediaToCheck.length) {
+    const packAuthorized = expanded.snapshots.flatMap((s) => s.media);
     const { rows } = await sql.query<{ id: string; mime: string }>(
       `SELECT public_id AS id,mime FROM assets
-       WHERE public_id=ANY($1::text[]) AND workspace_id=$2 AND state='ready'
+       WHERE public_id=ANY($1::text[])
+         AND (workspace_id=$2 OR public_id=ANY($3::text[]))
+         AND state='ready'
        ORDER BY id ${options?.lock ? `FOR SHARE${options.nowaitAssets ? " NOWAIT" : ""}` : ""}`,
-      [mediaToCheck, project.workspace_id],
+      [mediaToCheck, project.workspace_id, packAuthorized],
     );
     requireValue(rows.length === mediaToCheck.length, 409, "有参考素材已删除或不可访问，请重新选择");
     const mediaById = new Map(rows.map((row) => [row.id, row]));

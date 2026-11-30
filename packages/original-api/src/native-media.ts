@@ -31,6 +31,7 @@ export async function prepareNativeMedia(
   },
   admission = false,
   pendingTail = false,
+  authorizedPublicIds?: ReadonlySet<string>,
 ) {
   requireValue(
     route.executorVersion === 1 &&
@@ -90,8 +91,20 @@ export async function prepareNativeMedia(
   );
   const assets = (
     await sql.query(
-      `SELECT * FROM assets WHERE workspace_id=$1 AND public_id=ANY($2::text[]) AND state='ready' ORDER BY id ${admission ? "FOR KEY SHARE" : ""}`,
-      [workspace, draft.refs],
+      `SELECT * FROM assets a
+       WHERE a.public_id=ANY($2::text[]) AND a.state='ready'
+         AND (
+           a.workspace_id=$1
+           OR a.public_id=ANY($3::text[])
+           OR (a.original_kind='ref' AND EXISTS (
+             SELECT 1 FROM document_assets da
+             JOIN documents d ON d.id=da.document_id
+             JOIN asset_pack_meta m ON m.pack_id=d.id
+             WHERE da.asset_id=a.id AND d.kind='pack' AND NOT d.deleted AND m.scope='global'
+           ))
+         )
+       ORDER BY a.id ${admission ? "FOR KEY SHARE OF a" : ""}`,
+      [workspace, draft.refs, authorizedPublicIds ? [...authorizedPublicIds] : []],
     )
   ).rows;
   const references: string[] = [];
@@ -133,6 +146,13 @@ export async function acceptNativeMedia(
     409,
     "线路或售价已更新，请确认新报价后重新提交",
   );
+  const packAuthorized = new Set(
+    snapshots.flatMap((s) =>
+      s && typeof s === "object" && Array.isArray((s as { media?: unknown }).media)
+        ? ((s as { media: string[] }).media)
+        : [],
+    ),
+  );
   const prepared = await prepareNativeMedia(
     p,
     sql,
@@ -142,6 +162,7 @@ export async function acceptNativeMedia(
     draft,
     true,
     Boolean(meta?.tailParentJobId),
+    packAuthorized,
   );
   requireValue(
     draft.max_charge === undefined || creditUnits(prepared.amount) <= creditUnits(draft.max_charge),

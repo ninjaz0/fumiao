@@ -317,7 +317,11 @@ export async function runCanvasChatTool(
         action.revision = saved.revision;
       } else {
         const node = doc.nodes.find((n) => n.id === args.node_id);
-        requireValue(node?.type === "video", 400, "请选择当前画布的视频节点");
+        requireValue(
+          node?.type === "video" && !node.workbench,
+          400,
+          "请选择当前画布的视频节点",
+        );
         const previous = actions.find((a) => a.video?.node === node.id);
         if (previous) return toolResult({ ...previous, revision });
         action.video = {

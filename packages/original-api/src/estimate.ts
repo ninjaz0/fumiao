@@ -193,12 +193,27 @@ export class OriginalEstimates {
                   missing.status,
                   missing.message,
                 );
-                await new OriginalLibrary(this.p).access(
-                  sql,
-                  user,
-                  { kind: "asset", row },
-                  workspace.id,
-                );
+                const globalPackRead =
+                  row.original_kind === "ref" &&
+                  Boolean(
+                    await one(
+                      sql,
+                      `SELECT 1 FROM document_assets da
+                       JOIN documents d ON d.id=da.document_id
+                       JOIN asset_pack_meta m ON m.pack_id=d.id
+                       WHERE da.asset_id=$1 AND d.kind='pack' AND NOT d.deleted AND m.scope='global'
+                       LIMIT 1`,
+                      [row.id],
+                    ),
+                  );
+                if (!globalPackRead) {
+                  await new OriginalLibrary(this.p).access(
+                    sql,
+                    user,
+                    { kind: "asset", row },
+                    workspace.id,
+                  );
+                }
                 const rawDuration = Number(row.metadata?.duration);
                 const seconds =
                   row.seconds ??

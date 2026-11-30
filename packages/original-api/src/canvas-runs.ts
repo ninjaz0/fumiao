@@ -414,7 +414,19 @@ export class OriginalCanvasRuns {
       if (old) return null;
       const doc = parseCanvasDocument(canvasDocumentJson(p.document));
       const node = doc.nodes.find((item) => item.id === nodeId);
-      if (!node || node.type !== "video") return null;
+      if (!node || node.type !== "video" || node.workbench) return null;
+      if (user.tokenId || user.agentAction) {
+        try {
+          await enforceAgentPolicyInTx(sql, String(p.workspace_id), {
+            projectId: String(p.id),
+            nodeId,
+            executionKey: `canvas-run:${p.id}:${nodeId}:${body.uid}`,
+            approvedProposalId: user.agentAction?.approvedProposalId ?? null,
+          });
+        } catch {
+          return null;
+        }
+      }
       try {
         const base = await resolveCanvasVisualBase(sql, p.id, doc, node);
         const payload = canvasVisualPayload(node, base);
@@ -422,8 +434,10 @@ export class OriginalCanvasRuns {
         return {
           workspaceNumber: String(p.workspace_number),
           model: payload.model,
+          prompt: payload.prompt,
           seconds: payload.seconds,
           refs: payload.refs,
+          asset_packs: payload.asset_packs,
           h3: payload.h3,
         };
       } catch {
@@ -436,8 +450,10 @@ export class OriginalCanvasRuns {
       {
         kind: "video",
         model: snapshot.model,
+        prompt: snapshot.prompt,
         seconds: snapshot.seconds,
         refs: snapshot.refs,
+        asset_packs: snapshot.asset_packs,
         h3: snapshot.h3,
       },
       snapshot.workspaceNumber,

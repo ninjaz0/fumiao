@@ -546,8 +546,12 @@ export class Executor {
         for (const ref of job.input.references) {
           const asset = await one(
             sql,
-            "SELECT * FROM assets WHERE id=$1 AND workspace_id=$2 AND state='ready'",
-            [ref, job.workspace_id],
+            `SELECT a.* FROM assets a WHERE a.id=$1
+               AND (a.workspace_id=$2 OR EXISTS (
+                 SELECT 1 FROM job_assets ja WHERE ja.job_id=$3 AND ja.asset_id=a.id AND ja.role='input'
+               ))
+               AND a.state='ready'`,
+            [ref, job.workspace_id, id],
           );
           // The original transaction rolls back the claim if reference metadata vanished.
           // Keep the authorized metadata from that same snapshot for the file read.
@@ -594,8 +598,12 @@ export class Executor {
         job.referenceAssets?.find((a: any) => a.id === id) ??
         (await one(
           this.platform.db,
-          "SELECT * FROM assets WHERE id=$1 AND workspace_id=$2 AND state='ready'",
-          [id, job.workspace_id],
+          `SELECT a.* FROM assets a WHERE a.id=$1
+             AND (a.workspace_id=$2 OR EXISTS (
+               SELECT 1 FROM job_assets ja WHERE ja.job_id=$3 AND ja.asset_id=a.id AND ja.role='input'
+             ))
+             AND a.state='ready'`,
+          [id, job.workspace_id, job.id],
         ));
       const lifecycle: RequestLifecycle | undefined = job.requestLifecycle;
       if (
