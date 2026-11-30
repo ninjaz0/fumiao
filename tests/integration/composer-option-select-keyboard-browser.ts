@@ -231,7 +231,7 @@ test(
       esbuild.build({
         stdin: {
           contents: `
-            import React, { useState } from "react";
+            import React, { useEffect, useState } from "react";
             import { createRoot } from "react-dom/client";
             import { CinematographyPanel } from "./apps/web/canvas-editor/CinematographyPanel";
 
@@ -239,6 +239,11 @@ test(
               const [cine, setCine] = useState({ lens: "旧版镜头" });
               const [changes, setChanges] = useState(0);
               const [open, setOpen] = useState(false);
+              useEffect(() => {
+                const acceptRemote = (event) => setCine((previous) => ({ ...previous, ...event.detail }));
+                window.addEventListener("director-update", acceptRemote);
+                return () => window.removeEventListener("director-update", acceptRemote);
+              }, []);
               return (
                 <div className="canvas-editor canvas-workspace" style={{ height: "100dvh", position: "relative" }}>
                   <div
@@ -393,6 +398,38 @@ test(
       await expect(changes).toHaveText("1");
       await trigger.click();
       await expect(dialog.getByRole("button", { name: "导演参数-氛围：复古胶片" })).toBeVisible();
+
+      const remoteUpdate = async (fields: Record<string, string>) => {
+        await page.evaluate((detail) => {
+          window.dispatchEvent(new CustomEvent("director-update", { detail }));
+        }, fields);
+        await expect.poll(async () => JSON.parse((await saved.textContent())!)).toMatchObject(fields);
+      };
+      await select("光影", "不限定", "黄金时刻");
+      await remoteUpdate({ lens: "85mm人像" });
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog).toHaveCount(0);
+      assert.deepEqual(JSON.parse((await saved.textContent())!), {
+        mood: "复古胶片", lighting: "黄金时刻", lens: "85mm人像",
+      });
+
+      await trigger.click();
+      await select("光影", "黄金时刻", "柔和室内光");
+      await select("景别", "不限定", "特写");
+      await remoteUpdate({ lighting: "历史光影" });
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("光影");
+      await expect(dialog.getByRole("button", { name: "导演参数-光影：柔和室内光" })).toBeVisible();
+      await expect(changes).toHaveText("2");
+      await expect(saved).toContainText("历史光影");
+
+      await select("光影", "柔和室内光", "历史光影");
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog).toHaveCount(0);
+      assert.deepEqual(JSON.parse((await saved.textContent())!), {
+        shot_size: "特写", mood: "复古胶片", lighting: "历史光影", lens: "85mm人像",
+      });
+      await expect(changes).toHaveText("3");
     } finally {
       try {
         await browser?.close();
