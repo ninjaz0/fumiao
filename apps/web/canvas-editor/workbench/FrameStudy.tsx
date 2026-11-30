@@ -297,7 +297,7 @@ export function PanoramaView({ media, save }: Props) {
 }
 
 export function waitMedia(
-  v: HTMLVideoElement,
+  v: HTMLMediaElement,
   event: string,
   signal: AbortSignal,
 ) {
@@ -315,7 +315,8 @@ export function waitMedia(
       },
       fail = () => {
         clear();
-        reject(new Error("视频帧读取失败"));
+        const message = v instanceof HTMLVideoElement ? "视频帧读取失败" : "音频读取失败";
+        reject(new Error(message));
       },
       abort = () => {
         clear();

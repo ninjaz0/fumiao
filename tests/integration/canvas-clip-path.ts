@@ -358,6 +358,8 @@ export async function verifyCanvasClip(
     await page
       .getByRole("spinbutton", { name: "时间线起点（秒）" })
       .fill("1.5");
+    await page.getByRole("spinbutton", { name: "起始秒", exact: true }).fill("1.8");
+    await page.getByRole("spinbutton", { name: "时长（秒）", exact: true }).fill("0.7");
     await page.getByRole("button", { name: "添加字幕" }).click();
     const panel = page.getByRole("region", { name: "字幕编辑" });
     await panel.getByLabel("字幕文本").fill("海面上的晨光");
@@ -377,10 +379,36 @@ export async function verifyCanvasClip(
     const beforeRender = new Set(
       (await read()).document.nodes.map((n) => n.id),
     );
-    await page.getByRole("button", { name: "发送到画布", exact: true }).click();
-    await expect(
-      page.getByRole("dialog", { name: "时间线", exact: true }),
-    ).toHaveCount(0, { timeout: 45000 });
+    await page.evaluate((mediaId) => {
+      const prototype = HTMLMediaElement.prototype;
+      const time = Object.getOwnPropertyDescriptor(prototype, "currentTime")!;
+      let delayedSeek: number | undefined;
+      Object.defineProperty(prototype, "currentTime", {
+        ...time,
+        set(this: HTMLMediaElement, seconds: number) {
+          if (!this.src.endsWith("/media/" + mediaId) || seconds < 1.7) {
+            time.set!.call(this, seconds);
+          } else if (delayedSeek === undefined) {
+            delayedSeek = window.setTimeout(() => {
+              Object.defineProperty(prototype, "currentTime", time);
+              time.set!.call(this, seconds);
+            }, 400);
+          }
+        },
+      });
+      document.addEventListener("restoreClipSeek", () => {
+        window.clearTimeout(delayedSeek);
+        Object.defineProperty(prototype, "currentTime", time);
+      }, { once: true });
+    }, id);
+    try {
+      await page.getByRole("button", { name: "发送到画布", exact: true }).click();
+      await expect(
+        page.getByRole("dialog", { name: "时间线", exact: true }),
+      ).toHaveCount(0, { timeout: 45000 });
+    } finally {
+      await page.evaluate(() => document.dispatchEvent(new Event("restoreClipSeek")));
+    }
     const rendered = async () =>
       (await read()).document.nodes.find(
         (n) =>
@@ -419,15 +447,22 @@ export async function verifyCanvasClip(
     assert.equal(brightPixels("0.1"), 0);
     assert.ok(brightPixels("0.65") > 10, "导出视频在字幕时段显示文字");
     assert.equal(brightPixels("1.3"), 0);
+    const firstClipFrame = execFileSync("ffmpeg", [
+      "-v", "error", "-i", artifact, "-ss", "1.62", "-frames:v", "1",
+      "-vf", "crop=16:16:(iw-16)/2:(ih-16)/2,scale=1:1",
+      "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ]);
+    assert.ok(firstClipFrame.length === 3 && firstClipFrame[2] > 190 && firstClipFrame[0] < 60,
+      `裁剪片段开头应显示蓝色画面，实际像素 = ${[...firstClipFrame]}`);
     await expect
       .poll(async () => {
         const tool = (await read()).document.nodes.find(
           (n) => n.workbench?.kind === "timeline",
         );
         const item = tool?.workbench?.items?.[0];
-        return [item?.track, item?.at];
+        return [item?.track, item?.at, item?.start, item?.duration];
       })
-      .toEqual([1, 1.5]);
+      .toEqual([1, 1.5, 1.8, 0.7]);
     const cues = (await read()).document.nodes.find(
       (n) => n.workbench?.kind === "timeline",
     )?.workbench?.subtitles;

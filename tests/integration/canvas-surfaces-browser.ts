@@ -480,7 +480,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     }
   });
 
-  await t.test("时间线换源后导出新素材，切到后台时停止发布并可重试", async () => {
+  await t.test("时间线换源后导出新素材，后台退出可重试，协作者改画幅时保留导出尺寸", async () => {
     const { rows: [team] } = await f.db.query("SELECT id,public_id FROM workspaces WHERE kind='team'");
     await f.db.query("INSERT INTO members(workspace_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [team.id, f.member.id]);
     const red = await sharp({ create: { width: 160, height: 90, channels: 3, background: "#e02020" } }).png().toBuffer();
@@ -505,15 +505,15 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       finish();
     });
     const project = await canvases.create(f.admin, { title: "共享时间线" }, String(team.public_id));
-    const clip = { ...assetClip({ id: redId, kind: "image", title: "旧图片", seconds: 0.6 }), id: "stable-clip" };
+    const clip = { ...assetClip({ id: redId, kind: "image", title: "旧图片", seconds: 3.5 }), id: "stable-clip" };
     const timeline = {
       ...newNode("video", 0, 0, 1), id: "timeline",
       workbench: { kind: "timeline", ratio: "16:9", items: [clip] },
     };
-    const save = (actor: typeof f.admin, revision: number, item: typeof clip) =>
+    const save = (actor: typeof f.admin, revision: number, item: typeof clip, ratio = "16:9") =>
       canvases.save(actor, project.id, {
         title: project.title, expected_revision: revision,
-        document: { nodes: [{ ...timeline, workbench: { ...timeline.workbench, items: [item] } }] },
+        document: { nodes: [{ ...timeline, workbench: { ...timeline.workbench, ratio, items: [item] } }] },
       });
     const first = await save(f.admin, project.revision, clip);
     await page.goto(new URL("/canvas/" + project.id, url).href);
@@ -530,10 +530,11 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await expect(dialog.getByRole("button", { name: image.name, exact: true })).toBeVisible();
     await expect.poll(color).toEqual([32, 64, 224]);
     const request = page.waitForRequest("**/media/" + delayedId);
+    let latest = changed;
     try {
       const pending = await save(f.member, changed.revision, { ...clip, media: delayedId, kind: "audio", name: "尚未载入的音频" });
       await request;
-      await save(f.member, pending.revision, image);
+      latest = await save(f.member, pending.revision, image);
       await expect(dialog.getByRole("button", { name: image.name, exact: true })).toBeVisible();
       await expect.poll(color).toEqual([32, 64, 224]);
     } finally {
@@ -547,7 +548,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       uploads++;
       const bytes = route.request().postDataBuffer()!;
       const id = await store(bytes, "video/mp4");
-      await route.fulfill({ json: { id, w: 1280, h: 720, seconds: 0.6, kind: "ref_video" } });
+      await route.fulfill({ json: { id, w: 1280, h: 720, seconds: clip.duration, kind: "ref_video" } });
     });
     const publish = dialog.getByRole("button", { name: "发送到画布", exact: true });
     await page.evaluate(() => {
@@ -572,12 +573,26 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
         document.dispatchEvent(new Event("visibilitychange"));
       });
     }
-    const rendered = page.waitForRequest("**/api/assets?kind=video");
     await publish.click();
+    const exporting = dialog.getByRole("button", { name: "正在导出…", exact: true });
+    await expect(exporting).toBeVisible();
+    const resized = { ...image, name: "协作者改成竖屏" };
+    await save(f.member, latest.revision, resized, "9:16");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog.getByRole("button", { name: resized.name, exact: true })).toBeVisible();
+    await expect(exporting).toBeVisible();
+    assert.deepEqual(await preview.evaluate((el: HTMLCanvasElement) => [el.width, el.height]), [1280, 720]);
+    await expect(dialog.getByLabel("合成画幅")).toBeDisabled();
+    const rendered = await page.waitForRequest("**/api/assets?kind=video");
+    const bytes = rendered.postDataBuffer()!;
+    const resolution = execFileSync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", "pipe:0",
+    ], { input: bytes, encoding: "utf8" });
+    assert.equal(resolution.trim(), "1280,720");
     const rgb = execFileSync("ffmpeg", [
-      "-v", "error", "-i", "pipe:0", "-ss", "0.15", "-frames:v", "1",
+      "-v", "error", "-xerror", "-i", "pipe:0", "-ss", "3.0", "-frames:v", "1",
       "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
-    ], { input: (await rendered).postDataBuffer()! });
+    ], { input: bytes });
     assert.ok(rgb.length === 3 && rgb[2] > 190 && rgb[0] < 60, `导出像素 = ${[...rgb]}`);
     await expect(dialog).toHaveCount(0);
   });

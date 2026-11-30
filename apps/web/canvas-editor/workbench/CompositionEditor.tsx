@@ -27,7 +27,8 @@ import {
 } from "./sequence";
 import { SubtitlePanel } from "./SubtitlePanel";
 import { drawSubtitles } from "./subtitles";
-import {ClipTimeline} from "./ClipTimeline";
+import { ClipTimeline } from "./ClipTimeline";
+import { waitMedia } from "./FrameStudy";
 import { recordCanvas } from "./record-canvas";
 export type WorkAsset = {
   id: string;
@@ -47,6 +48,23 @@ type Source = HTMLImageElement | HTMLMediaElement;
 type ClipSource = Pick<TrackItem, "media" | "kind"> & { element: Source };
 const sameSource = (source: ClipSource | undefined, item: TrackItem) =>
   source?.media === item.media && source.kind === item.kind;
+
+async function prepareClip(
+  media: HTMLMediaElement,
+  start: number,
+  signal: AbortSignal,
+) {
+  media.pause();
+  const target = Number.isFinite(media.duration) ? Math.min(media.duration, start) : start;
+  const reposition = Math.abs(media.currentTime - target) > 0.001;
+  if (reposition || media.seeking) {
+    const sought = waitMedia(media, "seeked", signal);
+    if (reposition) media.currentTime = target;
+    await sought;
+  }
+  if (media.readyState < 2) throw new Error("片段起点尚未加载完成，请重试导出");
+}
+
 export default function CompositionEditor({
   data,
   assets,
@@ -64,6 +82,7 @@ export default function CompositionEditor({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [ready, touch] = useState(0);
+  const [recordingRatio, setRecordingRatio] = useState<typeof ratio | null>(null);
   const [search, setSearch] = useState("");
   const dialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null),
@@ -85,7 +104,8 @@ export default function CompositionEditor({
     } | null>(null);
   const chosen = items.find((i) => i.id === selected),
     duration = Math.max(sequenceLayout(items).duration,...(data.subtitles??[]).map(c=>c.end));
-  const [rw, rh] = ratio.split(":").map(Number);
+  const activeRatio = recordingRatio ?? ratio;
+  const [rw, rh] = activeRatio.split(":").map(Number);
   const w = rw >= rh ? 1280 : Math.round((1280 * rw) / rh),
     h = Math.round((w * rh) / rw);
   function setItems(next: TrackItem[]) {
@@ -195,22 +215,27 @@ export default function CompositionEditor({
       const src = sourceFor(item);
       if (!src) continue;
       if (src instanceof HTMLMediaElement) {
-        const pos = Math.max(
-          0,
-          Math.min(
-            Number.isFinite(src.duration) ? src.duration : 3600,
-            item.start + (t - at) * (item.speed ?? 1),
-          ),
-        );
-        if (
-          src.readyState >= 1 &&
-          Math.abs(src.currentTime - pos) > (run ? 0.25 : 0.035)
-        )
-          src.currentTime = pos;
+        if (recording) {
+          if (src.seeking || src.readyState < 2)
+            throw new Error("片段素材解码中断，请重试导出");
+        } else {
+          const pos = Math.max(
+            0,
+            Math.min(
+              Number.isFinite(src.duration) ? src.duration : 3600,
+              item.start + (t - at) * (item.speed ?? 1),
+            ),
+          );
+          if (
+            src.readyState >= 1 &&
+            Math.abs(src.currentTime - pos) > (run ? 0.25 : 0.035)
+          )
+            src.currentTime = pos;
+          src.muted = false;
+        }
         src.volume = item.volume;
         src.playbackRate = item.speed ?? 1;
-        if (!recording) src.muted = false;
-        if (run && src.paused && src.readyState >= 2)
+        if (run && src.paused && !src.ended && src.readyState >= 2)
           void src.play().catch(() => {});
         if (!run && !src.paused) src.pause();
         if (!(src instanceof HTMLVideoElement) || src.readyState < 2) continue;
@@ -229,6 +254,7 @@ export default function CompositionEditor({
       initial = time >= duration ? 0 : time;
     let raf = 0;
     const tick = () => {
+      if (operation.current) return;
       const t = Math.min(
         duration,
         initial + (performance.now() - start) / 1000,
@@ -255,6 +281,7 @@ export default function CompositionEditor({
     if (!frame.current || operation.current) return;
     operation.current = true;
     setBusy(true);
+    setRecordingRatio(ratio);
     setError("");
     play(false);
     const controller = new AbortController();
@@ -262,15 +289,16 @@ export default function CompositionEditor({
     let destination: MediaStreamAudioDestinationNode | undefined;
     const connections: MediaElementAudioSourceNode[] = [];
     try {
+      const media: { element: HTMLMediaElement; start: number }[] = [];
       for (const i of items.filter((i) => !i.hidden)) {
         const s = sourceFor(i);
-        if (
-          !s ||
-          (s instanceof HTMLImageElement
-            ? !s.complete || !s.naturalWidth
-            : s.readyState < 2)
-        )
+        if (!s) throw new Error("素材尚未加载完成");
+        if (s instanceof HTMLMediaElement) {
+          if (s.readyState < 2 && !s.seeking) throw new Error("素材尚未加载完成");
+          media.push({ element: s, start: i.start });
+        } else if (!s.complete || !s.naturalWidth) {
           throw new Error("素材尚未加载完成");
+        }
       }
       let blob: Blob;
       if (layers) {
@@ -284,16 +312,13 @@ export default function CompositionEditor({
       } else {
         if (!duration || duration > 300)
           throw new Error("时间线导出时长需在 5 分钟以内");
-        const media = [...sources.current.values()].map(({ element }) => element).filter(
-          (s): s is HTMLMediaElement => s instanceof HTMLMediaElement,
-        );
         if (media.length) {
           const ctx = mixer.current ?? new AudioContext();
           mixer.current = ctx;
           await ctx.resume();
           controller.signal.throwIfAborted();
           destination = ctx.createMediaStreamDestination();
-          for (const el of media) {
+          for (const { element: el } of media) {
             let source = mixed.current.get(el);
             if (!source) {
               source = ctx.createMediaElementSource(el);
@@ -303,7 +328,12 @@ export default function CompositionEditor({
             source.connect(destination);
             connections.push(source);
           }
+          // Decode each in-point before the recording clock starts.
+          await Promise.all(media.map(({ element, start }) =>
+            prepareClip(element, start, controller.signal),
+          ));
         }
+        controller.signal.throwIfAborted();
         draw(0, false, true);
         blob = await recordCanvas(
           frame.current,
@@ -324,7 +354,10 @@ export default function CompositionEditor({
         }),
       );
     } catch (e) {
-      if (!controller.signal.aborted) setError((e as Error).message);
+      if (!controller.signal.aborted) {
+        setError((e as Error).message);
+        controller.abort();
+      }
     } finally {
       for (const { element: src } of sources.current.values())
         if (src instanceof HTMLMediaElement) src.pause();
@@ -334,6 +367,7 @@ export default function CompositionEditor({
       }
       recorder.current = null;
       operation.current = false;
+      setRecordingRatio(null);
       setBusy(false);
     }
   }
@@ -355,7 +389,8 @@ export default function CompositionEditor({
         <div className="wb-actions">
           <select
             aria-label="合成画幅"
-            value={ratio}
+            value={activeRatio}
+            disabled={busy}
             onChange={(e) =>
               change({ ...data, ratio: e.target.value as Workbench["ratio"] })
             }
