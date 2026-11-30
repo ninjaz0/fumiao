@@ -104,16 +104,19 @@ export class OriginalMedia {
     const asset=await this.resource(this.p.db,user,key,workspace.id);
     requireValue(/^(audio|video)\//.test(asset.mime),400,"请选择音频或视频素材");
     const controller=new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
     const cancel=()=>{if(!res.writableEnded)controller.abort();};
     req.once("aborted",cancel);
     res.once("close",cancel);
     try {
       await renderCanvasMedia(this.p.storage,{object_key:asset.object_key,size:Number(asset.size)},body,
-        AbortSignal.any([controller.signal,AbortSignal.timeout(180000)]),async(path,mime,size)=>{
+        signal,async(path,mime,size)=>{
+          signal.throwIfAborted();
           await this.identity.activeWorkspace(this.p.db,user,selected);
           await this.resource(this.p.db,user,key,workspace.id);
+          signal.throwIfAborted();
           res.status(200).set({"Content-Type":mime,"Content-Length":String(size),"Cache-Control":"private, no-store"});
-          await pipeline(createReadStream(path),res,{signal:controller.signal});
+          await pipeline(createReadStream(path),res,{signal});
         });
     } finally {
       req.off("aborted",cancel);

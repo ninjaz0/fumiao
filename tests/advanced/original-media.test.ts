@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import sharp from "sharp";
-import express from "express";
-import { Readable } from "node:stream";
-import { once } from "node:events";
-import { readdir, writeFile } from "node:fs/promises";
+import express, { type Request as ExpressRequest, type Response as ExpressResponse } from "express";
+import { Readable, Writable } from "node:stream";
+import { EventEmitter, once } from "node:events";
+import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { databaseFixture } from "../helpers/database.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
@@ -647,6 +649,64 @@ test("private file streams stop reading when a client disconnects", async () => 
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
   }
+});
+
+test("the clip deadline aborts a paused output and releases its temporary file and processing slot", async (t) => {
+  const f = await fixture();
+  t.after(() => f.cleanup());
+  const workspace = await one(f.db,
+    "SELECT id,public_id FROM workspaces WHERE kind='personal' AND owner_id=$1", [f.admin.id]);
+  const input = join(f.directory, "clip-deadline.wav");
+  execFileSync("ffmpeg", [
+    "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=duration=0.25",
+    "-c:a", "pcm_s16le", input,
+  ]);
+  const uploaded = await f.p.upload(f.admin, workspace.id, await readFile(input), "audio/wav");
+  const asset = await one(f.db, "SELECT public_id FROM assets WHERE id=$1", [uploaded.id]);
+  const send = (output: Writable) => f.media.editClip(
+    f.admin, asset.public_id, String(workspace.public_id), { output: "audio" },
+    new EventEmitter() as unknown as ExpressRequest,
+    Object.assign(output, {
+      status() { return this; },
+      set() { return this; },
+    }) as unknown as ExpressResponse,
+  );
+
+  const writing = deferred();
+  const stalled = new Writable({
+    write() { writing.resolve(); },
+  });
+  let outputPath: string | undefined;
+  stalled.once("pipe", (source: { path: string }) => { outputPath = source.path; });
+  const deadline = new AbortController();
+  const realTimeout = AbortSignal.timeout;
+  const timeout = t.mock.method(AbortSignal, "timeout", (ms: number) =>
+    ms === 180_000 ? deadline.signal : realTimeout(ms));
+  const finished = send(stalled).then(() => null, (error: unknown) => error);
+  try {
+    await Promise.race([writing.promise, finished.then(error => {
+      throw error ?? new Error("Expected a prepared clip download");
+    })]);
+    assert.ok(outputPath && (await stat(outputPath)).size > 0);
+    deadline.abort(new DOMException("Clip deadline", "TimeoutError"));
+    const outcome = await Promise.race([finished, delay(1500, "pending download")]);
+    assert.ok(outcome instanceof Error, "the render deadline must also stop the download");
+    assert.equal(outcome.name, "AbortError");
+    assert.equal(stalled.destroyed, true);
+    await assert.rejects(stat(outputPath), { code: "ENOENT" });
+  } finally {
+    timeout.mock.restore();
+    stalled.destroy();
+    await finished;
+  }
+
+  await Promise.all([0, 1].map(async () => {
+    let bytes = 0;
+    await send(new Writable({
+      write(chunk, _encoding, done) { bytes += chunk.length; done(); },
+    }));
+    assert.ok(bytes > 44);
+  }));
 });
 
 test("private animated posters download a complete looping GIF with the video's aspect ratio", async (t) => {
