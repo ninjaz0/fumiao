@@ -23,6 +23,7 @@ import {
 } from "../../apps/web/canvas-editor/types.js";
 
 import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
+import { cloneSelection } from "../../apps/web/canvas-editor/selection.js";
 import { directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio } from "../../apps/web/canvas-editor/canvas-audio.js";
 
 const audioInput = (basis: string, voice_id: string | null = null) => ({
@@ -160,6 +161,16 @@ test("#103 createClipboardSnapshot ignores empty or unmatched selections without
   // Cloned snapshot must not alias document nodes
   a.x = 999;
   assert.equal(snapshot.nodes[0].x, 100);
+});
+
+test("copies follow new jobs when empty and retain copied media when populated", () => {
+  const blank = newNode("video", 0, 0, 1);
+  const populated = { ...newNode("video", 340, 0, 2), media_id: "imported", use_media: true };
+  const copy = cloneSelection({ nodes: [blank, populated], edges: [], pasteCount: 0 }, [], { x: 24, y: 24 });
+  assert.deepEqual(copy.nodes.map(({ media_id, active_job, use_media }) => ({ media_id, active_job, use_media })), [
+    { media_id: null, active_job: null, use_media: false },
+    { media_id: "imported", active_job: null, use_media: true },
+  ]);
 });
 
 test("#104 resolvePasteOffset staggers repeated keyboard pastes, resets on recopy, and anchors context-menu pastes", () => {

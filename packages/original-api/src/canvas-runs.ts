@@ -1,6 +1,6 @@
 import { creditUnits, formatCredits } from "@fumiao/platform/credit-amount.js";
 import { randomUUID } from "node:crypto";
-import { directorBatchUnclaimed, directorTargetKey, type DirectorBatchSelection, type DirectorTarget } from "@fumiao/web-compat/director.js";
+import { directorBatchUnclaimed, directorTargetKey, keepsDirectorMedia, type DirectorBatchSelection, type DirectorTarget } from "@fumiao/web-compat/director.js";
 import { canvasShotOrder, tailParentNode } from "@fumiao/plugin-sdk/canvas-ports.js";
 import type { Platform } from "@fumiao/platform/platform.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
@@ -81,6 +81,7 @@ type BatchRunResponse = {
   skipped: { node: string; stage: PrecheckStage; reason: string; line_id?: string }[];
   total_credits: number;
   exact_total_credits?: string;
+  revision?: number;
 };
 export class OriginalCanvasRuns {
   readonly canvases: OriginalCanvases;
@@ -102,7 +103,7 @@ export class OriginalCanvasRuns {
           const p = await this.canvases.project(sql, user, project);
           const links = (
             await sql.query(
-              `SELECT l.id::text,l.node,l.inputs,j.public_id AS job,
+              `SELECT l.id::text,l.node,l.inputs,l.fallback_media_id,j.public_id AS job,
                 j.original_view->'audio_settings' AS audio_settings, j.input->'params' AS prepared_audio
                 FROM canvas_job_links l JOIN jobs j ON j.id=l.job_id
           WHERE l.project_id=$1 AND j.deleted_at IS NULL ORDER BY l.id DESC`,
@@ -175,6 +176,7 @@ export class OriginalCanvasRuns {
                 ...(Object.keys(voice).length ? { audio_settings: voice } : {}),
                 link_id: parseCanvasRunJson(l.id),
                 canvas_node: l.node,
+                ...(l.fallback_media_id ? { fallback_media_id: l.fallback_media_id } : {}),
                 inputs,
                 batch: byJob.get(j.id) ?? null,
                 model_label: bindings.rules.get(j.model)?.showModelLabel
@@ -220,6 +222,7 @@ export class OriginalCanvasRuns {
     uid: string,
     job: number,
     inputs: unknown,
+    fallbackMedia: string | null = null,
   ) {
     const row = await one(
       sql,
@@ -228,7 +231,7 @@ export class OriginalCanvasRuns {
     );
     requireValue(row, 409, "这次提交已处理，请刷新画布");
     await sql.query(
-      "INSERT INTO canvas_job_links(project_id,node,job_id,owner_id,uid,inputs,created) VALUES($1,$2,$3,$4,$5,$6,$7)",
+      "INSERT INTO canvas_job_links(project_id,node,job_id,owner_id,uid,inputs,created,fallback_media_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
       [
         p.id,
         node,
@@ -237,6 +240,7 @@ export class OriginalCanvasRuns {
         uid,
         canvasBytes(JSON.stringify(inputs)),
         Math.floor(this.clock()),
+        fallbackMedia,
       ],
     );
     const hasJobProjects = await one(
@@ -256,8 +260,7 @@ export class OriginalCanvasRuns {
     user: OriginalActor,
     nid: string,
     body: Run,
-    allowBusy = false,
-    seedOffset = 0,
+    { allowBusy = false, seedOffset = 0, retainBatchMedia = false } = {},
   ) {
     const old = await this.previous(sql, user, body.uid);
     if (old) {
@@ -348,6 +351,9 @@ export class OriginalCanvasRuns {
       },
       await new StudioCatalog(this.p.db).catalog(sql),
     );
+    const fallbackMedia = retainBatchMedia && !node.use_media && !node.active_job && !keepsDirectorMedia(doc, node)
+      ? await this.canvases.mediaForNode(sql, p.id, node)
+      : null;
     const result = await this.generation.submitOn(
       sql,
       user,
@@ -374,7 +380,7 @@ export class OriginalCanvasRuns {
       sources: base.sources,
       params: node.params,
       asset_packs: node.asset_packs,
-    });
+    }, fallbackMedia);
     if (pendingTailParentJobId && (await hasTailChainTable(sql))) {
       const childRow = await one(
         sql,
@@ -399,12 +405,13 @@ export class OriginalCanvasRuns {
     project: string,
     node: string,
     value: unknown,
+    { retainBatchMedia = false } = {},
   ) {
     const body = parseBody(value, canvasRunFields, true) as Run;
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
       await this.ownerLock(sql, user);
-      return this.createOn(sql, p, user, node, body);
+      return this.createOn(sql, p, user, node, body, { retainBatchMedia });
     });
   }
   async candidates(
@@ -448,8 +455,7 @@ export class OriginalCanvasRuns {
               user,
               node,
               { ...body, uid: uuid5(body.uid, `candidate:${index}`) },
-              index > 0,
-              index,
+              { allowBusy: index > 0, seedOffset: index },
             )
           ).id,
         );
@@ -1410,7 +1416,7 @@ export class OriginalCanvasRuns {
               price_revision: body.price_revision,
               ...nativeQuotes[node.id + ":" + stage],
               uid,
-            });
+            }, { retainBatchMedia: true });
             submitted.push({ node: node.id, stage, job_id: res.id });
           } else if (stage === "narration") {
             if (!pythonStrip(node.narration_text)) {
@@ -1479,12 +1485,19 @@ export class OriginalCanvasRuns {
       total_credits: Number(totalCredits),
       exact_total_credits: totalCredits,
     };
-    if (resume) {
+    const acceptedMedia = new Map(submitted.flatMap(({ node, stage, job_id }) =>
+      stage === "image" || stage === "video" ? [[node, job_id] as const] : [],
+    ));
+    if (resume || acceptedMedia.size) {
       return this.p.db.transaction(async (sql) => {
         const project = await this.canvases.project(sql, user, projectKey, true);
-        return project.revision === effectiveExpectedRevision
-          ? complete(sql, init.projectUuid, response)
-          : recoverEditedBatch(sql, init.projectUuid, allowedKeys);
+        if (project.revision === effectiveExpectedRevision && acceptedMedia.size) {
+          const revision = await this.canvases.followBatchMediaLocked(sql, user, project, acceptedMedia);
+          if (revision !== undefined) response.revision = revision;
+        } else if (resume && project.revision !== effectiveExpectedRevision) {
+          return recoverEditedBatch(sql, init.projectUuid, allowedKeys);
+        }
+        return init.hasRunsTable ? complete(sql, init.projectUuid, response) : response;
       });
     }
     return init.hasRunsTable ? complete(this.p.db, init.projectUuid, response) : response;

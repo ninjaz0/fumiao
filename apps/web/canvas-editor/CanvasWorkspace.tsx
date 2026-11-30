@@ -15,7 +15,7 @@ import { ParameterFields } from "../studio/ParameterFields";
 import { useMediaQuote } from "./useMediaQuote";
 import type { MediaQuote } from "../studio/state";
 import type { CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
-import type { DirectorAudioInputs, DirectorShotInputs } from "@fumiao/web-compat/director.js";
+import { keepsDirectorMedia, type DirectorAudioInputs, type DirectorShotInputs } from "@fumiao/web-compat/director.js";
 import { PluginNodeForm, PluginNodePorts, PluginNodeOutputs } from "./PluginNode";
 import {
   evaluateFormConstraints,
@@ -3995,12 +3995,9 @@ export function CanvasWorkspace({
     if (!single || submitting) return;
     const nid = single.id;
     const { document } = doc.ref.current;
-    const directorReference = single.type === "image" && single.use_media && single.media_id &&
-      document.edges.some((edge) => edge.source === nid && document.director?.shot_ids.includes(edge.target));
-    const directorVideo = single.type === "video" && document.director?.shot_ids.includes(nid) && document.shots?.includes(nid);
     commitGenerationSettings({
       params: displayParams,
-      ...(!single.active_job && !directorReference && !directorVideo && { use_media: false }),
+      ...(!single.active_job && !keepsDirectorMedia(document, single) && { use_media: false }),
     });
     setSubmitting(nid);
     try {
@@ -6636,7 +6633,8 @@ export function CanvasWorkspace({
             nodeIds={precheckTarget.nodeIds}
             title={precheckTarget.title}
             initialStages={precheckTarget.stages}
-            onSubmitted={async (res) => {
+            onSubmitted={async (res, expectedRevision) => {
+              if (res.revision !== undefined) await doc.refreshFromRemote();
               // F010/F027 (#9): Write back submitted narration_pending & dialogue_lines[].audio_pending
               // so completed batch audio jobs promote cleanly for playback and storyboard export.
               const narrMap = new Map<string, number>();
@@ -6653,7 +6651,10 @@ export function CanvasWorkspace({
                   byLine.set(item.line_id, item.job_id);
                 }
               }
-              if (narrMap.size || dlgMap.size) {
+              const hasAudio = narrMap.size > 0 || dlgMap.size > 0;
+              const canAttachAudio = doc.revision.current === (res.revision ?? expectedRevision) &&
+                !doc.hasUnsavedChanges();
+              if (hasAudio && canAttachAudio) {
                 doc.change((d) => ({
                   ...d,
                   document: {
@@ -6682,7 +6683,8 @@ export function CanvasWorkspace({
               }
               await fetchRuns();
               notify(
-                `已提交 ${res.submitted.length} 项任务（跳过 ${res.skipped.length} 项），合计冻结 ${res.exact_total_credits ?? res.total_credits} 积分`,
+                `已提交 ${res.submitted.length} 项任务（跳过 ${res.skipped.length} 项），合计冻结 ${res.exact_total_credits ?? res.total_credits} 积分` +
+                (hasAudio && !canAttachAudio ? "。画布版本已变更，音频可在节点历史中查看。" : ""),
               );
             }}
             onClose={() => setPrecheckTarget(null)}

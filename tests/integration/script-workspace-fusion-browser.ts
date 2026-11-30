@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {verifyCanvasClip} from "./canvas-clip-path.js";
 import {verifyCanvasCollaboration} from "./canvas-collaboration-path.js";
 import {verifyCanvasSelection} from "./canvas-selection-path.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { chromium, expect, type Browser } from "@playwright/test";
@@ -1056,6 +1056,46 @@ try {
         name: /^生成视频 · .* 积分$/,
       });
       await expect(job).toBeEnabled({ timeout: 20000 });
+      const canvasUrl = `/api/canvases/${newCanvasId}`;
+      const readCanvas = async (): Promise<Project> =>
+        (await context.request.get(canvasUrl, { headers })).json();
+      const originalClip = execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x36:r=12:d=1",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov",
+        "-f", "mp4", "pipe:1",
+      ], { timeout: 10000 });
+      const uploaded = await context.request.post("/api/assets?kind=video", {
+        headers: { ...headers, "Content-Type": "video/mp4", "X-File-Name": "old-lighthouse.mp4" },
+        data: originalClip,
+      });
+      assert.equal(uploaded.status(), 200, await uploaded.text());
+      const imported = (await uploaded.json()).id;
+      const canvas = await readCanvas();
+      const lighthouse = canvas.document.nodes.find(({ title }) => title === "新灯塔镜头")!;
+      const savedImport = await context.request.put(canvasUrl + "/document", {
+        headers,
+        data: {
+          title: canvas.title,
+          expected_revision: canvas.revision,
+          document: {
+            ...canvas.document,
+            nodes: canvas.document.nodes.map((node) =>
+              node.id === lighthouse.id ? { ...node, media_id: imported, use_media: true } : node,
+            ),
+            shots: [lighthouse.id],
+          },
+        },
+      });
+      assert.equal(savedImport.status(), 200, await savedImport.text());
+      await page.reload();
+      const playLighthouse = page.getByRole("button", { name: "播放 新灯塔镜头", exact: true });
+      const canvasPreview = page.getByRole("dialog", { name: "新灯塔镜头", exact: true });
+      await playLighthouse.click();
+      await expect(canvasPreview.locator("video")).toHaveAttribute("src", "/media/" + imported);
+      await canvasPreview.getByRole("button", { name: "关闭", exact: true }).click();
+      await launcher.click();
+      await agentPanel.getByRole("button", { name: "重新报价", exact: true }).click();
+      await expect(job).toBeEnabled();
       await job.click();
       await expect(
         agentPanel.getByText(/新灯塔镜头 · (已提交视频任务|视频已生成) #/),
@@ -1075,6 +1115,7 @@ try {
         )
         .toBeTruthy();
       const video = (await runs()).find((run) => run.status === "done")!;
+      assert.notEqual(video.result, imported);
       const media = await context.request.get("/media/" + video.result, {
         headers: { ...headers, range: "bytes=0-15" },
       });
@@ -1084,6 +1125,21 @@ try {
       await expect(preview).toHaveAttribute("src", "/media/" + video.result, {
         timeout: 20000,
       });
+      await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
+      await playLighthouse.click();
+      await expect(canvasPreview.locator("video")).toHaveAttribute("src", "/media/" + video.result);
+      await canvasPreview.getByRole("button", { name: "关闭", exact: true }).click();
+      const ticket = await context.request.post(canvasUrl + "/shots/download", {
+        headers, data: { expected_revision: (await readCanvas()).revision },
+      });
+      assert.equal(ticket.status(), 200, await ticket.text());
+      const archive = await context.request.get((await ticket.json()).url, { headers });
+      assert.equal(archive.status(), 200);
+      const generatedClip = await context.request.get("/media/" + video.result, { headers });
+      assert.equal(generatedClip.status(), 200);
+      const zip = await archive.body();
+      assert.ok(zip.includes(await generatedClip.body()));
+      assert.ok(!zip.includes(originalClip));
       await page.reload();
       await launcher.click();
       await expect(
@@ -1153,7 +1209,7 @@ try {
       const server = await context.request.get(projectUrl, { headers });
       expect((await server.json()).title).toBe("海岸片场");
       console.log(
-        "PASS canvas assistant: edited and restored the graph, streamed a Veo job to MP4, restored the chat preview, and retained a concurrent local draft",
+        "PASS canvas assistant: repriced an imported clip, replaced it in the canvas and shot archive after Veo generation, restored the chat preview, and retained a concurrent local draft",
       );
     }
     await verifyCanvasSelection(context,page,origin,workspace);

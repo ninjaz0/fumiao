@@ -69,6 +69,27 @@ STUDIO_MEDIA_ORIGIN=https://your-bucket-APPID.cos.ap-seoul.myqcloud.com
 
 合成演练入口为 `pnpm build` 后运行 `pnpm test:studio:restore`。需要 Node 24、pnpm、PostgreSQL 的 `initdb`、`postgres`、`pg_dump`、`pg_restore`，以及 `redis-server`、SeaweedFS `weed`、`openssl`、`ffmpeg` 和 `ffprobe`。可用 `PG_BINDIR`、`REDIS_SERVER`、`STUDIO_WEED` 指定路径。脚本在随机回环端口和临时目录启动两套数据服务，使用模拟商户、模型端点和普通 GPU 节点。对话和请求型任务等待实际租约过期。GPU 过期场景将合成任务的租约截止时间设为已过期，由现有协议执行回收。退出时清理数据。
 
+### 新增画布音频节点前的备份与恢复
+
+旧版 `b8f319a9` 的画布解析器会拒绝 `audio` 节点，即使它尚未生成或上传音频。该版 `OriginalCanvases.list` 逐份解析查询结果。实际 PostgreSQL 验证中，同一工作区原有两张可列出的画布。用新版在其中一张保存空音频节点后，旧版列表整体报 422，错误类型为 `literal_error`，位置为 `nodes.0.type`。归档这张画布后，旧版归档列表报同样的错误。新版仍可列出两张画布。换回旧镜像需要配套使用升级前的快照。
+
+1. 上线前按本节的停写流程备份，并记录停写时间和 Web、API、Worker 的镜像索引或提交 SHA。在 PostgreSQL 客户端配置中确认 `studio-source` 指向待备份库。备份目录应位于权限受控的存储中。
+
+   ```sh
+   umask 077
+   studio_backup_dir="studio-pre-audio-$(date -u +%Y%m%dT%H%M%SZ)"
+   mkdir -p "$studio_backup_dir"
+   pg_dump --format=custom --file="$studio_backup_dir/studio.dump" --dbname="service=studio-source"
+   pg_restore --list "$studio_backup_dir/studio.dump" > "$studio_backup_dir/database-contents.txt"
+   sha256sum "$studio_backup_dir/studio.dump" > "$studio_backup_dir/studio.dump.sha256"
+   ```
+
+2. 在同一停写窗口复制私有媒体，保留对象键、内容类型和元数据，记录对象大小及 SHA-256。将媒体清单、对应密钥和配置的存放位置与数据库备份关联。记录各工作区余额、冻结额、最后一笔账本与充值记录，以及在途任务的业务 UID、上游任务号和回执。
+3. 保存了新版数据后，优先在支持音频节点的版本上修复。若确需退回旧版，先对当前状态再做一份停写备份，单独保管上线后的音频、画布、私有媒体和账本，用于恢复与对账。退回发布前快照会缺少该时间点之后的写入。
+4. 在隔离环境演练旧版恢复。核对 `studio-target` 指向独立空库，然后将发布前同一时间点的数据库与私有媒体恢复到该库和独立私有桶，使用空 Redis、对应密钥和记录的旧版镜像。用模拟提供方与商户核对在途任务和充值，演练期间禁用生产回调。按工作区验证 `/studio` 画布及归档列表、既有画布、媒体 Range 和成员权限。对照上线前后的备份检查媒体与账本，明确待处理任务、退款及快照之后的写入，再由负责人决定是否切换。
+
+新版启动前运行迁移 `064_canvas_batch_media_fallback.sql`。它为画布任务关联新增可空的旧素材编号，只记录批量接单时已有的素材。现有任务、账本及画布 JSON 无需迁移内容。
+
 ## 故障语义
 
 - 排队任务尚未调用上游，可安全取消并释放积分。

@@ -31,7 +31,8 @@ export function PrecheckCostModal({
     skipped: { node: string; stage: PrecheckStage; reason: string; line_id?: string }[];
     total_credits: number;
     exact_total_credits?: string;
-  }) => void | Promise<void>;
+    revision?: number;
+  }, expectedRevision: number) => void | Promise<void>;
   onClose: () => void;
 }) {
   const [stages, setStages] = useState<PrecheckStage[]>(initialStages);
@@ -140,8 +141,8 @@ export function PrecheckCostModal({
           typeof json.detail === "string" ? json.detail : "批量提交失败",
         );
       }
+      await onSubmitted(json, revision);
       clearBatchUid();
-      await onSubmitted(json);
       onClose();
     } catch (e) {
       setError((e as Error).message);

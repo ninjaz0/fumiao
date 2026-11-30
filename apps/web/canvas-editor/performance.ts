@@ -1,5 +1,5 @@
 import { Position, type NodeHandle } from "@xyflow/react";
-import type { CanvasNode, Draft, Job, Studio } from "./types";
+import { resolveNodeRuns, type CanvasNode, type Draft, type Job, type Studio } from "./types";
 
 export const VIRTUALIZATION_NODE_THRESHOLD = 24;
 
@@ -85,19 +85,7 @@ export function resolveNodeFromIndex(
   node: CanvasNode,
   runsByNode: ReadonlyMap<string, readonly Job[]>,
 ) {
-  const list = runsByNode.get(node.id) ?? [];
-  const latest = list[0];
-  const run = node.use_media
-    ? undefined
-    : node.active_job
-      ? list.find((j) => j.id === node.active_job)
-      : latest;
-  return {
-    run,
-    latest,
-    list,
-    media: run ? (run.status === "done" ? run.result : null) : node.media_id,
-  };
+  return resolveNodeRuns(node, runsByNode.get(node.id) ?? []);
 }
 
 function shallowJobValueEqual(a: unknown, b: unknown): boolean {
@@ -112,6 +100,7 @@ function jobEqual(a: Job, b: Job): boolean {
     a.id !== b.id ||
     a.status !== b.status ||
     a.result !== b.result ||
+    a.fallback_media_id !== b.fallback_media_id ||
     a.note !== b.note ||
     a.canvas_node !== b.canvas_node ||
     a.kind !== b.kind ||

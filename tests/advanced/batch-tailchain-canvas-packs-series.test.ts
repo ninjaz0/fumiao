@@ -9,12 +9,15 @@ import sharp from "sharp";
 import { ProviderError, type ProviderPlugin } from "@fumiao/plugin-sdk/index.js";
 import { wakeTailFrameChildren } from "@fumiao/platform/tail-frame.js";
 import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
+import { one } from "@fumiao/platform/db.js";
+import { hash } from "@fumiao/platform/security.js";
 import { directorBasis } from "@fumiao/web-compat/director.js";
 import { OriginalBatchPrecheck } from "@fumiao/original-api/batch-precheck.js";
-import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
+import { parseCanvasDocument, type CanvasNode } from "@fumiao/original-api/canvas-draft.js";
 import { inspectDirectorShotInputs, resolveDirectorInput, resolveDirectorInputBasis } from "@fumiao/original-api/director-inputs.js";
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
+import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
 import { canvasRunsFixture } from "../helpers/canvas-runs.js";
 
 function generateValidMp4Bytes(): Buffer {
@@ -808,6 +811,166 @@ test("#9 F010/F007/F027: mixed-price dialogue precheck matches batchRun, rejects
   assert.equal(Number(walletAfter.held), 5);
 });
 
+test("ordinary batch videos replace copied media on success and keep the original on failure", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const oldMedia = await f.asset("1".repeat(32), "video");
+  const blankOutput = await f.asset("2".repeat(32), "video");
+  const replacement = await f.asset("3".repeat(32), "video");
+  const projectKey = await f.project([
+    { id: "imported", type: "video", x: 0, y: 0, prompt: "First shot", use_media: true, media_id: oldMedia.public_id },
+    { id: "blank", type: "video", x: 340, y: 0, prompt: "Second shot", use_media: true },
+  ]);
+  const project = await f.canvases.get(f.admin, projectKey);
+  const saved = await f.canvases.save(f.admin, projectKey, {
+    expected_revision: project.revision,
+    title: project.title,
+    document: { ...project.document, shots: ["imported", "blank"] },
+  });
+  const precheck = new OriginalBatchPrecheck(f.p);
+  const request = async (revision: number, nodeIds: string[]) => {
+    const selection = { expected_revision: revision, node_ids: nodeIds, stages: ["video"] };
+    const quote = await precheck.precheckCanvas(f.admin, projectKey, selection);
+    assert.equal(quote.executable_keys.length, nodeIds.length);
+    return {
+      ...selection, uid: randomUUID(), price_revision: quote.price_revision,
+      precheck_token: quote.precheck_token, expected_total_credits: quote.summary.exact_total_credits,
+    };
+  };
+  const settle = async (jobId: number, output?: string) => {
+    const job = await one(f.db, "SELECT * FROM jobs WHERE public_id=$1", [jobId]);
+    await f.db.transaction(async (sql) => {
+      if (output) await sql.query("INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')", [job.id, output]);
+      await f.p.settle(sql, job, output ? "completed" : "failed");
+    });
+  };
+  const archiveKeys = async (revision: number) => {
+    const ticket = await f.canvases.downloadShots(f.admin, projectKey, { expected_revision: revision });
+    const row = await one(f.db, "SELECT manifest FROM download_tickets WHERE key_hash=$1", [hash(ticket.url.split("/").at(-1)!)]);
+    return row.manifest.map(({ key }: { key: string }) => key);
+  };
+  const batch = await request(saved.revision, ["imported", "blank"]);
+  await assert.rejects(f.runs.batchRun(f.admin, projectKey, { ...batch, expected_total_credits: "0" }), { status: 409 });
+  assert.deepEqual((await f.canvases.get(f.admin, projectKey)).document, saved.document);
+  assert.equal((await f.runs.list(f.admin, projectKey)).runs.length, 0);
+
+  const receipt = await f.runs.batchRun(f.admin, projectKey, batch);
+  assert.equal(receipt.submitted.length, 2);
+  assert.ok(receipt.total_credits > 0);
+  assert.deepEqual(await f.runs.batchRun(f.admin, projectKey, batch), receipt);
+  const accepted = await f.canvases.get(f.admin, projectKey);
+  assert.deepEqual(accepted.document.nodes.map(({ active_job }: CanvasNode) => active_job), [null, null]);
+  await settle(receipt.submitted.find(({ node }) => node === "blank")!.job_id, blankOutput.id);
+  assert.deepEqual(await archiveKeys(accepted.revision), [oldMedia.public_id, blankOutput.public_id]);
+  await settle(receipt.submitted.find(({ node }) => node === "imported")!.job_id);
+  assert.deepEqual(await archiveKeys(accepted.revision), [oldMedia.public_id, blankOutput.public_id]);
+
+  const retry = await request(accepted.revision, ["imported"]);
+  const retried = await f.runs.batchRun(f.admin, projectKey, retry);
+  assert.equal(retried.submitted.length, 1);
+  await settle(retried.submitted[0].job_id, replacement.id);
+  const updated = await f.canvases.get(f.admin, projectKey);
+  assert.deepEqual(await archiveKeys(updated.revision), [replacement.public_id, blankOutput.public_id]);
+  const listed = (await f.canvases.list(f.admin)).projects.find(({ id }) => id === projectKey);
+  assert.deepEqual(listed?.covers.map(({ id }) => id), [replacement.public_id, blankOutput.public_id]);
+  assert.deepEqual(await f.runs.batchRun(f.admin, projectKey, retry), retried);
+
+  const later = await f.runs.batchRun(f.admin, projectKey, await request(updated.revision, ["imported"]));
+  const activeRuns = (await f.runs.list(f.admin, projectKey)).runs;
+  assert.equal(activeRuns.length, 4);
+  assert.equal(activeRuns[0].fallback_media_id, replacement.public_id);
+  await settle(later.submitted[0].job_id);
+  assert.deepEqual(await archiveKeys(updated.revision), [replacement.public_id, blankOutput.public_id]);
+
+  const ledger = await f.db.query(
+    `SELECT l.action, count(*)::int AS entries FROM ledger l JOIN jobs j ON j.id=l.job_id
+     WHERE j.public_id=ANY($1::bigint[]) GROUP BY l.action ORDER BY l.action`,
+    [[...receipt.submitted, ...retried.submitted, ...later.submitted].map(({ job_id }) => job_id)],
+  );
+  assert.deepEqual(ledger.rows, [
+    { action: "hold", entries: 4 },
+    { action: "refund", entries: 2 },
+    { action: "spend", entries: 2 },
+  ]);
+});
+
+test("ordinary batches preserve director references, director takes, and explicitly selected job versions", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const reference = await seedImageAsset(f);
+  const original = await f.asset("1".repeat(32), "video");
+  await f.job(91, "video", "completed", original.id);
+  const projectKey = await f.project([
+    { id: "reference", type: "image", x: 0, y: 0, prompt: "New still", use_media: true, media_id: reference.publicId },
+    { id: "director", type: "video", x: 340, y: 0, prompt: "New take", use_media: true, media_id: original.public_id },
+    { id: "fixed", type: "video", x: 680, y: 0, prompt: "New angle" },
+  ], [{ id: "use-ref", source: "reference", target: "director" }]);
+  await f.link(projectKey, "fixed", 91);
+  const script = await new OriginalScriptDocuments(f.p).create(f.admin, { path: "导演台.md", body_md: "原始镜头" }, String(f.workspace.public_id));
+  const project = await f.canvases.get(f.admin, projectKey);
+  const saved = await f.canvases.save(f.admin, projectKey, {
+    expected_revision: project.revision,
+    title: project.title,
+    document: {
+      ...project.document,
+      nodes: project.document.nodes.map((node: CanvasNode) => node.id === "fixed" ? { ...node, active_job: 91 } : node),
+      shots: ["director"],
+      director: { script_id: script.id, script_revision: script.revision, shot_ids: ["director"] },
+    },
+  });
+  const selection = { expected_revision: saved.revision, node_ids: ["reference", "director", "fixed"], stages: ["image", "video"] };
+  const quote = await new OriginalBatchPrecheck(f.p).precheckCanvas(f.admin, projectKey, selection);
+  const receipt = await f.runs.batchRun(f.admin, projectKey, {
+    ...selection, uid: randomUUID(), price_revision: quote.price_revision,
+    precheck_token: quote.precheck_token, expected_total_credits: quote.summary.exact_total_credits,
+  });
+  assert.deepEqual(receipt.skipped, []);
+  assert.equal(receipt.submitted.length, 3);
+  const current = await f.canvases.get(f.admin, projectKey);
+  assert.equal(current.revision, saved.revision);
+  assert.deepEqual(current.document.nodes, saved.document.nodes);
+});
+
+test("a collaborator's saved media selection survives an in-flight batch and its replay", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const original = await f.asset("1".repeat(32), "video", f.team);
+  const selected = await f.asset("2".repeat(32), "video", f.team, f.member);
+  const projectKey = await f.project([
+    { id: "shot", type: "video", x: 0, y: 0, prompt: "New take", use_media: true, media_id: original.public_id },
+  ], [], String(f.team.public_id));
+  const project = await f.canvases.get(f.admin, projectKey);
+  const generate = f.runs.generate.bind(f.runs);
+  t.mock.method(f.runs, "generate", async (...args: Parameters<typeof generate>) => {
+    const job = await generate(...args);
+    await f.canvases.save(f.member, projectKey, {
+      expected_revision: project.revision,
+      title: project.title,
+      document: {
+        ...project.document,
+        nodes: project.document.nodes.map((node: CanvasNode) => ({ ...node, media_id: selected.public_id })),
+      },
+    });
+    return job;
+  });
+  const selection = { expected_revision: project.revision, node_ids: ["shot"], stages: ["video"] };
+  const quote = await new OriginalBatchPrecheck(f.p).precheckCanvas(f.admin, projectKey, selection);
+  const request = {
+    ...selection, uid: randomUUID(), price_revision: quote.price_revision,
+    precheck_token: quote.precheck_token, expected_total_credits: quote.summary.exact_total_credits,
+  };
+  const receipt = await f.runs.batchRun(f.admin, projectKey, request);
+  assert.deepEqual(receipt.skipped, []);
+  assert.equal(receipt.submitted.length, 1);
+  assert.deepEqual(await f.runs.batchRun(f.admin, projectKey, request), receipt);
+  const current = await f.canvases.get(f.member, projectKey);
+  assert.equal(current.revision, project.revision + 1);
+  assert.equal(current.last_editor, Number(f.member.public_id));
+  assert.equal(current.document.nodes[0].use_media, true);
+  assert.equal(current.document.nodes[0].media_id, selected.public_id);
+  assert.equal((await f.runs.list(f.admin, projectKey)).runs.length, 1);
+});
+
 test("#10 F028: batchRun(video) creates real job_tail_chains dependency for tail_inherited shot, wakes with extracted tail frame, cancels+refunds on parent failure, and never touches non-inherited shots", async (t) => {
   const f = await canvasRunsFixture();
   t.after(() => f.cleanup());
@@ -1271,7 +1434,8 @@ test("#9 F010 concurrent retry & crash recovery: in-flight retry waits for full 
     [res1.submitted.map((s) => s.job_id)],
   );
 
-  // Crash recovery check: simulate a real process crash after item 1 was dispatched & row went stale (> 60s)
+  // Simulate a crash after the first job was accepted without a stored fallback.
+  const crashMedia = await f.asset("f".repeat(32));
   const crashProjKey = await f.project(
     [
       {
@@ -1283,6 +1447,8 @@ test("#9 F010 concurrent retry & crash recovery: in-flight retry waits for full 
         width: 280,
         height: 200,
         prompt: "crash recovery image 1",
+        media_id: crashMedia.public_id,
+        use_media: true,
         params: { ratio: "16:9", resolution: "1K" },
       },
       {
@@ -1351,6 +1517,9 @@ test("#9 F010 concurrent retry & crash recovery: in-flight retry waits for full 
   );
   assert.ok(recovered.submitted.find((s) => s.node === "c_img2")?.job_id);
   assert.equal(recovered.total_credits, crashPre.summary.total_credits);
+  assert.equal((await f.canvases.get(f.admin, crashProjKey)).document.nodes[0].use_media, false);
+  const recoveredRuns = (await f.runs.list(f.admin, crashProjKey)).runs;
+  assert.equal(recoveredRuns.find((run) => run.canvas_node === "c_img1")?.fallback_media_id, crashMedia.public_id);
   const finalStatus = (
     await f.p.db.query("SELECT status FROM canvas_batch_runs WHERE uid = $1", [
       crashUid,
