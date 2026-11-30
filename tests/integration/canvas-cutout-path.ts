@@ -188,7 +188,31 @@ export async function verifyLayerSizes(page: Page, origin: string, workspace: nu
     assert.equal(outputs.length, 2);
     assert.ok(outputs.every((n) => n.width >= 160 && n.height >= 100));
     await page.reload();
-    await expect(page.locator('[data-id="split-image"]')).toBeVisible();
+    const imageNode = page.locator('[data-id="split-image"]');
+    await expect(imageNode).toBeVisible();
+
+    if (width === 1920) {
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Shift+1");
+      await imageNode.click({ position: { x: 24, y: 20 } });
+      const toolbar = page.getByRole("toolbar", { name: "节点操作", exact: true });
+      await toolbar.getByRole("button", { name: "更多工具", exact: true }).click();
+      await toolbar.getByRole("button", { name: "消除笔", exact: true }).click();
+      const guide = page.getByRole("dialog", { name: "消除笔", exact: true });
+      const brush = guide.getByLabel("涂抹修改区域");
+      await expect(brush).toHaveJSProperty("width", 850);
+      const model = guide.getByLabel("编辑模型");
+      if (await model.count()) await model.selectOption("");
+      await brush.click();
+      await guide.getByRole("button", { name: "创建生成节点" }).click();
+      await expect(guide).toHaveCount(0);
+      await expect.poll(async () => {
+        const { document: savedDocument } = await read();
+        const template = savedDocument.nodes.find((node) => node.edit_template);
+        const target = savedDocument.edges.find((edge) => edge.source === template?.id)?.target;
+        return [template?.height, savedDocument.nodes.find((node) => node.id === target)?.prompt];
+      }).toEqual([100, expect.stringContaining("移除透明选区")]);
+    }
   }
-  console.log("PASS portrait and ultra-wide background and foreground layers save and reload with valid canvas node sizes");
+  console.log("PASS portrait and ultra-wide split layers and a wide guided repaint template save with valid node sizes");
 }

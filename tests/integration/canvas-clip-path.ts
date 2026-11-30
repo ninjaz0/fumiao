@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
+import sharp from "sharp";
 import { verifyAudioEditing } from "./canvas-audio-edit-path.js";
 import { verifyVideoTrim } from "./canvas-video-trim-path.js";
 import { verifyVideoCrop } from "./canvas-media-crop-path.js";
@@ -523,6 +524,22 @@ export async function verifyCanvasClip(
       return document.nodes.find((n) => !existing.has(n.id) && n.media_id === id)?.title;
     }).toBe("🎬".repeat(80));
     console.log("PASS asset manager preserves the filename and saves a valid 80-character canvas title");
+
+    await expect(manager).toHaveCount(0);
+    const suffix = "🎬".repeat(81);
+    const uploadedTitles = ["a" + "🎬".repeat(79), "b" + "🎬".repeat(79)];
+    const image = await sharp({ create: { width: 16, height: 16, channels: 3, background: "white" } }).png().toBuffer();
+    const files = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "上传素材", exact: true }).click();
+    await (await files).setFiles([
+      { name: `a${suffix}.mp4`, mimeType: "video/mp4", buffer: await readFile(source) },
+      { name: `b${suffix}.png`, mimeType: "image/png", buffer: image },
+    ]);
+    await expect.poll(async () => {
+      const { document } = await read();
+      return document.nodes.filter((n) => n.media_id && uploadedTitles.includes(n.title)).map((n) => n.type);
+    }).toEqual(["video", "image"]);
+    console.log("PASS direct video and image uploads persist titles with a complete emoji at the truncation boundary");
     console.log("PASS animated poster loop and private multi-frame GIF download at the source image aspect ratio");
     console.log(
       "PASS private video edits, multi-segment reverse, rotated pixels, speed, extracted audio, positioned timeline tracks and timed subtitles in the rendered MP4",

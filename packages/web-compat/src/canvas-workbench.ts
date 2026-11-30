@@ -229,6 +229,9 @@ const bounded = (v: unknown, min: number, max: number) =>
 const vector = (v: unknown, min = -1000, max = 1000) =>
   Array.isArray(v) && v.length === 3 && v.every((n) => bounded(n, min, max));
 const name = (v: unknown) => typeof v === "string" && v.length <= 80;
+export function truncateCanvasLabel(label: string, limit = 80) {
+  return label.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
+}
 const color = (v: unknown) =>
   typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 const id = (v: unknown) => typeof v === "string" && /^[\w-]{1,80}$/.test(v);

@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
+import {emptyStage,outputKinds,truncateCanvasLabel,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -214,6 +214,9 @@ type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光"
 const referenceImageBytes = 16 * 1024 * 1024;
 function largeCanvasPng(file: File) {
   return file.type === "image/png" && file.size > referenceImageBytes ? "canvas-png" : undefined;
+}
+function assetNodeTitle(name: string) {
+  return [...name].slice(0, 80).join("");
 }
 
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
@@ -2159,7 +2162,7 @@ export function CanvasWorkspace({
       const image = {
         ...newNode("image", source.x + source.width + 180, source.y, 1),
         ...freePosition(d.nodes, source.x + source.width + 180, source.y, imageWidth, imageHeight),
-        title: `${source.title.slice(0, 45)} · ${origin} · ${time} 秒取帧`,
+        title: `${truncateCanvasLabel(source.title, 45)} · ${origin} · ${time} 秒取帧`,
         media_id: asset.id, use_media: true, height: imageHeight,
       };
       image.params.model = defaultImageModel;
@@ -2387,9 +2390,9 @@ export function CanvasWorkspace({
     const asset = await importWorkbenchFile(file, "edited-audio");
     if (!aliveRef.current || !isActive()) return;
     const source = checkedAudioSource(sourceId, media);
-    let title = source.title.slice(0, 68) + (rate === undefined ? " · " + label : "_" + rate + "x");
+    let title = truncateCanvasLabel(source.title, 68) + (rate === undefined ? " · " + label : "_" + rate + "x");
     if (label === "分离音频") {
-      const prefix = source.title.slice(0, 68) + "_Audio";
+      const prefix = truncateCanvasLabel(source.title, 68) + "_Audio";
       const names = new Set(doc.ref.current.document.nodes.map(node => node.title));
       let number = 1;
       while (names.has(prefix + number)) number++;
@@ -2410,7 +2413,7 @@ export function CanvasWorkspace({
         body: JSON.stringify({output: "audio", ...(action === "分离音频" ? {preserveAudio:true} : {audioStem:action === "提取人声" ? "voice" : "background"})}),
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || action + "失败，请重试");
-      const file = new File([await response.blob()], source.title.slice(0, 68) + " · " + action + ".wav", { type: "audio/wav" });
+      const file = new File([await response.blob()], truncateCanvasLabel(source.title, 68) + " · " + action + ".wav", { type: "audio/wav" });
       await saveAudioDerivative(source.id, media, action, file, () => !controller.signal.aborted);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
@@ -2429,7 +2432,7 @@ export function CanvasWorkspace({
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
     const asset = await importWorkbenchFile(file, largeCanvasPng(file));
     if (!aliveRef.current) return;
-    placeDerived(source,asset,size,source.title.slice(0,73)+" · 编辑");
+    placeDerived(source,asset,size,truncateCanvasLabel(source.title,73)+" · 编辑");
     setImageEdit(current => current?.node.id===source.id ? null : current);
     if (activeClipEdit.current?.nodeId === source.id) showClipEdit(null);
   }
@@ -2446,7 +2449,7 @@ export function CanvasWorkspace({
     checkSource();
     const asset = await importWorkbenchFile(file, file.type === "image/png" ? "canvas-png" : file.type === "video/mp4" ? "edited-video" : undefined);
     if (!aliveRef.current || activeGuide.current !== guided) return;
-    placeDerived(checkSource(), asset, size, source.title.slice(0, 68) + " · " + (tool === "视频修剪" ? "修剪" : tool));
+    placeDerived(checkSource(), asset, size, truncateCanvasLabel(source.title, 68) + " · " + (tool === "视频修剪" ? "修剪" : tool));
     activeGuide.current = null;
     setGuided(null);
     await doc.flush().catch((error: Error) => notify("编辑结果已保留在画布草稿中。" + error.message));
@@ -2472,7 +2475,7 @@ export function CanvasWorkspace({
     }
     const latest = checkedSource();
     for (const {asset, time} of assets) {
-      placeDerived(latest, asset, size, latest.title.slice(0, 58) + " · 截帧 " + time.toFixed(2) + "s", false);
+      placeDerived(latest, asset, size, truncateCanvasLabel(latest.title, 58) + " · 截帧 " + time.toFixed(2) + "s", false);
     }
     dismissGuided();
     await doc.flush().catch((error: Error) => notify("截帧结果已保留在画布草稿中。" + error.message));
@@ -2507,16 +2510,16 @@ export function CanvasWorkspace({
     if(!aliveRef.current)return;
     checkRoom();
     if(!bg){
-      placeDerived(source,fg,size,source.title.slice(0,70)+" · 主体");
+      placeDerived(source,fg,size,truncateCanvasLabel(source.title,70)+" · 主体");
     } else {
       const graph=doc.ref.current.document;
       const scale = Math.min(320 / size.width, 260 / size.height);
       const { width: w, height: h } = mediaNodeSize(size.width * scale, size.height * scale, 320);
       const origin=freePosition(graph.nodes,source.x+source.width+100,source.y,w*2+120,h*2+50);
       const images=[bg,fg].map((a,i)=>({...newNode("image",origin.x,origin.y+i*(h+50),1),
-        title:source.title.slice(0,70)+(i===0?" · 背景":" · 主体"),media_id:a.id,use_media:true,width:w,height:h}));
+        title:truncateCanvasLabel(source.title,70)+(i===0?" · 背景":" · 主体"),media_id:a.id,use_media:true,width:w,height:h}));
       const tool=newNode("image",origin.x+w+120,origin.y,1);
-      tool.title=source.title.slice(0,70)+" · 图层";
+      tool.title=truncateCanvasLabel(source.title,70)+" · 图层";
       tool.workbench={kind:"layers",ratio:fusionRatio(size.width,size.height),items:[assetClip({...bg,title:"背景"}),assetClip({...fg,title:"主体"})]};
       const edges=images.flatMap(n=>[
         ...(graph.nodes.some(s=>s.id===source.id)?[{id:crypto.randomUUID(),source:source.id,target:n.id}]:[]),
@@ -2547,13 +2550,13 @@ export function CanvasWorkspace({
     const reference = newNode("video", 0, 0, 1);
     const placement = freePosition(graph.nodes, source.x + source.width + 90, source.y, 760, 240);
     Object.assign(reference, placement, {
-      title: `${source.title.slice(0, 50)} · ${request.start.toFixed(2)}–${request.end.toFixed(2)} 秒`,
+      title: `${truncateCanvasLabel(source.title, 50)} · ${request.start.toFixed(2)}–${request.end.toFixed(2)} 秒`,
       media_id: asset.id,
       use_media: true,
       generation_mode: "omni_ref",
     });
     const target = newNode("video", reference.x + reference.width + 100, reference.y, 1);
-    target.title = source.title.slice(0, 60) + " · " + (edit.tool === "片段重拍" ? "重拍" : edit.tool);
+    target.title = truncateCanvasLabel(source.title, 60) + " · " + (edit.tool === "片段重拍" ? "重拍" : edit.tool);
     target.prompt = request.prompt;
     target.generation_mode = "omni_ref";
     target.params.model = videoReferenceModel;
@@ -3040,7 +3043,7 @@ export function CanvasWorkspace({
     const targets = order.outputs.map(({ title, prompt }) => {
       const node = newNode("image", 0, 0, 1);
       Object.assign(node, mediaNodeSize(order.width, order.height, 360), {
-        title: title.slice(0, 80),
+        title: truncateCanvasLabel(title),
         prompt,
         // Keep the provider's native 4K output, including its original composition.
         ...(!order.native4K && { output_size: { width: order.width, height: order.height } }),
@@ -3110,7 +3113,7 @@ export function CanvasWorkspace({
       place,
     } = fixedImageInputs(source, media, [media], "海报原图");
     const node = newNode("video", 0, 0, 1);
-    node.title = source.title.slice(0, 67) + " · 动态海报";
+    node.title = truncateCanvasLabel(source.title, 67) + " · 动态海报";
     node.prompt = order.prompt;
     node.animated_poster = true;
     node.poster_ratio = order.sourceRatio;
@@ -3172,14 +3175,14 @@ export function CanvasWorkspace({
           source,
           asset,
           prepared,
-          source.title.slice(0, 65) + " · " + (prepared.label ?? tool),
+          truncateCanvasLabel(source.title, 65) + " · " + (prepared.label ?? tool),
         );
       setGuided(null);
       return;
     }
     const model = prepared.model || imageReferenceModel || defaultImageModel || "";
     const h = Math.max(
-      80,
+      100,
       Math.min(300, Math.round((320 * prepared.height) / prepared.width)),
     );
     const pinned = tool === "智能打光" && !asset
@@ -3199,14 +3202,14 @@ export function CanvasWorkspace({
           ...newNode("image", spot.x, spot.y, 1),
           width: 320,
           height: h,
-          title: source.title.slice(0, 60) + " · 编辑模板",
+          title: truncateCanvasLabel(source.title, 60) + " · 编辑模板",
           media_id: asset.id,
           use_media: true,
           edit_template: true,
         }
       : undefined;
     const target = newNode("image", spot.x + (guide ? 430 : 0), spot.y, 1);
-    target.title = source.title.slice(0, 60) + " · " + (prepared.label ?? tool);
+    target.title = truncateCanvasLabel(source.title, 60) + " · " + (prepared.label ?? tool);
     if (prepared.panoramic) { target.panoramic = true; target.height = h; }
     target.prompt = prepared.prompt;
     setVisualModelParams(target,model,prepared.params);
@@ -3256,7 +3259,7 @@ export function CanvasWorkspace({
         320,
       ),
       node = newNode("image", spot.x, spot.y, 1);
-    node.title = source.title.slice(0, 60) + " · 动作捕捉";
+    node.title = truncateCanvasLabel(source.title, 60) + " · 动作捕捉";
     node.workbench = { kind: "director", scene: stage };
     doc.change((d) => ({
       ...d,
@@ -3389,7 +3392,7 @@ export function CanvasWorkspace({
           const asset = await importWorkbenchFile(file, largeCanvasPng(file));
           if (aliveRef.current) {
             ensureDerivedRoom(source.id, 1, 1);
-            placeDerived(source, asset, c, source.title.slice(0, 65) + " · 合成");
+            placeDerived(source, asset, c, truncateCanvasLabel(source.title, 65) + " · 合成");
           }
         } else {
           const shot = await captureEndpoint(media, label === "尾帧");
@@ -3401,7 +3404,7 @@ export function CanvasWorkspace({
               source,
               asset,
               shot,
-              source.title.slice(0, 65) + " · " + label,
+              truncateCanvasLabel(source.title, 65) + " · " + label,
             );
           }
         }
@@ -3534,7 +3537,7 @@ export function CanvasWorkspace({
       const origin = freePosition(graph.nodes,source.x+source.width+100,source.y,cols*(w+gap)-gap,rows*(h+gap)-gap);
       const added = cells.map(cell=>({
         ...newNode("image",origin.x+cell.col*(w+gap),origin.y+cell.row*(h+gap),1),
-        title:source.title.slice(0,70)+" · 格#"+(cell.row*cols+cell.col+1),
+        title:truncateCanvasLabel(source.title,70)+" · 格#"+(cell.row*cols+cell.col+1),
         media_id:cell.asset_id,use_media:true,width:w,height:h,
       }));
       changeCanvasDocument(d => ({...d, nodes:[...d.nodes,...added]}));
@@ -3814,7 +3817,7 @@ export function CanvasWorkspace({
               i +
               1,
           ),
-          title: [...a.title].slice(0, 80).join(""),
+          title: assetNodeTitle(a.title),
           media_id: a.id,
           width: 360,
           height,
@@ -3860,7 +3863,7 @@ export function CanvasWorkspace({
   async function archiveStageTake(source:CanvasNode,file:File) {
     const asset=await importWorkbenchFile(file);
     if (!aliveRef.current || asset.kind==="audio")return;
-    const take:StageTake={media:asset.id,kind:asset.kind,name:source.title.slice(0,72)+(asset.kind==="image"?" · 取景图":" · 录像")};
+    const take:StageTake={media:asset.id,kind:asset.kind,name:truncateCanvasLabel(source.title,72)+(asset.kind==="image"?" · 取景图":" · 录像")};
     if (!doc.ref.current.document.nodes.some(n=>n.id===source.id))throw new Error("源节点已移除，素材已保存在资产库");
     doc.change(d=>({...d,document:{...d.document,nodes:d.document.nodes.map(n=>n.id===source.id && n.workbench?
       {...n,workbench:{...n.workbench,takes:[...(n.workbench.takes??[]).filter(t=>t.media!==take.media),take].slice(-40)}}:n)}}));
@@ -3873,7 +3876,7 @@ export function CanvasWorkspace({
     if (doc.ref.current.document.nodes.length >= canvasNodeLimit)
       throw new Error("画布已满，导出素材已保存在资产库");
     const point = freePosition(doc.ref.current.document.nodes,source.x+source.width+92,source.y,320,240);
-    const name = source.title.slice(0,74) + " · " + (asset.kind==="video"?"视频":source.workbench?.kind==="layers"?"合成图":"取景图");
+    const name = truncateCanvasLabel(source.title,74) + " · " + (asset.kind==="video"?"视频":source.workbench?.kind==="layers"?"合成图":"取景图");
     const output = {...newNode(asset.kind,point.x,point.y,1),title:name,media_id:asset.id,use_media:true};
     doc.change(d=>({...d,document:{...d.document,nodes:[...d.document.nodes.map(n=>{
       if (n.id !== source.id) return n;
@@ -3900,7 +3903,7 @@ export function CanvasWorkspace({
           if(!target&&doc.ref.current.document.nodes.length>=canvasNodeLimit)throw new Error(`每张画布最多 ${canvasNodeLimit} 个节点`);
           const a=await importWorkbenchFile(file);
           const id=target??add(kind)?.id;
-          if(id)edit(id,{media_id:a.id,use_media:true,active_job:null,...(!target&&{title:file.name.slice(0,80)})});
+          if(id)edit(id,{media_id:a.id,use_media:true,active_job:null,...(!target&&{title:assetNodeTitle(file.name)})});
           target=null;continue;
         }
         if (targetKind&&targetKind!=="image")throw new Error("请选择与节点类型一致的素材");
@@ -3933,7 +3936,7 @@ export function CanvasWorkspace({
           const n = add("image");
           if (n)
             edit(n.id, {
-              title: file.name.slice(0, 80),
+              title: assetNodeTitle(file.name),
               media_id: asset.id,
               width: 360,
               height: Math.max(160, Math.min(480, (360 * asset.h) / asset.w)),
@@ -6017,7 +6020,7 @@ export function CanvasWorkspace({
       {frameStudy && (() => {
         return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
-            const source=frameStudy.source,title=source.title.slice(0,70)+" · "+label;
+            const source=frameStudy.source,title=truncateCanvasLabel(source.title,70)+" · "+label;
             const file = new File([await png(frame)], title + ".png", { type: "image/png" });
             const asset = await importWorkbenchFile(file, largeCanvasPng(file));
             if(!aliveRef.current)return;

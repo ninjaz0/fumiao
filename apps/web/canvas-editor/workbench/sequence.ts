@@ -1,4 +1,4 @@
-import type { TrackItem } from "@fumiao/web-compat/canvas-workbench";
+import { truncateCanvasLabel, type TrackItem } from "@fumiao/web-compat/canvas-workbench";
 export function sequenceLayout(items: TrackItem[]) {
   const ends = new Map<string, number>();
   const clips = items
@@ -60,7 +60,7 @@ export function assetClip(asset: {
     id: crypto.randomUUID(),
     media: asset.id,
     kind: asset.kind,
-    name: asset.title.slice(0, 80),
+    name: truncateCanvasLabel(asset.title),
     x: 0,
     y: 0,
     opacity: 1,
