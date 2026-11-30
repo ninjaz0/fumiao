@@ -496,6 +496,7 @@ export async function verifyGuidedImage(
     );
     assert.equal(node.params.resolution, "2K");
     assert.equal(node.extra_params?.resolution, "2K");
+    assert.deepEqual(body.expected_refs, [source.media_id]);
     assert.deepEqual(
       [
         body.count,
@@ -617,6 +618,65 @@ export async function verifyGuidedImage(
     await verifyRelight(routed, source, () => postedGraph!);
     await verifyMarketingTools(routed, source, () => postedGraph!);
     await verifyQuotedSizes(routed, source, () => postedGraph!);
+    await routed.unroute("**/canvases/*/document*");
+
+    const photo = await sharp({
+      create: { width: 6000, height: 4000, channels: 3, background: "#cd801a" },
+    }).jpeg().toBuffer();
+    const upload = await routed.request.post("/api/assets", {
+      headers: { ...headers, "Content-Type": "image/jpeg" },
+      data: photo,
+    });
+    assert.equal(upload.status(), 200);
+    const imported = await upload.json();
+    assert.deepEqual([imported.w, imported.h], [6000, 4000]);
+    const largeSource = { ...newNode("image", 0, 0, 1), media_id: imported.id, use_media: true };
+    const created = await routed.request.post("/api/canvases", { headers, data: { title: "大图智能改图" } });
+    assert.equal(created.status(), 200);
+    const largeProject: Project = await created.json();
+    const largePath = "/api/canvases/" + largeProject.id;
+    const saved = await routed.request.put(largePath + "/document", {
+      headers,
+      data: {
+        title: largeProject.title,
+        expected_revision: largeProject.revision,
+        document: { schemaVersion: 1, nodes: [largeSource], edges: [] },
+      },
+    });
+    assert.equal(saved.status(), 200);
+    await routed.goto("/canvas/" + largeProject.id + "?workspace=" + workspace);
+    await routed.locator(".canvas-workspace").focus();
+    await routed.keyboard.press("Shift+1");
+    await routed.locator(`[data-id="${largeSource.id}"] img`).first().click({ position: { x: 20, y: 20 } });
+    await routed.getByRole("button", { name: "智能改图", exact: true }).click();
+    await editing.getByLabel("编辑模型").selectOption(model);
+    await editing.getByLabel("描述你想如何调整图片").fill("整幅画面变成清晨");
+    await expect(editing.getByText("✦ 1", { exact: true })).toBeVisible();
+    const [largeRequest] = await Promise.all([
+      routed.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/candidates"), { timeout: 60000 }),
+      editing.getByRole("button", { name: "生成图片", exact: true }).click(),
+    ]);
+    const request = largeRequest.postDataJSON();
+    const [referenceId] = request.expected_refs;
+    assert.notEqual(referenceId, imported.id, "oversized prompt-only edit must submit a compact reference");
+    const reference = await routed.request.get("/media/" + referenceId, {
+      headers: { ...headers, Range: "bytes=0-23" },
+    });
+    assert.equal(reference.status(), 206);
+    assert.match(reference.headers()["content-type"], /^image\/png/);
+    const png = await reference.body();
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [4096, 2731]);
+    const submitted = await routed.request.get(largePath, { headers });
+    assert.equal(submitted.status(), 200);
+    const submittedGraph: Project = await submitted.json();
+    assert.equal(request.expected_revision, submittedGraph.revision);
+    const edited = new URL(largeRequest.url()).pathname.split("/").at(-2);
+    const referenceNode = submittedGraph.document.nodes.find(n => n.media_id === referenceId);
+    assert.ok(referenceNode && !referenceNode.edit_template);
+    assert.ok(submittedGraph.document.edges.some(e => e.source === referenceNode.id && e.target === edited));
+    assert.equal(submittedGraph.document.nodes.find(n => n.id === largeSource.id)?.media_id, imported.id);
+    console.log("PASS prompt-only 6000×4000 smart edit submits a private 4096×2731 reference and keeps the original node");
+
     console.log(
       "PASS free 2× image upscale, requested detail and exact provider resolution, priced and revision-bound smart generation",
     );

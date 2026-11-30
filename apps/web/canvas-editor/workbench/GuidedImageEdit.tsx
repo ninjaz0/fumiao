@@ -267,8 +267,13 @@ export function GuidedImageEdit({
               : "按照修改要求调整整张参考图。"
             : "";
       const nativeSize = ow === fullWidth && oh === fullHeight;
-      const file = tool !== "智能改图" || paint || prepareReference
-        ? new File([await png(render(ow, oh, false, expand && nativeSize))], title + " · 编辑模板.png", { type: "image/png" })
+      const referenceOnly = tool === "智能改图" && !paint;
+      const file = !referenceOnly || prepareReference || !nativeSize
+        ? new File(
+            [await png(render(ow, oh, false, expand && nativeSize))],
+            title + (referenceOnly ? " · 编辑参考图.png" : " · 编辑模板.png"),
+            { type: "image/png" },
+          )
         : undefined;
       // The provider sees only the compact template. Keep a second masked image for local composition.
       const fullSizeTemplate = preserveRepaintSize && (paint || expand) &&
@@ -281,6 +286,7 @@ export function GuidedImageEdit({
         authorization: submittingPaid ? authorization : undefined,
         file,
         fullSizeTemplate,
+        referenceOnly,
         width: ow,
         height: oh,
         prompt: command

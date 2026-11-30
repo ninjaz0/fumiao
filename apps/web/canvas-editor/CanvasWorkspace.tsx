@@ -3226,10 +3226,10 @@ export function CanvasWorkspace({
           ...newNode("image", spot.x, spot.y, 1),
           width: 320,
           height: h,
-          title: truncateCanvasLabel(source.title, 60) + " · 编辑模板",
+          title: truncateCanvasLabel(source.title, 60) + (prepared.referenceOnly ? " · 编辑参考图" : " · 编辑模板"),
           media_id: asset.id,
           use_media: true,
-          edit_template: true,
+          ...(!prepared.referenceOnly && { edit_template: true }),
           ...(fullSizeAsset && { repaint_template: { reference_id: asset.id, full_size_id: fullSizeAsset.id } }),
         }
       : undefined;

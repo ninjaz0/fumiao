@@ -14,6 +14,7 @@ import { useMediaQuote } from "../useMediaQuote";
 export type PreparedImage = {
   file?: File;
   fullSizeTemplate?: File;
+  referenceOnly?: boolean;
   label?: string;
   panoramic?: boolean;
   width: number;
