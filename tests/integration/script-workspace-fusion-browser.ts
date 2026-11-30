@@ -1428,8 +1428,13 @@ try {
     });
     await page.goto(`/canvas/${recoveryCanvas.id}?workspace=${workspace}`);
     await page.getByRole("tab", { name: "文档", exact: true }).click();
+    // The workspace opens its first script asynchronously before switching to file B.
+    const makeRecoveryEpisode = page.getByRole("button", { name: "用于本集制作", exact: true });
+    await expect(makeRecoveryEpisode).toBeVisible();
     await page.getByRole("treeitem").filter({ hasText: fileBName }).dblclick();
-    await page.getByRole("button", { name: "用于本集制作" }).click();
+    await expect(page.getByRole("tab", { selected: true }).filter({ hasText: fileBName })).toBeVisible();
+    await makeRecoveryEpisode.click();
+    await expect(directorSync).toContainText(fileBName);
     await directorSync.getByRole("button", { name: "保存并进入导演台" }).click();
     await expect(directorSync.getByRole("alert")).toContainText("主剧本已更新，请重新预览后同步");
     await directorSync.getByRole("button", { name: "关闭同步窗口" }).click();

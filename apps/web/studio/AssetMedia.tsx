@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, type MouseEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type SyntheticEvent,
+} from "react";
 import { reducedMotion } from "../app/motion";
 import { Icon } from "./Icon";
 import { mediaURL, type Asset } from "./state";
@@ -84,6 +90,36 @@ export function Download({
   );
 }
 
+export function useVideoPlayback(
+  source: string,
+  fragment = "",
+  enabled = true,
+) {
+  const [fallback, setFallback] = useState<string>();
+  const resume = useRef<{ source: string; time: number; play: boolean }>(undefined);
+  const accelerated = enabled && fallback !== source;
+  return {
+    src: source + (accelerated ? "?playback=accelerated" : "") + fragment,
+    onError: accelerated
+      ? ({ currentTarget: video }: SyntheticEvent<HTMLVideoElement>) => {
+          resume.current = {
+            source,
+            time: video.currentTime,
+            play: !video.paused && !video.ended,
+          };
+          setFallback(source);
+        }
+      : undefined,
+    onLoadedMetadata: ({ currentTarget: video }: SyntheticEvent<HTMLVideoElement>) => {
+      const retry = resume.current;
+      if (!retry || retry.source !== source) return;
+      resume.current = undefined;
+      if (retry.time > 0) video.currentTime = Math.min(retry.time, video.duration);
+      if (retry.play) void video.play().catch(() => {});
+    },
+  };
+}
+
 export function ReferenceMedia({
   id,
   kind,
@@ -94,10 +130,15 @@ export function ReferenceMedia({
   controls?: boolean;
 }) {
   const src = mediaURL(id);
+  const videoPlayback = useVideoPlayback(
+    src,
+    "#t=0.1",
+    controls && kind === "ref_video",
+  );
   if (kind === "ref_video")
     return (
       <video
-        src={src + "#t=0.1"}
+        {...videoPlayback}
         preload="metadata"
         controls={controls}
         muted={!controls}
