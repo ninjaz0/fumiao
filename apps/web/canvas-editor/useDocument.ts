@@ -371,7 +371,7 @@ export function useDocument(project: Project, userId: number) {
     const before = JSON.stringify(ref.current);
     const saved = await api<Project>(`/api/canvases/${project.id}`);
     if (!alive.current || saved.revision < target || saved.revision <= revision.current) return;
-    if (busy.current || gesture.current || localInteractions.current) return;
+    if (busy.current) return;
     if (hasUnsavedChanges() || blocked.current) {
       blocked.current = true;
       setStatus("conflict");
@@ -379,6 +379,7 @@ export function useDocument(project: Project, userId: number) {
       remember();
       throw new Error("助手已更新画布，本地修改已保留。");
     }
+    if (gesture.current || localInteractions.current) return;
     // Only an exact, consecutive receipt is safe to undo as a whole document.
     if (saved.revision === target && target === version + 1 &&
         revision.current === version && serial.current === started) {
