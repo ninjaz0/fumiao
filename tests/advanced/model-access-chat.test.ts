@@ -1564,6 +1564,57 @@ test("原生画布建议在写入前校验业务对象，拒绝时没有提案�
   assert.equal((await f.request("GET", "/api/canvases/" + canvas.id)).body.revision, canvas.revision + 1);
 });
 
+test("原生对话重试按继承的画布回执报价，找回被旧版重试隐藏的节点 ID", async (t) => {
+  const f = await setupNative(t, { free: true, tools: true, json: true });
+  const { turnTools, executeChatTool } = await import("@fumiao/original-api/chat-tools.js");
+  const canvas = (await f.request("POST", "/api/canvases", { title: "继续画布编辑" })).body;
+  const context = { project: canvas.id, expected_revision: canvas.revision, canvas_assistant: true };
+  const created = await f.chats.create(f.admin, { model: f.model, context });
+  const cid = created.conversation.id;
+  const send = async (chat: typeof created, retry?: number) => {
+    const body = {
+      model: f.model,
+      context: retry ? { ...context, expected_revision: canvas.revision + 1 } : context,
+      text: retry ? "" : "添加场记",
+      ...(retry && { retry }),
+    };
+    const quote = await f.chats.quote(f.admin, { ...body, cid });
+    const sent = await f.chats.send(f.admin, cid, {
+      ...body,
+      ...quote,
+      expected_revision: chat.conversation.revision,
+      uid: randomUUID(),
+    });
+    return f.turn(sent.conversation.active_turn);
+  };
+  const first = await send(created);
+  const store = new ChatExecution(f.chats);
+  const claim = (await store.claim(first.id))!;
+  const tool = (await turnTools(f.db, first.id, canvas.id)).get("fm_edit_canvas")!;
+  const args = {
+    base_revision: canvas.revision,
+    operations_json: JSON.stringify([{ op: "add_node", temp_id: "note", type: "text", text: "开场场记" }]),
+  };
+  const call = { type: "function" as const, id: "edit", function: { name: "fm_edit_canvas", arguments: JSON.stringify(args) } };
+  const receipt = JSON.parse(await executeChatTool(store, first.id, claim.lease, tool, call, args, AbortSignal.timeout(5000)));
+  assert.equal(receipt.revision, canvas.revision + 1);
+  await f.chats.finish(first.id, { state: "failed" }, claim.lease);
+  const failed = await f.chats.get(f.admin, cid);
+  const oldRetry = await send(failed, failed.messages.at(-1)!.id);
+  // Older retries created an empty assistant context even when prior actions committed.
+  await f.db.query("UPDATE chat_messages SET context='{}' WHERE id=$1", [oldRetry.assistant_message]);
+  await f.chats.finish(oldRetry.id, { state: "failed" });
+
+  const interrupted = await f.chats.get(f.admin, cid);
+  const continued = await send(interrupted, interrupted.messages.at(-1)!.id);
+  const snapshot = JSON.parse(continued.native_snapshot);
+  assert.match(snapshot.messages[0].content, new RegExp(receipt.nodes.note));
+  assert.equal(continued.user_message, first.user_message);
+  const latest = (await f.chats.get(f.admin, cid)).messages.at(-1)!;
+  assert.equal(JSON.parse(latest.context).canvas_actions[0].nodes.note, receipt.nodes.note);
+  assert.equal((await f.request("GET", "/api/canvases/" + canvas.id)).body.revision, receipt.revision);
+});
+
 test("原生执行器把同一凭据校验带入正规化后的提案，普通提案可正常交付", async (t) => {
   // The proposed node omits coordinates. The proposal service supplies zeros as
   // defaults, providing a synthetic policy match without an upstream echo.

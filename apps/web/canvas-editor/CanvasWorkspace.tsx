@@ -6791,6 +6791,7 @@ export function CanvasWorkspace({
           externalOpenRequest={scriptJumpReq}
           onActiveScriptChange={setActiveScript}
           onChangeCanvasDoc={changeCanvasDocument}
+          onSyncCanvas={doc.syncScript}
           onEditCanvasNode={(nodeId, patch, history) =>
             edit(nodeId, patch, history)
           }

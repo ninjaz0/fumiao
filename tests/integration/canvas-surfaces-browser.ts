@@ -10,6 +10,7 @@ import { emptyStage } from "@fumiao/web-compat/canvas-workbench.js";
 import sharp from "sharp";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
+import { stampScriptShotIds } from "../../apps/web/canvas-editor/script-fusion.js";
 import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
 import { chatsFixture } from "../helpers/chats.js";
 import { wavFixture } from "../helpers/timing.js";
@@ -452,5 +453,60 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("button", { name: "已采用", exact: true }).click();
     await page.getByRole("button", { name: "跟随最新版本" }).click();
     await expect.poll(savedAudio).toMatchObject({ active_job: null, use_media: false });
+  });
+
+  await t.test("普通剧本同步等待保存，源剧本过期时保留画布草稿", async () => {
+    const scripts = new OriginalScriptDocuments(f.p);
+    const workspace = String(f.workspace.public_id);
+    const script = await scripts.create(f.admin, {
+      path: "并发取景.md",
+      body_md: stampScriptShotIds("# EP01\n\n### S01 车站 夜 内\n\n△镜头扫过空站台。").markdown.replaceAll("\n", "\r\n"),
+    }, workspace);
+    const project = await canvases.create(f.admin, { title: "剧本同步冲突" }, workspace);
+    const path = `/api/canvases/${project.id}/document`;
+    let releaseSave!: () => void;
+    const held = new Promise<void>((resolve) => { releaseSave = resolve; });
+    await page.route("**" + path, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    const dialog = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
+    const isSave = (url: string, method: string) => new URL(url).pathname === path && method === "PUT";
+    const started = page.waitForRequest((req) => isSave(req.url(), req.method()));
+    const response = page.waitForResponse((res) => isSave(res.url(), res.request().method()));
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    let stillWaiting = false;
+    try {
+      await started;
+      stillWaiting = await dialog.getByRole("button", { name: "正在落图…" }).isVisible();
+      assert.equal((await scripts.get(f.admin, script.id, workspace)).revision, script.revision);
+      await scripts.update(f.admin, script.id, {
+        expected_revision: script.revision,
+        body_md: script.body_md + "\n\n△协作者补写了到站列车。",
+      }, workspace);
+    } finally {
+      releaseSave();
+    }
+    const saved = await response;
+    assert.equal(saved.status(), 409, await saved.text());
+    assert.ok(stillWaiting, "同步确认期间应保留剧本预览和进度提示");
+    assert.deepEqual({
+      id: saved.request().postDataJSON().expected_script_id,
+      revision: saved.request().postDataJSON().expected_script_revision,
+    }, { id: script.id, revision: script.revision });
+    await expect(nav.getByRole("tab", { name: "文档" })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog.getByRole("alert")).toContainText("并发取景.md");
+    await expect(dialog.getByRole("alert")).toContainText("已更新");
+    await expect(page.locator(".save-banner")).toContainText("草稿保存在本机");
+    const draft = await page.evaluate((id) => {
+      const key = Object.keys(localStorage).find((value) => value.startsWith("fm-canvas-") && value.includes("-" + id + "-"));
+      return key ? JSON.parse(localStorage.getItem(key)!) : null;
+    }, project.id);
+    assert.ok(draft.draft.document.nodes.some((node: CanvasNode) => node.extra_params?.script_doc_id === script.id));
+    assert.deepEqual(await canvases.get(f.admin, project.id), project);
   });
 });

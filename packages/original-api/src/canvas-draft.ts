@@ -220,6 +220,7 @@ export const canvasNewFields: Fields = {
 };
 export const canvasSaveFields: Fields = {
   expected_revision: { ...integer(), min: 1 },
+  expected_script_id: { ...media, optional: true },
   expected_script_revision: { ...integer(), min: 1, exactInteger: true, optional: true },
   title: { ...text(80), min: 1 },
   document: object(canvasDocumentFields),
@@ -525,9 +526,12 @@ export function parseCanvasDocument(value: unknown): CanvasDocument {
 }
 export function parseCanvasSave(value: unknown) {
   const body = parseBody(value, canvasSaveFields, true);
+  const id = body.expected_script_id as string | undefined;
+  const revision = body.expected_script_revision as number | undefined;
+  requireValue(id === undefined || revision !== undefined, 400, "同步画布需要提供源剧本版本");
   return {
     expected_revision: body.expected_revision as number,
-    expected_script_revision: body.expected_script_revision as number | undefined,
+    scriptGuard: revision === undefined ? undefined : { id, revision },
     title: body.title as string,
     document: canvasDocumentValue(body.document),
   };
