@@ -348,7 +348,8 @@ export async function renderCanvasMedia(
       "-i",
       input,
     ];
-    const audioFilters = tempo(edit.speed);
+    const alignAudioToVideo = !video && meta.width >= 2 && edit.preserveAudio;
+    const audioFilters = edit.preserveAudio && edit.speed === 1 ? [] : tempo(edit.speed);
     if (video && edit.speed !== 1) {
       // atempo changes the cadence and retains the first audio timestamp.
       audioFilters.push("asetpts=PTS-STARTPTS+STARTPTS/" + edit.speed);
@@ -356,6 +357,14 @@ export async function renderCanvasMedia(
     if (edit.preserveAudio && edit.speed !== 1) {
       // Flush each atempo stage's overlap window, then cut to the duration the user confirmed.
       audioFilters.unshift("apad=pad_dur=0.5");
+    }
+    if (alignAudioToVideo) {
+      // Keep the track on the selected video interval. WAV needs actual samples for the gaps.
+      audioFilters.unshift(`atrim=start=${edit.start}:end=${end}`, `asetpts=PTS-${edit.start}/TB`,
+        "aresample=async=1:first_pts=0");
+      audioFilters.push("apad");
+    }
+    if (alignAudioToVideo || (edit.preserveAudio && edit.speed !== 1)) {
       audioFilters.push("atrim=duration=" + outputDuration);
     }
     if(edit.audioStem){
@@ -467,6 +476,9 @@ export async function renderCanvasMedia(
           }
         }
       }
+    } else if (alignAudioToVideo) {
+      // Input seeking may skip audio before the first video keyframe.
+      args = [...inputFlags, "-threads", "2", "-t", String(end), "-i", input];
     } else if (video && meta.picture.start !== undefined && edit.start < meta.picture.start) {
       // Seeking on input can skip audio before the first video keyframe.
       args = [
@@ -506,7 +518,7 @@ export async function renderCanvasMedia(
       ])];
     } else if (audioMap) {
       audioArgs = ["-map", audioMap, "-c:a", video ? "aac" : "pcm_s16le"];
-      if (!edit.preserveAudio || edit.speed !== 1) audioArgs.push("-af", audioFilters.join(","));
+      if (audioFilters.length) audioArgs.push("-af", audioFilters.join(","));
       if (!edit.preserveAudio) audioArgs.push("-ac", "2", "-ar", "32000");
     }
     args.push(

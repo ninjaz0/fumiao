@@ -77,12 +77,14 @@ test("video trim requires a video frame when the audio track sets the container 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const storage = new DiskStorage(dir);
   const signal = new AbortController().signal;
-  async function fixture(key: string, format: string, { videoDelay = 0, audioDelay = 0, videoLength = 1 } = {}) {
+  async function fixture(key: string, format: string, {
+    videoDelay = 0, audioDelay = 0, videoLength = 1, audioLength = 4 - audioDelay,
+  } = {}) {
     const path = join(dir, key);
     execFileSync("ffmpeg", [
       "-v", "error", "-nostdin", "-itsoffset", String(videoDelay),
       "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=" + videoLength,
-      "-itsoffset", String(audioDelay), "-f", "lavfi", "-i", "sine=duration=" + (4 - audioDelay),
+      "-itsoffset", String(audioDelay), "-f", "lavfi", "-i", "sine=duration=" + audioLength,
       "-map", "0:v", "-map", "1:a", "-c:v", format === "webm" ? "libvpx-vp9" : "libx264",
       // Keep the authored track offset even on FFmpeg versions that default to constant frame rate.
       "-fps_mode:v", "passthrough",
@@ -94,7 +96,7 @@ test("video trim requires a video frame when the audio track sets the container 
   const mp4 = await fixture("audio-tail-mp4", "mp4");
   const mkv = await fixture("audio-tail-mkv", "matroska");
   const probe = (path: string) => JSON.parse(execFileSync("ffprobe", [
-    "-v", "error", "-show_entries", "stream=codec_type,start_time,duration,nb_frames:format=duration",
+    "-v", "error", "-show_entries", "stream=codec_type,start_time,duration,nb_frames,sample_rate,channels:format=duration",
     "-of", "json", path,
   ], { encoding: "utf8" }));
   assert.equal(probe(join(dir, mkv.object_key)).streams[0].duration, undefined);
@@ -109,7 +111,30 @@ test("video trim requires a video frame when the audio track sets the container 
   }
   await renderCanvasMedia(storage, mp4, { output: "audio", start: 2, end: 3 }, signal, async (path, mime) => {
     assert.equal(mime, "audio/wav");
-    assert.equal(Number(probe(path).format.duration), 1);
+    assert.ok(Math.abs(Number(probe(path).format.duration) - 1) < 1024 / 44100);
+  });
+  await t.test("separates an embedded audio track shorter than the video", async () => {
+    const shortSound = await fixture("short-audio-with-gaps", "mp4", {
+      videoLength: 3, audioDelay: 0.75, audioLength: 1,
+    });
+    for (const range of [{}, { start: 0.5, end: 2.5 }]) {
+      const start = range.start ?? 0;
+      const end = range.end ?? 3;
+      await renderCanvasMedia(storage, shortSound, { output: "audio", preserveAudio: true, ...range }, signal, async (path, mime) => {
+        const { streams, format } = probe(path);
+        assert.equal(mime, "audio/wav");
+        assert.equal(streams.length, 1);
+        assert.deepEqual([streams[0].codec_type, streams[0].sample_rate, streams[0].channels], ["audio", "44100", 1]);
+        assert.equal(Number(format.duration), end - start);
+        const samples = execFileSync("ffmpeg", ["-v", "error", "-i", path, "-c:a", "pcm_s16le", "-f", "s16le", "-"]);
+        const section = (from: number, to: number) => samples.subarray(
+          Math.round((from - start) * 44100) * 2, Math.round((to - start) * 44100) * 2,
+        );
+        assert.ok(section(0.55, 0.65).every(byte => byte === 0), "preserve silence before the audio track");
+        assert.ok(section(1, 1.25).some(byte => byte !== 0), "retain the sound at its original time");
+        assert.ok(section(2, 2.25).every(byte => byte === 0), "pad silence after the audio track");
+      });
+    }
   });
   const delayed = await fixture("delayed-video", "mp4", { videoDelay: 2 });
   const [lateVideo, earlyAudio] = probe(join(dir, delayed.object_key)).streams;
