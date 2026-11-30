@@ -1147,7 +1147,7 @@ export async function studioBrowser(
     assert.deepEqual(providerErrors, []);
     assert.deepEqual(providerPrompts, [imagePrompt]);
     await expect(page.locator(`#job-${jobId} .asset-preview img`)).toHaveAttribute(
-      "src", "/media/" + result, { timeout: apiTimeout },
+      "src", "/media/" + result + "?delivery=direct", { timeout: apiTimeout },
     );
     await expect(page.locator("#recent-grid").locator(`#job-${jobId}`)).toBeVisible();
     const previousDraft = "尚未发送的下一张图";
@@ -1156,7 +1156,7 @@ export async function studioBrowser(
       .locator(`#job-${jobId} .asset-preview`)
       .click({ timeout: apiTimeout });
     const image = page.locator(".detail-image");
-    await expect(image).toHaveAttribute("src", "/media/" + result);
+    await expect(image).toHaveAttribute("src", "/media/" + result + "?delivery=direct");
     await expect(image).toHaveJSProperty("naturalWidth", 24);
     await page.locator('.edit-actions [data-act="edit"]').click();
     await expect(page.locator(".detail-view.editing #prompt")).toHaveText(

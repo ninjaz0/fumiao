@@ -85,7 +85,7 @@ try {
   await page.locator('.auth-form [type="submit"]').tap();
   await expect(page.getByRole("button", { name: "选择模型，当前MiniMax H3" })).toBeVisible();
   await expect(page.getByRole("button", { name: "选择参考模式" })).toHaveText("全能参考");
-  const reference = page.locator(".composer-references video");
+  const reference = page.locator(".composer-references .asset-video-cover img");
   // The collapsed dock opens into the full composer before adding a reference.
   await page.locator("#home-composer #prompt").tap();
   await expect(page.locator("#home-composer .composer-dock")).toHaveAttribute("data-expanded", "true");
@@ -93,17 +93,20 @@ try {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "上传素材" }).tap();
   await (await chooser).setFiles({ name: "mobile-asset-preview.mp4", mimeType: "video/mp4", buffer: fixture });
+  await expect.poll(() => reference.evaluateAll((images: HTMLImageElement[]) => images[0]?.naturalWidth ?? 0), { timeout: 20_000 }).toBeGreaterThan(0);
   await expect(reference).toBeVisible();
-  const source = await reference.getAttribute("src");
-  assert.ok(source, "Uploaded video is attached to the draft");
+  const posterSource = await reference.getAttribute("src");
+  assert.ok(posterSource, "Uploaded video is attached to the draft");
+  assert.match(posterSource, /\?variant=poster&delivery=direct$/, "Uploaded video uses a poster in the draft");
 
   const preview = page.locator("#library-grid .asset-preview");
   const showAssets = async () => {
     await page.locator('.mobile-tabbar [data-tab="library"]').tap();
     await expect(page.getByRole("tab", { name: "视频", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(preview).toHaveCount(1);
-    await expect(preview.locator("video")).toHaveAttribute("src", source);
-    await expect.poll(() => preview.locator("video").evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1);
+    await expect(preview.locator("img")).toHaveAttribute("src", posterSource);
+    await expect.poll(() => preview.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(preview.locator("video")).toHaveCount(0);
     await page.evaluate(() => scrollTo(0, 0));
   };
   const home = page.locator('.mobile-tabbar [data-tab="home"]');
@@ -142,7 +145,7 @@ try {
     const checkDraft = async () => {
       await expect(prompt).toBeVisible();
       await expect.poll(() => prompt.innerText()).toBe(longDraft);
-      await expect(reference).toHaveAttribute("src", source);
+      await expect(reference).toHaveAttribute("src", posterSource);
     };
     await expand();
     await checkDraft();

@@ -142,8 +142,8 @@ try {
   await page.locator('nav [data-nav="home"]').click();
   await page.locator(".reference-deck-count").click();
   await page
-    .locator('#popover button[data-act="h3-preview"]')
-    .filter({ has: page.locator("img") })
+    .locator("#popover")
+    .getByRole("button", { name: "预览图片1", exact: true })
     .click();
   await expect(dialog.locator("img")).toBeVisible();
   names.push(await accessibleName("image"));
