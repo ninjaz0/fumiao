@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import sharp from "sharp";
+import { normalizeMediaMime } from "@fumiao/plugin-sdk/media-filename.js";
 import { one, type Sql } from "./db.js";
 import type { Platform } from "./platform.js";
 
@@ -34,8 +35,9 @@ export async function hasDerivativesTable(sql: Sql): Promise<boolean> {
 }
 
 export function defaultDerivativeVariant(mime: string): DerivativeVariant | null {
-  if (mime.startsWith("image/")) return "thumb";
-  if (mime.startsWith("video/")) return "poster";
+  const normalized = normalizeMediaMime(mime);
+  if (normalized.startsWith("image/")) return "thumb";
+  if (normalized.startsWith("video/")) return "poster";
   return null;
 }
 
@@ -193,8 +195,9 @@ export async function generateDerivative(
     let height: number;
     let mime: string;
 
+    const mimeType = normalizeMediaMime(asset.mime);
     if (variant === "thumb") {
-      if (!String(asset.mime).startsWith("image/")) {
+      if (!mimeType.startsWith("image/")) {
         throw new Error("Thumbnail derivative requires an image asset");
       }
       const stream = await p.storage.stream(asset.object_key);
@@ -214,7 +217,7 @@ export async function generateDerivative(
       height = Math.max(1, out.info.height);
       mime = "image/webp";
     } else {
-      if (!String(asset.mime).startsWith("video/")) {
+      if (!mimeType.startsWith("video/")) {
         throw new Error("Poster derivative requires a video asset");
       }
       const dir = await mkdtemp(join(tmpdir(), "fumiao-poster-"));

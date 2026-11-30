@@ -282,7 +282,9 @@ export class S3Storage implements Storage {
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
-        ...(accelerated ? { ResponseCacheControl: "private, no-store" } : {}),
+        ...(accelerated || response?.disposition === "inline"
+          ? { ResponseCacheControl: "private, no-store" }
+          : {}),
         ...(response ? { ResponseContentType: response.mime } : {}),
         ...(response?.filename
           ? {

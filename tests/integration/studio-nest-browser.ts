@@ -74,6 +74,8 @@ export async function verifyDirectorPreview(page: Page, readCanvas: () => Promis
   await dialog.getByRole("button", { name: "应用" }).click();
   await expect.poll(async () => (await video())?.cinematography).toMatchObject({ shot_size: "特写" });
 
+  // Center the selected video to clear the top navigation.
+  await page.keyboard.press("Shift+Digit2");
   await page.getByRole("button", { name: "加入镜头列表", exact: true }).click();
   await view.getByRole("button", { name: "镜头列表", exact: true }).click();
   const shotParameters = page.getByRole("button", { name: "镜头 1 导演参数" });
@@ -1147,7 +1149,7 @@ export async function studioBrowser(
     assert.deepEqual(providerErrors, []);
     assert.deepEqual(providerPrompts, [imagePrompt]);
     await expect(page.locator(`#job-${jobId} .asset-preview img`)).toHaveAttribute(
-      "src", "/media/" + result, { timeout: apiTimeout },
+      "src", "/media/" + result + "?delivery=direct", { timeout: apiTimeout },
     );
     await expect(page.locator("#recent-grid").locator(`#job-${jobId}`)).toBeVisible();
     const previousDraft = "尚未发送的下一张图";
@@ -1156,7 +1158,7 @@ export async function studioBrowser(
       .locator(`#job-${jobId} .asset-preview`)
       .click({ timeout: apiTimeout });
     const image = page.locator(".detail-image");
-    await expect(image).toHaveAttribute("src", "/media/" + result);
+    await expect(image).toHaveAttribute("src", "/media/" + result + "?delivery=direct");
     await expect(image).toHaveJSProperty("naturalWidth", 24);
     await page.locator('.edit-actions [data-act="edit"]').click();
     await expect(page.locator(".detail-view.editing #prompt")).toHaveText(

@@ -73,9 +73,12 @@ export function originalUI() {
   return instance;
 }
 export function originalHeaders(type: string) {
-  const media = process.env.STUDIO_MEDIA_ORIGIN
-    ? new URL(process.env.STUDIO_MEDIA_ORIGIN).origin
-    : "";
+  const media = (process.env.STUDIO_MEDIA_ORIGIN ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((url) => new URL(url).origin)
+    .join(" ");
   return new Headers({
     "content-type": type,
     "cache-control": "private, no-store",
