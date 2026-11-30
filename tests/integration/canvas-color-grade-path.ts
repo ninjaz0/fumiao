@@ -153,21 +153,21 @@ export async function verifyColorGrade(
   );
 }
 
-export async function verifyLargeColorGrade(
+export async function verifyLargeImageEdits(
   page: Page,
   origin: string,
   workspace: number,
 ) {
   const headers = { Origin: origin, "X-Workspace-Id": String(workspace) };
   const api = page.request;
-  const width = 4096;
-  const height = 2160;
+  const width = 6000;
+  const height = 4000;
   const jpeg = await sharp(randomBytes(width * height * 3), {
     raw: { width, height, channels: 3 },
-  }).jpeg({ quality: 90 }).toBuffer();
+  }).jpeg({ quality: 78 }).toBuffer();
   assert.ok(jpeg.length < 16 * 1024 * 1024);
   const uploaded = await api.post("/api/assets", {
-    headers: { ...headers, "Content-Type": "image/jpeg", "X-File-Name": "4k-detail.jpg" },
+    headers: { ...headers, "Content-Type": "image/jpeg", "X-File-Name": "large-photo.jpg" },
     data: jpeg,
   });
   assert.equal(uploaded.status(), 200, await uploaded.text());
@@ -175,8 +175,8 @@ export async function verifyLargeColorGrade(
   assert.deepEqual([asset.w, asset.h], [width, height]);
   const source = {
     ...newNode("image", 0, 0, 1),
-    id: "grade-4k",
-    title: "4K 调色",
+    id: "large-grade",
+    title: "6000×4000 调色",
     media_id: asset.id,
     use_media: true,
   };
@@ -193,10 +193,12 @@ export async function verifyLargeColorGrade(
     },
   });
   assert.equal(saved.status(), 200);
-  await page.goto("/canvas/" + project.id + "?workspace=" + workspace);
+  await page.goto("/studio");
+  await page.locator('nav [data-nav="canvas"]').click();
+  await page.locator('a[href*="/canvas/' + project.id + '"]').first().click();
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Shift+1");
-  await page.locator('[data-id="grade-4k"] img').first().click({ position: { x: 20, y: 20 } });
+  await page.locator('[data-id="large-grade"] img').first().click({ position: { x: 20, y: 20 } });
   const toolbar = page.getByRole("toolbar", { name: "节点操作", exact: true });
   await toolbar.getByRole("button", { name: "更多工具", exact: true }).click();
   await toolbar.getByRole("button", { name: "图片调色", exact: true }).click();
@@ -216,10 +218,9 @@ export async function verifyLargeColorGrade(
     const response = await api.get("/media/" + media, { headers: { ...headers, Range: "bytes=0-23" } });
     assert.equal(response.status(), 206);
     assert.match(response.headers()["content-type"], /^image\/png/);
-    const total = response.headers()["content-range"]?.split("/")[1];
-    assert.ok(Number(total) > 16 * 1024 * 1024);
     const header = await response.body();
     assert.deepEqual([header.readUInt32BE(16), header.readUInt32BE(20)], [width, height]);
+    return Number(response.headers()["content-range"]?.split("/")[1]);
   };
   const upload = waitForUpload();
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
@@ -229,10 +230,10 @@ export async function verifyLargeColorGrade(
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => (await linkedImage(source.id))?.media_id).toBeTruthy();
   const graded = (await linkedImage(source.id))!;
-  await verifyPng(graded.media_id!);
+  assert.ok(await verifyPng(graded.media_id!) > 16 * 1024 * 1024);
 
   const current = await read();
-  const result = { ...source, id: "repaint-4k", title: "4K 重绘成品", x: 900 };
+  const result = { ...source, id: "large-repaint", title: "6000×4000 重绘成品", x: 900 };
   const attached = await api.put(path + "/document", {
     headers,
     data: {
@@ -251,7 +252,7 @@ export async function verifyLargeColorGrade(
   await page.reload();
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Shift+1");
-  await page.locator('[data-id="repaint-4k"]').click({ button: "right", position: { x: 25, y: 20 } });
+  await page.locator('[data-id="large-repaint"]').click({ button: "right", position: { x: 25, y: 20 } });
   await page.locator(".wb-context-media summary").click();
   const composite = waitForUpload();
   await page.getByRole("button", { name: "应用重绘结果", exact: true }).click();
@@ -259,6 +260,25 @@ export async function verifyLargeColorGrade(
   assert.equal(applied.status(), 200);
   assert.equal(new URL(applied.url()).searchParams.get("kind"), "canvas-png");
   await expect.poll(async () => (await linkedImage(result.id))?.media_id).toBeTruthy();
-  await verifyPng((await linkedImage(result.id))!.media_id!);
-  console.log("PASS 4K image grading and repaint compositing save linked full-size PNGs larger than the reference upload limit");
+  assert.ok(await verifyPng((await linkedImage(result.id))!.media_id!) > 16 * 1024 * 1024);
+
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("Shift+1");
+  await page.locator('[data-id="large-grade"] img').first().click({ position: { x: 20, y: 20 } });
+  await page.getByRole("button", { name: "图层分离", exact: true }).click();
+  const cutout = page.getByRole("dialog", { name: "图层分离", exact: true });
+  await cutout.getByRole("button", { name: "补选", exact: true }).click();
+  const mask = cutout.getByLabel("主体选区");
+  await expect(mask).toHaveJSProperty("width", 960, { timeout: 15000 });
+  await mask.click();
+  await cutout.getByRole("button", { name: "保存主体与背景图层" }).click();
+  const layers = page.getByRole("dialog", { name: "图层编辑", exact: true });
+  await layers.getByRole("button", { name: "返回画布" }).click({ timeout: 60000 });
+  const savedLayers = async () => (await read()).document.nodes
+    .find((node) => node.workbench?.kind === "layers")?.workbench?.items ?? [];
+  await expect.poll(async () => (await savedLayers()).length).toBe(2);
+  const [background, subject] = await savedLayers();
+  assert.ok(await verifyPng(background.media) > 16 * 1024 * 1024);
+  await verifyPng(subject.media);
+  console.log("PASS 6000×4000 image grading, repaint and split layers save linked full-size PNGs");
 }

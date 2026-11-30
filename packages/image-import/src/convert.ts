@@ -8,7 +8,7 @@ import {
   decode as decodeAVIF,
   init as initAVIF,
 } from "@phenomen/libavif-wasm/decode";
-import { avatarFit, referenceSize, resize, type Pixels } from "./resample.js";
+import { avatarFit, referenceImagePixelLimit, referenceSize, resize, type Pixels } from "./resample.js";
 const profile = fileURLToPath(new URL("../srgb.icc", import.meta.url));
 const heifDecoder = fileURLToPath(
   new URL("../native/build/bin/heif-decode", import.meta.url),
@@ -405,7 +405,7 @@ export async function convertImage(
       mode === "reference" &&
       ["JPEG", "PNG", "WEBP"].includes(format) &&
       !animated &&
-      info!.width * info!.height <= 32_000_000
+      info!.width * info!.height <= referenceImagePixelLimit
     ) {
       await writeFile(output, bytes, { mode: 0o600 });
       const rotated = [5, 6, 7, 8].includes(info!.orientation || 0);
@@ -420,7 +420,7 @@ export async function convertImage(
         first_frame: false,
       };
     }
-    let resized = pixels.width * pixels.height > 32_000_000;
+    let resized = pixels.width * pixels.height > referenceImagePixelLimit;
     if (mode === "avatar") pixels = avatarFit(pixels);
     else if (resized) {
       const [w, h] = referenceSize(pixels.width, pixels.height);

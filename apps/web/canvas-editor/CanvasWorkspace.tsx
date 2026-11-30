@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,fusionLimits,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
+import {emptyStage,outputKinds,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -212,12 +212,8 @@ import {
 
 type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪" | "裁剪与旋转" | "裁剪" | "截取帧";
 const referenceImageBytes = 16 * 1024 * 1024;
-function largeCanvasPng(file: File, { width, height }: { width: number; height: number }) {
-  return file.type === "image/png" && file.size > referenceImageBytes &&
-    width <= fusionLimits.maxSize && height <= fusionLimits.maxSize &&
-    width * height <= fusionLimits.pixels
-    ? "canvas-png"
-    : undefined;
+function largeCanvasPng(file: File) {
+  return file.type === "image/png" && file.size > referenceImageBytes ? "canvas-png" : undefined;
 }
 
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
@@ -2431,7 +2427,7 @@ export function CanvasWorkspace({
     if (activeAudioEdit.current === audioEdit) closeAudioEdit();
   }
   async function publishDerived(source: CanvasNode, file: File, size: {width:number; height:number}) {
-    const asset = await importWorkbenchFile(file, largeCanvasPng(file, size));
+    const asset = await importWorkbenchFile(file, largeCanvasPng(file));
     if (!aliveRef.current) return;
     placeDerived(source,asset,size,source.title.slice(0,73)+" · 编辑");
     setImageEdit(current => current?.node.id===source.id ? null : current);
@@ -2506,8 +2502,8 @@ export function CanvasWorkspace({
         throw new Error("画布容量不足，请先整理节点或连线");
     };
     checkRoom();
-    const fg=await importWorkbenchFile(subject, largeCanvasPng(subject, size));
-    const bg=background ? await importWorkbenchFile(background, largeCanvasPng(background, size)) : null;
+    const fg=await importWorkbenchFile(subject, largeCanvasPng(subject));
+    const bg=background ? await importWorkbenchFile(background, largeCanvasPng(background)) : null;
     if(!aliveRef.current)return;
     checkRoom();
     if(!bg){
@@ -2855,7 +2851,7 @@ export function CanvasWorkspace({
       for (const { preset } of batch.outputs) {
         if (!aliveRef.current || activeGuide.current !== guided) return;
         const file = await renderSizedImage(batch.image, preset, attention);
-        assets.set(preset.id, await importWorkbenchFile(file, largeCanvasPng(file, preset)));
+        assets.set(preset.id, await importWorkbenchFile(file, largeCanvasPng(file)));
       }
     }
     if (!aliveRef.current || activeGuide.current !== guided) return;
@@ -3167,7 +3163,7 @@ export function CanvasWorkspace({
     };
     validateSource();
     const { file } = prepared;
-    const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file, prepared)) : undefined;
+    const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file)) : undefined;
     if (!aliveRef.current || activeGuide.current !== guided) return;
     const g = validateSource();
     if (!prepared.prompt) {
@@ -3390,7 +3386,7 @@ export function CanvasWorkspace({
           ctx.drawImage(result, 0, 0, c.width, c.height);
           ctx.drawImage(template, 0, 0);
           const file = new File([await png(c)], source.title + " · 合成.png", { type: "image/png" });
-          const asset = await importWorkbenchFile(file, largeCanvasPng(file, c));
+          const asset = await importWorkbenchFile(file, largeCanvasPng(file));
           if (aliveRef.current) {
             ensureDerivedRoom(source.id, 1, 1);
             placeDerived(source, asset, c, source.title.slice(0, 65) + " · 合成");
@@ -6023,7 +6019,7 @@ export function CanvasWorkspace({
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
             const source=frameStudy.source,title=source.title.slice(0,70)+" · "+label;
             const file = new File([await png(frame)], title + ".png", { type: "image/png" });
-            const asset = await importWorkbenchFile(file, largeCanvasPng(file, frame));
+            const asset = await importWorkbenchFile(file, largeCanvasPng(file));
             if(!aliveRef.current)return;
             placeDerived(source,asset,frame,title);
             setFrameStudy(null);

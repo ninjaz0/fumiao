@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { readFile } from "node:fs/promises";
 import { crc32 } from "node:zlib";
+import { referenceImagePixelLimit } from "./resample.js";
 import {
   ProviderImageError,
   type ProviderImageResult,
@@ -53,7 +54,7 @@ export async function inspectProviderImage(
       )[info.format || ""];
     if (info.format === "svg" || pixels > 2 * 89_478_485)
       throw new ProviderImageError("decode");
-    if (!mime || pixels > 32_000_000 || (generatedPng && info.format !== "png"))
+    if (!mime || pixels > referenceImagePixelLimit || (generatedPng && info.format !== "png"))
       throw new ProviderImageError("format");
     if (info.format === "png") {
       // Pillow checks pre-IDAT chunk CRCs when opening, not IEND or every
@@ -82,7 +83,7 @@ export async function inspectProviderImage(
         }
       }
     }
-    await sharp(bytes, { limitInputPixels: 32_000_000, failOn: "warning" })
+    await sharp(bytes, { limitInputPixels: referenceImagePixelLimit, failOn: "warning" })
       .raw()
       .toBuffer();
     const rotated =

@@ -11,6 +11,7 @@ import {
   ProviderImageError,
   type ImageImporter,
 } from "@fumiao/image-import/index.js";
+import { referenceImagePixelLimit } from "@fumiao/image-import/resample.js";
 import { fusionLimits } from "@fumiao/web-compat/canvas-workbench.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";
@@ -18,11 +19,20 @@ import { discardAvatar } from "./avatar-storage.js";
 import { capacity } from "@fumiao/platform/capacity.js";
 import { ensureDerivativeQueued } from "@fumiao/platform/derivatives.js";
 
-// Allow row filters, deflate overhead and PNG framing around an 8-bit RGBA board.
+// Allow row filters, deflate overhead and PNG framing around 8-bit RGBA pixels.
 const canvasPngOverhead = 1 << 20;
-const canvasPngBytes = fusionLimits.pixels * 4 + canvasPngOverhead;
+const generatedPngPixels = {
+  "canvas-png": referenceImagePixelLimit,
+  "fusion-png": fusionLimits.pixels,
+};
+type GeneratedPngKind = keyof typeof generatedPngPixels;
+const importByteLimits = { avatar: 5 << 20, reference: 16 << 20 };
 const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
 const invalidCanvasPng = "画布导出需要完整的单帧 PNG 图片";
+
+function isGeneratedPng(kind: string | null): kind is GeneratedPngKind {
+  return kind === "canvas-png" || kind === "fusion-png";
+}
 
 function staticCanvasPng(bytes: Buffer) {
   let overhead = 8;
@@ -77,7 +87,7 @@ export class OriginalUploads {
     this.identity = new OriginalIdentity(p);
     this.media = new OriginalMedia(p);
   }
-  private async canvasPngInfo(path: string, signal: AbortSignal) {
+  private async canvasPngInfo(path: string, kind: GeneratedPngKind, signal: AbortSignal) {
     const { width, height, mime } = await this.importer.inspectGeneratedPng(path, signal)
       .catch((error: unknown) => {
         if (error instanceof ProviderImageError) throw new DomainError(400, invalidCanvasPng);
@@ -85,7 +95,8 @@ export class OriginalUploads {
       });
     const { size } = await stat(path);
     requireValue(
-      width <= fusionLimits.maxSize && height <= fusionLimits.maxSize && width * height <= fusionLimits.pixels,
+      width * height <= generatedPngPixels[kind] &&
+        (kind !== "fusion-png" || Math.max(width, height) <= fusionLimits.maxSize),
       400,
       "画布导出超出图片尺寸限制",
     );
@@ -95,7 +106,7 @@ export class OriginalUploads {
   private async staged(
     req: Request,
     res: Response,
-    mode: "reference" | "avatar" | "canvas-png",
+    mode: keyof typeof importByteLimits | GeneratedPngKind,
     fn: (
       file: string,
       info: Awaited<ReturnType<ImageImporter["convert"]>>,
@@ -111,11 +122,12 @@ export class OriginalUploads {
     req.once("aborted", abort);
     res.once("close", abort);
     try {
-      const limits = { avatar: 5 << 20, reference: 16 << 20, "canvas-png": canvasPngBytes };
-      const input = await receive(req, directory, limits[mode]);
-      const output = mode === "canvas-png" ? input : join(directory, "converted");
-      const info = mode === "canvas-png"
-        ? await this.canvasPngInfo(input, controller.signal)
+      const generatedPng = isGeneratedPng(mode);
+      const limit = generatedPng ? generatedPngPixels[mode] * 4 + canvasPngOverhead : importByteLimits[mode];
+      const input = await receive(req, directory, limit);
+      const output = generatedPng ? input : join(directory, "converted");
+      const info = generatedPng
+        ? await this.canvasPngInfo(input, mode, controller.signal)
         : await this.importer.convert(input, output, mode, controller.signal);
       controller.signal.throwIfAborted();
       return await fn(output, info, directory);
@@ -166,12 +178,12 @@ export class OriginalUploads {
   }
   async asset(user: Actor, req: Request, res: Response) {
     const kind = new URL(req.originalUrl, "http://localhost").searchParams.get("kind");
-    const generatedPng = kind === "canvas-png" || kind === "fusion-png";
+    const generatedPng = isGeneratedPng(kind);
     if (generatedPng) {
       await this.selection(this.p.db, user, req);
       requireValue(req.is("image/png"), 400, invalidCanvasPng);
     }
-    return this.staged(req, res, generatedPng ? "canvas-png" : "reference", async (file, info, directory) => {
+    return this.staged(req, res, generatedPng ? kind : "reference", async (file, info, directory) => {
       if (!generatedPng) await this.selection(this.p.db, user, req);
       const id = randomUUID(),
         key = randomUUID().replaceAll("-", "");

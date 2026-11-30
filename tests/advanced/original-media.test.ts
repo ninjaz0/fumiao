@@ -768,7 +768,7 @@ test("private animated posters download a complete looping GIF with the video's 
   });
 });
 
-test("fusion exports accept large private PNGs through the gateway and preserve normal upload limits", async () => {
+test("canvas and fusion exports preserve private PNGs and enforce their own image limits", async () => {
   const f = await fixture();
   const app = await createOriginalApp(f.p);
   try {
@@ -804,6 +804,21 @@ test("fusion exports accept large private PNGs through the gateway and preserve 
     const largeFrame = await captured.json();
     const frameFile = await fetch(origin + "/media/" + largeFrame.id, { headers: { cookie: "fm_session=" + f.token } });
     assert.ok(bytes.equals(Buffer.from(await frameFile.arrayBuffer())));
+
+    const photo = await sharp({ create: { width: 6000, height: 4000, channels: 3, background: "white" } }).png().toBuffer();
+    assert.equal((await send(path, photo)).status, 400);
+
+    const panorama = await sharp({ create: { width: 10_000, height: 3200, channels: 3, background: "white" } }).png().toBuffer();
+    const fullSize = await send("/api/assets?kind=canvas-png", panorama);
+    const output = await fullSize.json();
+    assert.equal(fullSize.status, 200, JSON.stringify(output));
+    assert.deepEqual([output.w, output.h, output.size, output.resized], [10_000, 3200, panorama.length, false]);
+    const stored = await fetch(origin + "/media/" + output.id, { headers: { cookie: "fm_session=" + f.token } });
+    assert.equal(stored.status, 200);
+    assert.ok(panorama.equals(Buffer.from(await stored.arrayBuffer())));
+
+    const tooManyPixels = await sharp({ create: { width: 10_000, height: 3201, channels: 3, background: "white" } }).png().toBuffer();
+    assert.equal((await send("/api/assets?kind=canvas-png", tooManyPixels)).status, 400);
     assert.equal((await send(path, raw)).status, 400);
     assert.equal((await send(path, Buffer.concat([f.bytes, Buffer.from("trailing bytes")]))).status, 400);
     const oversized = await sharp({ create: { width: 8193, height: 16, channels: 3, background: "white" } }).png().toBuffer();
@@ -811,7 +826,7 @@ test("fusion exports accept large private PNGs through the gateway and preserve 
     assert.equal((await send(path, f.bytes, memberToken)).status, 403);
     await f.db.query("UPDATE storage_capacity SET quota=used");
     assert.equal((await send(path, f.bytes)).status, 507);
-    assert.equal((await f.db.query("SELECT * FROM assets")).rows.length, 2);
+    assert.equal((await f.db.query("SELECT * FROM assets")).rows.length, 3);
   } finally {
     await app.close();
     await f.cleanup();

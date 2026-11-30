@@ -136,8 +136,10 @@ export function avatarFit(source: Pixels) {
     top = (source.height - size) / 2;
   return resize(rgb(source), 256, 256, [left, top, left + size, top + size]);
 }
+export const referenceImagePixelLimit = 32_000_000;
+
 export function referenceSize(width: number, height: number) {
-  const factor = Math.sqrt(32_000_000 / (width * height)),
+  const factor = Math.sqrt(referenceImagePixelLimit / (width * height)),
     x = Math.max(1, Math.floor(width * factor)),
     y = Math.max(1, Math.floor(height * factor)),
     aspect = width / height;
