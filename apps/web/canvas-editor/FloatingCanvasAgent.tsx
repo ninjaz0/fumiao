@@ -75,7 +75,7 @@ export function FloatingCanvasAgent({
   flushScripts?: (docIds: string[]) => Promise<void>;
   getCanvasRevision: () => Promise<number>;
   onCanvasSend: (revision: number) => void;
-  onCanvasRevision: (revision: number) => Promise<void>;
+  onCanvasRevision: (firstRevision: number, lastRevision: number) => Promise<void>;
   onApplyChatToCanvas: (
     cid: string,
     message: Message,

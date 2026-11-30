@@ -116,8 +116,10 @@ export async function verifyAssistantUndoDuringCollaboration(
     await page.getByRole("button", { name: "AI 创作助手", exact: true }).click();
     const agent = page.locator(".fm-floating-agent");
     const receipt = agent.getByText("已更新画布", { exact: true });
-    const rename = async () => {
-      await agent.getByRole("textbox", { name: "发送消息" }).fill("把画布改名为海岸片场");
+    const rename = async (twice = false) => {
+      await agent.getByRole("textbox", { name: "发送消息" }).fill(twice
+        ? "先把画布改名为海湾片场，再改名为海岸片场"
+        : "把画布改名为海岸片场");
       await agent.getByRole("button", { name: "发送", exact: true }).click();
     };
     const undoRename = async () => {
@@ -126,28 +128,40 @@ export async function verifyAssistantUndoDuringCollaboration(
       await expect(title).toHaveValue(project.title);
       await expect(page.locator(".save-state")).toHaveText("已保存");
     };
-    let releaseChat!: () => void;
-    const chatHeld = new Promise<void>((resolve) => { releaseChat = resolve; });
-    await page.route(chatUpdates, async (route) => {
-      if (route.request().method() === "POST") {
-        const response = await route.fetch();
-        await chatHeld;
-        await route.fulfill({ response });
-      } else {
-        await chatHeld;
-        await route.continue();
+    const sendTwoRenamesWithDelayedReceipt = async (pollFirst: boolean) => {
+      let releaseChat!: () => void;
+      const chatHeld = new Promise<void>((resolve) => { releaseChat = resolve; });
+      await page.route(chatUpdates, async (route) => {
+        if (route.request().method() === "POST") {
+          const response = await route.fetch();
+          await chatHeld;
+          await route.fulfill({ response });
+        } else {
+          await chatHeld;
+          await route.continue();
+        }
+      });
+      try {
+        await rename(true);
+        if (pollFirst) {
+          await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
+        } else {
+          await expect.poll(async () => {
+            const saved: Project = await (await context.request.get(url, { headers })).json();
+            return saved.title;
+          }, { timeout: 20000 }).toBe("海岸片场");
+          await expect(title).toHaveValue(project.title);
+        }
+        await expect(receipt).toHaveCount(0);
+      } finally {
+        releaseChat();
       }
-    });
-    try {
-      await rename();
-      await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
-      await expect(receipt).toHaveCount(0);
-    } finally {
-      releaseChat();
-    }
-    await expect(receipt).toHaveCount(1, { timeout: 20000 });
+      await expect(receipt).toHaveCount(2, { timeout: 20000 });
+      await page.unroute(chatUpdates);
+    };
+    await sendTwoRenamesWithDelayedReceipt(true);
     await undoRename();
-    console.log("PASS a canvas change received by collaboration polling before its assistant receipt is undoable");
+    console.log("PASS consecutive assistant edits received by polling first are undoable together");
 
     let pausePolling = true;
     await page.route(changes, async (route) => {
@@ -155,6 +169,12 @@ export async function verifyAssistantUndoDuringCollaboration(
       const since = new URL(route.request().url()).searchParams.get("since");
       await route.fulfill({ json: { revision: Number(since) } });
     });
+    await agent.locator(".fm-chat-header").getByRole("button", { name: "新对话", exact: true }).click();
+    await sendTwoRenamesWithDelayedReceipt(false);
+    await expect(title).toHaveValue("海岸片场");
+    await undoRename();
+    console.log("PASS consecutive assistant edits received by the receipt first are undoable together");
+
     let releaseRead!: () => void;
     const readHeld = new Promise<void>((resolve) => { releaseRead = resolve; });
     await page.route(projectRoute, async (route) => {
@@ -164,7 +184,7 @@ export async function verifyAssistantUndoDuringCollaboration(
     });
     try {
       await rename();
-      await expect(receipt).toHaveCount(2, { timeout: 20000 });
+      await expect(receipt).toHaveCount(3, { timeout: 20000 });
       await title.focus();
       const read = page.waitForResponse((response) => response.url() === origin + url);
       releaseRead();

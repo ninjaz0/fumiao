@@ -69,6 +69,9 @@ test("native trim and crop preserve private video display geometry and audio, in
 
   makeSource("720x576", "pal", "16/15");
   assert.deepEqual(await renderSize("pal", { preserveResolution: true }), [768, 576]);
+  assert.deepEqual(await renderSize("pal", { lighting: { brightness: 0.1, contrast: 1, saturation: 1 } }), [768, 576]);
+  assert.deepEqual(await renderSize("pal", { upscale: 2 }), [1536, 1152]);
+  assert.deepEqual(await renderSize("pal", { rotation: 90, interpolate: 48 }), [576, 768]);
   const pal = join(dir, "pal"), rotated = join(dir, "rotated");
   const withMatrix = spawnSync("ffmpeg", ["-v", "error", "-display_rotation", "90", "-i", pal, "-map", "0", "-c", "copy", "-f", "mp4", rotated]);
   if (withMatrix.status !== 0) {
@@ -76,6 +79,7 @@ test("native trim and crop preserve private video display geometry and audio, in
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", pal, "-map", "0", "-c", "copy", "-metadata:s:v:0", "rotate=90", "-f", "mp4", rotated]);
   }
   assert.deepEqual(await renderSize("rotated", { preserveResolution: true }), [576, 768]);
+  assert.deepEqual(await renderSize("rotated", { upscale: 2 }), [1152, 1536]);
 });
 
 test("native audio at 0.10× and 10× preserves duration, stereo pitches and sample rate within the clip limits", async (t) => {

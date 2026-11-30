@@ -20,7 +20,7 @@ type PendingSend={cid:string;body:{uid:string;model:string;text:string;expected_
 type Config={default_model?:string;models:Record<string,{label:string;provider:string;billing?:"token";canvas_tools?:boolean}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
 export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
 export type ApplyOptions={automatic?:boolean;expectedRevision?:number;expectedText?:string;targetNode?:string;targetProject?:string;uid?:string};
-type Props={draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;stage?:boolean;stageHeader?:HTMLElement|null;composerLeading?:React.ReactNode;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(revision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:()=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
+type Props={draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;stage?:boolean;stageHeader?:HTMLElement|null;composerLeading?:React.ReactNode;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(firstRevision:number,lastRevision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:()=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
 class ApiError extends Error {constructor(public status:number,message:string){super(message)}}
 export async function chatRequest<T=any>(workspace:number,path:string,body?:unknown,method?:string):Promise<T>{
  const r=await fetch(path,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',headers:{'Content-Type':'application/json','X-Workspace-Id':String(workspace)},body:body===undefined?undefined:JSON.stringify(body)});
@@ -120,12 +120,28 @@ export function ChatWorkspace(props:Props){
  const canvasUpdates = useMemo(() => new Map(data?.messages.filter(m => m.role === 'assistant').map(m => [
    m.id, canvasActions(m.context).filter(a => a.project === project),
  ]) || []), [data?.messages, project]);
- const editedRevision = Math.max(0, ...[...canvasUpdates.values()].flat().filter(a => a.nodes).map(a => a.revision));
+ const [firstEditedRevision, editedRevision] = useMemo(() => {
+  let first = 0, latest = 0;
+  // Use consecutive receipts from a single reply. Separate replies may have other edits between them.
+  for (const actions of canvasUpdates.values()) {
+   let start = 0, end = 0;
+   for (const action of actions) {
+    if (!action.nodes) continue;
+    if (!start || action.revision !== end + 1) start = action.revision;
+    end = action.revision;
+   }
+   if (end > latest) {
+    first = start;
+    latest = end;
+   }
+  }
+  return [first, latest];
+ }, [canvasUpdates]);
  const receiveRevision = useRef(props.onCanvasRevision);
  receiveRevision.current = props.onCanvasRevision;
  useEffect(() => {
-  if (editedRevision) void receiveRevision.current?.(editedRevision).catch(e => { if(alive.current) setError(e.message); });
- }, [editedRevision, project]);
+  if (editedRevision) void receiveRevision.current?.(firstEditedRevision, editedRevision).catch(e => { if(alive.current) setError(e.message); });
+ }, [firstEditedRevision, editedRevision, project]);
  const running=!!data?.conversation.active_turn;
  const activeWork=busy||running||applying||Object.keys(writes).length>0;
  useEffect(()=>{props.onConversationTitle?.(data?.conversation.title || "新会话")},[data?.conversation.title,props.onConversationTitle]);

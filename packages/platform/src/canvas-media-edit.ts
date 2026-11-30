@@ -7,7 +7,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { maxPosterSeconds } from "@fumiao/plugin-sdk/canvas-poster.js";
-import { canvasFrameRate, mediaCommand } from "@fumiao/media-runtime/references.js";
+import { canvasFrameRate, mediaCommand, squarePixelVideoScale } from "@fumiao/media-runtime/references.js";
 import { DomainError, requireValue } from "./security.js";
 import type { Storage } from "./storage.js";
 
@@ -129,6 +129,7 @@ async function metadata(path: string, signal: AbortSignal) {
     videoDuration: Number(video?.duration) || Number(result.format?.duration),
     width: video?.width ?? 0,
     height: video?.height ?? 0,
+    sideways,
     displayWidth: sideways ? squareHeight : squareWidth,
     displayHeight: sideways ? squareWidth : squareHeight,
     fps: canvasFrameRate(video?.avg_frame_rate),
@@ -297,10 +298,11 @@ export async function renderCanvasMedia(
         `eq=brightness=${light.brightness}:contrast=${light.contrast}:saturation=${light.saturation}`,
       );
     if (edit.sharpness) filters.push(`unsharp=5:5:${edit.sharpness}:5:5:0`);
-    if (!edit.preserveResolution) filters.push(edit.upscale
-        ? `scale=w='min(3840,iw*${edit.upscale})':h='min(3840,ih*${edit.upscale})':flags=lanczos:force_original_aspect_ratio=decrease:force_divisible_by=2`
-        : "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
-    );
+    if (!edit.preserveResolution) {
+      const sideways = meta.sideways !== (edit.rotation % 180 !== 0);
+      const scale = squarePixelVideoScale(edit.upscale ? 3840 : 1280, edit.upscale, sideways);
+      filters.push(edit.upscale ? `${scale}:flags=lanczos` : scale);
+    }
     filters.push("setsar=1", "fps=" + fps);
     const output = join(directory, video ? "edit.mp4" : "edit.wav");
     const makeInput = (start: number, seconds: number) => [

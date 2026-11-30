@@ -18,6 +18,7 @@ function draftForPersistence(draft: Draft): Draft {
 }
 export type ScriptSyncSource = { id: string; revision: number; name: string };
 type ScriptSaveGuard = { script_id: string; script_revision: number; script_name?: string };
+type AssistantUndo = { baseRevision: number; confirmedRevision: number; before?: Draft };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
   (guard.script_name !== undefined ||
     (guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision)),
@@ -92,7 +93,7 @@ export function useDocument(project: Project, userId: number) {
   const undo = useRef<Draft[]>([]),
     redo = useRef<Draft[]>([]),
     [historyTick, setHistoryTick] = useState(0);
-  const pendingAssistantUndo = useRef<{ baseRevision: number; confirmed: boolean; before?: Draft } | null>(null);
+  const pendingAssistantUndo = useRef<AssistantUndo | null>(null);
   const [error, setError] = useState(""),
     alive = useRef(true),
     rememberTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -277,12 +278,10 @@ export function useDocument(project: Project, userId: number) {
     undo.current = [];
     redo.current = [];
     const pending = pendingAssistantUndo.current;
-    pendingAssistantUndo.current = null;
-    if (pending && pending.baseRevision === revision.current && update.revision === revision.current + 1) {
-      // Only the matching assistant receipt makes a polled change undoable.
-      const before = clone(ref.current);
-      if (pending.confirmed) undo.current.push(before);
-      else pendingAssistantUndo.current = { ...pending, before };
+    if (pending) {
+      // The first refresh leaves one snapshot until receipts account for all of its revisions.
+      pending.before ??= clone(ref.current);
+      if (update.revision <= pending.confirmedRevision) undo.current.push(pending.before);
     }
     ref.current = { title: update.title, document: update.document };
     revision.current = update.revision;
@@ -356,7 +355,7 @@ export function useDocument(project: Project, userId: number) {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [remember]);
-  const acceptRemote = (result: Project, expectedDraft: string, operation = "采用回答") => {
+  const acceptRemote = (result: Project, expectedDraft: string, operation = "采用回答", assistant?: AssistantUndo) => {
     if (result.revision <= revision.current) return;
     if (JSON.stringify(ref.current) !== expectedDraft) {
       if (serial.current === ack.current) serial.current++;
@@ -364,8 +363,14 @@ export function useDocument(project: Project, userId: number) {
       setError(operation + "期间画布发生了修改，请先处理保存冲突。");
       remember(); throw new Error("画布有新的本地修改，请先处理保存冲突");
     }
-    pendingAssistantUndo.current = null;
-    undo.current.push(clone(ref.current)); redo.current = []; setHistoryTick(n => n + 1);
+    if (assistant) {
+      assistant.before ??= clone(ref.current);
+      if (undo.current.at(-1) !== assistant.before) undo.current.push(assistant.before);
+    } else {
+      pendingAssistantUndo.current = null;
+      undo.current.push(clone(ref.current));
+    }
+    redo.current = []; setHistoryTick(n => n + 1);
     revision.current = result.revision; ref.current = {title: result.title, document: result.document};
     setValue(ref.current); serial.current++; ack.current = serial.current; setStatus("saved"); remember();
   };
@@ -378,20 +383,20 @@ export function useDocument(project: Project, userId: number) {
   const prepareAssistantUndo = (baseRevision: number) => {
     if (!alive.current || baseRevision !== revision.current || busy.current || blocked.current ||
         hasUnsavedChanges() || pendingAssistantUndo.current?.baseRevision === baseRevision) return;
-    pendingAssistantUndo.current = { baseRevision, confirmed: false };
+    pendingAssistantUndo.current = { baseRevision, confirmedRevision: baseRevision };
   };
-  const confirmAssistantUndo = (target: number) => {
+  const confirmAssistantUndo = (firstRevision: number, target: number) => {
     const pending = pendingAssistantUndo.current;
-    if (!pending || target !== pending.baseRevision + 1 || blocked.current || hasUnsavedChanges()) return;
-    pending.confirmed = true;
+    if (!pending || firstRevision > pending.baseRevision + 1 || target <= pending.confirmedRevision ||
+        blocked.current || hasUnsavedChanges()) return;
+    pending.confirmedRevision = target;
     if (!pending.before || target !== revision.current) return;
     undo.current.push(pending.before);
-    pendingAssistantUndo.current = null;
     setHistoryTick((n) => n + 1);
   };
-  const syncAssistantRevision = async (target: number) => {
+  const syncAssistantRevision = async (firstRevision: number, target: number) => {
     if (!alive.current) return;
-    confirmAssistantUndo(target);
+    confirmAssistantUndo(firstRevision, target);
     const version = revision.current;
     if (target <= version) return;
     const started = serial.current;
@@ -406,10 +411,11 @@ export function useDocument(project: Project, userId: number) {
       throw new Error("助手已更新画布，本地修改已保留。");
     }
     if (gesture.current || localInteractions.current) return;
-    // Only an exact, consecutive receipt is safe to undo as a whole document.
-    if (saved.revision === target && target === version + 1 &&
+    // Whole-document undo requires the receipt to account for every revision applied here.
+    if (saved.revision === target && firstRevision <= version + 1 &&
         revision.current === version && serial.current === started) {
-      acceptRemote(saved, before, "助手编辑");
+      const pending = pendingAssistantUndo.current;
+      acceptRemote(saved, before, "助手编辑", pending && pending.confirmedRevision >= target ? pending : undefined);
     } else {
       applyRemoteRefresh(saved);
     }

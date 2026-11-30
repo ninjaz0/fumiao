@@ -355,7 +355,8 @@ function canvasAssistantReply(body: {
 }) {
   const userIndex = body.messages.map((message) => message.role).lastIndexOf("user");
   const message = body.messages[userIndex]?.content ?? "";
-  const rename = message.includes("把画布改名为海岸片场");
+  const renameTwice = message.includes("先把画布改名为海湾片场，再改名为海岸片场");
+  const rename = renameTwice || message.includes("把画布改名为海岸片场");
   if (!rename && !message.includes("给当前画布加一个灯塔镜头并生成视频"))
     return;
   const results = body.messages
@@ -386,7 +387,7 @@ function canvasAssistantReply(body: {
     const model = last.graph.models?.find((m: { id: string }) => m.id === "flow:veo-3.1-quality-4s-landscape");
     if (!rename) assert.ok(model, "Veo must be discoverable on this workspace");
     const operation = rename
-      ? { op: "set_canvas", title: "海岸片场" }
+      ? { op: "set_canvas", title: renameTwice ? "海湾片场" : "海岸片场" }
       : {
           op: "add_node",
           temp_id: "lighthouse",
@@ -400,6 +401,11 @@ function canvasAssistantReply(body: {
     choice = call("fm_edit_canvas", {
       base_revision: last.graph.revision,
       operations_json: JSON.stringify([operation]),
+    });
+  } else if (renameTwice && last.ok && results.length === 2) {
+    choice = call("fm_edit_canvas", {
+      base_revision: last.revision,
+      operations_json: JSON.stringify([{ op: "set_canvas", title: "海岸片场" }]),
     });
   } else if (!rename && last.nodes?.lighthouse) {
     choice = call("fm_generate_canvas_video", {

@@ -78,6 +78,14 @@ export function canvasFrameRate(rational: unknown) {
   const fps = numerator / denominator;
   return Number.isFinite(fps) && fps > 0 ? Math.min(60, roundDecimal(fps, 6)) : 24;
 }
+export function squarePixelVideoScale(sideLimit: number, multiplier = 1, sideways = false) {
+  const pixelRatio = "if(gt(sar,0),sar,1)";
+  // A quarter turn inverts SAR and moves the source's horizontal sampling to the vertical axis.
+  const displayWidth = sideways ? "iw" : `iw*${pixelRatio}`;
+  const displayHeight = sideways ? `ih/${pixelRatio}` : "ih";
+  const fit = `min(${multiplier},${sideLimit}/max(${displayWidth},${displayHeight}))`;
+  return `scale=w='max(2,trunc(${displayWidth}*${fit}/2)*2)':h='max(2,trunc(${displayHeight}*${fit}/2)*2)'`;
+}
 async function probe(path: string, signal: AbortSignal, command: Command) {
   try {
     const value = JSON.parse(
@@ -186,12 +194,10 @@ export async function normalizeReference(
       args.push("-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-movflags", "+faststart");
     }
   } else if (kind === "video") {
-    const displayWidth = "iw*if(gt(sar,0),sar,1)";
-    const fit = `min(1,${sideLimit}/max(${displayWidth},ih))`;
     // Use the display geometry of the decoded frame before normalizing to square pixels.
     const scale = reference
       ? `scale=w='min(${sideLimit},iw)':h='min(${sideLimit},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`
-      : `scale=w='max(2,trunc(${displayWidth}*${fit}/2)*2)':h='max(2,trunc(ih*${fit}/2)*2)'`;
+      : squarePixelVideoScale(sideLimit);
     args.push(
       "-map",
       "0:v:0",
