@@ -69,6 +69,7 @@ const aacSampleRates = new Set([7350, 8000, 11025, 12000, 16000, 22050, 24000, 3
 const posterFps = 10;
 const posterSide = 1920;
 const posterPixels = 1920 * 1080;
+const posterDurationError = "动态海报 GIF 时长需在 0.2 到 15 秒之间";
 const noVideoFrames = "所选区间没有视频画面，请调整剪辑范围";
 let processing = 0;
 
@@ -85,12 +86,24 @@ function tempo(speed: number) {
   stages.push("atempo=" + speed);
   return stages;
 }
+type TimestampedStream = { start_time?: string; duration?: string; tags?: { DURATION?: string } };
+
+function trackTiming(stream: TimestampedStream | undefined, fileStart: number) {
+  const start = Number(stream?.start_time) - fileStart;
+  if (!Number.isFinite(start)) return {};
+  const duration = Number(stream?.duration);
+  if (Number.isFinite(duration) && duration > 0) return { start, end: start + duration };
+  // Matroska and WebM may store the track's end timestamp in a stream tag.
+  const match = /^(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)$/.exec(stream?.tags?.DURATION ?? "");
+  if (!match) return { start };
+  const end = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) - fileStart;
+  return { start, end: Number.isFinite(end) && end > start ? end : undefined };
+}
+
 async function metadata(path: string, signal: AbortSignal) {
   const result: {
-    streams?: {
+    streams?: (TimestampedStream & {
       codec_type: string;
-      duration?: string;
-      start_time?: string;
       nb_frames?: string;
       width?: number;
       height?: number;
@@ -99,7 +112,7 @@ async function metadata(path: string, signal: AbortSignal) {
       sample_aspect_ratio?: string;
       side_data_list?: { rotation?: number }[];
       disposition?: { attached_pic?: number };
-    }[];
+    })[];
     format?: { duration: string; start_time?: string };
   } = JSON.parse(
     await mediaCommand(
@@ -109,7 +122,7 @@ async function metadata(path: string, signal: AbortSignal) {
         "error",
         ...inputFlags,
         "-show_entries",
-        "format=start_time,duration:stream=codec_type,width,height,start_time,duration,nb_frames,avg_frame_rate,sample_aspect_ratio,sample_rate:stream_side_data=rotation:stream_disposition=attached_pic",
+        "format=start_time,duration:stream=codec_type,width,height,start_time,duration,nb_frames,avg_frame_rate,sample_aspect_ratio,sample_rate:stream_side_data=rotation:stream_disposition=attached_pic:stream_tags=DURATION",
         "-of",
         "json",
         path,
@@ -121,12 +134,9 @@ async function metadata(path: string, signal: AbortSignal) {
   const video = result.streams?.find(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
   );
+  const audioStreams = result.streams?.filter(s => s.codec_type === "audio") ?? [];
   // FFmpeg input seeking uses the container's start as its time origin.
-  const videoStart = Number(video?.start_time) - Number(result.format?.start_time);
-  const videoDuration = Number(video?.duration);
-  const videoRange = Number.isFinite(videoStart) && Number.isFinite(videoDuration) && videoDuration > 0
-    ? { start: videoStart, end: videoStart + videoDuration }
-    : undefined;
+  const fileStart = Number(result.format?.start_time);
   const [numerator, denominator] = (video?.sample_aspect_ratio ?? "").split(":").map(Number);
   const pixelRatio = numerator > 0 && denominator > 0 ? numerator / denominator : 1;
   const rotation = video?.side_data_list?.find((side) => side.rotation !== undefined)?.rotation ?? 0;
@@ -135,9 +145,8 @@ async function metadata(path: string, signal: AbortSignal) {
   const squareHeight = Math.max(2, Math.round((video?.height ?? 0) / 2) * 2);
   return {
     duration: Number(result.format?.duration),
-    videoDuration: videoDuration || Number(result.format?.duration),
-    videoStart: Number.isFinite(videoStart) ? videoStart : undefined,
-    videoRange,
+    picture: trackTiming(video, fileStart),
+    sound: trackTiming(audioStreams[0], fileStart),
     videoFrames: Number(video?.nb_frames) || 0,
     width: video?.width ?? 0,
     height: video?.height ?? 0,
@@ -145,14 +154,17 @@ async function metadata(path: string, signal: AbortSignal) {
     displayWidth: sideways ? squareHeight : squareWidth,
     displayHeight: sideways ? squareWidth : squareHeight,
     fps: canvasFrameRate(video?.avg_frame_rate),
-    audio: result.streams?.some((s) => s.codec_type === "audio"),
-    audioRates: (result.streams ?? []).filter(s => s.codec_type === "audio").map(s => Number(s.sample_rate)),
+    audio: audioStreams.length > 0,
+    audioRates: audioStreams.map(s => Number(s.sample_rate)),
   };
 }
 
-async function renderPosterGif(input: string, output: string, edit: z.infer<typeof posterSchema>, duration: number, signal: AbortSignal) {
-  requireValue(duration >= 2 / posterFps && duration <= maxPosterSeconds, 400, "动态海报 GIF 时长需在 0.2 到 15 秒之间");
-  const expectedFrames = Math.round(duration * posterFps);
+async function renderPosterGif(input: string, output: string, edit: z.infer<typeof posterSchema>, duration: number, knownEnd: boolean, signal: AbortSignal) {
+  requireValue(duration >= 2 / posterFps && (!knownEnd || duration <= maxPosterSeconds), 400, posterDurationError);
+  const maxFrames = maxPosterSeconds * posterFps;
+  // When the track's end is unknown, allow natural EOF and read one extra frame to detect an overlong GIF.
+  const readSpan = Math.min(duration, (maxFrames + 1) / posterFps);
+  const frameLimit = Math.round(readSpan * posterFps);
   const ratio = edit.posterRatio;
   requireValue(ratio === undefined || (ratio >= 1 / posterSide && ratio <= posterSide), 400, "原图比例无法在 GIF 尺寸范围内呈现");
   // crop centers by default. Account for sample aspect ratio before rendering square GIF pixels.
@@ -160,13 +172,14 @@ async function renderPosterGif(input: string, output: string, edit: z.infer<type
     `crop=w='max(1,min(iw,round(ih*${ratio}/sar)))':h='max(1,min(ih,round(iw*sar/${ratio})))':exact=1,`;
   const factor = `min(1,min(${posterSide}/max(iw*sar,ih),sqrt(${posterPixels}/(iw*sar*ih))))`;
   const scale = `scale=w='max(1,floor(iw*sar*${factor}))':h='max(1,floor(ih*${factor}))':flags=lanczos`;
-  const palette = `[0:V:0]fps=${posterFps},tpad=stop_mode=clone:stop_duration=${1 / posterFps},${crop}${scale},setsar=1,split[frames][colors];` +
+  const pad = knownEnd ? `tpad=stop_mode=clone:stop_duration=${1 / posterFps},` : "";
+  const palette = `[0:V:0]fps=${posterFps},${pad}${crop}${scale},setsar=1,split[frames][colors];` +
     "[colors]palettegen=stats_mode=single[palette];[frames][palette]paletteuse=new=1:dither=bayer[gif]";
   await mediaCommand("ffmpeg", [
     "-v", "error", "-xerror", "-nostdin", "-filter_complex_threads", "1",
-    ...inputFlags, "-threads", "2", "-ss", String(edit.start), "-t", String(duration), "-i", input,
+    ...inputFlags, "-threads", "2", "-ss", String(edit.start), "-t", String(readSpan), "-i", input,
     "-filter_complex", palette, "-map", "[gif]", "-an", "-map_metadata", "-1",
-    "-loop", "0", "-threads", "1", "-frames:v", String(expectedFrames), "-fs", String(maxBytes), output,
+    "-loop", "0", "-threads", "1", "-frames:v", String(frameLimit), "-fs", String(maxBytes), output,
   ], 90000, signal);
   const file = await open(output, "r");
   let size: number;
@@ -183,7 +196,8 @@ async function renderPosterGif(input: string, output: string, edit: z.infer<type
     "-show_entries", "stream=nb_read_frames:format=duration", "-of", "json", output,
   ], 30000, signal, true));
   const frames = Number(probe.streams?.[0]?.nb_read_frames);
-  requireValue(frames === expectedFrames && Math.abs(Number(probe.format?.duration) - frames / posterFps) < 0.011,
+  requireValue(frames >= 2 && frames <= maxFrames, 400, posterDurationError);
+  requireValue((!knownEnd || frames === frameLimit) && Math.abs(Number(probe.format?.duration) - frames / posterFps) < 0.011,
     413, "动态海报 GIF 帧数或时长不完整");
   return size;
 }
@@ -260,13 +274,14 @@ export async function renderCanvasMedia(
       "视频尺寸超过画布上限",
     );
     const end = Math.min(edit.end ?? duration, duration);
+    const pictureStart = Math.max(edit.start, meta.picture.start ?? 0);
+    const pictureEnd = Math.min(end, meta.picture.end ?? end);
     if (edit.output === "gif") {
       requireValue(Math.max(meta.width, meta.height) <= 8192, 413, "视频尺寸超过动态海报上限");
-      const start = Math.max(edit.start, meta.videoStart ?? 0);
-      const pictureEnd = Math.min(end, meta.videoRange?.end ?? meta.videoDuration);
-      requireValue(pictureEnd > start, 400, noVideoFrames);
+      requireValue(pictureEnd > pictureStart, 400, noVideoFrames);
       const output = join(directory, "poster.gif");
-      const size = await renderPosterGif(input, output, { ...edit, start }, pictureEnd - start, signal);
+      const size = await renderPosterGif(input, output, { ...edit, start: pictureStart }, pictureEnd - pictureStart,
+        meta.picture.end !== undefined, signal);
       await deliver(output, "image/gif", size);
       return;
     }
@@ -279,8 +294,7 @@ export async function renderCanvasMedia(
       400,
       "剪辑后的素材时长需在 0.08 秒到 5 分钟之间",
     );
-    if (video && meta.videoRange)
-      requireValue(edit.start < meta.videoRange.end && end > meta.videoRange.start, 400, noVideoFrames);
+    if (video) requireValue(pictureEnd > pictureStart, 400, noVideoFrames);
     const common = [
       "-v",
       "error",
@@ -335,7 +349,7 @@ export async function renderCanvasMedia(
       input,
     ];
     const audioFilters = tempo(edit.speed);
-    if (video && !edit.reverse && edit.speed !== 1) {
+    if (video && edit.speed !== 1) {
       // atempo changes the cadence and retains the first audio timestamp.
       audioFilters.push("asetpts=PTS-STARTPTS+STARTPTS/" + edit.speed);
     }
@@ -349,27 +363,21 @@ export async function renderCanvasMedia(
       audioFilters.unshift("aresample=48000", "arnndn=m=rnnoise-voice.rnnn:mix="+(edit.audioStem==="voice"?1:-1));
       audioFilters.push("apad","atrim=duration="+outputDuration);
     }
-    let audioArgs: string[] = [];
-    if (edit.preserveResolution) {
-      // Each track keeps its own layout and rate. Use ALAC when the source rate exceeds AAC's supported set.
-      audioArgs = ["-map", "0:a?", ...meta.audioRates.flatMap((rate, index) => [
-        "-c:a:" + index, aacSampleRates.has(rate) ? "aac" : "alac",
-      ])];
-    } else if (meta.audio) {
-      audioArgs = ["-map", "0:a:0", "-c:a", video ? "aac" : "pcm_s16le"];
-      if (!edit.preserveAudio || edit.speed !== 1) audioArgs.push("-af", audioFilters.join(","));
-      if (!edit.preserveAudio) audioArgs.push("-ac", "2", "-ar", "32000");
-    }
+    let audioMap = meta.audio ? "0:a:0" : undefined;
     let args: string[];
     if (edit.reverse) {
-      // Reverse independent short segments before joining in reverse order. FFmpeg's reverse filter buffers only one segment.
-      const parts: string[] = [];
+      // Reverse the picture separately so audio-only intervals don't change the concat stream layout.
+      const parts: { file: string; end: number }[] = [];
+      const from = video ? pictureStart : edit.start;
+      const to = video ? pictureEnd : end;
       const chunkSeconds = video ? 2 : 30;
-      for (let i = 0; i * chunkSeconds < span - 0.00001; i++) {
-        const file = "part-" + i + ".mkv";
-        const duration = Math.min(chunkSeconds, span - i * chunkSeconds);
-        const chunk = makeInput(edit.start + i * chunkSeconds, duration);
-        if (video)
+      for (let i = 0; from + i * chunkSeconds < to - 0.00001; i++) {
+        const file = "part-" + i + (video ? ".mp4" : ".mkv");
+        const path = join(directory, file);
+        const start = from + i * chunkSeconds;
+        const duration = Math.min(chunkSeconds, to - start);
+        const chunk = makeInput(start, duration);
+        if (video) {
           chunk.push(
             "-map",
             "0:V:0",
@@ -384,7 +392,7 @@ export async function renderCanvasMedia(
             "-pix_fmt",
             "yuv420p",
           );
-        if (meta.audio)
+        } else {
           chunk.push(
             "-map",
             "0:a:0",
@@ -397,6 +405,7 @@ export async function renderCanvasMedia(
             "-ac",
             "2",
           );
+        }
         await mediaCommand(
           "ffmpeg",
           [
@@ -406,15 +415,26 @@ export async function renderCanvasMedia(
             "-1",
             "-threads",
             "2",
-            join(directory, file),
+            path,
           ],
           20000,
           signal,
         );
-        parts.unshift("file '" + file + "'");
+        let renderedDuration = duration;
+        if (video && meta.picture.end === undefined) {
+          const track = await metadata(path, signal);
+          if (!track.videoFrames) continue;
+          renderedDuration = Math.min(duration, track.duration);
+        }
+        parts.unshift({ file, end: start + renderedDuration });
       }
+      requireValue(parts.length > 0, 400, noVideoFrames);
       const manifest = join(directory, "parts.txt");
-      await writeFile(manifest, parts.join("\n") + "\n");
+      const files = parts.flatMap((part, index) => {
+        const next = video ? parts[index + 1] : undefined;
+        return ["file '" + part.file + "'", ...(next ? ["duration " + (part.end - next.end)] : [])];
+      });
+      await writeFile(manifest, files.join("\n") + "\n");
       args = [
         "-protocol_whitelist",
         "file",
@@ -422,10 +442,32 @@ export async function renderCanvasMedia(
         "concat",
         "-safe",
         "1",
+        ...(video ? ["-itsoffset", String(end - parts[0].end)] : []),
         "-i",
         manifest,
       ];
-    } else if (video && meta.videoStart !== undefined && edit.start < meta.videoStart) {
+      if (video && audioMap) {
+        audioMap = undefined;
+        const start = Math.max(edit.start, meta.sound.start ?? 0);
+        const stop = Math.min(end, meta.sound.end ?? end);
+        if (stop > start) {
+          const sound = join(directory, "reversed-sound.wav");
+          // Select audio before reversing it and keep the buffered clip at 32 kHz stereo PCM.
+          await mediaCommand("ffmpeg", [
+            ...common, ...inputFlags, "-threads", "2", "-t", String(stop), "-i", input,
+            "-map", "0:a:0",
+            "-af", `atrim=start=${start}:end=${stop},aformat=sample_fmts=s16:sample_rates=32000:channel_layouts=stereo,areverse,asetpts=PTS-STARTPTS`,
+            "-c:a", "pcm_s16le", sound,
+          ], 120000, signal);
+          const soundDuration = (await metadata(sound, signal)).duration;
+          if (soundDuration > 0) {
+            const soundEnd = Math.min(stop, start + soundDuration);
+            args.push("-protocol_whitelist", "file", "-itsoffset", String(end - soundEnd), "-i", sound);
+            audioMap = "1:a:0";
+          }
+        }
+      }
+    } else if (video && meta.picture.start !== undefined && edit.start < meta.picture.start) {
       // Seeking on input can skip audio before the first video keyframe.
       args = [
         ...inputFlags, "-threads", "2", "-i", input,
@@ -439,7 +481,7 @@ export async function renderCanvasMedia(
         "-vf",
         [
           ...(edit.reverse ? [] : filters),
-          `setpts=${edit.reverse ? "(PTS-STARTPTS)" : "PTS"}/${edit.speed}`,
+          "setpts=PTS/" + edit.speed,
           ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${outputDuration}`]:["fps="+fps]),
         ].join(","),
         "-c:v",
@@ -453,6 +495,17 @@ export async function renderCanvasMedia(
         "-movflags",
         "+faststart",
       );
+    let audioArgs: string[] = [];
+    if (edit.preserveResolution) {
+      // Each track keeps its own layout and rate. Use ALAC when the source rate exceeds AAC's supported set.
+      audioArgs = ["-map", "0:a?", ...meta.audioRates.flatMap((rate, index) => [
+        "-c:a:" + index, aacSampleRates.has(rate) ? "aac" : "alac",
+      ])];
+    } else if (audioMap) {
+      audioArgs = ["-map", audioMap, "-c:a", video ? "aac" : "pcm_s16le"];
+      if (!edit.preserveAudio || edit.speed !== 1) audioArgs.push("-af", audioFilters.join(","));
+      if (!edit.preserveAudio) audioArgs.push("-ac", "2", "-ar", "32000");
+    }
     args.push(
       ...audioArgs,
       "-map_metadata",

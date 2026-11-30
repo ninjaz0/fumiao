@@ -83,7 +83,8 @@ test("video trim requires a video frame when the audio track sets the container 
       "-v", "error", "-nostdin", "-itsoffset", String(videoDelay),
       "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=" + videoLength,
       "-itsoffset", String(audioDelay), "-f", "lavfi", "-i", "sine=duration=" + (4 - audioDelay),
-      "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
+      "-map", "0:v", "-map", "1:a", "-c:v", format === "webm" ? "libvpx-vp9" : "libx264",
+      "-threads", "1", "-c:a", format === "webm" ? "libopus" : "aac",
       "-f", format, path,
     ]);
     return { object_key: key, size: (await stat(path)).size };
@@ -154,6 +155,58 @@ test("video trim requires a video frame when the audio track sets the container 
       const expectedGap = (Number(input[1].start_time) - 0.5) / 2;
       assert.ok(Math.abs(Number(audio.start_time) - Number(video.start_time) - expectedGap) < 0.08);
     });
+  });
+  await t.test("poster duration comes from the picture track in Matroska and WebM", async () => {
+    for (const format of ["matroska", "webm"]) {
+      const asset = await fixture("poster-" + format, format, { videoDelay: 2 });
+      assert.equal(probe(join(dir, asset.object_key)).streams[0].duration, undefined);
+      await renderCanvasMedia(storage, asset, { output: "gif" }, signal, async (path, mime) => {
+        assert.equal(mime, "image/gif");
+        const result = probe(path);
+        assert.equal(Number(result.streams[0].nb_frames), 10);
+        assert.equal(Number(result.format.duration), 1);
+      });
+    }
+  });
+  await t.test("posters with no stream timing tags use the observed frames and still enforce the duration limit", async () => {
+    const withoutTimingTags = async (key: string, seconds: number) => {
+      const asset = await fixture(key, "matroska", { videoDelay: 2, videoLength: seconds });
+      const path = join(dir, key);
+      const bytes = await readFile(path);
+      let tag = bytes.indexOf("DURATION");
+      assert.ok(tag >= 0);
+      while (tag >= 0) {
+        bytes.write("UNLISTED", tag, "ascii");
+        tag = bytes.indexOf("DURATION", tag + 8);
+      }
+      await writeFile(path, bytes);
+      return asset;
+    };
+    const short = await withoutTimingTags("tagless-short", 1);
+    await renderCanvasMedia(storage, short, { output: "gif" }, signal, async path => {
+      assert.equal(Number(probe(path).streams[0].nb_frames), 10);
+    });
+    await renderCanvasMedia(storage, short, { output: "video", reverse: true, end: 4 }, signal, async path => {
+      const result = probe(path), [video, audio] = result.streams;
+      assert.ok(Math.abs(Number(video.start_time) - Number(audio.start_time) - 1) < 0.1);
+      assert.ok(Math.abs(Number(result.format.duration) - 4) < 0.1);
+    });
+    const long = await withoutTimingTags("tagless-long", 16);
+    await assert.rejects(renderCanvasMedia(storage, long, { output: "gif" }, signal,
+      async () => { assert.fail("an overlong GIF must not be truncated and delivered"); }),
+    { status: 400, message: /时长需在/ });
+  });
+  await t.test("reverse keeps front and tail gaps on the original shared interval", async () => {
+    for (const [start, end, speed, pictureStart] of [[1.5, 3, 1, 0], [1.5, 3.5, 1, 0.5], [0, 4, 2, 0.5]]) {
+      await renderCanvasMedia(storage, delayed, { output: "video", start, end, speed, reverse: true }, signal, async (path, mime) => {
+        assert.equal(mime, "video/mp4");
+        const result = probe(path), [video, audio] = result.streams;
+        assert.equal(video.codec_type, "video");
+        assert.equal(audio.codec_type, "audio");
+        assert.ok(Math.abs(Number(video.start_time) - Number(audio.start_time) - pictureStart) < 0.09);
+        assert.ok(Math.abs(Number(result.format.duration) - (end - start) / speed) < 0.1);
+      });
+    }
   });
 });
 
