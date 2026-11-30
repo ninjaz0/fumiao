@@ -119,7 +119,7 @@ print(json.dumps(res))`,
   }
 }
 
-test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph via tool calls, rejects stale revision 409, directly edits the graph and prepares a video with a replay-safe quote", async (t) => {
+test("#13 F018/F017: canvas assistant retries inherit committed edits and one video receipt", async (t) => {
   const f = await canvasRunsFixture();
   t.after(() => f.cleanup());
 
@@ -172,6 +172,36 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
   let round = 0;
   let staleToolResult: Record<string, unknown> | null = null;
   let validToolResult: Record<string, unknown> | null = null;
+  let replayedEdit: unknown;
+  let continuedEdit: unknown;
+  let repeatedVideo: unknown;
+  let unrelatedEdit: unknown;
+  const initialEdit = {
+    base_revision: initialCanvas.revision,
+    operations_json: JSON.stringify([
+      {
+        op: "add_node",
+        temp_id: "shot_rain",
+        type: "video",
+        title: "雨夜码头低角度推镜",
+        x: 420,
+        y: 60,
+        prompt: "low angle push-in shot on glowing pocket watch at rainy pier",
+        narration_text: "那块怀表，竟然还在逆时针走动。",
+      },
+      { op: "add_edge", source: "txt1", target: "shot_rain" },
+    ]),
+  };
+  const toolCall = (name: string, id: string, args: object): ChatChunk => ({
+    text: "",
+    toolCalls: [{
+      index: 0,
+      id,
+      type: "function",
+      function: { name, arguments: JSON.stringify(args) },
+    }],
+    reason: "tool_calls",
+  });
 
   const mockAgentChatPlugin: ProviderPlugin = {
     manifest: {
@@ -262,41 +292,7 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
       if (round === 3) {
         const lastToolMsg = req.messages.filter((m) => m.role === "tool").pop();
         staleToolResult = JSON.parse(String(lastToolMsg?.content || "{}"));
-        // Now submit with the exact live revision=2 -> succeeds with real pending proposal + credit estimate!
-        yield {
-          text: "",
-          toolCalls: [
-            {
-              index: 0,
-              id: "call_valid_3",
-              type: "function",
-              function: {
-                name: "fm_edit_canvas",
-                arguments: JSON.stringify({
-                  base_revision: initialCanvas.revision,
-                  operations_json: JSON.stringify([
-                    {
-                      op: "add_node",
-                      temp_id: "shot_rain",
-                      type: "video",
-                      title: "雨夜码头低角度推镜",
-                      x: 420,
-                      y: 60,
-                      prompt: "low angle push-in shot on glowing pocket watch at rainy pier",
-                      narration_text: "那块怀表，竟然还在逆时针走动。",
-                    },
-                    {
-                      op: "add_edge",
-                      source: "txt1",
-                      target: "shot_rain",
-                    },
-                  ]),
-                }),
-              },
-            },
-          ],
-          reason: "tool_calls",
-        };
+        yield toolCall("fm_edit_canvas", "call_valid_3", initialEdit);
         return;
       }
       const lastToolMsg = req.messages.filter((m) => m.role === "tool").pop();
@@ -308,6 +304,53 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
         }}], reason:"tool_calls" };
         return;
       }
+      if (round === 5) throw new Error("模拟提供方中断");
+      if (round === 6) {
+        yield toolCall("fm_edit_canvas", "replay", initialEdit);
+        return;
+      }
+      if (round === 7) {
+        const result = JSON.parse(String(lastToolMsg?.content));
+        replayedEdit = result;
+        if (!result.ok) {
+          yield { text: "无法恢复已提交的操作。", reason: "stop" };
+          return;
+        }
+        yield toolCall("fm_edit_canvas", "call_valid_3", {
+          base_revision: result.revision,
+          operations_json: JSON.stringify([{
+            op: "update_node",
+            id: result.nodes.shot_rain,
+            patch: { title: "补充取景的雨夜镜头" },
+          }]),
+        });
+        return;
+      }
+      if (round === 8) {
+        const result = JSON.parse(String(lastToolMsg?.content));
+        continuedEdit = result;
+        const { nodes } = replayedEdit as { nodes: Record<string, string> };
+        yield toolCall("fm_generate_canvas_video", "render", {
+          base_revision: result.revision,
+          node_id: nodes.shot_rain,
+        });
+        return;
+      }
+      if (round === 9) {
+        repeatedVideo = JSON.parse(String(lastToolMsg?.content));
+        const before = await f.canvases.get(f.admin, canvasId);
+        const remote = await f.canvases.save(f.admin, canvasId, {
+          expected_revision: before.revision,
+          title: "协作者更新标题",
+          document: before.document,
+        });
+        yield toolCall("fm_edit_canvas", "remote", {
+          base_revision: remote.revision,
+          operations_json: JSON.stringify([{ op: "set_canvas", title: "覆盖协作者" }]),
+        });
+        return;
+      }
+      unrelatedEdit = JSON.parse(String(lastToolMsg?.content));
       yield {
         text: "已更新雨夜镜头，可在此生成视频。",
         reason: "stop",
@@ -388,13 +431,15 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
   assert.ok(toolNames.includes("fm_read_canvas_graph"));
   assert.ok(toolNames.includes("fm_edit_canvas"));
 
-  // 6. Verify stale base_revision=1 was rejected 409, and valid proposal is pending with credit estimate!
+  // The stale edit was rejected, while the committed edit and video card survived the failure.
   const staleRes = staleToolResult as Record<string, unknown> | null;
   const validRes = validToolResult as Record<string, unknown> | null;
   assert.equal(staleRes?.ok, false);
   assert.equal(staleRes?.status, 409);
   assert.equal(validRes?.ok, true);
   const messages = (await chats.get(f.admin, conv.conversation.id)).messages;
+  const failed = messages.at(-1)!;
+  assert.equal(failed.state, "failed");
   const actions = JSON.parse(messages.at(-1)!.context).canvas_actions;
   const video = actions.at(-1).video;
   assert.equal(video.node, actions[0].nodes.shot_rain);
@@ -410,12 +455,40 @@ test("#13 F018/F017: internal canvas Chat Agent reads workspace skills + graph v
   assert.deepEqual(await runs.batchRun(f.admin, canvasId, request),first);
   const reopened = (await chats.get(f.admin, conv.conversation.id)).messages.at(-1)!;
   assert.equal(JSON.parse(reopened.context).canvas_actions.at(-1).video.job, first.submitted[0].job_id);
-  const afterApply = await f.canvases.get(f.admin, canvasId);
-  assert.equal(afterApply.document.nodes.length, 2);
-  assert.equal(afterApply.document.edges.length, 1);
-  assert.ok(
-    afterApply.document.nodes.some((n: { title?: string }) => n.title === "雨夜码头低角度推镜"),
+  const chat = await chats.get(f.admin, conv.conversation.id);
+  const retry = await chats.send(f.admin, chat.conversation.id, {
+    uid: randomUUID(),
+    model: "mock-agent-llm",
+    text: "",
+    retry: failed.id,
+    expected_revision: chat.conversation.revision,
+    price_revision: Number(policyRow.price_revision),
+    context: { project: canvasId, canvas_assistant: true, expected_revision: 3 },
+  });
+  const { rows: [retryTurn] } = await f.db.query(
+    "SELECT id FROM chat_turns WHERE public_id=$1",
+    [retry.conversation.active_turn],
   );
+  await chatRuntime.execute(retryTurn.id);
+  assert.deepEqual(replayedEdit, validToolResult);
+  assert.match(String(seenRequests[5].messages[0].content), new RegExp(video.node));
+  assert.equal((continuedEdit as { revision: number }).revision, 4);
+  assert.equal((repeatedVideo as { ok: boolean }).ok, true);
+  assert.equal((unrelatedEdit as { status: number }).status, 409);
+  const final = await f.canvases.get(f.admin, canvasId);
+  assert.equal(final.revision, 5);
+  assert.equal(final.title, "协作者更新标题");
+  assert.equal(final.document.nodes.length, 2);
+  assert.equal(final.document.edges.length, 1);
+  assert.equal(final.document.nodes.find((n: { id: string }) => n.id === video.node).title, "补充取景的雨夜镜头");
+  const resumed = (await chats.get(f.admin, conv.conversation.id)).messages.at(-1)!;
+  assert.equal(resumed.state, "complete");
+  assert.equal(resumed.reply_to, failed.reply_to);
+  const resumedActions = JSON.parse(resumed.context).canvas_actions;
+  assert.equal(resumedActions.length, 3);
+  assert.deepEqual(resumedActions[1].video, { ...video, job: first.submitted[0].job_id });
+  assert.deepEqual(await runs.batchRun(f.admin, canvasId, request), first);
+  assert.equal((await f.db.query("SELECT * FROM jobs WHERE kind='video'")).rows.length, 1);
 });
 
 test("#14 F006/F025: OpenRouter/New API unified gateway ships chat + image/video media models, conditional reference slots & custom canvas extra_params reach backend intact", async (t) => {

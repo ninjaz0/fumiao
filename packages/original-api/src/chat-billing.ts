@@ -20,6 +20,7 @@ import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { hash, requireValue } from "@fumiao/platform/security.js";
 import { availableChatTools, type FrozenTool } from "./chat-tools.js";
 import { loadActiveWorkspaceSkills } from "./skills.js";
+import { canvasRetryActions, canvasRetryMessages } from "./canvas-assistant.js";
 
 export type NativeChatSnapshot = {
   route: FrozenModelRoute & { price: ChatPrice };
@@ -118,7 +119,11 @@ export async function prepareNativeChat(
       : null) ??
     null;
   const skills = await loadActiveWorkspaceSkills(sql, workspace);
-  const messages = chatContext(rows, skills);
+  const retryActions = target ? await canvasRetryActions(sql, chatId!, target.reply_to) : [];
+  const messages = canvasRetryMessages(
+    chatContext(rows, skills),
+    retryActions.filter((action) => action.project === project),
+  );
   const tools =
     (route.capabilities.tools ?? route.capabilities.names?.includes("tools"))
       ? await availableChatTools(
@@ -165,7 +170,7 @@ export async function prepareNativeChat(
       ]),
     ),
   };
-  return { snapshot, quote, tools, skills };
+  return { snapshot, quote, tools, skills, retryActions };
 }
 
 export async function readChatBills(

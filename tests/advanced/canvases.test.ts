@@ -436,6 +436,33 @@ test("director synchronization requires the reviewed script revision when guarde
   }
 });
 
+test("ordinary canvas sync requires the reviewed revision of a script in the same workspace", async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  const canvas = await f.canvases.create(f.admin, {});
+  const scripts = new OriginalScriptDocuments(f.p);
+  const script = await scripts.create(f.admin, { path: "本集.md", body_md: "旧稿" });
+  const foreign = await scripts.create(f.member, { path: "他人的剧本.md", body_md: "私有稿" });
+  const revised = await scripts.update(f.admin, script.id, {
+    expected_revision: script.revision,
+    body_md: "新稿",
+  });
+  const synchronize = (id: string, revision: number) => f.canvases.save(f.admin, canvas.id, {
+    expected_revision: canvas.revision,
+    expected_script_id: id,
+    expected_script_revision: revision,
+    title: canvas.title,
+    document: { nodes: [node("synced", "text", { text: "同步结果" })] },
+  });
+  await assert.rejects(synchronize(script.id, script.revision), { status: 409 });
+  await assert.rejects(synchronize(foreign.id, foreign.revision), { status: 404 });
+  assert.deepEqual(await f.canvases.get(f.admin, canvas.id), canvas);
+  const accepted = await synchronize(script.id, revised.revision);
+  assert.equal(accepted.revision, canvas.revision + 1);
+  assert.equal(accepted.document.nodes[0].text, "同步结果");
+  assert.equal(accepted.document.director, undefined);
+});
+
 test("director state round-trips and cannot reference off-list shots", async () => {
   const f = await canvasesFixture();
   try {

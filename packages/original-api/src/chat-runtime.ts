@@ -22,6 +22,8 @@ import type { NativeChatSnapshot } from "./chat-billing.js";
 import { chatToolStream } from "./chat-tool-stream.js";
 import { turnTools } from "./chat-tools.js";
 import type { ChatExecution } from "./chat-execution.js";
+import { canvasActions } from "@fumiao/web-compat/canvas-assistant.js";
+import { canvasRetryMessages } from "./canvas-assistant.js";
 
 function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -111,8 +113,10 @@ export class ChatRuntime {
       const snapshot: NativeChatSnapshot | null = turn.native_snapshot
         ? JSON.parse(turn.native_snapshot)
         : null;
-      const messages =
-        snapshot?.messages ?? chatContext(claim.rows, claim.skills);
+      const messages = snapshot?.messages ?? canvasRetryMessages(
+        chatContext(claim.rows, claim.skills),
+        canvasActions(turn.assistant_context),
+      );
       if (!(await this.store.start(id, lease))) return;
       timer = setTimeout(
         () => controller.abort("timeout"),

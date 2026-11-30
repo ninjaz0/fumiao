@@ -79,6 +79,7 @@ type ShotVideo = {
   mime: string;
   size: string | number;
 };
+type ScriptSaveGuard = { id?: string; revision: number };
 
 function canManageCanvas(ownerId: string, user: Actor) {
   return ownerId === user.id || user.role === "admin";
@@ -632,13 +633,30 @@ export class OriginalCanvases {
       [key, workspaceId],
     );
   }
+  private async checkScriptRevision(
+    sql: Sql,
+    user: Actor,
+    workspace: string,
+    id: string,
+    revision: number,
+    exact: boolean,
+  ) {
+    const script = await this.directorScript(sql, workspace, id);
+    requireValue(script, 404, "主剧本文档不存在或无权访问");
+    await this.library.access(sql, user, { kind: "asset", row: script }, workspace);
+    requireValue(
+      exact ? revision === script.revision : revision <= script.revision,
+      409,
+      exact ? directorScriptConflict : "主剧本文档版本不存在",
+    );
+  }
   async references(
     sql: Sql,
     user: Actor,
     row: any,
     document: CanvasDocument,
     previousDirector: DirectorProduction | null = canvasDocumentJson(row.document).director ?? null,
-    expectedScriptRevision?: number,
+    scriptGuard?: ScriptSaveGuard,
   ) {
     await validateCanvasDefinitions(
       sql,
@@ -654,33 +672,23 @@ export class OriginalCanvases {
       previousDirector ?? undefined,
     );
     const director = document.director;
-    if (expectedScriptRevision !== undefined) {
-      requireValue(director?.script_revision === expectedScriptRevision, 400, "本集剧本版本与同步预览不一致");
-    }
+    const directorGuard = scriptGuard && scriptGuard.id === undefined;
+    if (scriptGuard?.id)
+      await this.checkScriptRevision(sql, user, row.workspace_id, scriptGuard.id, scriptGuard.revision, true);
+    if (directorGuard)
+      requireValue(director?.script_revision === scriptGuard.revision, 400, "本集剧本版本与同步预览不一致");
     if (
       director &&
-      (expectedScriptRevision !== undefined || director.script_id !== previousDirector?.script_id ||
+      (directorGuard || director.script_id !== previousDirector?.script_id ||
         director.script_revision !== previousDirector.script_revision)
     ) {
-      const script = await this.directorScript(
-        sql,
-        row.workspace_id,
-        director.script_id,
-      );
-      requireValue(script, 404, "主剧本文档不存在或无权访问");
-      await this.library.access(
+      await this.checkScriptRevision(
         sql,
         user,
-        { kind: "asset", row: script },
         row.workspace_id,
-      );
-      if (expectedScriptRevision !== undefined) {
-        requireValue(director.script_revision === script.revision, 409, directorScriptConflict);
-      }
-      requireValue(
-        director.script_revision <= script.revision,
-        409,
-        "主剧本文档版本不存在",
+        director.script_id,
+        director.script_revision,
+        Boolean(directorGuard),
       );
     }
     await sql.query("DELETE FROM canvas_media_refs WHERE project_id=$1", [
@@ -719,7 +727,7 @@ export class OriginalCanvases {
         409,
         canvasConflict,
       );
-      return this.saveLocked(sql, user, row, title, body.document, body.expected_script_revision);
+      return this.saveLocked(sql, user, row, title, body.document, body.scriptGuard);
     });
   }
   async saveLocked(
@@ -728,9 +736,9 @@ export class OriginalCanvases {
     row: Record<string, any>,
     title: string,
     document: CanvasDocument,
-    expectedScriptRevision?: number,
+    scriptGuard?: ScriptSaveGuard,
   ) {
-    await this.references(sql, user, row, document, undefined, expectedScriptRevision);
+    await this.references(sql, user, row, document, undefined, scriptGuard);
     const stamp = Math.floor(this.clock());
     await sql.query(
       "UPDATE canvas_documents SET title=$2,document=$3,updated=$4,last_editor=$5 WHERE project_id=$1",

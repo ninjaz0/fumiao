@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
 import { api, ApiError } from "./api";
 import { draftEquals } from "./performance";
-import { canvasResolution, type Draft, type Project } from "./types";
+import { canvasResolution, type Doc, type Draft, type Project } from "./types";
 const clone = <T>(v: T): T => structuredClone(v);
-type ScriptSaveGuard = { script_id: string; script_revision: number };
+export type ScriptSyncSource = { id: string; revision: number; name: string };
+type ScriptSaveGuard = { script_id: string; script_revision: number; script_name?: string };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
-  guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision,
+  (guard.script_name !== undefined ||
+    (guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision)),
 );
 export function useDocument(project: Project, userId: number) {
   const [editorId] = useState(() => {
@@ -113,14 +115,16 @@ export function useDocument(project: Project, userId: number) {
     }, 300);
   }, [remember]);
   const apply = useCallback(
-    (next: Draft, history = true) => {
-      if (draftEquals(ref.current, next)) return;
-      if (history) {
+    (next: Draft, history = true, guard?: ScriptSaveGuard) => {
+      const changed = !draftEquals(ref.current, next);
+      if (!changed && !guard) return;
+      if (changed && history) {
         undo.current.push(clone(ref.current));
         undo.current = undo.current.slice(-80);
         redo.current = [];
         setHistoryTick((n) => n + 1);
       }
+      if (guard) scriptGuard.current = guard;
       ref.current = next;
       serial.current++;
       setValue(next);
@@ -171,6 +175,7 @@ export function useDocument(project: Project, userId: number) {
     const snapshot = clone(ref.current),
       seq = serial.current,
       guard = scriptGuard.current;
+    const source = guardMatchesDraft(guard, snapshot) ? guard : undefined;
     setStatus("saving");
     setError("");
     const work = api<Draft & { revision: number }>(
@@ -178,7 +183,10 @@ export function useDocument(project: Project, userId: number) {
       {
         ...snapshot,
         expected_revision: revision.current,
-        ...(guard && guardMatchesDraft(guard, snapshot) ? { expected_script_revision: guard.script_revision } : {}),
+        ...(source && {
+          expected_script_revision: source.script_revision,
+          ...(source.script_name !== undefined && { expected_script_id: source.script_id }),
+        }),
       },
       "PUT",
     )
@@ -209,9 +217,10 @@ export function useDocument(project: Project, userId: number) {
           if (e.message === canvasConflict) {
             conflict = true;
             saveError = new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status);
-          } else if (guardMatchesDraft(guard, snapshot) && e.message === directorScriptConflict) {
+          } else if (source && e.message === directorScriptConflict) {
             conflict = true;
-            saveError = new ApiError("源剧本已更新，旧画布草稿保存在本机。可先下载本地副本，再重新载入画布。", e.status);
+            const script = source.script_name ? `源剧本「${source.script_name}」` : "源剧本";
+            saveError = new ApiError(script + "已更新，旧画布草稿保存在本机。可先下载本地副本，再重新载入画布。", e.status);
           }
         }
         if (alive.current) {
@@ -231,6 +240,17 @@ export function useDocument(project: Project, userId: number) {
     if (serial.current !== ack.current) return flush();
     return revision.current;
   }, [project.id, remember]);
+  const syncScript = useCallback(async (source: ScriptSyncSource, update: (document: Doc) => Doc) => {
+    if (blocked.current) throw new Error("请先处理保存冲突");
+    if (scriptGuard.current) await flush();
+    const current = ref.current;
+    apply({ ...current, document: update(current.document) }, true, {
+      script_id: source.id,
+      script_revision: source.revision,
+      script_name: source.name,
+    });
+    return flush();
+  }, [apply, flush]);
   useEffect(() => {
     if (status !== "dirty") return;
     const timer = setTimeout(() => {
@@ -356,6 +376,7 @@ export function useDocument(project: Project, userId: number) {
     end,
     travel,
     flush,
+    syncScript,
     remember,
     leave,
     status,

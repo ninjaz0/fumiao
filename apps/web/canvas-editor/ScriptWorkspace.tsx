@@ -78,6 +78,7 @@ import {
 } from "./script-fusion";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
+import type { ScriptSyncSource } from "./useDocument";
 import {
   resolveNode,
   type Asset,
@@ -480,6 +481,7 @@ type ScriptWorkspaceProps = {
     activeScript: { id: string; path: string; body_md: string } | null,
   ) => void;
   onChangeCanvasDoc: (updater: (current: Doc) => Doc) => void;
+  onSyncCanvas: (source: ScriptSyncSource, updater: (current: Doc) => Doc) => Promise<unknown>;
   onEditCanvasNode: (
     nodeId: string,
     patch: Partial<CanvasNode>,
@@ -512,6 +514,7 @@ export const ScriptWorkspace = forwardRef<
     externalOpenRequest,
     onActiveScriptChange,
     onChangeCanvasDoc,
+    onSyncCanvas,
     onEditCanvasNode,
     onFocusCanvasNode,
     onSwitchToCanvas,
@@ -1793,6 +1796,10 @@ export const ScriptWorkspace = forwardRef<
     const runsSnapshot = ensureFreshRuns
       ? await ensureFreshRuns()
       : { runs, runsKnown };
+    const changedDuringSync = () =>
+      new Error(`剧本「${curSession.detail.name}」内容已变更，请重新检查同步预览`);
+    if (sessionsRef.current[syncModalDocId]?.draftBody !== curSession.draftBody)
+      throw changedDuringSync();
 
     const preferredLines = resolvePreferredShotIdLines(
       canvasDoc,
@@ -1802,23 +1809,24 @@ export const ScriptWorkspace = forwardRef<
       runsSnapshot.runsKnown,
     );
     const stamped = stampScriptShotIds(curSession.draftBody, preferredLines);
+    const reviewedBody = stamped.changed ? stamped.markdown : curSession.draftBody;
     if (stamped.changed) {
-      updateScriptDraft(syncModalDocId, stamped.markdown, false);
+      updateScriptDraft(syncModalDocId, reviewedBody, false);
     }
     await flushScript(syncModalDocId, { throwOnError: true });
 
-    const syncedBody =
-      sessionsRef.current[syncModalDocId]?.draftBody ?? stamped.markdown;
-    const freshBreakdown = parseScriptBreakdown(syncedBody, {
+    const saved = sessionsRef.current[syncModalDocId];
+    if (!saved || saved.savedBody !== reviewedBody) throw changedDuringSync();
+    const freshBreakdown = parseScriptBreakdown(saved.savedBody, {
       docId: syncModalDocId,
-      docPath: curSession.detail.path,
+      docPath: saved.detail.path,
     });
 
     let focusTargets: string[] = [];
     let createdCount = 0;
     let updatedCount = 0;
 
-    onChangeCanvasDoc((current) => {
+    await onSyncCanvas({ id: syncModalDocId, revision: saved.revision, name: saved.detail.path }, (current) => {
       const synced = syncScriptBreakdownToCanvas(current, freshBreakdown, {
         ...options,
         runs: runsSnapshot.runs,

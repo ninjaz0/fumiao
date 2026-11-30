@@ -39,6 +39,7 @@ import {
 } from "./chat-draft.js";
 import { detectBoundCanvasProject, freezeChatTools } from "./chat-tools.js";
 import { chatCanvasContext } from "./chat-canvas.js";
+import { canvasRetryActions } from "./canvas-assistant.js";
 export type ChatFinish = {
   state: "complete" | "failed" | "stopped" | "interrupted";
   text?: string;
@@ -726,9 +727,15 @@ export class OriginalChats {
         );
       }
       let userMessage: string;
+      let assistantContext = "{}";
       if (body.retry) {
         const last = await retryTarget(sql, chat.id, body.retry);
         userMessage = last.reply_to;
+        const actions = native?.retryActions ?? await canvasRetryActions(sql, chat.id, userMessage);
+        if (actions.length) assistantContext = JSON.stringify({
+          canvas_actions: actions,
+          inherited_canvas_actions: actions.length,
+        });
         await sql.query(
           "UPDATE chat_messages SET superseded=true WHERE id=$1",
           [last.id],
@@ -753,8 +760,8 @@ export class OriginalChats {
       const assistantMessage = (
         await one(
           sql,
-          "INSERT INTO chat_messages(conversation_id,role,state,model,created,reply_to) VALUES($1,'assistant','running',$2,$3,$4) RETURNING id",
-          [chat.id, body.model, stamp, userMessage],
+          "INSERT INTO chat_messages(conversation_id,role,state,model,created,reply_to,context) VALUES($1,'assistant','running',$2,$3,$4,$5) RETURNING id",
+          [chat.id, body.model, stamp, userMessage, assistantContext],
         )
       ).id;
       const common = [

@@ -1,7 +1,7 @@
-import { ChatReplyError } from "@fumiao/plugin-sdk/chat.js";
+import { ChatReplyError, type ChatMessage } from "@fumiao/plugin-sdk/chat.js";
 import type { ChatTool } from "@fumiao/plugin-sdk/chat-tools.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
-import { one } from "@fumiao/platform/db.js";
+import { one, type Sql } from "@fumiao/platform/db.js";
 import { DomainError, hash, requireValue } from "@fumiao/platform/security.js";
 import { uuid5 } from "@fumiao/platform/uuid.js";
 import {
@@ -19,6 +19,41 @@ import { applyCanvasProposalOps } from "./proposals.js";
 type Parameters = ChatTool["parameters"];
 export type CanvasTool =
   "read_canvas_graph" | "edit_canvas" | "generate_canvas_video";
+
+export async function canvasRetryActions(sql: Sql, chat: string, userMessage: string) {
+  const { rows } = await sql.query<{ context: string }>(
+    `SELECT context FROM chat_messages
+     WHERE conversation_id=$1 AND reply_to=$2 AND role='assistant' AND context<>'{}'
+     ORDER BY public_id`,
+    [chat, userMessage],
+  );
+  // Pre-existing retries could hide receipts behind an empty assistant message.
+  const actions = new Map<string, CanvasAssistantAction>();
+  for (const row of rows) {
+    for (const action of canvasActions(row.context)) {
+      const key = action.project + ":" + action.signature;
+      if (!actions.has(key)) actions.set(key, action);
+    }
+  }
+  return [...actions.values()];
+}
+
+export function canvasRetryMessages(messages: ChatMessage[], actions: CanvasAssistantAction[]) {
+  const [system, ...history] = messages;
+  if (!actions.length || system?.role !== "system") return messages;
+  const committed = actions.map(({ revision, nodes, video }) => ({
+    revision,
+    ...(nodes && { nodes }),
+    ...(video && { video_node: video.node }),
+  }));
+  return [{
+    ...system,
+    content: system.content + "\n本条请求正在重试。以下是已提交的画布操作回执，按执行顺序排列。"
+      + "使用其中的实际节点 ID，只继续未完成的操作。已记录的视频卡片由用户确认或查看，无需再次创建。\n"
+      + JSON.stringify(committed),
+  }, ...history];
+}
+
 export function canvasChatTools(
   project: string,
   editing: boolean,
@@ -229,11 +264,13 @@ export async function runCanvasChatTool(
           },
         });
       }
-      const actions = canvasActions(turn.receipt);
+      const receipts = canvasActions(turn.receipt);
+      const actions = receipts.filter((action) => action.project === project);
+      const inherited: number = JSON.parse(turn.receipt).inherited_canvas_actions ?? 0;
       const signature = hash(JSON.stringify([tool.builtin, args]));
-      const old = actions.find(
-        (a) => a.call === call || a.signature === signature,
-      );
+      // Provider call IDs can be reused after a retry. Arguments can replay all committed actions.
+      const old = receipts.slice(inherited).find((a) => a.project === project && a.call === call)
+        ?? actions.find((a) => a.signature === signature);
       if (old) {
         requireValue(
           old.signature === signature,
@@ -281,6 +318,8 @@ export async function runCanvasChatTool(
       } else {
         const node = doc.nodes.find((n) => n.id === args.node_id);
         requireValue(node?.type === "video", 400, "请选择当前画布的视频节点");
+        const previous = actions.find((a) => a.video?.node === node.id);
+        if (previous) return toolResult({ ...previous, revision });
         action.video = {
           uid: uuid5(String(turn.user_message), node.id),
           node: node.id,
@@ -293,7 +332,10 @@ export async function runCanvasChatTool(
       signal.throwIfAborted();
       await sql.query("UPDATE chat_messages SET context=$2 WHERE id=$1", [
         turn.assistant_message,
-        JSON.stringify({ canvas_actions: [...actions, action] }),
+        JSON.stringify({
+          canvas_actions: [...receipts, action],
+          ...(inherited && { inherited_canvas_actions: inherited }),
+        }),
       ]);
       return toolResult(action);
     });
