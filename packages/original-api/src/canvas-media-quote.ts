@@ -19,8 +19,18 @@ import {
   resolveCanvasSources,
   resolveCanvasVisualBase,
 } from "./director-inputs.js";
+import {
+  validateH3References,
+  type H3ReferenceValidationItem,
+} from "./h3-references.js";
 
-const referenceKind = { ref: "image", ref_video: "video", ref_audio: "audio" } as const;
+const referenceKind = {
+  ref: "image",
+  ref_video: "video",
+  ref_audio: "audio",
+  video: "video",
+  audio: "audio",
+} as const;
 type ReferenceKind = (typeof referenceKind)[keyof typeof referenceKind];
 const referenceLabels = { image: "图片", video: "视频", audio: "音频" };
 
@@ -189,25 +199,94 @@ export async function canvasMediaQuotes(
           const max = h3 ? limits.max : Math.min(9, limits.max);
           requireValue(referenceCount >= limits.min, 400, `至少选择 ${limits.min} 个参考素材`);
           requireValue(referenceCount <= max, 400, `参考素材合计 ${referenceCount} 个，超过上限 ${max} 个`);
-          if (h3 && refs.size) {
-            const { rows } = await sql.query<{ public_id: string; original_kind: keyof typeof referenceKind }>(
-              `SELECT public_id,original_kind FROM assets
-               WHERE workspace_id=$1 AND public_id=ANY($2::text[]) AND state='ready'
-                 AND original_kind IN ('ref','ref_video','ref_audio')`,
-              [workspaceId, [...refs].filter((id) => !pending.has(id))],
+          if (h3 && (refs.size || h3.video_audio.length)) {
+            const nonPending = [...refs].filter((id) => !pending.has(id));
+            const allowedKinds =
+              h3.mode === "reference"
+                ? ["ref", "ref_video", "ref_audio", "video", "audio"]
+                : ["ref", "ref_video", "ref_audio"];
+            const { rows } = nonPending.length
+              ? await sql.query<{
+                  public_id: string;
+                  original_kind: keyof typeof referenceKind;
+                  metadata: { width?: number; height?: number; duration?: number; audio?: boolean } | null;
+                  seconds: number | null;
+                  fps: number | null;
+                  has_audio: boolean | null;
+                  drv_seconds: number | null;
+                  drv_fps: number | null;
+                  drv_has_audio: boolean | null;
+                }>(
+                  `SELECT a.public_id, a.original_kind, a.metadata, r.seconds, r.fps, r.has_audio,
+                          drv.seconds AS drv_seconds, drv.fps AS drv_fps, drv.has_audio AS drv_has_audio
+                   FROM assets a
+                   LEFT JOIN asset_reference_media r ON r.asset_id = a.id
+                   LEFT JOIN LATERAL (
+                     SELECT r2.seconds, r2.fps, r2.has_audio
+                     FROM assets d
+                     JOIN asset_reference_media r2 ON r2.asset_id = d.id
+                     WHERE d.workspace_id = $1
+                       AND d.state = 'ready'
+                       AND d.metadata->>'derived_from' = a.public_id
+                       AND d.metadata->>'derivation' IN ('h3_ref_video', 'h3_ref_audio')
+                     ORDER BY d.created_at DESC, d.id DESC
+                     LIMIT 1
+                   ) drv ON a.original_kind IN ('video', 'audio')
+                   WHERE (a.workspace_id = $1 OR a.public_id = ANY($4::text[]))
+                     AND a.public_id = ANY($2::text[])
+                     AND a.state = 'ready'
+                     AND a.original_kind = ANY($3::text[])`,
+                  [workspaceId, nonPending, allowedKinds, packMedia],
+                )
+              : { rows: [] };
+            const byId = new Map(rows.map((row) => [row.public_id, row]));
+            const items: H3ReferenceValidationItem[] = [...refs].map((id) => {
+              const pendingKind = pending.get(id);
+              if (pendingKind) return { id, kind: pendingKind, pending: true };
+              const row = byId.get(id);
+              requireValue(row, 400, "参考素材不存在或格式不受支持");
+              const rawDuration = Number(row.metadata?.duration);
+              const resolvedSeconds =
+                row.seconds ??
+                row.drv_seconds ??
+                (Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null);
+              const resolvedFps =
+                row.fps ??
+                row.drv_fps ??
+                (row.original_kind === "video" ? 24 : null);
+              const resolvedHasAudio =
+                row.has_audio ??
+                row.drv_has_audio ??
+                (row.original_kind === "video"
+                  ? row.metadata?.audio !== undefined
+                    ? Boolean(row.metadata.audio)
+                    : true
+                  : row.original_kind === "audio"
+                    ? true
+                    : null);
+              return {
+                id,
+                kind: referenceKind[row.original_kind],
+                width: Number(row.metadata?.width || 0),
+                height: Number(row.metadata?.height || 0),
+                seconds: resolvedSeconds === null ? null : Number(resolvedSeconds),
+                fps: resolvedFps === null ? null : Number(resolvedFps),
+                hasAudio:
+                  resolvedHasAudio === null ? null : Boolean(resolvedHasAudio),
+              };
+            });
+            validateH3References(
+              {
+                mode: h3.mode,
+                targetSeconds: Number(
+                  ("seconds" in payload ? payload.seconds : undefined) ??
+                    node.params.seconds,
+                ),
+                videoAudio: h3.video_audio,
+                limits,
+              },
+              items,
             );
-            const kinds = new Map(rows.map((row) => [row.public_id, referenceKind[row.original_kind]]));
-            const counts = { image: 0, video: 0, audio: 0 };
-            for (const id of refs) {
-              const kind = pending.get(id) ?? kinds.get(id);
-              requireValue(kind, 400, "参考素材不存在或格式不受支持");
-              requireValue(h3.mode !== "frames" || kind === "image", 400, "首尾帧模式只接收图片");
-              counts[kind]++;
-            }
-            if (limits.counts)
-              for (const kind of ["image", "video", "audio"] as const)
-                requireValue(counts[kind] <= limits.counts[kind], 400,
-                  `参考${referenceLabels[kind]}超出上限 ${limits.counts[kind]}`);
           }
         }
       } catch (error) {

@@ -22,7 +22,7 @@ import {
   normalizeMediaMime,
 } from "@fumiao/plugin-sdk/media-filename.js";
 import { canvasDialogueTakes, canvasDocumentJson } from "./canvas-values.js";
-import type { CanvasNode } from "./canvas-draft.js";
+import { parseCanvasDocument, type CanvasNode } from "./canvas-draft.js";
 import { sendFile } from "./files.js";
 function safeDownloadFilename(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
@@ -290,6 +290,7 @@ export class OriginalMedia {
           sql,
           `SELECT 1 FROM canvas_job_links l
         JOIN canvas_nodes n ON n.project_id=l.project_id AND (n.node=l.node OR 'voice:'||n.node=l.node)
+        JOIN documents d ON d.id=l.project_id AND NOT d.deleted
         JOIN jobs j ON j.id=l.job_id AND j.deleted_at IS NULL
         JOIN job_assets r ON r.job_id=j.id AND r.role='output' WHERE r.asset_id=$1 LIMIT 1`,
           [id],
@@ -297,6 +298,37 @@ export class OriginalMedia {
       409,
       "素材正在画布中使用，请先从相关画布移除",
     );
+    const fallbacks = await sql.query<{
+      project_id: string;
+      node: string;
+      public_id: string;
+      document: Buffer;
+    }>(
+      `SELECT DISTINCT n.project_id, n.node, a.public_id, c.document
+       FROM assets a
+       JOIN canvas_job_links l ON l.fallback_media_id = a.public_id
+       JOIN canvas_nodes n ON n.project_id = l.project_id AND n.node = l.node
+       JOIN documents d ON d.id = l.project_id AND NOT d.deleted
+       JOIN canvas_documents c ON c.project_id = d.id
+       JOIN jobs j ON j.id = l.job_id AND j.deleted_at IS NULL
+       WHERE a.id = $1`,
+      [id],
+    );
+    if (fallbacks.rows.length) {
+      const { canvasNodeMedia } = await import("./canvases.js");
+      for (const fb of fallbacks.rows) {
+        const doc = parseCanvasDocument(canvasDocumentJson(fb.document));
+        const canvasNode = doc.nodes.find((item) => item.id === fb.node);
+        if (canvasNode) {
+          const displayed = await canvasNodeMedia(sql, fb.project_id, canvasNode);
+          requireValue(
+            displayed !== fb.public_id,
+            409,
+            "素材正在画布中使用，请先从相关画布移除",
+          );
+        }
+      }
+    }
     await this.protectDialogueTakes(sql, { assetId: id });
     requireValue(!kinds.length, 409, "素材仍被文档引用");
   }

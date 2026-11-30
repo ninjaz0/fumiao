@@ -238,9 +238,10 @@ export function PortraitEdit({
         </div>
         <footer>
           {error && <span role="alert">{error}</span>}
-          {!generation.authorization && models.length > 1 && (
+          {models.length > 1 && (
             <select
               aria-label="人像编辑模型"
+              disabled={busy}
               value={generation.model}
               onChange={(e) => generation.setModel(e.target.value)}
             >

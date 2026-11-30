@@ -232,6 +232,7 @@ export async function renderCanvasMedia(
   requireValue(processing < 2, 429, "已有素材正在处理，请稍后重试");
   processing++;
   let directory: string | undefined;
+  let delivering = false;
   try {
     directory = await mkdtemp(join(tmpdir(), "fumiao-clip-"));
     const input = join(directory, "source");
@@ -282,6 +283,7 @@ export async function renderCanvasMedia(
       const output = join(directory, "poster.gif");
       const size = await renderPosterGif(input, output, { ...edit, start: pictureStart }, pictureEnd - pictureStart,
         meta.picture.end !== undefined, signal);
+      delivering = true;
       await deliver(output, "image/gif", size);
       return;
     }
@@ -356,12 +358,12 @@ export async function renderCanvasMedia(
     }
     if (edit.preserveAudio && edit.speed !== 1) {
       // Flush each atempo stage's overlap window, then cut to the duration the user confirmed.
-      audioFilters.unshift("apad=pad_dur=0.5");
+      audioFilters.unshift("apad=pad_dur=" + Math.max(0.5, 0.5 * edit.speed));
     }
     if (alignAudioToVideo) {
       // Keep the track on the selected video interval. WAV needs actual samples for the gaps.
       audioFilters.unshift(`atrim=start=${edit.start}:end=${end}`, `asetpts=PTS-${edit.start}/TB`,
-        "aresample=async=1:first_pts=0");
+        "aresample=async=1:min_hard_comp=0.001:first_pts=0");
       audioFilters.push("apad");
     }
     if (alignAudioToVideo || (edit.preserveAudio && edit.speed !== 1)) {
@@ -545,7 +547,23 @@ export async function renderCanvasMedia(
       413,
       "剪辑结果超过容量限制或素材不完整",
     );
+    delivering = true;
     await deliver(output, video ? "video/mp4" : "audio/wav", size);
+  } catch (error) {
+    if (delivering || error instanceof DomainError || signal.aborted) throw error;
+    if (
+      error instanceof Error &&
+      (error.message === "Media conversion timed out" || error.name === "TimeoutError")
+    )
+      throw new DomainError(504, "媒体处理超时，请缩短片段或稍后重试");
+    if (
+      error instanceof Error &&
+      (error.message === "Media process failed" ||
+        error.message === "Media decoder reported an error" ||
+        error.message === "Media inspection output exceeded limit")
+    )
+      throw new DomainError(400, "素材格式不受支持或媒体文件已损坏");
+    throw error;
   } finally {
     processing--;
     if (directory) await rm(directory, { recursive: true, force: true });

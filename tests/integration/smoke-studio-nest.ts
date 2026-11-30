@@ -847,8 +847,8 @@ async function startData(
       "-p",
       String(dbPort),
       "-k",
-      // A short socket path also works on macOS, where sockaddr is 104 bytes.
-      directory,
+      // macOS sockaddr_un caps socket paths at 103 bytes; TCP loopback needs no Unix socket when TMPDIR is long.
+      directory.length <= 80 ? directory : "",
     ]);
   const startRedis = () =>
     launch(process.env.REDIS_SERVER || "redis-server", [

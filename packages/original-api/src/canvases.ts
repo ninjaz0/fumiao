@@ -349,7 +349,7 @@ export class OriginalCanvases {
     const key = await this.mediaForNode(sql, project, node, adoptedOnly);
     const { rows } = await sql.query<ShotVideo>(
       `SELECT id,public_id,workspace_id,mime,size FROM assets
-       WHERE public_id=$1 AND original_kind='video' AND state='ready' FOR SHARE${assetLock === "nowait" ? " NOWAIT" : ""}`,
+       WHERE public_id=$1 AND (original_kind='video' OR original_kind='ref_video') AND state='ready' FOR SHARE${assetLock === "nowait" ? " NOWAIT" : ""}`,
       [key],
     );
     return rows[0];
@@ -372,7 +372,7 @@ export class OriginalCanvases {
           WHEN n.use_media OR j.state IS NULL THEN n.media_id
           WHEN j.state='completed' AND j.result IS NOT NULL THEN j.result
           WHEN n.active_job IS NULL THEN j.fallback_media_id
-        END AND a.original_kind='video' AND a.state='ready'
+        END AND a.original_kind IN ('video','ref_video') AND a.state='ready'
         ORDER BY n.position FOR SHARE OF a NOWAIT`,
         [
           project,
@@ -589,7 +589,15 @@ export class OriginalCanvases {
           : undefined;
       },
       pack: async (key) => {
-        await this.packs.get(sql, user, key, row.workspace_id);
+        await this.packs.get(
+          sql,
+          user,
+          key,
+          row.workspace_id,
+          /^[a-f0-9]{32}$/.test(key),
+          "share",
+          true,
+        );
       },
       voice: async (node, key) => {
         const voice = await one(

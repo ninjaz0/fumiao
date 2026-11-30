@@ -3,19 +3,25 @@ import type { ModelForm } from "@fumiao/plugin-sdk/model-form.js";
 import { workspaceURL } from "../api";
 import { VideoEditMarks } from "./VideoEditMarks";
 import { videoEditPrompt, videoEditPromptLimit, type VideoEditMark } from "./video-mark-geometry";
-type Tool =
-  "截取" | "裁剪" | "旋转" | "倒放" | "倍速" | "音频分离" | "光效" | "清晰度" | "超清" | "补帧" | "提取人声" | "提取背景音";
-export const videoTools: Tool[] = [
-  "截取",
-  "裁剪",
-  "旋转",
-  "倒放",
-  "倍速",
-  "音频分离",
-  "光效",
-  "清晰度",
-];
-export const audioTools: Tool[] = ["截取", "倒放", "倍速"];
+import {
+  audioTools,
+  clipPublishedVideoSize,
+  clipToolbarTools,
+  effectiveClipAudioOnly,
+  effectiveClipReverse,
+  extraTrimTools,
+  videoTools,
+  type ClipTool as Tool,
+} from "./clip-tools";
+export {
+  audioTools,
+  clipPublishedVideoSize,
+  clipToolbarTools,
+  effectiveClipAudioOnly,
+  effectiveClipReverse,
+  videoTools,
+};
+
 export type ClipEdit = {
   nodeId: string;
   media: string;
@@ -75,6 +81,8 @@ export function ClipEditor({
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const video = clip.kind === "video";
+  const activeAudio = effectiveClipAudioOnly(video, tool, audioOnly);
+  const activeReverse = effectiveClipReverse(tool, reverse);
   function loaded(el: HTMLMediaElement) {
     if (!Number.isFinite(el.duration) || el.duration <= 0) {
       setError("无法读取素材时长");
@@ -86,7 +94,16 @@ export function ClipEditor({
   function select(next: Tool) {
     setTool(next);
     if (next === "清晰度" && !sharpness) setSharpness(0.8);
-    if (next === "音频分离") setAudioOnly(true);
+    if (next === "音频分离" || next === "提取人声" || next === "提取背景音") {
+      setAudioOnly(true);
+    } else if (video) {
+      setAudioOnly(false);
+    }
+    if (next === "倒放") {
+      setReverse(true);
+    } else {
+      setReverse(false);
+    }
   }
   async function save() {
     if (controller.current || !media.current || rangeError || markError || draftMark || (reshooting && !prompt)) return;
@@ -94,7 +111,7 @@ export function ClipEditor({
     controller.current = current;
     setBusy(true);
     setError("");
-    const audio = audioOnly || !video;
+    const audio = activeAudio;
     try {
       const response = await fetch(
         workspaceURL("/api/assets/" + encodeURIComponent(clip.media) + "/clip"),
@@ -114,7 +131,7 @@ export function ClipEditor({
             audioStem: tool==="提取人声"?"voice":tool==="提取背景音"?"background":undefined,
             sharpness: video ? sharpness : undefined,
             rotation,
-            reverse,
+            reverse: activeReverse,
             crop: video ? crop : undefined,
           }),
         },
@@ -136,6 +153,7 @@ export function ClipEditor({
         width = media.current.videoWidth * crop.width;
         height = media.current.videoHeight * crop.height;
         if (rotation % 180) [width, height] = [height, width];
+        ({ width, height } = clipPublishedVideoSize(width, height, tool, scale));
       }
       await publish(
         file,
@@ -170,6 +188,7 @@ export function ClipEditor({
       }
     },
   };
+  const toolbarTools = clipToolbarTools(video, clip.tool);
   return (
     <div className="wb-clip-edit">
       <svg
@@ -192,7 +211,7 @@ export function ClipEditor({
         </defs>
       </svg>
       {!reshooting && <div className="wb-raster-bar" role="toolbar" aria-label="剪辑工具">
-        {(video ? videoTools : audioTools).map((name) => (
+        {toolbarTools.map((name) => (
             <button
               key={name}
               disabled={busy}
@@ -231,7 +250,7 @@ export function ClipEditor({
         )}
       </div>}
       <fieldset className={marking ? "wb-video-edit-settings" : undefined} disabled={busy}>
-        {(reshooting || tool === "截取") && (
+        {(reshooting || tool === "截取" || extraTrimTools.has(tool)) && (
           <>
             <label>
               开始（秒）
@@ -402,7 +421,7 @@ export function ClipEditor({
       </fieldset>
       <div className="wb-raster-bar">
         <span>
-          {audioOnly || !video ? "音频" : "视频"} ·{" "}
+          {activeAudio ? "音频" : "视频"} ·{" "}
           {Math.max(0, (to - from) / speed).toFixed(2)} 秒
         </span>
         <button

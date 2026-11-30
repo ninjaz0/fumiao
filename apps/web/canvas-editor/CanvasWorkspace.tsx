@@ -36,7 +36,7 @@ import React, {
   useState,
 } from "react";
 import {H3Prompt} from './H3Prompt';
-import {initialVideoReferenceMode,portableReferences,remapH3Prompt} from './h3References';
+import {buildCanvasH3Assets,initialVideoReferenceMode,portableReferences,remapH3Prompt,validateCanvasH3References} from './h3References';
 import {H3Inputs,mediaType} from './H3Inputs';
 import * as FlowPicker from './flowPicker';
 import {
@@ -2285,7 +2285,7 @@ export function CanvasWorkspace({
     setMenu(null);
     setContext(null);
   }
-  const [guided,setGuided]=useState<{source:CanvasNode;media:string;tool:CanvasMediaTool;viewport:{x:number;y:number;zoom:number}}|null>(null);
+  const [guided,setGuided,guidedSession]=useMediaEditSession<{source:CanvasNode;media:string;tool:CanvasMediaTool;viewport:{x:number;y:number;zoom:number}}>();
   const colorSessions=useRef(new Map<string,ColorGradeSession>());
   const [gradePicker,setGradePicker]=useState<{accept:(media:string)=>void;viewport:{x:number;y:number;zoom:number}}|null>(null);
   function beginGradePick(accept:(media:string)=>void) {
@@ -2455,6 +2455,7 @@ export function CanvasWorkspace({
   }
   async function publishMediaEdit(file: File, size: { width: number; height: number }) {
     if (!guided || activeGuide.current !== guided) return;
+    const signal = guidedSession.current?.controller.signal;
     const { source, media, tool } = guided;
     function checkSource() {
       const graph = ensureDerivedRoom(source.id, 1, 1);
@@ -2464,7 +2465,7 @@ export function CanvasWorkspace({
       return latest;
     }
     checkSource();
-    const asset = await importWorkbenchFile(file, file.type === "image/png" ? "canvas-png" : file.type === "video/mp4" ? "edited-video" : undefined);
+    const asset = await importWorkbenchFile(file, file.type === "image/png" ? "canvas-png" : file.type === "video/mp4" ? "edited-video" : undefined, signal);
     if (!aliveRef.current || activeGuide.current !== guided) return;
     placeDerived(checkSource(), asset, size, truncateCanvasLabel(source.title, 68) + " · " + (tool === "视频修剪" ? "修剪" : tool));
     activeGuide.current = null;
@@ -2474,6 +2475,7 @@ export function CanvasWorkspace({
   const frameUploads = useRef(new WeakMap<File, WorkAsset>());
   async function publishCapturedFrames(frames: ReadonlyArray<{ file: File; time: number }>, size: { width: number; height: number }) {
     if (guided?.tool !== "截取帧" || activeGuide.current !== guided || !frames.length) return;
+    const signal = guidedSession.current?.controller.signal;
     const { source, media } = guided;
     const isOpen = () => aliveRef.current && activeGuide.current === guided;
     const checkedSource = () => {
@@ -2485,7 +2487,7 @@ export function CanvasWorkspace({
     checkedSource();
     const assets = [];
     for (const { file, time } of frames) {
-      const asset = frameUploads.current.get(file) ?? await importWorkbenchFile(file, "canvas-png");
+      const asset = frameUploads.current.get(file) ?? await importWorkbenchFile(file, "canvas-png", signal);
       frameUploads.current.set(file, asset);
       if (!isOpen()) return;
       assets.push({asset, time});
@@ -2871,11 +2873,12 @@ export function CanvasWorkspace({
       await import("./workbench/multi-size");
     const assets = new Map<string, WorkAsset>();
     if (batch.local) {
+      const signal = guidedSession.current?.controller.signal;
       const attention = cropAttention(batch.image);
       for (const { preset } of batch.outputs) {
         if (!aliveRef.current || activeGuide.current !== guided) return;
         const file = await renderSizedImage(batch.image, preset, attention);
-        assets.set(preset.id, await importWorkbenchFile(file, largeCanvasPng(file)));
+        assets.set(preset.id, await importWorkbenchFile(file, largeCanvasPng(file), signal));
       }
     }
     if (!aliveRef.current || activeGuide.current !== guided) return;
@@ -3187,10 +3190,11 @@ export function CanvasWorkspace({
       return graph;
     };
     validateSource();
+    const signal = guidedSession.current?.controller.signal;
     const { file, fullSizeTemplate } = prepared;
-    const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file)) : undefined;
+    const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file), signal) : undefined;
     if (!aliveRef.current || activeGuide.current !== guided) return;
-    const fullSizeAsset = fullSizeTemplate ? await importWorkbenchFile(fullSizeTemplate, "canvas-png") : undefined;
+    const fullSizeAsset = fullSizeTemplate ? await importWorkbenchFile(fullSizeTemplate, "canvas-png", signal) : undefined;
     if (!aliveRef.current || activeGuide.current !== guided) return;
     const g = validateSource();
     if (!prepared.prompt) {
@@ -4063,7 +4067,7 @@ export function CanvasWorkspace({
   }
   const incoming = single
     ? doc.value.document.edges
-        .filter((e) => e.target === single.id && !isCanvasDerivedPort(e.sourcePort))
+        .filter((e) => e.target === single.id && !isCanvasDerivedPort(e.sourcePort) && (single.type === "plugin" || !e.targetPort))
         .map((e) => ({
           edge: e,
           node: doc.value.document.nodes.find((n) => n.id === e.source)!,
@@ -4078,9 +4082,28 @@ export function CanvasWorkspace({
       if(from<0||to<0)return d;
       order.splice(to,0,order.splice(from,1)[0]);
       const edges=[...d.document.edges];positions.forEach((pos,i)=>{edges[pos]=order[i]});
-      return {...d,document:{...d.document,edges}};
+      const reorderedMedia=order.flatMap(e=>{
+        const src=d.document.nodes.find(n=>n.id===e.source);
+        if(!src)return[];
+        const out=linkedValue(src,e,runs);
+        return out.value&&out.kind!=="text"?[out.value]:[];
+      });
+      const nodes=single.reference_order?.length
+        ? d.document.nodes.map(n=>n.id===single.id?{
+            ...n,
+            reference_order:[
+              ...reorderedMedia,
+              ...(n.reference_order??[]).filter(k=>!reorderedMedia.includes(k)),
+            ].slice(0,12),
+          }:n)
+        : d.document.nodes;
+      return {...d,document:{...d.document,edges,nodes}};
     });
   }
+  const h3Assets = useMemo(
+    () => buildCanvasH3Assets(studio.assets, doc.value.document.nodes, runs, studio.jobs),
+    [studio.assets, doc.value.document.nodes, runs, studio.jobs],
+  );
   const missing = incoming.find(({node,edge}) => !linkedValue(node,edge,runs).value?.trim());
   const linkedReferenceMedia = incoming.map(({node,edge})=>linkedValue(node,edge,runs)).filter(v=>v.kind==='image'||v.kind==='audio'||v.kind==='video').map(v=>v.value ?? null);
   const h3Native=single?.type==="video" && !!form?.referenceModes;
@@ -4176,12 +4199,26 @@ export function CanvasWorkspace({
     referenceMedia.length>(flowModel.max_refs||0)?flowModel.max_refs?`这个模型最多接收 ${flowModel.max_refs} 张参考图片`:'这个模型不接收参考图片':
     flowModel.mode==='extend'&&!single?.params.flow_source_job?'请选择来源视频':'' : '';
   const flowSources=studio.jobs.filter(j=>j.kind==='video'&&j.status==='done'&&j.actual?.flow_media_id&&j.ratio===flowModel?.ratio);
+  const h3InputError = h3Native && form && !legacyReferenceError
+    ? validateCanvasH3References(
+        h3Options,
+        h3Frames ? [h3Options.first_frame, h3Options.last_frame].filter((k): k is string => Boolean(k)) : referenceMedia,
+        h3Assets,
+        displayParams.seconds,
+        form.references,
+      )
+    : !h3Native && incoming.some(({ node, edge }) => {
+        const k = linkedValue(node, edge, runs).kind;
+        return k === "video" || k === "audio";
+      })
+      ? "当前模型仅支持图片与文本参考，请切换为 MiniMax H3 全能参考或移除音视频连线"
+      : "";
   const canGenerate =
     single &&
     ["image", "video"].includes(single.type) &&
     hasPrompt &&
     !missing &&
-    !flowInputError && !legacyReferenceError &&
+    !flowInputError && !h3InputError && !legacyReferenceError &&
     !pendingRun &&
     !submitting && !h3Busy &&
     doc.status !== "conflict" &&
@@ -4191,6 +4228,7 @@ export function CanvasWorkspace({
     : submitting ? "正在提交生成…"
     : legacyReferenceError ? legacyReferenceError
     : h3Busy ? "正在处理参考素材…"
+    : h3InputError ? h3InputError
     : single?.type === "image" && !currentImageEnabled ? "当前空间未开放图片生成"
     : !availableModel(selectedModel) ? "当前模型暂不可用"
     : nativeMedia && nativeQuote?.error ? `节点「${single?.title || single?.id}」：${nativeQuote.error}`
@@ -4414,21 +4452,28 @@ export function CanvasWorkspace({
     if (!single) return;
     const id = single.id, params = patch.params;
     const supportsH3 = single.type === "video" && !!studio.model_forms[params.model]?.referenceModes;
-    edit(id, {
-      ...patch, params: supportsH3 && !params.h3
+    const nextPatch: Partial<CanvasNode> = {
+      ...patch,
+      params: supportsH3 && !params.h3
         ? { ...params, h3: initialVideoReferenceMode(h3Ids, !!single.asset_packs?.length) }
         : params,
-    });
-    if (supportsH3 || (!params.h3 && !params.h3_refs?.length)) return;
-    // An explicit switch or submission converts old private images into undoable graph references.
+      ...(!supportsH3 && single.reference_order ? { reference_order: undefined } : {}),
+    };
+    // Merge model/parameter changes and portable reference conversion into a single undoable step.
     doc.change(current => {
-      let document = portableReferences(current.document, id, studio.assets, node => resolveNode(node, runs).media);
-      if (clearNativeRefs) {
-        document = { ...document, nodes: document.nodes.map(node => node.id === id
-          ? { ...node, params: { ...node.params, h3: null, h3_refs: [] } }
-          : node) };
+      let document: Doc = {
+        ...current.document,
+        nodes: current.document.nodes.map(node => node.id === id ? { ...node, ...nextPatch } : node),
+      };
+      if (!supportsH3 && (params.h3 || params.h3_refs?.length)) {
+        document = portableReferences(document, id, h3Assets, node => resolveNode(node, runs).media);
+        if (clearNativeRefs) {
+          document = { ...document, nodes: document.nodes.map(node => node.id === id
+            ? { ...node, params: { ...node.params, h3: null, h3_refs: [] } }
+            : node) };
+        }
       }
-      return document === current.document ? current : { ...current, document };
+      return { ...current, document };
     });
   }
   const patchParams = (patch: Partial<Params>, flowMode?: string) => {
@@ -4466,7 +4511,7 @@ export function CanvasWorkspace({
         }),
         nodes: draft.document.nodes.map(node => node.id === single.id ? {
           ...node,
-          prompt: remapH3Prompt(node.prompt, h3Frames ? h3Ids : referenceMedia, nextMedia, studio.assets,
+          prompt: remapH3Prompt(node.prompt, h3Frames ? h3Ids : referenceMedia, nextMedia, h3Assets,
             options.mode === "frames" ? options : undefined),
           ...(options.mode === "reference" && { reference_order: ids.slice(0,12) }),
           params: { ...displayParams, h3: options, h3_refs: ids.filter(id => !linkedReferenceMedia.includes(id)) },
@@ -4489,20 +4534,20 @@ export function CanvasWorkspace({
       setMenu(null);
       return;
     }
-    const images=h3Ids.filter(k=>mediaType(studio.assets.find(a=>a.id===k))==='Picture');
-    let last=images[1]||null;const a=studio.assets.find(a=>a.id===images[0]),b=studio.assets.find(a=>a.id===last);
-    if(a&&b&&Math.abs(Math.log((a.w/a.h)/(b.w/b.h)))>.035)last=null;
+    const images=h3Ids.filter(k=>mediaType(h3Assets.find(a=>a.id===k))==='Picture');
+    let last=images[1]||null;const a=h3Assets.find(a=>a.id===images[0]),b=h3Assets.find(a=>a.id===last);
+    if(a&&b&&a.w&&a.h&&b.w&&b.h&&Math.abs(Math.log((a.w/a.h)/(b.w/b.h)))>.035)last=null;
     const options={mode,first_frame:images[0]||null,last_frame:last,video_audio:[]};
-    edit(single.id,{generation_mode:'first_last_frame',prompt:remapH3Prompt(single.prompt,h3Ids,h3Ids,studio.assets,options),params:{...displayParams,h3:options}});setMenu(null);
+    edit(single.id,{generation_mode:'first_last_frame',prompt:remapH3Prompt(single.prompt,h3Ids,h3Ids,h3Assets,options),params:{...displayParams,h3:options}});setMenu(null);
   };
   const referenceCandidates =
     panel === "references" && single
       ? doc.value.document.nodes.filter(
           (n) =>
             n.id !== single.id &&
-            ["image", "text"].includes(n.type) &&
+            acceptsCanvasEdge(n, single) &&
             !doc.value.document.edges.some(
-              (e) => e.source === n.id && e.target === single.id,
+              (e) => e.source === n.id && e.target === single.id && !e.sourcePort && !e.targetPort,
             ),
         )
       : [];
@@ -5318,7 +5363,7 @@ export function CanvasWorkspace({
                       const remaining = legacySelections.filter(item => item.id !== selection.id);
                       edit(single.id, {
                         asset_packs: remaining,
-                        ...(saved && { prompt: remapH3Prompt(single.prompt, referenceMedia, referenceIds(directMedia, remaining), studio.assets) }),
+                        ...(saved && { prompt: remapH3Prompt(single.prompt, referenceMedia, referenceIds(directMedia, remaining), h3Assets) }),
                       });
                     }} />
                   </div>
@@ -5326,7 +5371,7 @@ export function CanvasWorkspace({
               })}
             </div>
           )}
-          {h3Native&&<H3Inputs key={single.id} options={h3Options} ids={h3Ids} assets={studio.assets} onChange={updateH3} onAsset={a=>setStudio(s=>({...s,assets:[{...a,owner:s.me.id},...s.assets]}))} onMention={token=>edit(single.id,{prompt:single.prompt+token+' '})} onBusy={setH3Busy}/>}
+          {h3Native&&<H3Inputs key={single.id} options={h3Options} ids={h3Ids} assets={h3Assets} onChange={updateH3} onAsset={a=>setStudio(s=>({...s,assets:[{...a,owner:s.me.id},...s.assets]}))} onMention={token=>edit(single.id,{prompt:single.prompt+token+' '})} onBusy={setH3Busy}/>}
           {(() => {
             const effectiveGenMode = resolveEffectiveGenerationMode(
               single,
@@ -5430,7 +5475,7 @@ export function CanvasWorkspace({
           {h3Native?<H3Prompt
             value={single.prompt}
             ids={h3Frames ? h3Ids : referenceMedia}
-            assets={studio.assets}
+            assets={h3Assets}
             frames={h3Frames}
             onChange={prompt=>edit(single.id,{prompt},false)}
             onFocus={doc.begin}
@@ -5446,7 +5491,7 @@ export function CanvasWorkspace({
             onKeyDown={generateShortcut}
           />}
           {flowModel?.mode==='extend'&&<label className="cv-flow-source">来源视频<select aria-label="画布续写来源视频" value={single.params.flow_source_job||''} onChange={e=>patchParams({flow_source_job:Number(e.target.value)||null})}><option value="">请选择已完成的 Flow 视频</option>{flowSources.map(j=><option key={j.id} value={j.id}>#{j.id} · {j.prompt.slice(0,42)}</option>)}</select></label>}
-          {flowInputError&&<p className="cv-flow-hint" role="status">{flowInputError}</p>}
+          {(flowInputError||h3InputError)&&<p className="cv-flow-hint" role="status">{flowInputError||h3InputError}</p>}
           {nativeMedia && form && <div className="fm-dynamic-form-fields" role="group" aria-label="模型专属参数">
             <ParameterFields form={form} keepHistorical values={nativeValues} change={values => {
               const { seconds, ...options } = values;

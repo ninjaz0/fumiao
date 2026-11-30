@@ -619,8 +619,12 @@ export class PluginRegistry {
             },
           ]),
       );
-    } catch {
-      throw new DomainError(400, "模型表单、参数组合或计费条件无效");
+    } catch (error) {
+      const detail =
+        error instanceof DomainError && error.message
+          ? `（${error.message}）`
+          : "";
+      throw new DomainError(400, `模型表单、参数组合或计费条件无效${detail}`);
     }
     const existing = await one(
       sql,

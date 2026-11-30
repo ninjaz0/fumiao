@@ -20,9 +20,11 @@ import {
   type OriginalReference,
 } from "@fumiao/plugin-sdk/index.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
+import { validateH3References } from "./h3-references.js";
 import { OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import { estimateFields } from "./estimate-draft.js";
+import { needsH3VideoDerivative } from "@fumiao/platform/h3-reference-video.js";
 
 // These are original protocol defaults, not provider dispatch branches.
 const defaults = { video: "MiniMax H3", image: "gpt-image-2.6-sunburst" };
@@ -158,15 +160,36 @@ export class OriginalEstimates {
             ) => {
               await authorize();
               requireValue(ids.length <= 12, 500, "插件估时引用无效");
+              const h3RefMode = Boolean(
+                draft.h3?.mode === "reference" && catalog.plugin_id === "gpu",
+              );
+              const acceptedRoles = h3RefMode
+                ? [...new Set([...roles, "video", "audio"])]
+                : roles;
               const refs: OriginalReference[] = [];
               for (const publicId of ids) {
                 const row = await one(
                   sql,
-                  "SELECT a.*,r.seconds,r.fps,r.has_audio,r.name FROM assets a LEFT JOIN asset_reference_media r ON r.asset_id=a.id WHERE a.public_id=$1 AND a.state='ready'",
-                  [publicId],
+                  `SELECT a.*, r.seconds, r.fps, r.has_audio, r.name,
+                          drv.seconds AS drv_seconds, drv.fps AS drv_fps, drv.has_audio AS drv_has_audio
+                   FROM assets a
+                   LEFT JOIN asset_reference_media r ON r.asset_id = a.id
+                   LEFT JOIN LATERAL (
+                     SELECT r2.seconds, r2.fps, r2.has_audio
+                     FROM assets d
+                     JOIN asset_reference_media r2 ON r2.asset_id = d.id
+                     WHERE d.workspace_id = $2
+                       AND d.state = 'ready'
+                       AND d.metadata->>'derived_from' = a.public_id
+                       AND d.metadata->>'derivation' IN ('h3_ref_video', 'h3_ref_audio')
+                     ORDER BY d.created_at DESC, d.id DESC
+                     LIMIT 1
+                   ) drv ON a.original_kind IN ('video', 'audio')
+                   WHERE a.public_id = $1 AND a.state = 'ready'`,
+                  [publicId, workspace.id],
                 );
                 requireValue(
-                  row && roles.includes(row.original_kind),
+                  row && acceptedRoles.includes(row.original_kind),
                   missing.status,
                   missing.message,
                 );
@@ -176,27 +199,110 @@ export class OriginalEstimates {
                   { kind: "asset", row },
                   workspace.id,
                 );
+                const rawDuration = Number(row.metadata?.duration);
+                const seconds =
+                  row.seconds ??
+                  row.drv_seconds ??
+                  (Number.isFinite(rawDuration) && rawDuration > 0
+                    ? rawDuration
+                    : null);
+                const fps =
+                  row.fps ??
+                  row.drv_fps ??
+                  (row.original_kind === "video" ? 24 : null);
+                const hasAudio =
+                  row.has_audio ??
+                  row.drv_has_audio ??
+                  (row.original_kind === "video"
+                    ? row.metadata?.audio !== undefined
+                      ? Boolean(row.metadata.audio)
+                      : true
+                    : row.original_kind === "audio"
+                      ? true
+                      : null);
+                const normalizedRole =
+                  row.original_kind === "video"
+                    ? "ref_video"
+                    : row.original_kind === "audio"
+                      ? "ref_audio"
+                      : row.original_kind;
                 const ref: OriginalReference = {
                   id: row.id,
                   publicId,
-                  role: row.original_kind,
-                  mime: row.mime,
+                  role: normalizedRole,
+                  mime:
+                    normalizedRole === "ref_audio" ? "audio/wav" : row.mime,
                   size: Number(row.size),
                   width: Number(row.metadata.width || 0),
                   height: Number(row.metadata.height || 0),
-                  ...(row.seconds === null
+                  ...(seconds === null
                     ? {}
                     : {
                         reference: {
-                          seconds: row.seconds,
-                          fps: row.fps,
-                          has_audio: row.has_audio,
-                          name: row.name,
+                          seconds: Number(seconds),
+                          fps: Number(fps ?? 0),
+                          has_audio: Boolean(hasAudio),
+                          name: String(row.name ?? ""),
                         },
                       }),
                 };
                 authorized.set(ref.id, ref);
                 refs.push(ref);
+              }
+              if (draft.h3 && catalog.plugin_id === "gpu") {
+                const roleKind = {
+                  ref: "image",
+                  ref_video: "video",
+                  ref_audio: "audio",
+                } as const;
+                validateH3References(
+                  {
+                    mode: draft.h3.mode,
+                    targetSeconds: draft.seconds,
+                    videoAudio: draft.h3.video_audio ?? [],
+                  },
+                  refs.map((ref) => ({
+                    id: ref.publicId,
+                    kind:
+                      roleKind[ref.role as keyof typeof roleKind] ?? "image",
+                    width: ref.width,
+                    height: ref.height,
+                    seconds: ref.reference?.seconds ?? null,
+                    fps: ref.reference?.fps ?? null,
+                    hasAudio: ref.reference?.has_audio ?? null,
+                  })),
+                );
+                if (draft.h3.mode === "reference") {
+                  return refs.map((ref) => {
+                    if (
+                      ref.role !== "ref_video" ||
+                      !ref.reference ||
+                      !needsH3VideoDerivative({
+                        fps: ref.reference.fps,
+                        width: ref.width,
+                        height: ref.height,
+                      })
+                    ) {
+                      return ref;
+                    }
+                    const scale = Math.min(
+                      1,
+                      1280 / Math.max(ref.width || 1, ref.height || 1),
+                    );
+                    const width = ref.width
+                      ? Math.max(2, Math.floor((ref.width * scale) / 2) * 2)
+                      : 0;
+                    const height = ref.height
+                      ? Math.max(2, Math.floor((ref.height * scale) / 2) * 2)
+                      : 0;
+                    return {
+                      ...ref,
+                      width,
+                      height,
+                      reference: { ...ref.reference, fps: 24 },
+                    };
+                  });
+                }
               }
               return refs;
             },

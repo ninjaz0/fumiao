@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { seedLegacyPackage, legacyPackage } from "../helpers/legacy-studio.js";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -10,8 +11,15 @@ import {
   type HttpTransport,
 } from "@fumiao/platform/plugin-host.js";
 import { PluginPages } from "@fumiao/platform/plugin-pages.js";
-import { programLimits, runProgram } from "@fumiao/platform/plugin-program.js";
-import { StudioPackages } from "@fumiao/platform/studio-packages.js";
+import {
+  loadProgram,
+  programLimits,
+  runProgram,
+} from "@fumiao/platform/plugin-program.js";
+import {
+  StudioPackages,
+  type PackageFile,
+} from "@fumiao/platform/studio-packages.js";
 import {
   contributesSchema,
   contributionProblems,
@@ -87,6 +95,49 @@ test("programs may be async, see only granted host functions and stay inside the
   } finally {
     programLimits.wallMs = wall;
   }
+});
+
+test("scheduler wall-clock pauses do not abort sync guest hooks or Flow package installation, while CPU loops still fail", async (t) => {
+  const realNow = performance.now.bind(performance);
+  let jumpMs = 0;
+  t.mock.method(performance, "now", () => {
+    const current = realNow() + jumpMs;
+    jumpMs += 120;
+    return current;
+  });
+
+  const flow = JSON.parse(
+    await readFile("plugins/flow/flow.fmplugin.json", "utf8"),
+  ) as PackageFile & { manifest: { models: unknown[] } };
+  const invoke = await loadProgram(flow.studioProgram!);
+  const firstForm = invoke("modelForm", flow.manifest.models[0]) as {
+    tiers?: unknown[];
+  };
+  assert.ok(Array.isArray(firstForm?.tiers));
+
+  assert.throws(
+    () => invoke("loop"),
+    failure(400),
+  );
+  const spin = await loadProgram("{ f(){ for(;;){} } }");
+  assert.throws(() => spin("f"), failure(400, "插件程序执行失败"));
+
+  const f = await databaseFixture();
+  t.after(() => f.cleanup());
+  await f.p.registry.initializeStudio(f.db, false);
+  const identity = new OriginalIdentity(f.p),
+    password = randomUUID();
+  await identity.bootstrap({ name: "admin", nickname: "测试管理员", password });
+  const admin = await identity.actor(
+    await identity.login({ name: "admin", password }, "fixture"),
+  );
+  const packages = new StudioPackages(f.p);
+  await seedLegacyPackage(f.p, await legacyPackage("flow"));
+  await packages.install(admin, flow, 1);
+  assert.equal(
+    (await packages.list(admin)).find((pkg) => pkg.id === "flow")?.version,
+    flow.version,
+  );
 });
 
 test("only public addresses and declared https origins are reachable", () => {

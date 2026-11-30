@@ -35,7 +35,7 @@ export function drawGuidance(
       if (mark.mode === "标记") number++;
       const x = end.x * canvas.width,
         y = end.y * canvas.height;
-      const radius = Math.max(3, unit * (preview ? 0.025 : mark.weight));
+      const radius = Math.max(3, unit * 0.025);
       ctx.fillStyle = ctx.strokeStyle = blue;
       if (preview && mark.mode === "箭头") {
         const startX = first.x * canvas.width,

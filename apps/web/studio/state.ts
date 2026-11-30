@@ -1593,6 +1593,15 @@ export function referenceIssue(
     if (files.length > max) return `最多选择 ${max} 个${label}参考`;
     if (
       type !== "Picture" &&
+      files.some(
+        (asset) =>
+          (asset?.seconds || 0) < (form.references.minSeconds ?? 2) - 0.01 ||
+          (asset?.seconds || 0) > form.references.maxSeconds! + 0.05,
+      )
+    )
+      return `参考${label}单段时长需为 ${form.references.minSeconds ?? 2}–${form.references.maxSeconds} 秒`;
+    if (
+      type !== "Picture" &&
       files.reduce((total, asset) => total + (asset?.seconds || 0), 0) >
         form.references.maxSeconds! + 0.05
     )
@@ -1606,6 +1615,13 @@ export function referenceIssue(
     )
       return "生成时长不能短于参考视频，请调整时长";
   }
+  if (
+    h3.video_audio?.some((id) => {
+      const asset = referenceAsset(state, id);
+      return !asset || referenceType(state, id) !== "Video" || asset.has_audio === false;
+    })
+  )
+    return "所选视频没有可引用的声音";
   return "";
 }
 export function flowIssue(

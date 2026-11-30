@@ -231,7 +231,9 @@ const vector = (v: unknown, min = -1000, max = 1000) =>
   Array.isArray(v) && v.length === 3 && v.every((n) => bounded(n, min, max));
 const name = (v: unknown) => typeof v === "string" && v.length <= 80;
 export function truncateCanvasLabel(label: string, limit = 80) {
-  return label.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "");
+  return label
+    .slice(0, limit)
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
 }
 const color = (v: unknown) =>
   typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
@@ -315,8 +317,9 @@ export function validWorkbench(
   if (value.layerSize !== undefined) {
     const size = value.layerSize;
     if (value.kind !== "layers" || value.fusion !== undefined || !isRecord(size) ||
-        !Number.isSafeInteger(size.width) || Number(size.width) < 1 ||
-        !Number.isSafeInteger(size.height) || Number(size.height) < 1 ||
+        !Number.isSafeInteger(size.width) || Number(size.width) < 1 || Number(size.width) > 16384 ||
+        !Number.isSafeInteger(size.height) || Number(size.height) < 1 || Number(size.height) > 16384 ||
+        Number(size.width) * Number(size.height) > 32_000_000 ||
         typeof size.useOriginal !== "boolean") return false;
   }
   if (value.subtitles !== undefined) {

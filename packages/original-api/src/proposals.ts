@@ -152,7 +152,12 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
       400,
       "add_node 节点类型无效",
     );
-    const title = typeof obj.title === "string" ? obj.title.slice(0, 80) : "";
+    const slicePoints = (s: string, max: number) =>
+      [...s]
+        .slice(0, max)
+        .join("")
+        .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+    const title = typeof obj.title === "string" ? slicePoints(obj.title, 80) : "";
     const out: CanvasProposalOp = {
       op: "add_node",
       temp_id: obj.temp_id,
@@ -172,13 +177,13 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
         ? { height: obj.height }
         : {}),
       ...(typeof obj.text === "string"
-        ? { text: obj.text.slice(0, 12000) }
+        ? { text: slicePoints(obj.text, 12000) }
         : {}),
       ...(typeof obj.prompt === "string"
-        ? { prompt: obj.prompt.slice(0, 12000) }
+        ? { prompt: slicePoints(obj.prompt, 12000) }
         : {}),
       ...(typeof obj.narration_text === "string"
-        ? { narration_text: obj.narration_text.slice(0, 300) }
+        ? { narration_text: slicePoints(obj.narration_text, 300) }
         : {}),
       ...(typeof obj.color === "string" && COLORS.has(obj.color)
         ? { color: obj.color as any }
@@ -267,13 +272,38 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
         ID_RE.test(obj.id) &&
         obj.patch &&
         typeof obj.patch === "object" &&
+        !Array.isArray(obj.patch) &&
         Object.keys(obj.patch).every((k) =>
           ["source", "target", "sourcePort", "targetPort"].includes(k),
         ),
       400,
       "连线属性无效",
     );
-    return { op: "update_edge", id: obj.id, patch: obj.patch };
+    const patch: Record<string, unknown> = {};
+    for (const key of ["source", "target"] as const) {
+      if (obj.patch[key] !== undefined) {
+        requireValue(
+          typeof obj.patch[key] === "string" && ID_RE.test(obj.patch[key]),
+          400,
+          "连线属性无效",
+        );
+        patch[key] = obj.patch[key];
+      }
+    }
+    for (const key of ["sourcePort", "targetPort"] as const) {
+      if (obj.patch[key] !== undefined) {
+        requireValue(
+          obj.patch[key] === null || typeof obj.patch[key] === "string",
+          400,
+          "连线属性无效",
+        );
+        patch[key] =
+          typeof obj.patch[key] === "string" && obj.patch[key]
+            ? [...obj.patch[key]].slice(0, 32).join("")
+            : null;
+      }
+    }
+    return { op: "update_edge", id: obj.id, patch };
   }
   if (obj.op === "remove_edge") {
     requireValue(
@@ -410,7 +440,13 @@ export function applyCanvasProposalOps(
     } else if (op.op === "update_edge") {
       const edge = edges.find((e) => e.id === op.id);
       requireValue(edge, 404, "连线不存在");
-      Object.assign(edge, op.patch);
+      for (const [k, v] of Object.entries(op.patch)) {
+        if ((k === "sourcePort" || k === "targetPort") && !v) {
+          delete edge[k];
+        } else {
+          (edge as Record<string, unknown>)[k] = v;
+        }
+      }
       edge.source = resolveId(edge.source);
       edge.target = resolveId(edge.target);
     } else if (op.op === "remove_edge") {

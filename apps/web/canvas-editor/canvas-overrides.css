@@ -125,8 +125,16 @@
     position: relative;
     z-index: 2;
     flex: 1 1 auto;
-    min-width: min-content;
+    min-width: 0;
     gap: 2px;
+  }
+  #canvas-root .canvas-header .wb-assets-link,
+  #canvas-root .canvas-header .wb-share-link {
+    padding: 0 7px;
+  }
+  #canvas-root .canvas-header .wb-assets-link span,
+  #canvas-root .canvas-header .wb-share-link span {
+    display: none;
   }
   #canvas-root .canvas-header .cv-brand {
     flex: none;

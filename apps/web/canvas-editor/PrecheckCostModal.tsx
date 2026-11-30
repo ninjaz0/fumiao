@@ -141,8 +141,12 @@ export function PrecheckCostModal({
           typeof json.detail === "string" ? json.detail : "批量提交失败",
         );
       }
-      await onSubmitted(json, revision);
       clearBatchUid();
+      try {
+        await onSubmitted(json, revision);
+      } catch {
+        // Batch submission already succeeded on the server; close cleanly so the user does not double-submit.
+      }
       onClose();
     } catch (e) {
       setError((e as Error).message);

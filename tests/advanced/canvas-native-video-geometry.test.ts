@@ -79,7 +79,7 @@ test("video trim requires a video frame when the audio track sets the container 
   const signal = new AbortController().signal;
   async function fixture(key: string, format: string, {
     videoDelay = 0, audioDelay = 0, videoLength = 1, audioLength = 4 - audioDelay,
-  } = {}) {
+  }: { videoDelay?: number; audioDelay?: number; videoLength?: number; audioLength?: number } = {}) {
     const path = join(dir, key);
     execFileSync("ffmpeg", [
       "-v", "error", "-nostdin", "-itsoffset", String(videoDelay),
@@ -135,6 +135,32 @@ test("video trim requires a video frame when the audio track sets the container 
         assert.ok(section(2, 2.25).every(byte => byte === 0), "pad silence after the audio track");
       });
     }
+    const subHundredMsGap = await fixture("short-audio-60ms-gap", "mp4", {
+      videoLength: 1.5, audioDelay: 0.08, audioLength: 0.5,
+    });
+    const gapStart = Number(probe(join(dir, subHundredMsGap.object_key)).streams[1].start_time);
+    assert.ok(gapStart > 0.05 && gapStart < 0.09, `expected sub-100ms audio start_time, got ${gapStart}`);
+    await renderCanvasMedia(storage, subHundredMsGap, { output: "audio", preserveAudio: true }, signal, async (path) => {
+      const samples = execFileSync("ffmpeg", ["-v", "error", "-i", path, "-c:a", "pcm_s16le", "-f", "s16le", "-"]);
+      const leading = samples.subarray(0, Math.round(0.05 * 44100) * 2);
+      const active = samples.subarray(Math.round(0.1 * 44100) * 2, Math.round(0.25 * 44100) * 2);
+      assert.ok(leading.every(byte => byte === 0), "preserve sub-100ms leading silence gap");
+      assert.ok(active.some(byte => byte !== 0), "retain audio samples after sub-100ms gap");
+    });
+    const faststart = join(dir, "faststart-src");
+    execFileSync("ffmpeg", [
+      "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=2",
+      "-c:v", "libx264", "-threads", "1", "-movflags", "+faststart", "-f", "mp4", faststart,
+    ]);
+    const validBytes = await readFile(faststart);
+    const truncated = join(dir, "truncated-body");
+    await writeFile(truncated, Buffer.concat([validBytes.subarray(0, Math.floor(validBytes.length * 0.6)), Buffer.alloc(4096, 0xff)]));
+    await assert.rejects(
+      renderCanvasMedia(storage, { object_key: "truncated-body", size: (await stat(truncated)).size }, { output: "video", start: 0, end: 1.8 }, signal, async () => {
+        assert.fail("corrupted stream must fail with DomainError");
+      }),
+      (err: unknown) => typeof err === "object" && err !== null && "status" in err && Number((err as { status: number }).status) === 400,
+    );
   });
   const delayed = await fixture("delayed-video", "mp4", { videoDelay: 2 });
   const [lateVideo, earlyAudio] = probe(join(dir, delayed.object_key)).streams;

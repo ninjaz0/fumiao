@@ -86,7 +86,7 @@ async function lockDirectorSourceJobs(sql: Sql, project: InputProject, document:
   const nodes = new Map(document.nodes.map((node) => [node.id, node]));
   const pinned = document.edges.flatMap((edge) => {
     const source = nodes.get(edge.source);
-    return edge.target === target.id && !isCanvasDerivedPort(edge.sourcePort) && source?.active_job && !source.extension && !source.use_media &&
+    return edge.target === target.id && !edge.targetPort && !isCanvasDerivedPort(edge.sourcePort) && source?.active_job && !source.extension && !source.use_media &&
       canvasSourceKind(source, edge.sourcePort) !== "text" ? [source] : [];
   });
   const flow = target.type === "video" ? target.params.flow_source_job : null;
@@ -123,7 +123,7 @@ export async function resolveCanvasSources(
     value: string | null;
   }[] = [];
   for (const edge of document.edges) {
-    if (edge.target !== nodeId) continue;
+    if (edge.target !== nodeId || edge.targetPort) continue;
     const node = nodes.get(edge.source);
     if (!node) continue;
     const kind = canvasSourceKind(node, edge.sourcePort);
@@ -189,7 +189,8 @@ export async function resolveCanvasVisualBase(
       text.push(value);
       sources.push({ node: source.id, text: value });
     } else {
-      requireValue(value, 409, `参考图片“${source.title || "图片"}”尚未就绪`);
+      const label = { image: "图片", video: "视频", audio: "音频" }[kind];
+      requireValue(value, 409, `参考${label}“${source.title || label}”尚未就绪`);
       if (source.workbench?.kind === "subject" && pythonStrip(source.prompt)) text.push(pythonStrip(source.prompt));
       if (!refs.includes(value)) refs.push(value);
       sources.push({ node: source.id, media: value });
@@ -221,6 +222,13 @@ export async function resolveCanvasVisualBase(
         if (id && !refs.includes(id)) refs.push(id);
       native = { ...empty, video_audio: native?.video_audio ?? [], mode: "reference" };
     }
+  }
+  if (linked.some(({ kind }) => kind === "video" || kind === "audio")) {
+    requireValue(
+      node.type === "video" && Boolean(rule?.nativeH3) && native?.mode === "reference",
+      400,
+      "当前模型仅支持图片与文本参考，请切换为 MiniMax H3 全能参考或移除音视频连线",
+    );
   }
   return { prompt, refs, sources, model, rule, native, linked, builtin };
 }

@@ -998,6 +998,8 @@
 .wb-share-link {
   display: inline-flex;
   align-items: center;
+  flex: none;
+  white-space: nowrap;
   gap: 6px;
   padding: 0 10px;
   height: 34px;

@@ -148,7 +148,7 @@ export function expandGroupNodeIds(
   const result: CanvasNode[] = [];
   const seen = new Set<string>();
   const addNode = (node: CanvasNode) => {
-    if (seen.has(node.id)) return;
+    if (seen.has(node.id) || node.workbench) return;
     seen.add(node.id);
     result.push(node);
   };

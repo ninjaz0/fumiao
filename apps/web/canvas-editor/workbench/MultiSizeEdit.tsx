@@ -104,9 +104,14 @@ function CustomSizeForm({
           type="button"
           aria-label="约束比例"
           aria-pressed={ratio !== null}
-          onClick={() =>
-            setRatio(ratio === null ? Number(width) / Number(height) : null)
-          }
+          onClick={() => {
+            if (ratio !== null) {
+              setRatio(null);
+              return;
+            }
+            const cur = dimensions("width");
+            setRatio(cur.width / cur.height);
+          }}
         >
           {ratio ? <Link size={16} /> : <Link2Off size={16} />}
         </button>

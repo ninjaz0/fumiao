@@ -27,7 +27,10 @@ const props: Record<string, [StageObject["kind"], string, number]> = {
 export async function openSceneDetector() {
   const files = await FilesetResolver.forVisionTasks("/canvas-vision/wasm-0.10.32");
   return ObjectDetector.createFromOptions(files, {
-    baseOptions: { modelAssetPath: "/canvas-vision/efficientdet-lite0-v1.tflite" },
+    baseOptions: {
+      modelAssetPath: "/canvas-vision/efficientdet-lite0-v1.tflite",
+      delegate: "CPU",
+    },
     runningMode: "IMAGE", scoreThreshold: 0.42, maxResults: 24,
   });
 }

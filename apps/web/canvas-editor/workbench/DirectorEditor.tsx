@@ -305,6 +305,10 @@ function DirectorScene({
     }
   }
   const modelFile = useRef<HTMLInputElement>(null);
+  const skySeq = useRef(0),
+    modelSeq = useRef(0),
+    activeModeRef = useRef(modeTab);
+  activeModeRef.current = modeTab;
   const detectionFile = useRef<HTMLInputElement>(null);
   const [detecting, setDetecting] = useState(false);
   const detectingRef = useRef(false);
@@ -939,7 +943,13 @@ function DirectorScene({
               {assets
                 .filter((a) => a.kind === "image" && a.title.includes(filter))
                 .map((a) => (
-                  <button key={a.id} onClick={() => patch({ panorama: a.id })}>
+                  <button
+                    key={a.id}
+                    onClick={() => {
+                      skySeq.current++;
+                      patch({ panorama: a.id });
+                    }}
+                  >
                     <img src={"/media/" + a.id + "?variant=thumb"} alt="" />
                     <span>{a.title}</span>
                   </button>
@@ -958,25 +968,34 @@ function DirectorScene({
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f)
-                void import("./import-model")
-                  .then((m) => m.importStageModel(f))
-                  .then((o) => {
-                    if (!dialog.current?.open) return;
-                    if (latest.current.objects.length >= 64)
-                      throw new Error("最多放置 64 个对象");
-                    if (
-                      meshSize([...latest.current.objects, o]) > stageMeshBudget
-                    )
-                      throw new Error(
-                        "场景的模型面数已满，请移除模型或使用低面数模型",
-                      );
-                    patch({ objects: [...latest.current.objects, o] });
-                    select(o.id);
-                  })
-                  .catch((err) => {
-                    if (dialog.current?.open) setError(err.message);
-                  });
+              if (!f) return;
+              const seq = ++modelSeq.current;
+              const startedMode = activeModeRef.current;
+              setError("");
+              void import("./import-model")
+                .then((m) => m.importStageModel(f))
+                .then((o) => {
+                  if (
+                    !dialog.current?.open ||
+                    modelSeq.current !== seq ||
+                    activeModeRef.current !== startedMode
+                  )
+                    return;
+                  if (latest.current.objects.length >= 64)
+                    throw new Error("最多放置 64 个对象");
+                  if (
+                    meshSize([...latest.current.objects, o]) > stageMeshBudget
+                  )
+                    throw new Error(
+                      "场景的模型面数已满，请移除模型或使用低面数模型",
+                    );
+                  patch({ objects: [...latest.current.objects, o] });
+                  select(o.id);
+                })
+                .catch((err) => {
+                  if (dialog.current?.open && modelSeq.current === seq)
+                    setError((err as Error).message);
+                });
             }}
           />
           <details className="wb-stage-detection">
@@ -1482,9 +1501,10 @@ function DirectorScene({
               全景背景
               <select
                 value={stage.panorama ?? ""}
-                onChange={(e) =>
-                  patch({ panorama: e.target.value || undefined })
-                }
+                onChange={(e) => {
+                  skySeq.current++;
+                  patch({ panorama: e.target.value || undefined });
+                }}
               >
                 <option value="">纯色背景</option>
                 {assets
@@ -1504,15 +1524,24 @@ function DirectorScene({
               accept="image/*"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f)
-                  void upload(f)
-                    .then((a) => {
-                      if (dialog.current?.open) patch({ panorama: a.id });
-                    })
-                    .catch((err) => {
-                      if (dialog.current?.open) setError(err.message);
-                    });
                 e.target.value = "";
+                if (!f) return;
+                const seq = ++skySeq.current;
+                const startedMode = activeModeRef.current;
+                setError("");
+                void upload(f)
+                  .then((a) => {
+                    if (
+                      dialog.current?.open &&
+                      skySeq.current === seq &&
+                      activeModeRef.current === startedMode
+                    )
+                      patch({ panorama: a.id });
+                  })
+                  .catch((err) => {
+                    if (dialog.current?.open && skySeq.current === seq)
+                      setError((err as Error).message);
+                  });
               }}
             />
             </details>

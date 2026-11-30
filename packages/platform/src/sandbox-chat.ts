@@ -47,7 +47,7 @@ const event = z.discriminatedUnion("type", [
       type: z.literal("chunk"),
       text: z.unknown(),
       reason: z.unknown(),
-      toolCalls: z.array(toolFragmentSchema).max(8).optional(),
+      toolCalls: z.array(toolFragmentSchema).max(64).optional(),
       toolContinuation: z
         .string()
         .max(256 * 1024)

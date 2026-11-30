@@ -24,9 +24,17 @@ export function H3Inputs({options,ids,assets,onChange,onAsset,onMention,onBusy}:
   if(busy)return;setBusy(true);onBusy(true);setError('');let nextIds=[...ids],next={...options};const batchAssets=new Map(assets.map(a=>[a.id,a]));
   try {for(const file of files){
    if(frames&&(file.type.startsWith('video/')||file.type.startsWith('audio/')))throw new Error('首尾帧只接收图片');
-   if(!frames&&nextIds.length>=12)throw new Error('最多选择 12 个参考素材');
+   const slot=frames?(target.current||(!next.first_frame?'first_frame':!next.last_frame?'last_frame':null)):null;
+   if(frames&&!slot)throw new Error('两个帧位置已填满，请先移除图片');
+   if(!frames){
+    if(nextIds.length>=12)throw new Error('最多选择 12 个参考素材');
+    const incomingType=file.type.startsWith('video/')?'Video':file.type.startsWith('audio/')?'Audio':'Picture';
+    const currentOfType=nextIds.filter(k=>mediaType(batchAssets.get(k))===incomingType).length;
+    const cap=incomingType==='Picture'?9:3;
+    if(currentOfType>=cap)throw new Error(incomingType==='Picture'?'最多选择 9 张图片':incomingType==='Video'?'最多选择 3 段视频':'最多选择 3 段音频');
+   }
    const a=await uploadH3(file);onAsset(a);batchAssets.set(a.id,a);
-   if(frames){const slot=target.current||(!next.first_frame?'first_frame':!next.last_frame?'last_frame':null);if(!slot)throw new Error('两个帧位置已填满，请先移除图片');
+   if(frames&&slot){
     const other=batchAssets.get(next[slot==='first_frame'?'last_frame':'first_frame']||'');if(!frameAspectMatches(other,a))throw new Error('已保留首张图片；请更换为比例相同的另一帧');next={...next,[slot]:a.id};target.current=null;
    }else nextIds.push(a.id);
    onChange(next,nextIds);
@@ -40,7 +48,7 @@ export function H3Inputs({options,ids,assets,onChange,onAsset,onMention,onBusy}:
  onDragOver={e=>{if(dragged.current)e.preventDefault()}}
  onDrop={e=>{if(dragged.current){e.preventDefault();e.stopPropagation();reorder(dragged.current,ids.indexOf(id));dragged.current=null}}}
  onKeyDown={e=>{if(e.shiftKey && (e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();e.stopPropagation();reorder(id,ids.indexOf(id)+(e.key==='ArrowRight'?1:-1))}}}
- title="拖动调整顺序，或使用 Shift 和左右方向键"><div className="cv-h3-card"><button aria-label={'预览'+label(id)} onClick={()=>setPreview(id)}>{media(id)}<span>{label(id)}</span></button><button className="cv-h3-remove" disabled={busy} aria-label={'移除'+label(id)} onClick={()=>onChange({...options,video_audio:options.video_audio?.filter(k=>k!==id)},ids.filter(k=>k!==id))}><X size={12}/></button></div><button className="cv-h3-mention" aria-label={'引用'+label(id)} onClick={()=>onMention(`<${mediaType(asset(id))} ${ids.filter(k=>mediaType(asset(k))===mediaType(asset(id))).indexOf(id)+1}>`)}><AtSign size={12}/>引用</button>{asset(id)?.kind==='ref_video'&&asset(id)?.has_audio&&<label className="cv-h3-sound"><input type="checkbox" checked={options.video_audio?.includes(id)||false} onChange={e=>onChange({...options,video_audio:e.target.checked?[...(options.video_audio||[]),id]:options.video_audio?.filter(k=>k!==id)},ids)}/>声音</label>}</div>)}<button className="cv-h3-add" disabled={busy} onClick={()=>choose(null)}><Plus size={20}/><span>参考内容</span></button></div>}
+ title="拖动调整顺序，或使用 Shift 和左右方向键"><div className="cv-h3-card"><button aria-label={'预览'+label(id)} onClick={()=>setPreview(id)}>{media(id)}<span>{label(id)}</span></button><button className="cv-h3-remove" disabled={busy} aria-label={'移除'+label(id)} onClick={()=>onChange({...options,video_audio:options.video_audio?.filter(k=>k!==id)},ids.filter(k=>k!==id))}><X size={12}/></button></div><button className="cv-h3-mention" aria-label={'引用'+label(id)} onClick={()=>onMention(`<${mediaType(asset(id))} ${ids.filter(k=>mediaType(asset(k))===mediaType(asset(id))).indexOf(id)+1}>`)}><AtSign size={12}/>引用</button>{(asset(id)?.kind==='ref_video'||asset(id)?.kind==='video')&&asset(id)?.has_audio!==false&&<label className="cv-h3-sound"><input type="checkbox" checked={options.video_audio?.includes(id)||false} onChange={e=>onChange({...options,video_audio:e.target.checked?[...(options.video_audio||[]),id]:options.video_audio?.filter(k=>k!==id)},ids)}/>声音</label>}</div>)}<button className="cv-h3-add" disabled={busy} onClick={()=>choose(null)}><Plus size={20}/><span>参考内容</span></button></div>}
  {busy&&<p role="status">正在上传素材…</p>}{error&&<p className="error" role="alert">{error}</p>}
  {preview&&<dialog ref={previewDialog} className="cv-h3-preview" aria-label="参考素材预览" onCancel={e=>{e.preventDefault();setPreview(null);}} onKeyDown={e=>{if(e.key==='Escape')e.stopPropagation();}}>{media(preview,true)}<button type="button" className="secondary" autoFocus onClick={()=>setPreview(null)}>关闭预览</button></dialog>}
  </div>;

@@ -276,7 +276,7 @@ export class OriginalCanvasRuns {
     const doc = parseCanvasDocument(canvasDocumentJson(p.document));
     const node = doc.nodes.find((item) => item.id === nid);
     requireValue(
-      node && (node.type === "image" || node.type === "video" || node.type === "audio"),
+      node && !node.workbench && (node.type === "image" || node.type === "video" || node.type === "audio"),
       400,
       "请选择可生成的媒体节点",
     );
@@ -401,6 +401,48 @@ export class OriginalCanvasRuns {
     }
     return result;
   }
+  private async prewarmNodeH3References(
+    user: OriginalActor,
+    projectKey: string,
+    nodeId: string,
+    body: Pick<Run, "uid" | "expected_revision">,
+  ) {
+    const snapshot = await this.p.db.transaction(async (sql) => {
+      const p = await this.canvases.project(sql, user, projectKey);
+      if (p.revision !== body.expected_revision) return null;
+      const old = await this.previous(sql, user, body.uid);
+      if (old) return null;
+      const doc = parseCanvasDocument(canvasDocumentJson(p.document));
+      const node = doc.nodes.find((item) => item.id === nodeId);
+      if (!node || node.type !== "video") return null;
+      try {
+        const base = await resolveCanvasVisualBase(sql, p.id, doc, node);
+        const payload = canvasVisualPayload(node, base);
+        if (!("h3" in payload) || payload.h3?.mode !== "reference") return null;
+        return {
+          workspaceNumber: String(p.workspace_number),
+          model: payload.model,
+          seconds: payload.seconds,
+          refs: payload.refs,
+          h3: payload.h3,
+        };
+      } catch {
+        return null;
+      }
+    });
+    if (!snapshot) return;
+    await this.generation.prewarmH3DerivedVideos(
+      user,
+      {
+        kind: "video",
+        model: snapshot.model,
+        seconds: snapshot.seconds,
+        refs: snapshot.refs,
+        h3: snapshot.h3,
+      },
+      snapshot.workspaceNumber,
+    );
+  }
   async generate(
     user: OriginalActor,
     project: string,
@@ -409,6 +451,7 @@ export class OriginalCanvasRuns {
     { retainBatchMedia = false } = {},
   ) {
     const body = parseBody(value, canvasRunFields, true) as Run;
+    await this.prewarmNodeH3References(user, project, node, body);
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
       await this.ownerLock(sql, user);
@@ -424,6 +467,7 @@ export class OriginalCanvasRuns {
     const body = parseBody(value, canvasCandidatesFields, true) as Run & {
       count: 1 | 2;
     };
+    await this.prewarmNodeH3References(user, project, node, body);
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
       await this.ownerLock(sql, user);
@@ -1244,6 +1288,12 @@ export class OriginalCanvasRuns {
         const key = directorTargetKey(target);
         const item = allowed?.has(key) ? checked[key] : undefined;
         try {
+          if (target.stage === "video" && item) {
+            await this.prewarmNodeH3References(user, projectKey, node, {
+              uid: uuid5(body.uid, `director:${init.projectUuid}:${key}`),
+              expected_revision: body.expected_revision,
+            });
+          }
           const result = await this.p.db.transaction(async (sql) => {
             await refreshClaim(sql);
             return this.submitDirectorItem(sql, user, projectKey, body, director, target, item);

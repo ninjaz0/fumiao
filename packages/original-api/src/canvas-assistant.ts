@@ -241,8 +241,8 @@ export async function runCanvasChatTool(
           height: n.height,
           parent_id: n.parent_id,
           model: n.params.model,
-          text: n.text.slice(0, 100),
-          prompt: n.prompt.slice(0, 100),
+          text: [...n.text].slice(0, 100).join(""),
+          prompt: [...n.prompt].slice(0, 100).join(""),
         }));
         return JSON.stringify({
           ok: true,

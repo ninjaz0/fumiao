@@ -73,6 +73,7 @@ export default function ToolSettings({
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null),
+    uploadSeq = useRef(0),
     [error, setError] = useState("");
   const kind = node.workbench!.kind,
     subject = kind === "subject",
@@ -131,13 +132,15 @@ export default function ToolSettings({
               <select
                 aria-label="选择主体参考图"
                 value={node.media_id ?? ""}
-                onChange={(e) =>
+                onChange={(e) => {
+                  uploadSeq.current++;
+                  setError("");
                   change({
                     media_id: e.target.value || null,
                     use_media: true,
                     active_job: null,
-                  })
-                }
+                  });
+                }}
               >
                 <option value="">选择参考图</option>
                 {assets
@@ -157,16 +160,24 @@ export default function ToolSettings({
               accept="image/*"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f)
-                  void onUpload(f)
-                    .then((a) =>
+                e.target.value = "";
+                if (!f) return;
+                const seq = ++uploadSeq.current;
+                setError("");
+                void onUpload(f)
+                  .then((a) => {
+                    if (dialog.current?.open && uploadSeq.current === seq) {
                       change({
                         media_id: a.id,
                         use_media: true,
                         active_job: null,
-                      }),
-                    )
-                    .catch((e) => setError(e.message));
+                      });
+                    }
+                  })
+                  .catch((err) => {
+                    if (dialog.current?.open && uploadSeq.current === seq)
+                      setError((err as Error).message);
+                  });
               }}
             />
           </>
