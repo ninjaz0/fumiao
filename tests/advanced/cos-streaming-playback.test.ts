@@ -274,6 +274,8 @@ test("Studio detail player preloads active video and canvas playback surfaces op
   assert.match(directorDesk, /DirectVideo/);
   assert.match(videoVersions, /DirectVideo/);
   assert.match(scriptWorkspace, /DirectVideo/);
+  const dockerfile = await readFile(join(root, "Dockerfile"), "utf8");
+  assert.match(dockerfile, /scripts\/faststart-media\.ts/);
 });
 
 test("faststartStoredVideos checks 4 KB prefix, skips already-faststart videos without full download, and idempotently remuxes historical tail-moov MP4s", async (t) => {
