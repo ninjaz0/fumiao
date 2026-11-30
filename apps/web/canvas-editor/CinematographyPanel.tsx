@@ -62,14 +62,15 @@ export function CinematographyPanel({
     onClose();
   }
 
-  function adjust(key: CinematographyField, after: string) {
+  function editBaseline(key: CinematographyField, previous: FieldEdits): string {
     const latest = savedValue(key);
+    return conflicts[key] === latest ? latest : (previous[key]?.before ?? latest);
+  }
+
+  function adjust(key: CinematographyField, after: string) {
     setEdits((previous) => ({
       ...previous,
-      [key]: {
-        before: conflicts[key] === latest ? latest : (previous[key]?.before ?? latest),
-        after,
-      },
+      [key]: { before: editBaseline(key, previous), after },
     }));
     const remaining = { ...conflicts };
     delete remaining[key];
@@ -79,8 +80,8 @@ export function CinematographyPanel({
   function reset() {
     applyButton.current?.focus({ preventScroll: true });
     setConflicts({});
-    setEdits(Object.fromEntries(CINEMATOGRAPHY_DIMENSIONS.map(({ key }) => [
-      key, { before: savedValue(key), after: "" },
+    setEdits((previous) => Object.fromEntries(CINEMATOGRAPHY_DIMENSIONS.map(({ key }) => [
+      key, { before: editBaseline(key, previous), after: "" },
     ])));
   }
 
@@ -145,7 +146,7 @@ export function CinematographyPanel({
         <button
           type="button"
           className="secondary fm-cine-reset"
-          disabled={!activeCount}
+          disabled={!activeCount && !conflictLabels.length}
           onClick={reset}
         >
           <RotateCcw size={14} aria-hidden="true" />

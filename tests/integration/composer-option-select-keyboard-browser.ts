@@ -450,8 +450,16 @@ test(
       await remoteUpdate({ lighting: "夜间补光" });
       await dialog.getByRole("button", { name: "应用" }).click();
       await expect(dialog.getByRole("alert")).toContainText("夜间补光");
-      await dialog.getByRole("button", { name: "重置" }).click();
+      await remoteUpdate({ lighting: "晨间逆光" });
+      const reset = dialog.getByRole("button", { name: "重置" });
       const apply = dialog.getByRole("button", { name: "应用" });
+      await reset.click();
+      await expect(apply).toBeFocused();
+      await apply.click();
+      await expect(dialog.getByRole("alert")).toContainText("晨间逆光");
+      await expect(saved).toContainText("晨间逆光");
+      await expect(changes).toHaveText("4");
+      await reset.click();
       await expect(apply).toBeFocused();
       await apply.click();
       await expect(dialog).toHaveCount(0);
