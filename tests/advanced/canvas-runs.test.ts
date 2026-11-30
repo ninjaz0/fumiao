@@ -14,6 +14,31 @@ import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { gpuCanvas } from "@fumiao/plugin-gpu/canvas.js";
 import { OriginalJobs } from "@fumiao/original-api/jobs.js";
 import { databaseFixture } from "../helpers/database.js";
+import { stateJobsFixture } from "../helpers/state-jobs.js";
+
+test("Canvas history projects only linked jobs and preserves separate links to the same job", async () => {
+  const f = await stateJobsFixture();
+  try {
+    const canvas = await f.canvases.create(f.admin, {});
+    const runs = new OriginalCanvasRuns(f.p);
+    await f.job(1, "completed");
+    await f.link(canvas.id, "first", 1);
+    await f.link(canvas.id, "second", 1);
+
+    // An unrelated terminal job with incomplete legacy fields must not be projected.
+    const unrelated = await f.job(2, "completed");
+    await f.db.query("UPDATE jobs SET original_view='{}' WHERE id=$1", [
+      unrelated.id,
+    ]);
+    const listed = await runs.list(f.admin, canvas.id);
+    assert.deepEqual(
+      listed.runs.map((run) => run.canvas_node),
+      ["second", "first"],
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test("Canvas candidates freeze two plugin tasks, holds and links atomically; retries preserve their original identity and inputs", async () => {
   const f = await canvasRunsFixture();

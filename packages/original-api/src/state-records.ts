@@ -138,14 +138,17 @@ export class OriginalStateRecords {
     sql: Sql,
     workspace: string,
     stamp: number,
+    jobIds?: readonly string[],
   ): Promise<Record<string, any>[]> {
     const jobs = (
       await sql.query(
         `SELECT j.*,u.public_id AS owner_public_id,w.public_id AS workspace_public_id,
       COALESCE(NULLIF(u.nickname,''),u.name) AS author
       FROM jobs j JOIN users u ON u.id=j.owner_id JOIN workspaces w ON w.id=j.workspace_id
-      WHERE j.workspace_id=$1 AND j.plugin_id='legacy-archive' AND j.deleted_at IS NULL ORDER BY j.public_id DESC`,
-        [workspace],
+      WHERE j.workspace_id=$1 AND j.plugin_id='legacy-archive' AND j.deleted_at IS NULL
+        ${jobIds ? "AND j.id=ANY($2::uuid[])" : ""}
+      ORDER BY j.public_id DESC`,
+        jobIds ? [workspace, jobIds] : [workspace],
       )
     ).rows;
     await attachJobResults(sql, jobs);

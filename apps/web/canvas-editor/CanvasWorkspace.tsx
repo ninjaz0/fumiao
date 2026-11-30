@@ -1455,33 +1455,43 @@ export function CanvasWorkspace({
     return () => clearTimeout(timer);
   }, [toast]);
   const loadRuns = useCallback(
-    async (options: { showLoading?: boolean; silent?: boolean } = {}) => {
+    async ({
+      showLoading,
+      silent,
+      refreshStudio = true,
+    }: {
+      showLoading?: boolean;
+      silent?: boolean;
+      refreshStudio?: boolean;
+    } = {}) => {
       return runsTrackerRef.current.runFetch(
         async () => {
           const [data, state] = await Promise.all([
             api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`),
-            api<Studio>("/api/state"),
+            refreshStudio ? api<Studio>("/api/state") : undefined,
           ]);
           return { runs: data.runs, extra: state };
         },
         {
-          silent: options.silent,
+          silent,
           isAlive: () => aliveRef.current,
           onStart: () => {
-            if (options.showLoading) setRunsLoading(true);
+            if (showLoading) setRunsLoading(true);
           },
           onCommit: (nextRuns, state) => {
             runsLoadedRef.current = true;
             runsRef.current = nextRuns;
             setRuns(nextRuns);
-            const nextFp = studioFingerprint(state);
-            if (
-              !lastPolledStudioRef.current ||
-              lastPolledStudioRef.current.fp !== nextFp ||
-              studioRef.current !== lastPolledStudioRef.current.value
-            ) {
-              lastPolledStudioRef.current = { fp: nextFp, value: state };
-              setStudio(state);
+            if (state) {
+              const nextFp = studioFingerprint(state);
+              if (
+                !lastPolledStudioRef.current ||
+                lastPolledStudioRef.current.fp !== nextFp ||
+                studioRef.current !== lastPolledStudioRef.current.value
+              ) {
+                lastPolledStudioRef.current = { fp: nextFp, value: state };
+                setStudio(state);
+              }
             }
             setRunsLoaded(true);
             setRunsError("");
@@ -1520,11 +1530,15 @@ export function CanvasWorkspace({
       fp: studioFingerprint(studioRef.current),
       value: studioRef.current,
     };
-    const update = () => {
+    const update = (refreshStudio = true) => {
       if (runsTrackerRef.current.hasInFlight()) return;
-      void loadRuns({ showLoading: !runsLoadedRef.current, silent: true });
+      void loadRuns({
+        showLoading: !runsLoadedRef.current,
+        silent: true,
+        refreshStudio,
+      });
     };
-    update();
+    update(false);
     const timer = setInterval(() => {
       if (!document.hidden) update();
     }, 5000);

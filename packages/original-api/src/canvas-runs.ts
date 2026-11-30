@@ -97,7 +97,7 @@ export class OriginalCanvasRuns {
           const p = await this.canvases.project(sql, user, project);
           const links = (
             await sql.query(
-              `SELECT l.id::text,l.node,l.inputs,j.public_id AS job,
+              `SELECT l.id::text,l.node,l.inputs,l.job_id,j.public_id AS job,
                 j.original_view->'audio_settings' AS audio_settings, j.input->'params' AS prepared_audio
                 FROM canvas_job_links l JOIN jobs j ON j.id=l.job_id
           WHERE l.project_id=$1 AND j.deleted_at IS NULL ORDER BY l.id DESC`,
@@ -108,6 +108,7 @@ export class OriginalCanvasRuns {
           const jobs = await new OriginalState(this.p).canvasJobs(
             sql,
             p.workspace_id,
+            links.map((link) => link.job_id),
           );
           const byId = new Map(jobs.map((j) => [j.id, j]));
           const batches = (
