@@ -382,8 +382,11 @@ export class GpuGateway {
     );
     const asset = await one(
       this.p.db,
-      "SELECT * FROM assets WHERE id=$1 AND workspace_id=$2",
-      [assetId, job.workspace_id],
+      `SELECT a.* FROM assets a WHERE a.id=$1
+         AND (a.workspace_id=$2 OR EXISTS (
+           SELECT 1 FROM job_assets ja WHERE ja.job_id=$3 AND ja.asset_id=a.id AND ja.role='input'
+         ))`,
+      [assetId, job.workspace_id, job.id],
     );
     requireValue(asset, 404, "素材不存在");
     return {

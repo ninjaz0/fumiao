@@ -8,7 +8,8 @@ import { join } from "node:path";
 import test from "node:test";
 import sharp from "sharp";
 import { migrate } from "@fumiao/platform/db.js";
-import { GpuGateway } from "@fumiao/platform/gpu.js";
+import { OriginalPairedAgent } from "@fumiao/platform/node-agent.js";
+import { OriginalNodes } from "@fumiao/platform/node-management.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { sandboxChat } from "@fumiao/platform/sandbox-chat.js";
 import { StudioPackages } from "@fumiao/platform/studio-packages.js";
@@ -414,22 +415,40 @@ test("H3 omni supports global pack images and connected generated video & audio 
 
   // Execution-layer claim + reference fetch must succeed for cross-workspace global-pack asset
   const { rows: [gpuConn] } = await f.db.query(
-    "SELECT id FROM connections WHERE plugin_id='gpu' AND enabled=true LIMIT 1",
+    `SELECT c.id, COALESCE(v.manifest->'originalSubmission'->>'version' IN ('3','4'), false) AS portable
+       FROM connections c JOIN plugin_versions v ON (v.id,v.version)=(c.plugin_id,c.plugin_version)
+      WHERE c.plugin_id='gpu' AND c.enabled=true LIMIT 1`,
   );
-  const gateway = new GpuGateway(f.p);
-  const pair = await gateway.pair(f.admin, { connectionId: String(gpuConn.id) });
-  const workerNode = await gateway.enroll({
-    code: pair.code,
+  const nodes = new OriginalNodes(f.p);
+  const pairing = await nodes.pair(f.admin, {
     name: "global-pack-h3-worker",
     models: ["MiniMax H3"],
   });
-  await gateway.heartbeat(workerNode.token, {
-    context: { workflow: "h3-v6", runtime_id: "t1", hardware: "gpu" },
-    queue: { stage: "ready", ready_models: ["MiniMax H3"], video_steps: [4, 20], can_accept: true },
+  const workerToken = randomUUID() + randomUUID();
+  await nodes.enroll({
+    code: pairing.command.split(" ").at(-1)!,
+    secret: workerToken,
   });
-  const claimed = (await gateway.claim(workerNode.token)).job!;
+  const paired = new OriginalPairedAgent(f.p, "gpu", Boolean(gpuConn.portable));
+  const cred = { authorization: `Bearer ${workerToken}`, ticket: "", lane: "" };
+  await paired.heartbeat(cred, {
+    stage: "ready",
+    detail: "",
+    ticket: "",
+    can_accept: true,
+    hardware: "gpu",
+    workflow: "h3-v6-native-inputs-turbo4",
+    runtime_id: "t1",
+    ready_models: ["MiniMax H3"],
+    video_steps: [4, 20],
+  } as any);
+  const claimed = (await paired.claim(cred)).job!;
   assert.equal(claimed.id, sub.ids[0]);
-  const fetchedGlobalRef = await gateway.reference(workerNode.token, sub.ids[0], packImgPub);
+  const fetchedGlobalRef = await paired.reference(
+    { ...cred, ticket: String(claimed.ticket) },
+    sub.ids[0],
+    packImgPub,
+  );
   assert.equal(fetchedGlobalRef.public_id, packImgPub);
 
   // /studio estimate & re-generate ("再次生成") with global-pack image in refs and asset_packs=[]
@@ -631,7 +650,7 @@ test("migration 063->065 upgrades legacy video action cards, supports multi-atte
   const canvasId = await f.project(
     [
       { id: "v1", type: "video", title: "重试镜头", x: 0, y: 0, prompt: "rainy neon street" },
-      { id: "tl_wb", type: "video", title: "时间线", x: 300, y: 0, workbench: { kind: "timeline", ratio: "16:9", tracks: [[], []] } },
+      { id: "tl_wb", type: "video", title: "时间线", x: 300, y: 0, workbench: { kind: "timeline", ratio: "16:9", items: [] } },
     ],
     [],
     String(f.workspace.public_id),
@@ -701,7 +720,7 @@ test("migration 063->065 upgrades legacy video action cards, supports multi-atte
 
   // Assistant=true fm_generate_canvas_video on a timeline workbench node must fail with 400
   await f.db.query(
-    "UPDATE chat_messages SET context = jsonb_set(context, '{canvas_assistant}', 'true'::jsonb) WHERE id = $1",
+    "UPDATE chat_messages SET context = jsonb_set(context::jsonb, '{canvas_assistant}', 'true'::jsonb)::text WHERE id = $1",
     [userMsgId],
   );
   const timelineRejected = JSON.parse(
@@ -718,7 +737,7 @@ test("migration 063->065 upgrades legacy video action cards, supports multi-atte
         boundProject: canvasId,
       } as any,
       "c_tl",
-      { node_id: "tl_wb" },
+      { base_revision: 2, node_id: "tl_wb" },
       new AbortController().signal,
     ),
   );
