@@ -36,9 +36,10 @@ const apiTimeout = 20_000;
 export async function verifyDirectorPreview(page: Page, readCanvas: () => Promise<Project>) {
   const dialog = page.getByRole("dialog", { name: "导演镜头参数" });
   const view = page.getByRole("group", { name: "画布与分镜表视图切换" });
+  const trigger = page.locator(".node-composer").getByRole("button", { name: /^导演参数/ });
   const video = async () => (await readCanvas()).document.nodes.find(({ type }) => type === "video");
   const openParameters = async () => {
-    await page.locator(".node-composer").getByRole("button", { name: /^导演参数/ }).click();
+    await trigger.click();
     await expect(dialog.getByRole("group", { name: "示例预览" })).toBeVisible();
     await expect(dialog.getByRole("img", { name: "站台取景示意" })).toHaveJSProperty("naturalWidth", 832);
   };
@@ -50,8 +51,18 @@ export async function verifyDirectorPreview(page: Page, readCanvas: () => Promis
   await page.getByRole("button", { name: "添加图片", exact: true }).click();
   await openParameters();
   await select("光影", "黄金时刻");
+  await dialog.getByRole("button", { name: "重置" }).click();
+  await dialog.getByRole("img", { name: "站台取景示意" }).click();
+  // Canvas shortcuts must stay inactive even if focus lands on the document body.
+  assert.equal(await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    return document.activeElement === document.body;
+  }), true);
+  await page.keyboard.press("Delete");
+  await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
   await openParameters();
   await expect(dialog.getByRole("button", { name: "导演参数-光影：不限定" })).toBeVisible();
   await dialog.getByRole("button", { name: "关闭导演参数" }).click();
