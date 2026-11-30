@@ -32,6 +32,7 @@ test(
             function Harness() {
               const [mode, setMode] = useState("omni_ref");
               const [cine, setCine] = useState(null);
+              const [open, setOpen] = useState(false);
               return (
                 <div className="canvas-editor" style={{ padding: 32 }}>
                   <div className="node-composer" style={{ position: "relative", width: 520 }}>
@@ -44,7 +45,8 @@ test(
                         onChange={setMode}
                       />
                     </div>
-                    <CinematographyPanel value={cine} onChange={setCine} />
+                    <button onClick={() => setOpen(true)}>导演参数</button>
+                    {open && <CinematographyPanel value={cine} onChange={setCine} onClose={() => setOpen(false)} />}
                   </div>
                 </div>
               );
@@ -137,6 +139,9 @@ test(
       await expect(gridOption).toHaveCSS("background-color", selectedBackground);
       await page.keyboard.press("Escape");
 
+      await page.getByRole("button", { name: "导演参数", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "导演镜头参数" })).toBeVisible();
+
       const shotSizeUnset = page.getByRole("button", {
         name: "导演参数-景别：不限定",
         exact: true,
@@ -214,7 +219,7 @@ test(
 );
 
 test(
-  "PR #223 Item 5: Floating CinematographyPanel downward and upward OptionSelect menus escape overflow clipping, allow real mouse clicks on outermost options, preserve keyboard navigation, and remain scrollable on short screens",
+  "Director preview composes six settings, applies one draft, and supports reduced motion and short viewports",
   { timeout: 60_000 },
   async () => {
     const root = process.cwd();
@@ -228,33 +233,39 @@ test(
       esbuild.build({
         stdin: {
           contents: `
-            import React, { useState } from "react";
+            import React, { useEffect, useState } from "react";
             import { createRoot } from "react-dom/client";
             import { CinematographyPanel } from "./apps/web/canvas-editor/CinematographyPanel";
 
-            function FloatingHarness() {
-              const [cine, setCine] = useState(null);
+            function PreviewHarness() {
+              const [cine, setCine] = useState({ lens: "旧版镜头" });
+              const [changes, setChanges] = useState(0);
+              const [open, setOpen] = useState(false);
+              useEffect(() => {
+                const acceptRemote = (event) => setCine((previous) => ({ ...previous, ...event.detail }));
+                window.addEventListener("director-update", acceptRemote);
+                return () => window.removeEventListener("director-update", acceptRemote);
+              }, []);
               return (
                 <div className="canvas-editor canvas-workspace" style={{ height: "100dvh", position: "relative" }}>
                   <div
                     className="node-composer"
                     style={{ position: "absolute", left: 160, bottom: 48, width: 520, height: 220 }}
                   >
-                    <CinematographyPanel
-                      compact
-                      floating
-                      side="top"
-                      style={{ maxHeight: 200 }}
+                    <button onClick={() => setOpen(true)}>导演参数</button>
+                    {open && <CinematographyPanel
                       value={cine}
-                      onChange={setCine}
-                      onClose={() => {}}
-                    />
+                      onChange={(next) => { setCine(next); setChanges(changes + 1); }}
+                      onClose={() => setOpen(false)}
+                    />}
+                    <output aria-label="已保存参数">{JSON.stringify(cine)}</output>
+                    <output aria-label="保存次数">{changes}</output>
                   </div>
                 </div>
               );
             }
 
-            createRoot(document.getElementById("app")!).render(<FloatingHarness />);
+            createRoot(document.getElementById("app")!).render(<PreviewHarness />);
           `,
           resolveDir: root,
           sourcefile: "floating-cine-harness.tsx",
@@ -281,7 +292,21 @@ test(
 </body>
 </html>`;
 
-    const server = createServer((_req, res) => {
+    const previewImages = new Map(await Promise.all(
+      [
+        "eye-level", "low-angle", "high-angle", "overhead", "over-shoulder",
+        "over-shoulder-low", "over-shoulder-high", "over-shoulder-overhead",
+      ].map(async (angle) => {
+        const url = `/director-preview/${angle}.webp`;
+        return [url, await readFile(join(root, "apps/web/public", url))] as const;
+      }),
+    ));
+    const server = createServer((req, res) => {
+      const image = previewImages.get(req.url ?? "");
+      if (image) {
+        res.writeHead(200, { "Content-Type": "image/webp" }).end(image);
+        return;
+      }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(html);
     });
@@ -296,128 +321,117 @@ test(
       });
       await page.goto(`http://127.0.0.1:${port}/`);
 
-      // 1. Open UPWARD menu ("光影", index 3 -> direction="up") inside .fm-cine-popover (overflow-y: auto)
-      // Verify the TOPMOST option ("不限定") and furthest option are NOT clipped by .fm-cine-popover and can be clicked by real mouse!
-      const lightingBtn = page.getByRole("button", {
-        name: "导演参数-光影：不限定",
-        exact: true,
-      });
-      await lightingBtn.click();
-      const lightingListbox = page.getByRole("listbox", {
-        name: "导演参数-光影",
-        exact: true,
-      });
-      await expect(lightingListbox).toBeVisible();
-      await expect(lightingBtn).toHaveAttribute("data-choice-direction", "up");
-      await expect(lightingBtn.locator(".fm-choice-chevron")).toHaveCSS("transform", "matrix(-1, 0, 0, -1, 0, 0)");
-      const popBox = await page.locator(".fm-cine-popover").boundingBox();
-      const upMenuBox = await lightingListbox.boundingBox();
-      const lightingButtonBox = await lightingBtn.boundingBox();
-      assert.ok(popBox && upMenuBox && lightingButtonBox);
-      assert.ok(
-        Math.abs(upMenuBox.x - lightingButtonBox.x) <= 1,
-        "the dropdown and the right-column trigger have the same left edge",
-      );
-      assert.ok(
-        Math.abs(upMenuBox.x + upMenuBox.width - lightingButtonBox.x - lightingButtonBox.width) <= 1,
-        "the dropdown and the trigger also share the right edge",
-      );
-      assert.ok(
-        upMenuBox.y < popBox.y,
-        `Upward menu (${upMenuBox.y}) must extend above .fm-cine-popover top (${popBox.y}) without clipping`,
-      );
-      assert.ok(upMenuBox.y >= 8 && upMenuBox.y + upMenuBox.height <= 800 - 8);
+      const trigger = page.getByRole("button", { name: "导演参数", exact: true });
+      const dialog = page.getByRole("dialog", { name: "导演镜头参数" });
+      const saved = page.getByLabel("已保存参数");
+      const changes = page.getByLabel("保存次数");
+      await trigger.click();
+      await expect(dialog.getByRole("group", { name: "示例预览" })).toBeVisible();
+      const image = dialog.locator(".fm-cine-frame-image");
+      await expect(image).toHaveAttribute("src", /eye-level\.webp$/);
+      await expect(image).toHaveJSProperty("naturalWidth", 832);
 
-      // Verify hit-testing at the center of the topmost option in the upward menu lands on the option (not clipped!)
-      const topOpt = lightingListbox.getByRole("option").nth(1); // 2nd option near top edge above popover!
-      const topOptLabel = (await topOpt.textContent())?.trim() || "";
-      const topOptBox = await topOpt.boundingBox();
-      assert.ok(topOptBox);
-      const hitTopmost = await page.evaluate(
-        ({ x, y }) => {
-          const el = document.elementFromPoint(x, y);
-          return Boolean(el?.closest('[role="option"]'));
-        },
-        { x: topOptBox.x + topOptBox.width / 2, y: topOptBox.y + topOptBox.height / 2 },
-      );
-      assert.equal(hitTopmost, true, "topmost option of upward menu must be hit-testable by real mouse");
-      await page.mouse.click(
-        topOptBox.x + topOptBox.width / 2,
-        topOptBox.y + topOptBox.height / 2,
-      );
-      await expect(
-        page.getByRole("button", {
-          name: `导演参数-光影：${topOptLabel}`,
-          exact: true,
-        }),
-      ).toBeVisible();
+      const select = async (field: string, current: string, next: string) => {
+        const button = dialog.getByRole("button", { name: `导演参数-${field}：${current}`, exact: true });
+        await button.click();
+        const listbox = dialog.getByRole("listbox", { name: `导演参数-${field}`, exact: true });
+        const choice = listbox.getByRole("option", { name: next, exact: true });
+        await choice.scrollIntoViewIfNeeded();
+        await choice.click();
+        await expect(button).toHaveCount(0);
+      };
+      const view = dialog.locator(".fm-cine-view");
+      const initialTransform = await view.evaluate((el) => getComputedStyle(el).transform);
+      await select("景别", "不限定", "过肩镜头");
+      await expect(image).toHaveAttribute("src", /over-shoulder\.webp$/);
+      await select("景别", "过肩镜头", "特写");
+      await expect(view).not.toHaveCSS("transform", initialTransform);
+      const closeTransform = await view.evaluate((el) => getComputedStyle(el).transform);
+      await select("焦段", "旧版镜头", "85mm人像");
+      await expect(view).not.toHaveCSS("transform", closeTransform);
+      await select("焦段", "85mm人像", "旧版镜头");
+      await expect(view).toHaveCSS("transform", closeTransform);
+      await select("机位", "不限定", "高角度俯拍");
+      await expect(image).toHaveAttribute("src", /high-angle\.webp$/);
+      await select("景别", "特写", "过肩镜头");
+      await expect(image).toHaveAttribute("src", /over-shoulder-high\.webp$/);
+      await expect(image).toHaveJSProperty("naturalWidth", 832);
+      await select("景别", "过肩镜头", "特写");
+      const initialFilter = await image.evaluate((el) => getComputedStyle(el).filter);
+      await select("光影", "不限定", "黄金时刻");
+      await expect(image).not.toHaveCSS("filter", initialFilter);
+      const lightFilter = await image.evaluate((el) => getComputedStyle(el).filter);
+      await select("氛围", "不限定", "复古胶片");
+      await expect(image).not.toHaveCSS("filter", lightFilter);
 
-      // 2. Open DOWNWARD menu ("景别", index 0 -> direction="down"), scroll to bottommost option if needed, and click with real mouse!
-      const shotSizeBtn = page.getByRole("button", {
-        name: "导演参数-景别：不限定",
-        exact: true,
-      });
-      await shotSizeBtn.click();
-      const shotListbox = page.getByRole("listbox", {
-        name: "导演参数-景别",
-        exact: true,
-      });
-      await expect(shotListbox).toBeVisible();
-      await expect(shotSizeBtn).toHaveAttribute("data-choice-direction", "down");
-      await expect(shotSizeBtn.locator(".fm-choice-chevron")).toHaveCSS("transform", "none");
-      const allShotOpts = shotListbox.getByRole("option");
-      const lastShotOpt = allShotOpts.nth((await allShotOpts.count()) - 1);
-      await lastShotOpt.scrollIntoViewIfNeeded();
-      const lastOptLabel = (await lastShotOpt.textContent())?.trim() || "";
-      const lastOptBox = await lastShotOpt.boundingBox();
-      assert.ok(lastOptBox);
-      await page.mouse.click(
-        lastOptBox.x + lastOptBox.width / 2,
-        lastOptBox.y + lastOptBox.height / 2,
-      );
-      await expect(
-        page.getByRole("button", {
-          name: `导演参数-景别：${lastOptLabel}`,
-          exact: true,
-        }),
-      ).toBeVisible();
+      await select("景别", "特写", "大远景");
+      await select("机位", "高角度俯拍", "荷兰斜角");
+      await select("焦段", "旧版镜头", "24mm广角");
+      const wideTransform = await view.evaluate((el) => getComputedStyle(el).transform);
+      await select("焦段", "24mm广角", "35mm人文");
+      await expect(view).not.toHaveCSS("transform", wideTransform);
 
-      // 3. Keyboard navigation (ArrowUp, End, Enter, Escape, Tab) inside floating CinematographyPanel
-      const moodBtn = page.getByRole("button", {
-        name: /^导演参数-氛围：/,
-      });
-      await moodBtn.focus();
-      await page.keyboard.press("ArrowUp");
-      await expect(moodBtn).toHaveAttribute("aria-expanded", "true");
-      await page.keyboard.press("End");
-      await page.keyboard.press("Enter");
-      await expect(moodBtn).toHaveAccessibleName(/^导演参数-氛围：(?!不限定$).+/);
-      await expect(moodBtn).toBeFocused();
-      await page.keyboard.press("ArrowDown");
-      await expect(moodBtn).toHaveAttribute("aria-expanded", "true");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const motion = dialog.locator(".fm-cine-motion");
+      const animations = () => motion.evaluate((el) => el.getAnimations().length);
+      await select("运镜", "不限定", "缓慢推进");
+      assert.equal(await animations(), 0);
+      await dialog.getByRole("button", { name: "重播运镜" }).click();
+      await expect.poll(animations).toBe(1);
+      await motion.evaluate(async (el) => el.getAnimations()[0]?.finished);
+      await dialog.getByRole("button", { name: "重播运镜" }).click();
+      await expect.poll(() => motion.evaluate((el) => el.getAnimations()[0]?.playState)).toBe("running");
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("listbox")).toHaveCount(0);
-      await expect(moodBtn).toBeFocused();
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await expect(saved).toHaveText('{"lens":"旧版镜头"}');
+      await expect(changes).toHaveText("0");
 
-      // 4. Short viewport (1024x340): .fm-cine-popover remains scrollable while dropdown stays within viewport!
-      await page.setViewportSize({ width: 1024, height: 340 });
-      await page.evaluate(() => {
-        const pop = document.querySelector<HTMLElement>(".fm-cine-popover");
-        if (pop) {
-          pop.style.position = "fixed";
-          pop.style.top = "68px";
-          pop.style.bottom = "auto";
-          pop.style.right = "16px";
-          pop.style.maxHeight = "130px";
-        }
+      await page.setViewportSize({ width: 390, height: 340 });
+      await trigger.click();
+      const initialBox = await dialog.boundingBox();
+      assert.ok(initialBox && initialBox.x >= 0 && initialBox.x + initialBox.width <= 390);
+      assert.ok(await dialog.evaluate((el) => el.scrollHeight > el.clientHeight));
+      await dialog.getByRole("button", { name: "重置" }).click();
+      await select("氛围", "不限定", "复古胶片");
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(saved).toHaveText('{"mood":"复古胶片"}');
+      await expect(changes).toHaveText("1");
+      await trigger.click();
+      await expect(dialog.getByRole("button", { name: "导演参数-氛围：复古胶片" })).toBeVisible();
+
+      const remoteUpdate = async (fields: Record<string, string>) => {
+        await page.evaluate((detail) => {
+          window.dispatchEvent(new CustomEvent("director-update", { detail }));
+        }, fields);
+        await expect.poll(async () => JSON.parse((await saved.textContent())!)).toMatchObject(fields);
+      };
+      await select("光影", "不限定", "黄金时刻");
+      await remoteUpdate({ lens: "85mm人像" });
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog).toHaveCount(0);
+      assert.deepEqual(JSON.parse((await saved.textContent())!), {
+        mood: "复古胶片", lighting: "黄金时刻", lens: "85mm人像",
       });
-      const canScrollPopover = await page
-        .locator(".fm-cine-popover")
-        .evaluate((el) => {
-          el.scrollTop = 40;
-          return el.scrollHeight > el.clientHeight && el.scrollTop > 0;
-        });
-      assert.equal(canScrollPopover, true, "short-screen .fm-cine-popover must remain vertically scrollable");
+
+      await trigger.click();
+      await select("光影", "黄金时刻", "柔和室内光");
+      await select("景别", "不限定", "特写");
+      await remoteUpdate({ lighting: "历史光影" });
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog.getByRole("alert")).toContainText("光影");
+      await expect(dialog.getByRole("button", { name: "导演参数-光影：柔和室内光" })).toBeVisible();
+      await expect(changes).toHaveText("2");
+      await expect(saved).toContainText("历史光影");
+
+      await select("光影", "柔和室内光", "历史光影");
+      await dialog.getByRole("button", { name: "应用" }).click();
+      await expect(dialog).toHaveCount(0);
+      assert.deepEqual(JSON.parse((await saved.textContent())!), {
+        shot_size: "特写", mood: "复古胶片", lighting: "历史光影", lens: "85mm人像",
+      });
+      await expect(changes).toHaveText("3");
     } finally {
       try {
         await browser?.close();

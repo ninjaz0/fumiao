@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chromium, expect, type Page } from "@playwright/test";
 import sharp from "sharp";
-import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type Job, type Project } from "../../apps/web/canvas-editor/types.js";
 import { H3, type StudioState } from "../../apps/web/studio/state.js";
 import { one } from "@fumiao/platform/db.js";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
@@ -26,11 +26,68 @@ import { checkStorageScope } from "./studio-storage-browser.js";
 import { checkUploadedMediaPreview } from "./studio-uploaded-media-browser.js";
 
 const imagePrompt = "隔离工作台生成图片";
+const directorPreviewPrompt = "取景器生成验收";
+const compiledDirectorPreviewPrompt = directorPreviewPrompt + "\n\n【导演参数：景别:近景】";
 const draft = "重启后恢复创作草稿";
 const chatDraft = "重启后恢复未发对话";
 const chatReply = "隔离验收回复";
 const canvasTitle = "隔离工作台画布";
 const apiTimeout = 20_000;
+
+export async function verifyDirectorPreview(page: Page, readCanvas: () => Promise<Project>) {
+  const dialog = page.getByRole("dialog", { name: "导演镜头参数" });
+  const trigger = page.locator(".node-composer").getByRole("button", { name: /^导演参数/ });
+  const video = async () => (await readCanvas()).document.nodes.find(({ type }) => type === "video");
+  const openParameters = async () => {
+    await trigger.click();
+    await expect(dialog.getByRole("group", { name: "示例预览" })).toBeVisible();
+    await expect(dialog.getByRole("img", { name: "站台取景示意" })).toHaveJSProperty("naturalWidth", 832);
+  };
+  const select = async (field: string, value: string) => {
+    await dialog.getByRole("button", { name: `导演参数-${field}：不限定`, exact: true }).click();
+    await dialog.getByRole("option", { name: value, exact: true }).click();
+  };
+  await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("button", { name: "添加图片", exact: true }).click();
+  await openParameters();
+  await select("光影", "黄金时刻");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await openParameters();
+  await expect(dialog.getByRole("button", { name: "导演参数-光影：不限定" })).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭导演参数" }).click();
+
+  await page.getByRole("button", { name: "添加视频", exact: true }).click();
+  await openParameters();
+  await select("景别", "特写");
+  await dialog.getByRole("button", { name: "应用" }).click();
+  await expect.poll(async () => (await video())?.cinematography).toMatchObject({ shot_size: "特写" });
+
+  await expect(page.getByRole("button", { name: /镜头列表/ })).toHaveCount(0);
+  await openParameters();
+  await expect(dialog.getByRole("button", { name: "导演参数-景别：特写" })).toBeVisible();
+  await select("氛围", "复古胶片");
+  await dialog.getByRole("button", { name: "应用" }).click();
+  await expect(trigger).toBeFocused();
+  const applied = { shot_size: "特写", mood: "复古胶片" };
+  await expect.poll(async () => (await video())?.cinematography).toMatchObject(applied);
+  assert.ok((await readCanvas()).document.nodes
+    .filter(({ type }) => type === "image")
+    .every(({ cinematography }) => !cinematography?.lighting));
+
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await video())?.cinematography).toEqual({ shot_size: "特写" });
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(async () => (await video())?.cinematography).toMatchObject(applied);
+  const savedVideo = await video();
+  assert.ok(savedVideo);
+  await page.reload();
+  await page.locator(`.react-flow__node[data-id="${savedVideo.id}"]`).click();
+  await openParameters();
+  await expect(dialog.getByRole("button", { name: "导演参数-氛围：复古胶片" })).toBeVisible();
+  await dialog.getByRole("button", { name: "取消" }).click();
+}
 
 async function checkCreditHistoryRefresh(page: Page, state: StudioState) {
   const entries = Array.from({ length: 100 }, (_, index) => ({
@@ -1305,6 +1362,24 @@ export async function studioBrowser(
     );
     await dragPastImage(page);
     await expect(page.locator(".save-state")).toHaveText("已保存");
+    await verifyDirectorPreview(page, document);
+    await page.getByRole("button", { name: "添加图片", exact: true }).click();
+    const composer = page.getByRole("region", { name: "图片生成器" });
+    await composer.getByRole("button", { name: "导演参数", exact: true }).click();
+    const camera = page.getByRole("dialog", { name: "导演镜头参数" });
+    await camera.getByRole("button", { name: "导演参数-景别：不限定" }).click();
+    await camera.getByRole("option", { name: "近景", exact: true }).click();
+    await camera.getByRole("button", { name: "应用" }).click();
+    await composer.locator("textarea.composer-prompt").fill(directorPreviewPrompt);
+    const [receipt] = await Promise.all([
+      page.waitForResponse((res) => res.request().method() === "POST" && res.url().endsWith("/candidates")),
+      composer.getByRole("button", { name: "生成", exact: true }).click(),
+    ]);
+    assert.ok(receipt.ok(), await receipt.text());
+    const { ids } = await receipt.json() as { ids: number[] };
+    const shotRun = async () => (await read<{ runs: Job[] }>(canvasPath + "/runs", workspace)).runs.find(({ id }) => id === ids[0]);
+    await expect.poll(async () => (await shotRun())?.status, { timeout: apiTimeout }).toBe("done");
+    assert.equal((await shotRun())?.inputs?.prompt, compiledDirectorPreviewPrompt);
     await page.getByRole("link", { name: "返回工作台" }).click();
     await expect(page).toHaveURL(web + studio);
     await expect(page.locator("#prompt")).toHaveText(draft);
@@ -1424,7 +1499,7 @@ export async function studioBrowser(
           (await context.cookies()).find(({ name }) => name === "fm_session"),
           session,
         );
-        assert.deepEqual(providerPrompts, [imagePrompt]);
+        assert.deepEqual(providerPrompts, [imagePrompt, compiledDirectorPreviewPrompt]);
         assert.deepEqual(providerErrors, []);
         assert.deepEqual(errors, []);
         console.log(

@@ -136,14 +136,12 @@ import {
   matchViewportFocusShortcut,
   isCanvasComposerOpen,
   hasCanvasSelectionToolbar,
-  resolveCinePopoverPlacement,
   resolveNextShotContinuation,
   resolveCanvasWorkspaceTop,
   linkedValue,
   type CanvasClipboard,
   type CanvasNode,
   type Doc,
-  type CinematographySpec,
   type Kind,
   type Project,
   type Job,
@@ -633,72 +631,6 @@ function ZoomField({apply}:{apply:(zoom:number)=>void}) {
 const ZoomCheck = memo(function ZoomCheck({ target }: { target: number }) {
   const { zoom } = useViewport();
   return Math.abs(zoom - target) < 0.01 ? <Check size={14} /> : null;
-});
-
-const FloatingCinematographyPopover = memo(function FloatingCinematographyPopover({
-  anchorNode,
-  panelHeight,
-  windowSize,
-  headerBottom,
-  mediaPanelRef,
-  value,
-  onChange,
-  onClose,
-}: {
-  anchorNode: Pick<CanvasNode, "x" | "y" | "width" | "height" | "type">;
-  panelHeight: number;
-  windowSize: { w: number; h: number };
-  headerBottom: number;
-  mediaPanelRef: React.RefObject<HTMLElement | null>;
-  value?: CinematographySpec | null;
-  onChange: (next: CinematographySpec | null) => void;
-  onClose: () => void;
-}) {
-  const viewport = useViewport();
-  const computedComposer = computeOverlayPositions({
-    viewport,
-    windowSize,
-    node: anchorNode,
-    panelHeight,
-  }).composer;
-  const rect = mediaPanelRef.current?.getBoundingClientRect();
-  const composerLeft = computedComposer?.left ?? rect?.left ?? 76;
-  const composerTop = computedComposer?.top ?? rect?.top;
-  const composerWidth = rect && rect.width > 0 ? rect.width : 520;
-  const composerHeight = rect && rect.height > 0 ? rect.height : panelHeight;
-  const placement = resolveCinePopoverPlacement({
-    composerLeft,
-    composerTop,
-    composerWidth,
-    composerHeight,
-    windowWidth: windowSize.w,
-    windowHeight: windowSize.h,
-    headerBottom,
-  });
-  const popoverStyle: React.CSSProperties =
-    windowSize.w <= 760
-      ? {}
-      : placement.side === "viewport"
-        ? {
-            top: placement.fixedTop,
-            right: placement.fixedRight,
-            maxHeight: placement.maxHeight,
-          }
-        : {
-            maxHeight: placement.maxHeight,
-          };
-  return (
-    <CinematographyPanel
-      compact
-      floating
-      side={placement.side}
-      verticalAlign={placement.verticalAlign}
-      style={popoverStyle}
-      value={value}
-      onChange={onChange}
-      onClose={onClose}
-    />
-  );
 });
 
 type ContextValue = {
@@ -5423,8 +5355,12 @@ export function CanvasWorkspace({
                     "fm-ui-chip" +
                     (showCinePanel || activeCineCount > 0 ? " active" : "")
                   }
+                  aria-haspopup="dialog"
                   aria-expanded={showCinePanel}
-                  onClick={() => setShowCinePanel((v) => !v)}
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    setShowCinePanel(true);
+                  }}
                 >
                   <Clapperboard size={14} />
                   <span>导演参数</span>
@@ -5453,12 +5389,8 @@ export function CanvasWorkspace({
             );
           })()}
           {showCinePanel && (
-            <FloatingCinematographyPopover
-              anchorNode={single}
-              panelHeight={panelHeight}
-              windowSize={windowSize}
-              headerBottom={workspaceTop}
-              mediaPanelRef={mediaPanelRef}
+            <CinematographyPanel
+              key={single.id}
               value={single.cinematography}
               onChange={(cinematography) => edit(single.id, { cinematography })}
               onClose={() => setShowCinePanel(false)}

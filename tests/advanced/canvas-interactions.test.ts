@@ -13,7 +13,6 @@ import {
   matchViewportFocusShortcut,
   newNode,
   nextContextSelection,
-  resolveCinePopoverSide,
   resolveFocusTargets,
   resolveHistoryModalState,
   resolvePasteOffset,
@@ -625,107 +624,6 @@ test("CanvasWorkspace merges multi-select toolbars, auto-hides empty proposal do
   assert.doesNotMatch(workspaceSource, /["']MiniMax H3["']/);
 });
 
-test("resolveCinePopoverSide bounds floating CinematographyPanel within unobstructed canvas viewport across right, left, and top placements", () => {
-  // Roomy center in Canvas View -> fits cleanly on the right (460 + 520 + 352 = 1332 <= 1428)
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 460,
-      composerWidth: 520,
-      windowWidth: 1440,
-      agentDock: false,
-    }),
-    "right",
-  );
-
-  // Right-edge node in Canvas View -> right would clip (896 + 520 + 352 = 1768 > 1428), left fits (896 - 352 = 544 >= 76)
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 896,
-      composerWidth: 520,
-      windowWidth: 1440,
-      agentDock: false,
-    }),
-    "left",
-  );
-
-  // Left-edge node in the docked assistant -> right clips into docked assistant (76 + 520 + 352 = 948 > 908)
-  // AND left would clip offscreen at x = -276px (76 - 352 = -276 < 76) -> falls back to "top"
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 76,
-      composerWidth: 520,
-      windowWidth: 1440,
-      agentDockedWidth: 520,
-      agentDock: false,
-    }),
-    "top",
-  );
-
-  // the docked assistant with composer shifted right enough for left placement (440 - 352 = 88 >= 76)
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 440,
-      composerWidth: 520,
-      windowWidth: 1440,
-      agentDockedWidth: 520,
-      agentDock: false,
-    }),
-    "left",
-  );
-
-  // Wide 1920px the docked assistant with left-side node -> right fits cleanly before docked assistant (100 + 520 + 352 = 972 <= 1388)
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 100,
-      composerWidth: 520,
-      windowWidth: 1920,
-      agentDockedWidth: 520,
-      agentDock: false,
-    }),
-    "right",
-  );
-
-  // Agent dock open in Canvas View reduces rightLimit (1440 - 400 - 12 = 1028), flipping center composer to "left"
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 460,
-      composerWidth: 520,
-      windowWidth: 1440,
-      agentDock: true,
-    }),
-    "left",
-  );
-
-  // Exact boundary checks for rightLimit and leftLimit = 76
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 556,
-      composerWidth: 520,
-      windowWidth: 1440,
-      dockedWidth: 0,
-    }),
-    "right", // 556 + 520 + 352 === 1428 === 1440 - 12
-  );
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 428,
-      composerWidth: 520,
-      windowWidth: 1024,
-      dockedWidth: 0,
-    }),
-    "left", // right fails (1300 > 1012), left hits exact 428 - 352 === 76
-  );
-  assert.equal(
-    resolveCinePopoverSide({
-      composerLeft: 427,
-      composerWidth: 520,
-      windowWidth: 1024,
-      dockedWidth: 0,
-    }),
-    "top", // 427 - 352 = 75 < 76 -> "top"
-  );
-});
-
 test("PR #223 Item 4: resolveNextShotVideoModel avoids text-only video models like flow:veo-3.1-lite-4s-landscape and hides first-frame action when no model accepts a single image", async () => {
   const typesMod = (await import("../../apps/web/canvas-editor/types.js")) as Record<
     string,
@@ -918,74 +816,10 @@ test("PR #223 Item 4: resolveNextShotVideoModel avoids text-only video models li
 
 });
 
-test("PR #223 Item 5: resolveCinePopoverPlacement considers both horizontal and vertical clearance across the docked assistant top-composer, short viewports, and 760-960px widths", async () => {
-  const typesMod = (await import("../../apps/web/canvas-editor/types.js")) as Record<
-    string,
-    any
-  >;
-  assert.equal(typeof typesMod.resolveCinePopoverPlacement, "function");
-
-  // 1. the docked assistant where composer sits near the top (composerTop = 96, height = 240, window 1280x820):
-  // Neither right nor left fits, AND above only has 14px -> MUST place below ("bottom") instead of clipping off the top!
-  const splitTop = typesMod.resolveCinePopoverPlacement({
-    composerLeft: 96,
-    composerTop: 96,
-    composerWidth: 520,
-    composerHeight: 240,
-    windowWidth: 1280,
-    windowHeight: 820,
-    agentDockedWidth: 520,
-    agentDock: false,
-  });
-  assert.equal(splitTop.side, "bottom");
-  assert.ok(splitTop.maxHeight >= 220 && splitTop.maxHeight <= 360);
-
-  // 2. Short viewport (e.g. 1024x480 in the docked assistant) where neither right, left, top, nor bottom has >= 200px around a middle composer:
-  // Uses viewport-clamped placement so header + close button stay 100% inside [safeTop, safeBottom]
-  const shortViewport = typesMod.resolveCinePopoverPlacement({
-    composerLeft: 88,
-    composerTop: 140,
-    composerWidth: 520,
-    composerHeight: 220,
-    windowWidth: 1024,
-    windowHeight: 480,
-    headerBottom: 60,
-    agentDockedWidth: 520,
-    agentDock: false,
-  });
-  assert.equal(shortViewport.side, "viewport");
-  assert.ok(shortViewport.fixedTop >= 68);
-  assert.ok(shortViewport.fixedTop + shortViewport.maxHeight <= 480 - 12);
-
-  // 3. 760-960px tablet width (e.g. 840x800): CSS must align mobile drawer breakpoint to 760px, not 960px
-  const tablet = typesMod.resolveCinePopoverPlacement({
-    composerLeft: 120,
-    composerTop: 420,
-    composerWidth: 500,
-    composerHeight: 240,
-    windowWidth: 840,
-    windowHeight: 800,
-    agentDock: false,
-  });
-  assert.equal(tablet.side, "top");
-  assert.ok(tablet.maxHeight >= 220);
-
-  const overridesCss = await readFile(
-    join(process.cwd(), "apps/web/canvas-editor/canvas-overrides.css"),
-    "utf8",
-  );
-  assert.doesNotMatch(
-    overridesCss,
-    /@media\s*\(max-width:\s*960px\)\s*\{\s*\.fm-cine-popover/,
-  );
-  assert.match(
-    overridesCss,
-    /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.fm-cine-popover/,
-  );
-
-  // Round 2 Item 5: resolveOptionMenuFloatingRect bounds OptionSelect listbox inside viewport without clipping on .fm-cine-popover overflow
+test("resolveOptionMenuFloatingRect keeps OptionSelect listboxes within the viewport", async () => {
+  const typesMod = await import("../../apps/web/canvas-editor/types.js");
   assert.equal(typeof typesMod.resolveOptionMenuFloatingRect, "function");
-  // Upward menu ("光影" / "镜头" / "氛围") in floating CinematographyPanel on 1440x900 desktop stays fully within [safeTop, trigger.top - 5]
+  // Upward menu ("光影" / "镜头" / "氛围") in the director panel on 1440x900 desktop stays fully within [safeTop, trigger.top - 5]
   const upwardDesktop = typesMod.resolveOptionMenuFloatingRect({
     triggerRect: { top: 680, bottom: 714, left: 260, width: 150 },
     windowWidth: 1440,
