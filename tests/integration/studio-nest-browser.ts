@@ -13,6 +13,7 @@ import { one } from "@fumiao/platform/db.js";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { imagesText } from "@fumiao/plugin-images/text.js";
 import type { studioPayment } from "./studio-nest-payment.js";
+import { openStudioChat } from "./studio-chat-navigation.js";
 import { verifyChatSettingsRetry } from "./studio-chat-settings.js";
 import {
   assertStudio,
@@ -1144,7 +1145,7 @@ export async function studioBrowser(
     const { id: canvasId } = await canvas.json();
     const canvasPath = "/api/canvases/" + canvasId;
     const document = () => read<Project>(canvasPath, workspace);
-    await nav("chat");
+    await openStudioChat(page);
     const edit = page.getByRole("textbox", { name: "发送消息" });
     await page.locator("button.fm-chat-new").click();
     const failedDraft = "首次发送失败后仍保留的草稿";
@@ -1170,7 +1171,7 @@ export async function studioBrowser(
       await page.unroute(failedMessagePath);
     }
     await page.reload();
-    await nav("chat");
+    await expect(edit).toBeVisible();
     await page.locator("button.fm-chat-new").click();
     await page
       .locator(`[data-conversation="${failedConversationId}"] .fm-chat-conversation-open`)
@@ -1195,7 +1196,7 @@ export async function studioBrowser(
     assert.equal(other.status(), 200, await other.text());
     const { conversation: otherConversation } = await other.json();
     await nav("home");
-    await nav("chat");
+    await openStudioChat(page);
     const selectConversation = async (id: string) => {
       const row = page.locator(
         `[data-conversation="${id}"] .fm-chat-conversation-open`,
@@ -1403,7 +1404,7 @@ export async function studioBrowser(
       async verifyRestarted(platform: Platform) {
         await page.reload();
         await expect(page.locator("#prompt")).toHaveText(draft);
-        await nav("chat");
+        await openStudioChat(page);
         await expect(edit).toHaveValue(chatDraft);
         await expect(assistant.locator(".fm-chat-prose")).toHaveText(chatReply);
         const after = await state();

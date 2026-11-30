@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 const origin = process.env.STUDIO_ORIGIN!;
 assert.ok(origin && process.env.STUDIO_USER && process.env.STUDIO_PASSWORD,
@@ -19,7 +20,7 @@ try {
   const created = await context.request.post("/api/chats", { headers, data: { model: "deepseek-flash" } });
   assert.equal(created.status(), 200);
   const { conversation } = await created.json();
-  await page.locator('nav [data-nav="chat"]').click();
+  await openStudioChat(page);
   const row = page.locator(`[data-conversation="${conversation.id}"]`);
   await expect(row).toBeVisible();
   let release!: () => void;

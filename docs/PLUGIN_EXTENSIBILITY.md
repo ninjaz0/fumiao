@@ -194,7 +194,7 @@ QuickJS 沿用现有限制（16 MB 内存、100 ms、2 MB 输出），无网络�
 
 ## 工作区导入器
 
-包可在 `contributes.importers` 中声明最多 16 个入口。每个入口有包内唯一的 `id`、显示名称 `title`、输入框名称 `inputLabel`、可选的 `placeholder` 和入口程序。设置 `target: "assets"` 会在资产库提供按钮，`target: "canvas"` 会在画布列表提供按钮。`audience` 默认是 `admin`，设置成 `member` 后当前工作区成员也可调用。管理员在安装预览中可以核对写入类型、受众与申请的 HTTPS 源。
+包可在 `contributes.importers` 中声明最多 16 个入口。每个入口有包内唯一的 `id`、显示名称 `title`、输入框名称 `inputLabel`、可选的 `placeholder` 和入口程序。设置 `target: "assets"` 会在资产库提供按钮。`audience` 默认是 `admin`，设置成 `member` 后当前工作区成员也可调用。管理员在安装预览中可以核对写入类型、受众与申请的 HTTPS 源。旧包的 `target: "canvas"` 声明可随包加载，新请求返回 HTTP 410，旧回执可按原请求重试读取。
 
 程序入口为 `plan({source}, host)`。输入最多 65,536 个字符。插件可解析输入文本，也可用 `host.http.fetch` 向获准的公网 HTTPS 源发起 GET。素材包必须申请 `http` 并声明 `http.origins`。返回值使用 `importPlanSchema`，例如下面的素材清单。
 
@@ -205,6 +205,6 @@ QuickJS 沿用现有限制（16 MB 内存、100 ms、2 MB 输出），无网络�
 }
 ```
 
-项目返回 `{target:"canvas", assets, canvas:{title,nodes,edges,shots}}`。图片节点可用 `image` 指向本次清单的图片键，生成参考素材用 `references` 引用清单中的键。宿主将这些键替换为本工作区的新素材 ID，校验节点、连线与分镜，并创建一幅新画布。每次可导入 8 个文件，图片原文件最多 16 MiB，整批输入和转换后的输出各最多 64 MiB。宿主下载并解码实际内容，音视频遵循参考素材的转码与时长规则。
+每次可导入 8 个文件，图片原文件最多 16 MiB，整批输入和转换后的输出各最多 64 MiB。宿主下载并解码实际内容，音视频遵循参考素材的转码与时长规则。
 
-`POST /api/plugins/:plugin/importers/:id` 接受 `version`、随机 UUID `requestId` 和 `source`。客户端携带 `X-Workspace-Id`。同一操作者在同一工作区重试相同请求可取回原结果，复用编号且更改输入会得到 409。提交前再次校验工作区权限和启用版本。素材、画布、成功回执共同提交，失败的批次不会出现在资产库或画布列表。
+`POST /api/plugins/:plugin/importers/:id` 接受 `version`、随机 UUID `requestId` 和 `source`。客户端携带 `X-Workspace-Id`。同一操作者在同一工作区重试相同请求可取回原结果，复用编号且更改输入会得到 409。提交前再次校验工作区权限和启用版本。素材和成功回执共同提交，失败的批次不会出现在资产库。

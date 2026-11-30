@@ -25,6 +25,7 @@ import {
   type DialogContent,
 } from "./AssetDialog";
 import { PluginImport } from "./PluginImport";
+import { ToolCatalog } from "./ToolCatalog";
 import { Library, isOwner, useLibrary, type LibraryFilter } from "./Library";
 import { deleteAssetPrompt } from "./media-metadata";
 import type {
@@ -110,7 +111,7 @@ import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
 
-type Page = Exclude<Destination, "canvas"> | "settings";
+type Page = Exclude<Destination, "canvas"> | "settings" | "chat";
 type Detail = { job: number } | { image: string };
 type StudioMenu = Menu | ComposerMenu;
 const stateReadTimeout = 20_000;
@@ -294,7 +295,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     } else {
       const requested = url.searchParams.get("page");
       const entry = active.current?.studio_pages?.find(p => p.key === requested);
-      if (entry) setPage(entry.key);
+      if (requested === "tools" || requested === "chat") setPage(requested);
+      else if (entry) setPage(entry.key);
       return;
     }
     setPage("settings");
@@ -715,7 +717,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     openCanvas(event.currentTarget.pathname);
   }
 
-  function navigate(destination: Destination | "settings") {
+  function navigate(destination: Page | "canvas") {
     const space = active.current;
     if (!space || leaving.current) return;
     // Closing the phone drawer returns focus to its opener for keyboard users,
@@ -742,9 +744,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (destination === "library") library.redrawLibrary();
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
-    if (destination.startsWith("plugin:") || page.startsWith("plugin:")) {
+    const hasPageParam = (value: Page) =>
+      value === "tools" || value === "chat" || value.startsWith("plugin:");
+    if (hasPageParam(destination) || hasPageParam(page)) {
       const url = new URL(location.href);
-      if (destination.startsWith("plugin:"))
+      if (hasPageParam(destination))
         url.searchParams.set("page", destination);
       else url.searchParams.delete("page");
       history.replaceState(history.state, "", url);
@@ -1810,6 +1814,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     </ComposerDock>
   );
   const favorite = (key: string, saved: boolean) => saveFavorites([key], saved);
+  const navigationPage = page === "chat" ? "tools" : page;
 
   if (expired) return <Auth loadingLogo={loadingLogo} expired />;
   return (
@@ -1822,7 +1827,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           >
             <Sidebar
               state={state}
-              page={page}
+              page={navigationPage}
               collapsed={collapsed}
               menu={menuShown && menu && !isComposerMenu(menu) ? menu : null}
               accountOpened={accountOpened}
@@ -1906,6 +1911,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       </div>
                     </section>
                   </div>
+                ) : page === "tools" ? (
+                  <ToolCatalog openChat={() => navigate("chat")} />
                 ) : page === "chat" ? (
                   <div id="chat-root">
                     <ChatWorkspace
@@ -1979,7 +1986,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       <PluginImport
                         key={state.workspace_id}
                         entries={state.plugin_importers}
-                        target="assets"
                         workspace={String(state.workspace_id)}
                         onImported={async ({ assets }) => {
                           const tabs = {
@@ -2044,7 +2050,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             </div>
             {narrowScreen && (
               <MobileTabBar
-                page={page}
+                page={navigationPage}
                 hidden={!!detail || keyboardOpen || !!referencePicking || composerExpanded}
                 inert={mobileDrawerOpen}
                 navigate={navigate}

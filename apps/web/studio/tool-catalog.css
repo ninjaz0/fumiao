@@ -1,0 +1,106 @@
+.tool-catalog {
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: clamp(36px, 5vw, 76px) clamp(24px, 5vw, 64px) 64px;
+}
+
+.tool-catalog h1 {
+  margin: 0 0 clamp(24px, 4vw, 40px);
+  font-size: clamp(28px, 3.5vw, 44px);
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.tool-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 360px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: start;
+  transition:
+    border-color var(--motion-feedback) var(--motion-ease),
+    box-shadow var(--motion-feedback) var(--motion-ease);
+}
+
+.tool-card-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+  background: var(--hover);
+  object-fit: cover;
+}
+
+.tool-card-info {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+}
+
+.tool-card-icon {
+  display: grid;
+  flex: 0 0 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--hover);
+}
+
+.tool-card-icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.tool-card-copy {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tool-card-copy strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.tool-card-copy > span {
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.tool-card-arrow {
+  display: flex;
+  flex: none;
+  color: var(--secondary);
+  transform: rotate(180deg);
+}
+
+.tool-card-arrow .icon {
+  width: 16px;
+  height: 16px;
+}
+
+@media (hover: hover) {
+  .tool-card:hover {
+    border-color: var(--focus);
+    box-shadow: 0 6px 24px rgb(0 0 0 / 8%);
+  }
+}
+
+.tool-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+@media (max-width: 760px) {
+  .tool-catalog {
+    padding: 28px var(--mobile-gutter) 36px;
+  }
+}
