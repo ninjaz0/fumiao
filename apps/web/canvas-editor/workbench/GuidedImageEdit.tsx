@@ -132,7 +132,9 @@ export function GuidedImageEdit({
   );
   const ow = Math.max(1, Math.round(width * cap)),
     oh = Math.max(1, Math.round(height * cap));
-  const generation = useImageEditGeneration(studio, models, media, ow, oh, Boolean(source && (brush || expand)));
+  const fullWidth = Math.round(width), fullHeight = Math.round(height);
+  const expandOverLimit = expand && preserveRepaintSize && fullWidth * fullHeight > referenceImagePixelLimit;
+  const generation = useImageEditGeneration(studio, models, media, ow, oh, Boolean(source && (brush || expand) && !expandOverLimit));
   const { model, authorization } = generation;
   const submittingPaid = Boolean((brush || expand) && model);
   const submitLabel = submittingPaid
@@ -141,18 +143,18 @@ export function GuidedImageEdit({
       ? "创建生成节点"
       : "保存到画布";
   const fit = expand ? 1 : width / sw;
-  function render(canvasWidth: number, canvasHeight: number, preview: boolean) {
+  function render(canvasWidth: number, canvasHeight: number, preview: boolean, originalPixels = false) {
     const cv = createCanvas(canvasWidth, canvasHeight),
       ctx = cv.getContext("2d")!;
     if (!source) return cv;
-    const k = cv.width / width,
+    const k = originalPixels ? 1 : cv.width / width,
       iw = sw * fit * k,
       ih = sh * fit * k,
       x = (cv.width - iw) * anchor.x,
       y = (cv.height - ih) * anchor.y;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(source, x, y, iw, ih);
+    ctx.drawImage(source, originalPixels ? Math.round(x) : x, originalPixels ? Math.round(y) : y, iw, ih);
     if (brush) {
       const overlay = createCanvas(cv.width, cv.height);
       drawGuidance(overlay, strokes, preview);
@@ -238,6 +240,7 @@ export function GuidedImageEdit({
     if (
       !source ||
       lock.current ||
+      expandOverLimit ||
       (submittingPaid && !authorization)
     )
       return;
@@ -263,13 +266,14 @@ export function GuidedImageEdit({
               ? "依据修改要求重绘透明选区，保留其他区域的原始细节。"
               : "按照修改要求调整整张参考图。"
             : "";
+      const nativeSize = ow === fullWidth && oh === fullHeight;
       const file = tool !== "智能改图" || paint || prepareReference
-        ? new File([await png(render(ow, oh, false))], title + " · 编辑模板.png", { type: "image/png" })
+        ? new File([await png(render(ow, oh, false, expand && nativeSize))], title + " · 编辑模板.png", { type: "image/png" })
         : undefined;
       // The provider sees only the compact template. Keep a second masked image for local composition.
-      const fullSizeTemplate = preserveRepaintSize && paint &&
-        (ow !== sw || oh !== sh) && sw * sh <= referenceImagePixelLimit
-        ? new File([await png(render(sw, sh, false))], title + " · 原尺寸重绘模板.png", { type: "image/png" })
+      const fullSizeTemplate = preserveRepaintSize && (paint || expand) &&
+        !nativeSize && fullWidth * fullHeight <= referenceImagePixelLimit
+        ? new File([await png(render(fullWidth, fullHeight, false, true))], title + " · 原尺寸重绘模板.png", { type: "image/png" })
         : undefined;
       await save({
         model: model || undefined,
@@ -495,7 +499,9 @@ export function GuidedImageEdit({
           ))}
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {(expandOverLimit || error) && (
+        <p role="alert">{expandOverLimit ? "扩图结果超过 3200 万像素，请减小扩图范围。" : error}</p>
+      )}
       <div className="dialog-actions wb-guided-prompt">
         {(brush || expand) && (
           <textarea
@@ -535,13 +541,15 @@ export function GuidedImageEdit({
           </select>
         ) : generation.native ? <span className="wb-native-resolution" aria-label="分辨率：原生">原生</span> : null)}
         <span className="wb-guided-size" aria-live="polite">
-          {submittingPaid ? generation.cost : source && ow + " × " + oh}
+          {submittingPaid && !expandOverLimit ? generation.cost :
+            source && (expand ? fullWidth + " × " + fullHeight : ow + " × " + oh)}
         </span>
         <button
           className="primary"
           disabled={
             !source ||
             busy ||
+            expandOverLimit ||
             (submittingPaid && !authorization) ||
             (tool === "消除笔" &&
               !strokes.some((mark) => mark.mode !== "橡皮擦")) ||

@@ -337,12 +337,13 @@ export default function FusionEditor({
     setLayerEdit(null);
   }
   async function smartEdit(target: LayerEdit, prepared: PreparedImage) {
-    if (!alive.current || activeEdit.current !== target) return;
+    const isCurrent = () => alive.current && activeEdit.current === target;
+    if (!isCurrent()) return;
     if (!live.current.items?.some(i => i.id === target.item.id && i.media === target.item.media))
       throw new Error("图层已更改，请重新编辑");
     if (!prepared.file) throw new Error("未能生成图层参考图");
-    await onGenerate({ ...prepared, label: "智能改图" }, () => alive.current && activeEdit.current === target);
-    if (alive.current) setLayerEdit(null);
+    await onGenerate({ ...prepared, label: "智能改图" }, isCurrent);
+    if (isCurrent()) setLayerEdit(null);
   }
   function keyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.defaultPrevented || e.nativeEvent.isComposing || editing || picking) return;

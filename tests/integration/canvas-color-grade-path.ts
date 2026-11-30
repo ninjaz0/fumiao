@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import sharp from "sharp";
 import {
   newNode,
@@ -222,6 +222,36 @@ export async function verifyLargeImageEdits(
     assert.deepEqual([header.readUInt32BE(16), header.readUInt32BE(20)], dimensions);
     return Number(response.headers()["content-range"]?.split("/")[1]);
   };
+  const applyRepaint = async (guide: CanvasNode, modelOutput: string) => {
+    const project = await read();
+    const target = project.document.edges.find(edge => edge.source === guide.id)!.target;
+    const attached = await api.put(path + "/document", {
+      headers,
+      data: {
+        title: project.title,
+        expected_revision: project.revision,
+        document: {
+          ...project.document,
+          nodes: project.document.nodes.map(node => node.id === target
+            ? { ...node, media_id: modelOutput, use_media: true }
+            : node),
+        },
+      },
+    });
+    assert.equal(attached.status(), 200, await attached.text());
+    await page.reload();
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Shift+1");
+    await page.locator(`[data-id="${target}"]`).click({ button: "right", position: { x: 25, y: 20 } });
+    await page.locator(".wb-context-media summary").click();
+    const composite = waitForUpload();
+    await page.getByRole("button", { name: "应用重绘结果", exact: true }).click();
+    const applied = await composite;
+    assert.equal(applied.status(), 200);
+    assert.equal(new URL(applied.url()).searchParams.get("kind"), "canvas-png");
+    await expect.poll(async () => (await linkedImage(target))?.media_id).toBeTruthy();
+    return (await linkedImage(target))!.media_id!;
+  };
   const upload = waitForUpload();
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
   const response = await upload;
@@ -246,9 +276,7 @@ export async function verifyLargeImageEdits(
   await eraser.getByRole("button", { name: "创建生成节点" }).click();
   await expect(eraser).toHaveCount(0, { timeout: 60000 });
   await expect.poll(async () => (await read()).document.nodes.some((node) => node.edit_template)).toBe(true);
-  const current = await read();
-  const guide = current.document.nodes.find((node) => node.edit_template)!;
-  const target = current.document.edges.find((edge) => edge.source === guide.id)!.target;
+  const guide = (await read()).document.nodes.find(node => node.edit_template)!;
   await verifyPng(guide.media_id!, [4096, 2731]);
   assert.equal(guide.repaint_template?.reference_id, guide.media_id);
   await verifyPng(guide.repaint_template!.full_size_id);
@@ -256,32 +284,7 @@ export async function verifyLargeImageEdits(
   const modelImage = await api.post("/api/assets", { headers: { ...headers, "Content-Type": "image/png" }, data: color });
   assert.equal(modelImage.status(), 200);
   const modelOutput = await modelImage.json();
-  const attached = await api.put(path + "/document", {
-    headers,
-    data: {
-      title: current.title,
-      expected_revision: current.revision,
-      document: {
-        ...current.document,
-        nodes: current.document.nodes.map((node) => node.id === target
-          ? { ...node, media_id: modelOutput.id, use_media: true }
-          : node),
-      },
-    },
-  });
-  assert.equal(attached.status(), 200, await attached.text());
-  await page.reload();
-  await page.locator(".canvas-workspace").focus();
-  await page.keyboard.press("Shift+1");
-  await page.locator(`[data-id="${target}"]`).click({ button: "right", position: { x: 25, y: 20 } });
-  await page.locator(".wb-context-media summary").click();
-  const composite = waitForUpload();
-  await page.getByRole("button", { name: "应用重绘结果", exact: true }).click();
-  const applied = await composite;
-  assert.equal(applied.status(), 200);
-  assert.equal(new URL(applied.url()).searchParams.get("kind"), "canvas-png");
-  await expect.poll(async () => (await linkedImage(target))?.media_id).toBeTruthy();
-  const repainted = (await linkedImage(target))!.media_id!;
+  const repainted = await applyRepaint(guide, modelOutput.id);
   assert.ok(await verifyPng(repainted) > 16 * 1024 * 1024);
   const [original, output] = await page.evaluate(async (ids) => Promise.all(ids.map(async (id) => {
     const image = new Image();
@@ -304,6 +307,46 @@ export async function verifyLargeImageEdits(
     await page.locator('[data-id="large-grade"] img').first().click({ position: { x: 20, y: 20 } });
   };
   await selectPhoto();
+  await toolbar.getByRole("button", { name: "扩图", exact: true }).click();
+  const expand = page.getByRole("dialog", { name: "扩图", exact: true });
+  await expect(expand.getByLabel("图片预览")).toHaveJSProperty("width", 850);
+  if (await expand.getByLabel("编辑模型").count()) await expand.getByLabel("编辑模型").selectOption("");
+  await expand.getByLabel("扩图倍率").selectOption("1.2");
+  await expect(expand.getByRole("alert")).toHaveText(/超过 3200 万像素，请减小扩图范围/);
+  const createExpansion = expand.getByRole("button", { name: "创建生成节点" });
+  await expect(createExpansion).toBeDisabled();
+  await expand.getByRole("button", { name: "自定义", exact: true }).click();
+  await expand.getByRole("spinbutton", { name: "宽度倍率" }).fill("1");
+  await expect(expand.getByRole("alert")).toHaveCount(0);
+  await createExpansion.click();
+  await expect(expand).toHaveCount(0, { timeout: 60000 });
+  const outpaintGuide = async () => (await read()).document.nodes.find(node => node.edit_template && node.id !== guide.id);
+  await expect.poll(outpaintGuide).toBeTruthy();
+  const padded = (await outpaintGuide())!;
+  await verifyPng(padded.media_id!, [4096, 3277]);
+  assert.equal(padded.repaint_template?.reference_id, padded.media_id);
+  await verifyPng(padded.repaint_template!.full_size_id, [6000, 4800]);
+  const expanded = await applyRepaint(padded, modelOutput.id);
+  assert.ok(await verifyPng(expanded, [6000, 4800]) > 16 * 1024 * 1024);
+  const [sourcePixels, paddedPixels] = await page.evaluate(async (images) =>
+    Promise.all(images.map(async ({ id, top }) => {
+      const image = new Image();
+      image.src = "/media/" + id;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 16;
+      canvas.height = 2;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 16, top, 16, 1, 0, 0, 16, 1);
+      ctx.drawImage(image, 16, 8, 16, 1, 0, 1, 16, 1);
+      return [...ctx.getImageData(0, 0, 16, 2).data];
+    })), [{ id: asset.id, top: 8 }, { id: expanded, top: 408 }],
+  );
+  assert.deepEqual(paddedPixels.slice(0, 64), sourcePixels.slice(0, 64));
+  assert.deepEqual(paddedPixels.slice(64, 68), [21, 174, 128, 255]);
+  console.log("PASS outpaint over 32 MP prompts for a smaller range, then keeps source pixels in a 6000×4800 result and uses the compact model template");
+
+  await selectPhoto();
   await toolbar.getByRole("button", { name: "更多工具", exact: true }).click();
   await toolbar.getByRole("button", { name: "多图融合", exact: true }).click();
   const fusion = page.getByRole("dialog", { name: "多图融合", exact: true });
@@ -317,11 +360,50 @@ export async function verifyLargeImageEdits(
     await preview.click({ position: { x: bounds.width * 0.25, y: bounds.height * 0.35 } });
   };
   await selectLayer();
-  await layerTools.getByRole("button", { name: "智能改图", exact: true }).click();
   const smart = page.getByRole("dialog", { name: "智能改图", exact: true });
-  await expect(smart.getByLabel("涂抹修改区域")).toHaveJSProperty("width", 850);
-  if (await smart.getByLabel("编辑模型").count()) await smart.getByLabel("编辑模型").selectOption("");
-  await smart.getByRole("textbox", { name: "描述你想如何调整图片" }).fill("保留画面构图并调整色调");
+  const openSmartEdit = async () => {
+    await layerTools.getByRole("button", { name: "智能改图", exact: true }).click();
+    await expect(smart.getByLabel("涂抹修改区域")).toHaveJSProperty("width", 850);
+    if (await smart.getByLabel("编辑模型").count()) await smart.getByLabel("编辑模型").selectOption("");
+    await smart.getByRole("textbox", { name: "描述你想如何调整图片" }).fill("保留画面构图并调整色调");
+  };
+  await openSmartEdit();
+  const crop = page.getByRole("dialog", { name: "裁剪", exact: true });
+  const uploads = "**/api/assets*";
+  let resumeUpload!: () => void;
+  let accepted = false;
+  const holdUpload = new Promise<void>((resolve) => { resumeUpload = resolve; });
+  const holdReference = async (route: Route) => {
+    if (route.request().method() !== "POST" ||
+        new URL(route.request().url()).searchParams.get("kind") !== "fusion-png") return route.fallback();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    accepted = true;
+    await holdUpload;
+    await route.fulfill({ response });
+  };
+  await page.route(uploads, holdReference);
+  try {
+    await smart.getByRole("button", { name: "创建生成节点" }).click();
+    await expect.poll(() => accepted, { timeout: 60000 }).toBe(true);
+    await smart.getByRole("button", { name: "关闭图层编辑工具", exact: true }).click();
+    await layerTools.getByRole("button", { name: "裁剪", exact: true }).click();
+    const late = waitForUpload();
+    resumeUpload();
+    const response = await late;
+    assert.equal(response.status(), 200);
+    await response.finished();
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect(crop).toBeVisible();
+    assert.ok(!(await read()).document.nodes.some(node => node.title === "图层编辑参考图"));
+    await crop.getByRole("button", { name: "关闭图层编辑工具", exact: true }).click();
+  } finally {
+    resumeUpload();
+    await page.unroute(uploads, holdReference);
+  }
+  await openSmartEdit();
   const [reference] = await Promise.all([waitForUpload(), smart.getByRole("button", { name: "创建生成节点" }).click()]);
   assert.equal(reference.status(), 200);
   await expect(fusion).toHaveCount(0, { timeout: 60000 });
@@ -336,7 +418,6 @@ export async function verifyLargeImageEdits(
   await page.locator(`[data-id="${boardId}"]`).getByRole("button", { name: "打开图层编辑" }).click();
   await selectLayer();
   await layerTools.getByRole("button", { name: "裁剪", exact: true }).click();
-  const crop = page.getByRole("dialog", { name: "裁剪", exact: true });
   const editPreview = crop.getByLabel("编辑预览");
   await expect(editPreview).toBeVisible();
   const region = (await editPreview.boundingBox())!;
