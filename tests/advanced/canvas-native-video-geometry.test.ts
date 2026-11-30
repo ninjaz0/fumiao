@@ -77,12 +77,12 @@ test("video trim requires a video frame when the audio track sets the container 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const storage = new DiskStorage(dir);
   const signal = new AbortController().signal;
-  async function fixture(key: string, format: string, delay = 0) {
+  async function fixture(key: string, format: string, { videoDelay = 0, audioDelay = 0, videoLength = 1 } = {}) {
     const path = join(dir, key);
     execFileSync("ffmpeg", [
-      "-v", "error", "-nostdin", "-itsoffset", String(delay),
-      "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=1",
-      "-f", "lavfi", "-i", "sine=duration=4",
+      "-v", "error", "-nostdin", "-itsoffset", String(videoDelay),
+      "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=" + videoLength,
+      "-itsoffset", String(audioDelay), "-f", "lavfi", "-i", "sine=duration=" + (4 - audioDelay),
       "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
       "-f", format, path,
     ]);
@@ -91,7 +91,7 @@ test("video trim requires a video frame when the audio track sets the container 
   const mp4 = await fixture("audio-tail-mp4", "mp4");
   const mkv = await fixture("audio-tail-mkv", "matroska");
   const probe = (path: string) => JSON.parse(execFileSync("ffprobe", [
-    "-v", "error", "-show_entries", "stream=codec_type,duration,nb_frames:format=duration",
+    "-v", "error", "-show_entries", "stream=codec_type,start_time,duration,nb_frames:format=duration",
     "-of", "json", path,
   ], { encoding: "utf8" }));
   assert.equal(probe(join(dir, mkv.object_key)).streams[0].duration, undefined);
@@ -108,7 +108,9 @@ test("video trim requires a video frame when the audio track sets the container 
     assert.equal(mime, "audio/wav");
     assert.equal(Number(probe(path).format.duration), 1);
   });
-  const delayed = await fixture("delayed-video", "mp4", 2);
+  const delayed = await fixture("delayed-video", "mp4", { videoDelay: 2 });
+  const [lateVideo, earlyAudio] = probe(join(dir, delayed.object_key)).streams;
+  assert.deepEqual([Number(lateVideo.start_time), Number(earlyAudio.start_time)], [2, 0]);
   for (const [asset, start, end] of [[mp4, 0.5, 1.3], [delayed, 2.25, 2.75]] as const) {
     await renderCanvasMedia(storage, asset, { output: "video", start, end, preserveResolution: true }, signal, async (path, mime) => {
       assert.equal(mime, "video/mp4");
@@ -118,6 +120,41 @@ test("video trim requires a video frame when the audio track sets the container 
       assert.equal(audio.codec_type, "audio");
     });
   }
+
+  await t.test("poster reads the selected interval of a delayed picture track", async () => {
+    for (const [range, frames] of [[{}, 10], [{ start: 2, end: 3 }, 10], [{ start: 1.6, end: 2.6 }, 6]] as const) {
+      await renderCanvasMedia(storage, delayed, { output: "gif", ...range }, signal, async (path, mime) => {
+        assert.equal(mime, "image/gif");
+        assert.ok(Math.abs(Number(probe(path).format.duration) - frames / 10) < 0.01);
+      });
+    }
+    await assert.rejects(renderCanvasMedia(storage, delayed, { output: "gif", start: 0.5, end: 1.5 }, signal,
+      async () => { assert.fail("no pictures in the requested poster interval"); }), { status: 400 });
+  });
+
+  for (const speed of [1, 2]) {
+    await t.test("leading audio keeps its offset with delayed video at " + speed + "×", async () => {
+      await renderCanvasMedia(storage, delayed, {
+        output: "video", start: 1.5, end: 3, speed, ...(speed === 1 && { preserveResolution: true }),
+      }, signal, async (path, mime) => {
+        assert.equal(mime, "video/mp4");
+        const result = probe(path), [video, audio] = result.streams;
+        const expectedGap = (Number(lateVideo.start_time) - 1.5) / speed;
+        assert.ok(Math.abs(Number(video.start_time) - Number(audio.start_time) - expectedGap) < 0.08);
+        assert.ok(Math.abs(Number(result.format.duration) - 1.5 / speed) < 0.1);
+      });
+    });
+  }
+  await t.test("speed changes scale delayed audio on the same timeline", async () => {
+    const asset = await fixture("delayed-audio", "mp4", { audioDelay: 1.5, videoLength: 4 });
+    const input = probe(join(dir, asset.object_key)).streams;
+    assert.ok(Number(input[1].start_time) > 1.4);
+    await renderCanvasMedia(storage, asset, { output: "video", start: 0.5, end: 3.5, speed: 2 }, signal, async path => {
+      const [video, audio] = probe(path).streams;
+      const expectedGap = (Number(input[1].start_time) - 0.5) / 2;
+      assert.ok(Math.abs(Number(audio.start_time) - Number(video.start_time) - expectedGap) < 0.08);
+    });
+  });
 });
 
 test("native trim and crop preserve private video display geometry and audio, including non-square pixels", async (t) => {

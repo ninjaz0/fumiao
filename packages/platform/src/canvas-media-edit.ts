@@ -136,6 +136,7 @@ async function metadata(path: string, signal: AbortSignal) {
   return {
     duration: Number(result.format?.duration),
     videoDuration: videoDuration || Number(result.format?.duration),
+    videoStart: Number.isFinite(videoStart) ? videoStart : undefined,
     videoRange,
     videoFrames: Number(video?.nb_frames) || 0,
     width: video?.width ?? 0,
@@ -242,7 +243,7 @@ export async function renderCanvasMedia(
       throw error;
     });
     const video = edit.output !== "audio";
-    const duration = edit.output === "gif" ? meta.videoDuration : meta.duration;
+    const duration = meta.duration;
     requireValue(
       Number.isFinite(duration) && duration > 0,
       400,
@@ -259,15 +260,18 @@ export async function renderCanvasMedia(
       "视频尺寸超过画布上限",
     );
     const end = Math.min(edit.end ?? duration, duration);
-    const span = end - edit.start;
     if (edit.output === "gif") {
       requireValue(Math.max(meta.width, meta.height) <= 8192, 413, "视频尺寸超过动态海报上限");
+      const start = Math.max(edit.start, meta.videoStart ?? 0);
+      const pictureEnd = Math.min(end, meta.videoRange?.end ?? meta.videoDuration);
+      requireValue(pictureEnd > start, 400, noVideoFrames);
       const output = join(directory, "poster.gif");
-      const size = await renderPosterGif(input, output, edit, span, signal);
+      const size = await renderPosterGif(input, output, { ...edit, start }, pictureEnd - start, signal);
       await deliver(output, "image/gif", size);
       return;
     }
     // FFmpeg uses microseconds. Decimal endpoints such as 0.21–0.29 must retain their full 80 ms.
+    const span = end - edit.start;
     const outputDuration = span / edit.speed;
     requireValue(
       Math.round(span * 1_000_000) >= 80_000 && span <= 300.05 && outputDuration <= 300.05 &&
@@ -331,6 +335,10 @@ export async function renderCanvasMedia(
       input,
     ];
     const audioFilters = tempo(edit.speed);
+    if (video && !edit.reverse && edit.speed !== 1) {
+      // atempo changes the cadence and retains the first audio timestamp.
+      audioFilters.push("asetpts=PTS-STARTPTS+STARTPTS/" + edit.speed);
+    }
     if (edit.preserveAudio && edit.speed !== 1) {
       // Flush each atempo stage's overlap window, then cut to the duration the user confirmed.
       audioFilters.unshift("apad=pad_dur=0.5");
@@ -417,6 +425,12 @@ export async function renderCanvasMedia(
         "-i",
         manifest,
       ];
+    } else if (video && meta.videoStart !== undefined && edit.start < meta.videoStart) {
+      // Seeking on input can skip audio before the first video keyframe.
+      args = [
+        ...inputFlags, "-threads", "2", "-i", input,
+        "-ss", String(edit.start / edit.speed), "-t", String(outputDuration),
+      ];
     } else args = makeInput(edit.start, span);
     if (video)
       args.push(
@@ -425,7 +439,7 @@ export async function renderCanvasMedia(
         "-vf",
         [
           ...(edit.reverse ? [] : filters),
-          "setpts=(PTS-STARTPTS)/" + edit.speed,
+          `setpts=${edit.reverse ? "(PTS-STARTPTS)" : "PTS"}/${edit.speed}`,
           ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${outputDuration}`]:["fps="+fps]),
         ].join(","),
         "-c:v",
