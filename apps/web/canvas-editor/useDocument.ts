@@ -270,45 +270,45 @@ export function useDocument(project: Project, userId: number) {
     }, 800);
     return () => clearTimeout(timer);
   }, [value, status, historyTick, flush]);
-  useEffect(() => {
-    let disposed = false, fetching = false;
+  const refreshFromRemote = useCallback(async () => {
     function canReceive() {
-      return !disposed && !document.hidden && !blocked.current && !busy.current &&
+      return alive.current && !document.hidden && !blocked.current && !busy.current &&
         !gesture.current && !localInteractions.current && serial.current === ack.current;
     }
-    async function refresh() {
-      if (fetching || !canReceive()) return;
-      fetching = true;
-      const started = serial.current, version = revision.current;
-      try {
-        const update = await api<Project | {revision:number}>(
-          `/api/canvases/${project.id}/changes?since=${version}`,
-        );
-        if (!canReceive() || started !== serial.current || version !== revision.current ||
-            !("document" in update) || update.revision <= version) return;
-        ref.current = {title:update.title, document:update.document};
-        revision.current = update.revision;
-        // Restoring a whole snapshot from before this revision would erase another member's edits.
-        undo.current = []; redo.current = [];
-        setHistoryTick(n => n + 1);
-        setValue(ref.current);
-      } catch {
-        // Keep the last confirmed revision offline and resume on the next tick or focus.
-      } finally {
-        fetching = false;
-      }
+    if (!canReceive()) return;
+    const started = serial.current, version = revision.current;
+    try {
+      const update = await api<Project | {revision:number}>(
+        `/api/canvases/${project.id}/changes?since=${version}`,
+      );
+      if (!canReceive() || started !== serial.current || version !== revision.current ||
+          !("document" in update) || update.revision <= version) return;
+      ref.current = {title:update.title, document:update.document};
+      revision.current = update.revision;
+      // Restoring a whole snapshot from before this revision would erase another member's edits.
+      undo.current = []; redo.current = [];
+      setHistoryTick(n => n + 1);
+      setValue(ref.current);
+    } catch {
+      // Keep the last confirmed revision offline and resume on the next tick or focus.
     }
-    const check = () => {void refresh();};
+  }, [project.id]);
+  useEffect(() => {
+    let fetching = false;
+    const check = () => {
+      if (fetching) return;
+      fetching = true;
+      void refreshFromRemote().finally(() => { fetching = false; });
+    };
     const interval = window.setInterval(check, 2500);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange",check);
     return () => {
-      disposed = true;
       window.clearInterval(interval);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange",check);
     };
-  }, [project.id]);
+  }, [refreshFromRemote]);
   useEffect(() => {
     alive.current = true;
     const persistPending = () => {
@@ -395,6 +395,7 @@ export function useDocument(project: Project, userId: number) {
     error,
     reload,
     acceptRemote,
+    refreshFromRemote,
     syncAssistantRevision,
     canUndo: undo.current.length > 0,
     canRedo: redo.current.length > 0,

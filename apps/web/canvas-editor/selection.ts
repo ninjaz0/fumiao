@@ -178,7 +178,7 @@ export function cloneSelection(
         : null,
       media_id: media,
       active_job: null,
-      use_media: true,
+      use_media: Boolean(media),
     };
   });
   const edges = source.edges.map((e) => ({

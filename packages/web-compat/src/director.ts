@@ -82,6 +82,21 @@ export function directorVideoSelection(node: {
   return node.active_job ? { job_id: node.active_job } : null;
 }
 
+export function keepsDirectorMedia(
+  document: {
+    director?: DirectorProduction;
+    shots?: readonly string[];
+    edges: readonly { source: string; target: string }[];
+  },
+  node: { id: string; type: string; media_id: string | null; use_media?: boolean },
+): boolean {
+  const members = document.director?.shot_ids;
+  if (!members) return false;
+  if (node.type === "video") return members.includes(node.id) && !!document.shots?.includes(node.id);
+  return node.type === "image" && !!node.use_media && !!node.media_id &&
+    document.edges.some((edge) => edge.source === node.id && members.includes(edge.target));
+}
+
 export function directorAdoptionBasis(inputs: string, selection: DirectorVideoSelection) {
   return directorBasis({ inputs, selection });
 }

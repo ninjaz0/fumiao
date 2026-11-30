@@ -109,6 +109,7 @@ test("resolveNodeFromIndex matches resolveNode across media, latest, active_job,
   const n2 = { ...newNode("video", 0, 0, 2), active_job: 101 };
   const n3 = { ...newNode("video", 0, 0, 3), media_id: "pinned-3", use_media: true };
   const runs: Job[] = [
+    makeJob({ id: 104, canvas_node: n1.id, status: "failed", result: null, fallback_media_id: "previous-result" }),
     makeJob({ id: 102, canvas_node: n2.id, status: "running", result: null }),
     makeJob({ id: 101, canvas_node: n2.id, status: "done", result: "job-res-101" }),
     makeJob({ id: 103, canvas_node: n3.id, status: "done", result: "job-res-103" }),
@@ -117,6 +118,7 @@ test("resolveNodeFromIndex matches resolveNode across media, latest, active_job,
   for (const node of [n1, n2, n3]) {
     assert.deepEqual(resolveNodeFromIndex(node, byNode), resolveNode(node, runs));
   }
+  assert.equal(resolveNodeFromIndex(n1, byNode).media, "previous-result");
 });
 
 test("reconcileRuns keeps previous array and item references when polls are unchanged", () => {

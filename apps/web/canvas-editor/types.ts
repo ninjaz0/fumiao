@@ -177,6 +177,7 @@ export type Job = {
   kind: "image" | "video" | "audio";
   status: string;
   result: string | null;
+  fallback_media_id?: string;
   result_mime?: string;
   note: string;
   prompt: string;
@@ -277,18 +278,21 @@ export const newNode = (
   params: { ...defaults },
 });
 export function resolveNode(node: CanvasNode, runs: Job[]) {
-  const list = runs.filter((j) => j.canvas_node === node.id);
+  return resolveNodeRuns(node, runs.filter((j) => j.canvas_node === node.id));
+}
+export function resolveNodeRuns(node: CanvasNode, list: readonly Job[]) {
   const latest = list[0];
   const run = node.use_media
     ? undefined
     : node.active_job
       ? list.find((j) => j.id === node.active_job)
       : latest;
+  const fallback = node.active_job ? null : (run?.fallback_media_id ?? null);
   return {
     run,
     latest,
     list,
-    media: run ? (run.status === "done" ? run.result : null) : node.media_id,
+    media: run ? (run.status === "done" && run.result ? run.result : fallback) : node.media_id,
   };
 }
 export function linkedValue(node: CanvasNode, edge: CanvasEdge, runs: Job[]) {

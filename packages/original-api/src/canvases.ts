@@ -12,6 +12,7 @@ import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   canvasConflict,
   directorScriptConflict,
+  keepsDirectorMedia,
   type DirectorProduction,
 } from "@fumiao/web-compat/director.js";
 export { canvasConflict };
@@ -45,7 +46,7 @@ const selectProject = `SELECT d.*,c.title AS original_title,c.document,c.created
   w.public_id AS workspace_number,u.public_id AS owner_number,e.public_id AS editor_number
   FROM documents d JOIN workspaces w ON w.id=d.workspace_id JOIN users u ON u.id=d.owner_id
   LEFT JOIN canvas_documents c ON c.project_id=d.id LEFT JOIN users e ON e.id=c.last_editor`;
-const selectNodeJob = `SELECT j.state,a.public_id AS result FROM canvas_job_links l
+const selectNodeJob = `SELECT j.state,a.public_id AS result,l.fallback_media_id FROM canvas_job_links l
   JOIN jobs j ON j.id=l.job_id AND j.deleted_at IS NULL
   LEFT JOIN LATERAL (SELECT a.public_id FROM job_assets r JOIN assets a ON a.id=r.asset_id
     WHERE r.job_id=j.id AND r.role='output' ORDER BY ${nativeOutputIndex},a.created_at,a.public_id LIMIT 1) a ON true`;
@@ -70,7 +71,8 @@ export async function canvasNodeMedia(
     [project, node.id, ...(node.active_job ? [node.active_job] : [])],
   );
   if (!row) return adoptedOnly || (fixedInput && node.active_job) ? null : node.media_id;
-  return row.state === "completed" && row.result ? row.result : null;
+  if (row.state === "completed" && row.result) return row.result;
+  return node.active_job ? null : row.fallback_media_id;
 }
 type ShotVideo = {
   id: string;
@@ -325,8 +327,9 @@ export class OriginalCanvases {
       position: string;
       state: string;
       result: string | null;
+      fallback_media_id: string | null;
     }>(
-      `SELECT n.position,j.state,j.result
+      `SELECT n.position,j.state,j.result,j.fallback_media_id
       FROM unnest($1::uuid[], $2::text[], $3::bigint[]) WITH ORDINALITY
         AS n(project_id,node,active_job,position)
       CROSS JOIN LATERAL (
@@ -341,11 +344,13 @@ export class OriginalCanvases {
         pending.map(({ node }) => node.active_job),
       ],
     );
-    for (const { position, state, result } of rows)
+    for (const { position, state, result, fallback_media_id } of rows) {
+      const { node } = pending[Number(position) - 1];
       media.set(
-        pending[Number(position) - 1].node,
-        state === "completed" ? result : null,
+        node,
+        state === "completed" && result ? result : node.active_job ? null : fallback_media_id,
       );
+    }
     return media;
   }
   async videoForShot(
@@ -379,7 +384,8 @@ export class OriginalCanvases {
         ) j ON true
         JOIN assets a ON a.public_id=CASE
           WHEN n.use_media OR j.state IS NULL THEN n.media_id
-          WHEN j.state='completed' THEN j.result
+          WHEN j.state='completed' AND j.result IS NOT NULL THEN j.result
+          WHEN n.active_job IS NULL THEN j.fallback_media_id
         END AND a.original_kind='video' AND a.state='ready'
         ORDER BY n.position FOR SHARE OF a NOWAIT`,
         [
@@ -739,6 +745,17 @@ export class OriginalCanvases {
     scriptGuard?: ScriptSaveGuard,
   ) {
     await this.references(sql, user, row, document, undefined, scriptGuard);
+    const saved = await this.writeDocumentLocked(sql, user, row, title, document);
+    await this.nodes(sql, row.id, document);
+    return saved;
+  }
+  private async writeDocumentLocked(
+    sql: Sql,
+    user: Actor,
+    row: Record<string, any>,
+    title: string,
+    document: CanvasDocument,
+  ) {
     const stamp = Math.floor(this.clock());
     await sql.query(
       "UPDATE canvas_documents SET title=$2,document=$3,updated=$4,last_editor=$5 WHERE project_id=$1",
@@ -754,13 +771,50 @@ export class OriginalCanvases {
       "UPDATE documents SET revision=revision+1,updated_at=to_timestamp($2) WHERE id=$1",
       [row.id, stamp],
     );
-    await this.nodes(sql, row.id, document);
     return {
       revision: row.revision + 1,
-      updated: Math.floor(this.clock()),
+      updated: stamp,
       title,
       document,
     };
+  }
+  async followBatchMediaLocked(
+    sql: Sql,
+    user: Actor,
+    row: Record<string, any>,
+    accepted: ReadonlyMap<string, number>,
+  ): Promise<number | undefined> {
+    const document = parseCanvasDocument(canvasDocumentJson(row.document));
+    const targets = document.nodes.filter((node) =>
+      accepted.has(node.id) && node.use_media && !node.active_job &&
+      !keepsDirectorMedia(document, node),
+    );
+    if (!targets.length) return;
+    // Only switch if the accepted job is still latest. Save the current preview
+    // alongside it even when recovering a receipt from before the migration.
+    const { rows } = await sql.query<{ node: string }>(
+      `UPDATE canvas_job_links link SET fallback_media_id=target.media_id
+       FROM unnest($2::text[], $3::bigint[], $4::text[]) AS target(node, job, media_id)
+       JOIN LATERAL (
+         SELECT l.id,j.public_id FROM canvas_job_links l
+         JOIN jobs j ON j.id=l.job_id AND j.deleted_at IS NULL
+         WHERE l.project_id=$1 AND l.node=target.node ORDER BY l.id DESC LIMIT 1
+       ) latest ON latest.public_id=target.job WHERE link.id=latest.id
+       RETURNING target.node`,
+      [
+        row.id,
+        targets.map(({ id }) => id),
+        targets.map(({ id }) => accepted.get(id)!),
+        targets.map(({ media_id }) => media_id),
+      ],
+    );
+    if (!rows.length) return;
+    const following = new Set(rows.map(({ node }) => node));
+    for (const node of targets)
+      if (following.has(node.id)) node.use_media = false;
+    // The node keeps the existing asset reference while following its newest run.
+    const saved = await this.writeDocumentLocked(sql, user, row, canvasText(row.original_title), document);
+    return saved.revision;
   }
   async duplicate(user: Actor, key: string) {
     return this.p.db.transaction(async (sql) => {
