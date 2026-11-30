@@ -752,6 +752,18 @@ test("F035: REST allowlist and OpenAPI spec stay 1-to-1 with real NestJS control
   const retired = await fetch(`${http.url}/api/series`, { headers: cookieHeaders });
   assert.equal(retired.status, 404);
 
+  const proposalsPath = `${http.url}/api/canvases/${created.id}/proposals`;
+  const history = await fetch(proposalsPath, { headers: cookieHeaders });
+  assert.equal(history.status, 200);
+  for (const suffix of ["", "/legacy-proposal/apply", "/legacy-proposal/reject"]) {
+    const response = await fetch(proposalsPath + suffix, {
+      method: "POST",
+      headers: cookieHeaders,
+      body: "{}",
+    });
+    assert.equal(response.status, 410, await response.text());
+  }
+
   const archivePath = `${http.url}/api/canvases/${created.id}/archive`;
   const withoutSession = await fetch(archivePath, { method: "PUT" });
   assert.equal(withoutSession.status, 401);

@@ -30,8 +30,6 @@ import {
 } from "./canvas-draft.js";
 import {
   agentPolicyFields,
-  proposalApplyFields,
-  proposalCreateFields,
   skillCreateFields,
   skillUpdateFields,
   tokenCreateFields,
@@ -69,8 +67,6 @@ export const identityBodies: Record<string, Fields> = {
   skillCreate: skillCreateFields,
   skillUpdate: skillUpdateFields,
   agentPolicy: agentPolicyFields,
-  proposalCreate: proposalCreateFields,
-  proposalApply: proposalApplyFields,
   budgetUpsert: budgetUpsertFields,
   moderationSettings: moderationSettingsFields,
   reconcileJob: reconcileJobFields,
@@ -313,13 +309,10 @@ export const canvasContracts: Contract[] = [
   {
     method: "POST",
     path: /^\/api\/canvases\/[^/]+\/proposals$/,
-    body: "proposalCreate",
   },
   {
     method: "POST",
     path: /^\/api\/canvases\/[^/]+\/proposals\/[^/]+\/apply$/,
-    body: "proposalApply",
-    exactIntegers: true,
   },
   {
     method: "POST",
@@ -550,13 +543,12 @@ export function validateIdentityRequest(
           "canvasBatchPrecheck",
           "canvasBatchRun",
           "canvasGridCrop",
+          "canvasGridSplit",
           "batchQuote",
           "tokenCreate",
           "skillCreate",
           "skillUpdate",
           "agentPolicy",
-          "proposalCreate",
-          "proposalApply",
           "budgetUpsert",
           "moderationSettings",
           "reconcileJob",
