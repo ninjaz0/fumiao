@@ -113,6 +113,10 @@ export async function verifyAssistantUndoDuringCollaboration(
     await page.locator('a[href*="/canvas/' + project.id + '"]').first().click();
     const title = page.getByRole("textbox", { name: "画布名称" });
     await expect(title).toHaveValue(project.title);
+    const localTitle = "助手编辑前的本地标题";
+    await title.fill(localTitle);
+    await title.press("Tab");
+    await expect(page.locator(".save-state")).toHaveText("已保存");
     await page.getByRole("button", { name: "AI 创作助手", exact: true }).click();
     const agent = page.locator(".fm-floating-agent");
     const receipt = agent.getByText("已更新画布", { exact: true });
@@ -122,10 +126,10 @@ export async function verifyAssistantUndoDuringCollaboration(
         : "把画布改名为海岸片场");
       await agent.getByRole("button", { name: "发送", exact: true }).click();
     };
-    const undoRename = async () => {
+    const undoRename = async (expectedTitle = project.title) => {
       await page.locator(".canvas-workspace").focus();
       await page.keyboard.press("Control+z");
-      await expect(title).toHaveValue(project.title);
+      await expect(title).toHaveValue(expectedTitle);
       await expect(page.locator(".save-state")).toHaveText("已保存");
     };
     const sendTwoRenamesWithDelayedReceipt = async (pollFirst: boolean) => {
@@ -160,8 +164,9 @@ export async function verifyAssistantUndoDuringCollaboration(
       await page.unroute(chatUpdates);
     };
     await sendTwoRenamesWithDelayedReceipt(true);
+    await undoRename(localTitle);
     await undoRename();
-    console.log("PASS consecutive assistant edits received by polling first are undoable together");
+    console.log("PASS consecutive assistant edits received by polling first are undoable together and preserve earlier local undo");
 
     let pausePolling = true;
     await page.route(changes, async (route) => {

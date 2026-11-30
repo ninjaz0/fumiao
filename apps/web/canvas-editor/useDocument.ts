@@ -18,7 +18,7 @@ function draftForPersistence(draft: Draft): Draft {
 }
 export type ScriptSyncSource = { id: string; revision: number; name: string };
 type ScriptSaveGuard = { script_id: string; script_revision: number; script_name?: string };
-type AssistantUndo = { baseRevision: number; confirmedRevision: number; before?: Draft };
+type AssistantUndo = { baseRevision: number; confirmedRevision: number; priorUndo: Draft[]; before?: Draft };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
   (guard.script_name !== undefined ||
     (guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision)),
@@ -281,7 +281,7 @@ export function useDocument(project: Project, userId: number) {
     if (pending) {
       // The first refresh leaves one snapshot until receipts account for all of its revisions.
       pending.before ??= clone(ref.current);
-      if (update.revision <= pending.confirmedRevision) undo.current.push(pending.before);
+      if (update.revision <= pending.confirmedRevision) undo.current = [...pending.priorUndo, pending.before];
     }
     ref.current = { title: update.title, document: update.document };
     revision.current = update.revision;
@@ -365,7 +365,7 @@ export function useDocument(project: Project, userId: number) {
     }
     if (assistant) {
       assistant.before ??= clone(ref.current);
-      if (undo.current.at(-1) !== assistant.before) undo.current.push(assistant.before);
+      undo.current = [...assistant.priorUndo, assistant.before];
     } else {
       pendingAssistantUndo.current = null;
       undo.current.push(clone(ref.current));
@@ -383,7 +383,7 @@ export function useDocument(project: Project, userId: number) {
   const prepareAssistantUndo = (baseRevision: number) => {
     if (!alive.current || baseRevision !== revision.current || busy.current || blocked.current ||
         hasUnsavedChanges() || pendingAssistantUndo.current?.baseRevision === baseRevision) return;
-    pendingAssistantUndo.current = { baseRevision, confirmedRevision: baseRevision };
+    pendingAssistantUndo.current = { baseRevision, confirmedRevision: baseRevision, priorUndo: undo.current.slice(-79) };
   };
   const confirmAssistantUndo = (firstRevision: number, target: number) => {
     const pending = pendingAssistantUndo.current;
@@ -391,7 +391,7 @@ export function useDocument(project: Project, userId: number) {
         blocked.current || hasUnsavedChanges()) return;
     pending.confirmedRevision = target;
     if (!pending.before || target !== revision.current) return;
-    undo.current.push(pending.before);
+    undo.current = [...pending.priorUndo, pending.before];
     setHistoryTick((n) => n + 1);
   };
   const syncAssistantRevision = async (firstRevision: number, target: number) => {
