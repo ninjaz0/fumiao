@@ -270,6 +270,15 @@ export function useDocument(project: Project, userId: number) {
     }, 800);
     return () => clearTimeout(timer);
   }, [value, status, historyTick, flush]);
+  const applyRemoteRefresh = useCallback((update: Project) => {
+    ref.current = { title: update.title, document: update.document };
+    revision.current = update.revision;
+    // A whole-document undo against the new revision would erase another member's edits.
+    undo.current = [];
+    redo.current = [];
+    setHistoryTick((n) => n + 1);
+    setValue(ref.current);
+  }, []);
   const refreshFromRemote = useCallback(async () => {
     function canReceive() {
       return alive.current && !document.hidden && !blocked.current && !busy.current &&
@@ -283,16 +292,11 @@ export function useDocument(project: Project, userId: number) {
       );
       if (!canReceive() || started !== serial.current || version !== revision.current ||
           !("document" in update) || update.revision <= version) return;
-      ref.current = {title:update.title, document:update.document};
-      revision.current = update.revision;
-      // Restoring a whole snapshot from before this revision would erase another member's edits.
-      undo.current = []; redo.current = [];
-      setHistoryTick(n => n + 1);
-      setValue(ref.current);
+      applyRemoteRefresh(update);
     } catch {
       // Keep the last confirmed revision offline and resume on the next tick or focus.
     }
-  }, [project.id]);
+  }, [project.id, applyRemoteRefresh]);
   useEffect(() => {
     let fetching = false;
     const check = () => {
@@ -361,10 +365,13 @@ export function useDocument(project: Project, userId: number) {
     location.reload();
   };
   const syncAssistantRevision = async (target: number) => {
-    if (target <= revision.current) return;
+    const version = revision.current;
+    if (target <= version) return;
+    const started = serial.current;
     const before = JSON.stringify(ref.current);
     const saved = await api<Project>(`/api/canvases/${project.id}`);
-    if (!alive.current || saved.revision <= revision.current) return;
+    if (!alive.current || saved.revision < target || saved.revision <= revision.current) return;
+    if (busy.current || gesture.current || localInteractions.current) return;
     if (hasUnsavedChanges() || blocked.current) {
       blocked.current = true;
       setStatus("conflict");
@@ -372,7 +379,13 @@ export function useDocument(project: Project, userId: number) {
       remember();
       throw new Error("助手已更新画布，本地修改已保留。");
     }
-    acceptRemote(saved, before, "助手编辑");
+    // Only an exact, consecutive receipt is safe to undo as a whole document.
+    if (saved.revision === target && target === version + 1 &&
+        revision.current === version && serial.current === started) {
+      acceptRemote(saved, before, "助手编辑");
+    } else {
+      applyRemoteRefresh(saved);
+    }
   };
   const leave = (url: string) => {
     allowUnload.current = true;

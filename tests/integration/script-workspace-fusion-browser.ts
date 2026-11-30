@@ -1,7 +1,7 @@
 import {verifyCanvasCutout} from "./canvas-cutout-path.js";
 import assert from "node:assert/strict";
 import {verifyCanvasClip} from "./canvas-clip-path.js";
-import {verifyCanvasCollaboration} from "./canvas-collaboration-path.js";
+import {verifyAssistantUndoDuringCollaboration, verifyCanvasCollaboration} from "./canvas-collaboration-path.js";
 import {verifyCanvasSelection} from "./canvas-selection-path.js";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -1217,6 +1217,7 @@ try {
       console.log(
         "PASS canvas assistant: repriced an imported clip, replaced it in the canvas and shot archive after Veo generation, restored the chat preview, and retained a concurrent local draft",
       );
+      await verifyAssistantUndoDuringCollaboration(context, page, origin, workspace);
     }
     await verifyCanvasSelection(context,page,origin,workspace);
     await verifyCanvasClip(context,page,origin,workspace);
