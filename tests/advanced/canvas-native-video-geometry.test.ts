@@ -72,6 +72,54 @@ test("video import, trim and reverse use the moving stream when the cover comes 
   }
 });
 
+test("video trim requires a video frame when the audio track sets the container duration", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "canvas-trim-streams-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const storage = new DiskStorage(dir);
+  const signal = new AbortController().signal;
+  async function fixture(key: string, format: string, delay = 0) {
+    const path = join(dir, key);
+    execFileSync("ffmpeg", [
+      "-v", "error", "-nostdin", "-itsoffset", String(delay),
+      "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=1",
+      "-f", "lavfi", "-i", "sine=duration=4",
+      "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-threads", "1", "-c:a", "aac",
+      "-f", format, path,
+    ]);
+    return { object_key: key, size: (await stat(path)).size };
+  }
+  const mp4 = await fixture("audio-tail-mp4", "mp4");
+  const mkv = await fixture("audio-tail-mkv", "matroska");
+  const probe = (path: string) => JSON.parse(execFileSync("ffprobe", [
+    "-v", "error", "-show_entries", "stream=codec_type,duration,nb_frames:format=duration",
+    "-of", "json", path,
+  ], { encoding: "utf8" }));
+  assert.equal(probe(join(dir, mkv.object_key)).streams[0].duration, undefined);
+
+  for (const asset of [mp4, mkv]) {
+    await t.test(asset.object_key + " rejects an audio-only selection", async () => {
+      await assert.rejects(renderCanvasMedia(
+        storage, asset, { output: "video", start: 2, end: 3, preserveResolution: true }, signal,
+        async () => { assert.fail("audio-only clip must not be delivered as video"); },
+      ), { status: 400, message: /所选区间没有视频画面/ });
+    });
+  }
+  await renderCanvasMedia(storage, mp4, { output: "audio", start: 2, end: 3 }, signal, async (path, mime) => {
+    assert.equal(mime, "audio/wav");
+    assert.equal(Number(probe(path).format.duration), 1);
+  });
+  const delayed = await fixture("delayed-video", "mp4", 2);
+  for (const [asset, start, end] of [[mp4, 0.5, 1.3], [delayed, 2.25, 2.75]] as const) {
+    await renderCanvasMedia(storage, asset, { output: "video", start, end, preserveResolution: true }, signal, async (path, mime) => {
+      assert.equal(mime, "video/mp4");
+      const [video, audio] = probe(path).streams;
+      assert.equal(video.codec_type, "video");
+      assert.ok(Number(video.nb_frames) > 0);
+      assert.equal(audio.codec_type, "audio");
+    });
+  }
+});
+
 test("native trim and crop preserve private video display geometry and audio, including non-square pixels", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "native-clip-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

@@ -69,6 +69,7 @@ const aacSampleRates = new Set([7350, 8000, 11025, 12000, 16000, 22050, 24000, 3
 const posterFps = 10;
 const posterSide = 1920;
 const posterPixels = 1920 * 1080;
+const noVideoFrames = "所选区间没有视频画面，请调整剪辑范围";
 let processing = 0;
 
 function tempo(speed: number) {
@@ -89,6 +90,8 @@ async function metadata(path: string, signal: AbortSignal) {
     streams?: {
       codec_type: string;
       duration?: string;
+      start_time?: string;
+      nb_frames?: string;
       width?: number;
       height?: number;
       avg_frame_rate?: string;
@@ -97,7 +100,7 @@ async function metadata(path: string, signal: AbortSignal) {
       side_data_list?: { rotation?: number }[];
       disposition?: { attached_pic?: number };
     }[];
-    format?: { duration: string };
+    format?: { duration: string; start_time?: string };
   } = JSON.parse(
     await mediaCommand(
       "ffprobe",
@@ -106,7 +109,7 @@ async function metadata(path: string, signal: AbortSignal) {
         "error",
         ...inputFlags,
         "-show_entries",
-        "format=duration:stream=codec_type,width,height,duration,avg_frame_rate,sample_aspect_ratio,sample_rate:stream_side_data=rotation:stream_disposition=attached_pic",
+        "format=start_time,duration:stream=codec_type,width,height,start_time,duration,nb_frames,avg_frame_rate,sample_aspect_ratio,sample_rate:stream_side_data=rotation:stream_disposition=attached_pic",
         "-of",
         "json",
         path,
@@ -118,6 +121,12 @@ async function metadata(path: string, signal: AbortSignal) {
   const video = result.streams?.find(
     (s) => s.codec_type === "video" && !s.disposition?.attached_pic,
   );
+  // FFmpeg input seeking uses the container's start as its time origin.
+  const videoStart = Number(video?.start_time) - Number(result.format?.start_time);
+  const videoDuration = Number(video?.duration);
+  const videoRange = Number.isFinite(videoStart) && Number.isFinite(videoDuration) && videoDuration > 0
+    ? { start: videoStart, end: videoStart + videoDuration }
+    : undefined;
   const [numerator, denominator] = (video?.sample_aspect_ratio ?? "").split(":").map(Number);
   const pixelRatio = numerator > 0 && denominator > 0 ? numerator / denominator : 1;
   const rotation = video?.side_data_list?.find((side) => side.rotation !== undefined)?.rotation ?? 0;
@@ -126,7 +135,9 @@ async function metadata(path: string, signal: AbortSignal) {
   const squareHeight = Math.max(2, Math.round((video?.height ?? 0) / 2) * 2);
   return {
     duration: Number(result.format?.duration),
-    videoDuration: Number(video?.duration) || Number(result.format?.duration),
+    videoDuration: videoDuration || Number(result.format?.duration),
+    videoRange,
+    videoFrames: Number(video?.nb_frames) || 0,
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     sideways,
@@ -247,7 +258,8 @@ export async function renderCanvasMedia(
       413,
       "视频尺寸超过画布上限",
     );
-    const span = Math.min(edit.end ?? duration, duration) - edit.start;
+    const end = Math.min(edit.end ?? duration, duration);
+    const span = end - edit.start;
     if (edit.output === "gif") {
       requireValue(Math.max(meta.width, meta.height) <= 8192, 413, "视频尺寸超过动态海报上限");
       const output = join(directory, "poster.gif");
@@ -263,6 +275,8 @@ export async function renderCanvasMedia(
       400,
       "剪辑后的素材时长需在 0.08 秒到 5 分钟之间",
     );
+    if (video && meta.videoRange)
+      requireValue(edit.start < meta.videoRange.end && end > meta.videoRange.start, 400, noVideoFrames);
     const common = [
       "-v",
       "error",
@@ -441,6 +455,7 @@ export async function renderCanvasMedia(
     await mediaCommand("ffmpeg", [...common, ...args], 120000, signal, false, modelDirectory);
     const size = (await stat(output)).size;
     const finished = await metadata(output, signal);
+    requireValue(!video || finished.videoFrames > 0, 400, noVideoFrames);
     requireValue(
       size > 0 &&
         size < maxBytes &&
