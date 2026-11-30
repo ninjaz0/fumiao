@@ -101,8 +101,8 @@ test("timeline sound and picture play together and hidden clips do not consume t
   assert.deepEqual(activeClips(clips, 5), []);
 });
 
-test("drawing an actor's path and applying an action preserve camera keys, joint animation and unrelated actors", async () => {
-  const { motionKeys, actorAction } =
+test("actor paths and actions work on existing camera keys without adding keys to other tracks", async () => {
+  const { motionKeys, actorAction, setTrackKey } =
     await import("../../apps/web/canvas-editor/workbench/stage-animation.js");
   const { validWorkbench } =
     await import("@fumiao/web-compat/canvas-workbench.js");
@@ -120,10 +120,13 @@ test("drawing an actor's path and applying an action preserve camera keys, joint
     ...emptyStage(),
     objects: [person, { ...person, id: "other" }],
   };
+  const start = { ...stage, frames: setTrackKey(stage, null, 0) };
+  const scene = { ...start, frames: setTrackKey({ ...start, lens: 85 }, null, 4) };
   const animated = {
-    ...stage,
-    frames: actorAction(stage, person, "wave", 0, 4),
+    ...scene,
+    frames: actorAction(scene, person, "wave", 0, 4),
   };
+  assert.equal(animated.frames.find((f) => f.time === 0)?.actors[0]?.joints?.rightArm, -115);
   const paths = {
     ...animated,
     frames: motionKeys(
@@ -138,10 +141,15 @@ test("drawing an actor's path and applying an action preserve camera keys, joint
     ),
   };
   const mid = sampleStage(paths, 2);
+  assert.deepEqual(sampleStage(paths, 0).objects[0].position, [1, 0, 1]);
+  assert.deepEqual(sampleStage(paths, 4).objects[0].position, [5, 0, 3]);
   assert.deepEqual(mid.eye, stage.eye);
+  assert.equal(mid.lens, 60);
   assert.deepEqual(mid.objects[0].position, [3, 0, 2]);
   assert.equal(mid.objects[0].joints?.rightArm, -115);
   assert.deepEqual(mid.objects[1].position, [0, 0, 0]);
+  assert.deepEqual(paths.frames.filter((f) => f.camera !== false).map((f) => f.time), [0, 4]);
+  assert.ok(paths.frames.every((f) => f.actors.every((a) => a.id === person.id)));
   assert.equal(
     validWorkbench({ kind: "director", scene: paths }, "image"),
     true,
@@ -157,6 +165,31 @@ test("drawing an actor's path and applying an action preserve camera keys, joint
     false,
   );
 });
+
+test("camera paths add camera keys at actor-only frames and preserve fractional in- and out-points", async () => {
+  const { motionKeys, setTrackKey } =
+    await import("../../apps/web/canvas-editor/workbench/stage-animation.js");
+  const person: StageObject = {
+    id: "p", kind: "person", name: "演员", color: "#889099",
+    position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], pose: "standing",
+  };
+  const start = 0.004;
+  const end = 3.004;
+  const stage = { ...emptyStage(), objects: [person] };
+  const first = { ...stage, frames: setTrackKey(stage, person.id, start) };
+  const last: StageObject = { ...person, position: [6, 0, 0] };
+  const scene = { ...first, frames: setTrackKey({ ...first, objects: [last] }, person.id, end) };
+  const frames = motionKeys(scene, null, [[1, 2, 3], [2, 3, 4], [5, 6, 7]], start, end);
+  const result = { ...scene, frames };
+  assert.deepEqual(sampleStage(result, start).eye, [1, 2, 3]);
+  assert.deepEqual(sampleStage(result, end).eye, [5, 6, 7]);
+  assert.deepEqual(sampleStage(result, end).target, stage.target);
+  assert.deepEqual(sampleStage(result, end).objects[0].position, last.position);
+  assert.deepEqual(frames.flatMap((f) => f.actors.length ? [f.time] : []), [start, end]);
+  assert.ok(frames.every((f) => f.camera === true && f.time >= start && f.time <= end));
+  assert.ok(validWorkbench({ kind: "director", scene: result }, "image"));
+});
+
 test("native reference order keeps linked and uploaded items together through deletion and refresh", async () => {
   const { orderedCanvasRefs } =
     await import("@fumiao/web-compat/canvas-references.js");

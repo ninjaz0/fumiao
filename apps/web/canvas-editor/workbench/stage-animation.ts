@@ -94,6 +94,36 @@ export function sampleStage(stage: Stage, time: number): Stage {
     }),
   };
 }
+
+function hasTrackKey(frame: StageFrame, track: string | null) {
+  return track === null
+    ? frame.camera !== false
+    : frame.actors.some((actor) => actor.id === track);
+}
+
+function emptyTrackFrame(frame: StageFrame): StageFrame {
+  return { ...frame, camera: false, actors: [] };
+}
+
+function copyTrackKey(
+  frame: StageFrame,
+  source: StageFrame,
+  track: string | null,
+): StageFrame {
+  if (track === null) {
+    return {
+      ...frame,
+      eye: source.eye,
+      target: source.target,
+      lens: source.lens,
+      camera: true,
+    };
+  }
+  const actor = source.actors.find((a) => a.id === track);
+  if (!actor) return frame;
+  return { ...frame, actors: [...frame.actors.filter((a) => a.id !== track), actor] };
+}
+
 export function setTrackKey(
   stage: Stage,
   track: string | null,
@@ -105,11 +135,10 @@ export function setTrackKey(
       from === undefined
         ? stageFrame(stage, time)
         : frames.find((f) => f.time === from);
-  if (!source || time < 0 || time > (stage.duration ?? 20) || from === time)
-    return frames;
-  const actor =
-    track === null ? undefined : source.actors.find((a) => a.id === track);
-  if ((track !== null && !actor) || (track === null && source.camera === false))
+  if (
+    !source || !hasTrackKey(source, track) ||
+    time < 0 || time > (stage.duration ?? 20) || from === time
+  )
     return frames;
   let rest = frames
     .map((f) => {
@@ -119,24 +148,9 @@ export function setTrackKey(
         : { ...f, actors: f.actors.filter((a) => a.id !== track) };
     })
     .filter((f) => f.camera !== false || f.actors.length);
-  const dest = rest.find((f) => f.time === time) ?? {
-    ...stageFrame(sampleStage(stage, time), time),
-    camera: false,
-    actors: [],
-  };
-  const key =
-    track === null
-      ? {
-          ...dest,
-          eye: source.eye,
-          target: source.target,
-          lens: source.lens,
-          camera: true,
-        }
-      : {
-          ...dest,
-          actors: [...dest.actors.filter((a) => a.id !== track), actor!],
-        };
+  const dest = rest.find((f) => f.time === time) ??
+    emptyTrackFrame(stageFrame(sampleStage(stage, time), time));
+  const key = copyTrackKey(dest, source, track);
   rest = [...rest.filter((f) => f.time !== time), key].sort(
     (a, b) => a.time - b.time,
   );
@@ -146,27 +160,33 @@ export function setTrackKey(
 /** Insert keys for one channel without resetting the camera or another actor's animation. */
 function addMotion(
   stage: Stage,
+  track: string | null,
   start: number,
   end: number,
   steps: number,
   change: (frame: StageFrame, t: number) => StageFrame,
 ) {
-  const timestamps = new Set((stage.frames ?? []).map((f) => f.time));
-  for (let i = 0; i <= steps; i++)
-    timestamps.add(
-      Math.round((start + ((end - start) * i) / steps) * 100) / 100,
-    );
+  if (track !== null && !stage.objects.some((object) => object.id === track))
+    throw new Error("场景对象已移除");
+  const frames = stage.frames ?? [];
+  const timestamps = new Set([...frames.map((f) => f.time), start, end]);
+  for (let i = 1; i < steps; i++) {
+    const time = Math.round((start + ((end - start) * i) / steps) * 100) / 100;
+    if (time > start && time < end) timestamps.add(time);
+  }
   if (timestamps.size > 40)
     throw new Error("此段动作会超过 40 个关键帧，请缩短轨迹或移除部分关键帧");
   return [...timestamps]
     .sort((a, b) => a - b)
     .map((time) => {
-      const frame =
-        stage.frames?.find((f) => f.time === time) ??
-        stageFrame(sampleStage(stage, time), time);
-      return time < start || time > end
-        ? frame
-        : change(frame, (time - start) / (end - start));
+      const existing = frames.find((f) => f.time === time);
+      if (existing && (time < start || time > end)) return existing;
+      let frame = existing;
+      if (!frame || !hasTrackKey(frame, track)) {
+        const sampled = stageFrame(sampleStage(stage, time), time);
+        frame = copyTrackKey(frame ?? emptyTrackFrame(sampled), sampled, track);
+      }
+      return change(frame, (time - start) / (end - start));
     });
 }
 export function motionKeys(
@@ -178,7 +198,7 @@ export function motionKeys(
 ) {
   if (points.length < 2 || start >= end)
     throw new Error("至少需要两个轨迹点，且开始时间须早于结束时间");
-  return addMotion(stage, start, end, points.length - 1, (frame, t) => {
+  return addMotion(stage, id, start, end, points.length - 1, (frame, t) => {
     const at = t * (points.length - 1),
       left = Math.floor(at),
       right = Math.min(points.length - 1, left + 1);
@@ -206,7 +226,7 @@ export function actorAction(
   start: number,
   end: number,
 ) {
-  return addMotion(stage, start, end, 8, (frame, t) => {
+  return addMotion(stage, object.id, start, end, 8, (frame, t) => {
     const swing = Math.sin(t * Math.PI * (action === "run" ? 4 : 2)),
       power = action === "run" ? 42 : 26;
     const arms =
