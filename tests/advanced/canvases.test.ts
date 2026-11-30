@@ -10,7 +10,7 @@ import {
   canvasDocumentBytes,
   canvasVoiceIds,
 } from "@fumiao/original-api/canvas-values.js";
-import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
+import { parseCanvasDocument, type CanvasNode } from "@fumiao/original-api/canvas-draft.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
 import { directorBasis, directorShotIds } from "@fumiao/web-compat/director.js";
 import { museLifecycle } from "@fumiao/plugin-muse/lifecycle.js";
@@ -721,6 +721,68 @@ test("Linked output protection follows current canvas nodes, including outputs c
   } finally {
     await f.cleanup();
   }
+});
+test("Duplicating a canvas freezes generated and selected audio in its workspace", async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  const source = await f.canvases.create(f.admin, {}, String(f.team.public_id));
+  const older = await f.asset("a".repeat(32), "audio", f.team, f.admin);
+  const newer = await f.asset("b".repeat(32), "audio", f.team, f.admin);
+  const selected = await f.asset("c".repeat(32), "audio", f.team, f.admin);
+  await f.job(21, "audio", "completed", older.id, f.team);
+  await f.job(22, "audio", "completed", newer.id, f.team);
+  await f.job(23, "audio", "running", undefined, f.team);
+  for (const name of ["latest", "pinned", "selected"]) {
+    await f.link(source.id, name, 21);
+    await f.link(source.id, name, 22);
+  }
+  await f.link(source.id, "waiting", 23);
+  const saved = await f.canvases.save(f.admin, source.id, {
+    expected_revision: source.revision,
+    title: source.title,
+    document: {
+      nodes: [
+        node("latest", "audio"),
+        node("pinned", "audio", { active_job: 21 }),
+        node("selected", "audio", { media_id: selected.public_id, use_media: true }),
+        node("waiting", "audio"),
+      ],
+    },
+  });
+  const copy = await f.canvases.duplicate(f.member, source.id);
+  assert.equal(copy.workspace, Number(f.team.public_id));
+  const copiedNodes: CanvasNode[] = copy.document.nodes;
+  assert.deepEqual(
+    copiedNodes.map(({ id, media_id, active_job }) => [id, media_id, active_job]),
+    [
+      ["latest", newer.public_id, null],
+      ["pinned", older.public_id, null],
+      ["selected", selected.public_id, null],
+      ["waiting", null, null],
+    ],
+  );
+  assert.ok(copiedNodes.filter((node) => node.media_id).every((node) => node.use_media));
+  const { rows } = await f.db.query(
+    `SELECT r.node,a.public_id FROM canvas_media_refs r
+     JOIN assets a ON a.id=r.asset_id JOIN documents d ON d.id=r.project_id
+     WHERE d.public_id=$1 ORDER BY r.node`,
+    [copy.id],
+  );
+  assert.deepEqual(rows, [
+    { node: "latest", public_id: newer.public_id },
+    { node: "pinned", public_id: older.public_id },
+    { node: "selected", public_id: selected.public_id },
+  ]);
+  assert.equal((await one(f.db, `SELECT count(*)::int AS count FROM canvas_job_links l
+    JOIN documents d ON d.id=l.project_id WHERE d.public_id=$1`, [copy.id])).count, 0);
+  const original = await f.canvases.get(f.member, source.id);
+  assert.equal(original.revision, saved.revision);
+  assert.deepEqual(original.document, saved.document);
+
+  // A stale link to an output outside the workspace must not grant access to it.
+  await f.db.query("UPDATE assets SET workspace_id=$1 WHERE id=$2", [f.memberSpace.id, newer.id]);
+  await assert.rejects(f.canvases.duplicate(f.member, source.id), { status: 404 });
+  assert.equal((await f.canvases.list(f.member, String(f.team.public_id))).projects.length, 2);
 });
 test("Team editing retains personal privacy and concurrent revisions have one winner", async () => {
   const f = await canvasesFixture();

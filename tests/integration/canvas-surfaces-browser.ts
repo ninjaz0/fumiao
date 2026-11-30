@@ -5,11 +5,14 @@ import test from "node:test";
 import { chromium, expect } from "@playwright/test";
 import { build } from "esbuild";
 import { OriginalCanvases, canvasConflict } from "@fumiao/original-api/canvases.js";
+import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
+import { emptyStage } from "@fumiao/web-compat/canvas-workbench.js";
 import sharp from "sharp";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
 import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
 import { chatsFixture } from "../helpers/chats.js";
+import { wavFixture } from "../helpers/timing.js";
 
 test("旧画布直接进入画布，双标签可往返文档，保存保留历史镜头与导演台数据", async (t) => {
   const f = await chatsFixture();
@@ -304,4 +307,150 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await manager.getByRole("button", { name: "关闭资产管理" }).click();
   await nav.getByRole("tab", { name: "文档" }).click();
   await expect(nav.getByRole("tab", { name: "文档" })).toHaveAttribute("aria-selected", "true");
+
+  await t.test("导演台撤销和重做以协作者最新场景为起点", async () => {
+    const { rows: [team] } = await f.db.query("SELECT id,public_id FROM workspaces WHERE kind='team'");
+    await f.db.query("INSERT INTO members(workspace_id,user_id) VALUES($1,$2)", [team.id, f.member.id]);
+    const project = await canvases.create(f.admin, { title: "共享导演台" }, String(team.public_id));
+    const rigNode = { ...newNode("image", 0, 0, 1), id: "stage", workbench: { kind: "director", scene: emptyStage() } };
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { nodes: [rigNode] },
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.getByRole("button", { name: "进入导演台" }).click();
+    const undo = director.getByRole("button", { name: "撤销场景操作" });
+    const redo = director.getByRole("button", { name: "重做场景操作" });
+    const save = director.getByRole("button", { name: "保存场景" });
+    const camera = director.getByLabel("预览机位");
+    await director.getByRole("button", { name: "男性 · 标准", exact: true }).click();
+    await director.getByRole("button", { name: "女性 · 标准", exact: true }).click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    await expect(undo).toBeEnabled();
+    await expect(redo).toBeEnabled();
+
+    const local = await canvases.get(f.admin, project.id);
+    const [node]: CanvasNode[] = local.document.nodes;
+    const scene = node.workbench!.scene!;
+    assert.equal(scene.objects.length, 1);
+    const reordered = Object.fromEntries(Object.entries(scene).reverse());
+    const sameScene = await canvases.save(f.member, project.id, {
+      title: "协作者改了标题",
+      expected_revision: local.revision,
+      document: { ...local.document, nodes: [{ ...node, workbench: { kind: "director", scene: reordered } }] },
+    });
+    await expect(page.locator('input[aria-label="画布名称"]')).toHaveValue(sameScene.title);
+    await expect(undo).toBeEnabled();
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    await undo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+
+    const beforeRemote = await canvases.get(f.member, project.id);
+    const [remoteNode]: CanvasNode[] = beforeRemote.document.nodes;
+    const remoteScene = remoteNode.workbench!.scene!;
+    const remoteCamera = { ...remoteScene.cameras![0], id: "shared-camera", name: "协作者机位" };
+    await canvases.save(f.member, project.id, {
+      title: beforeRemote.title,
+      expected_revision: beforeRemote.revision,
+      document: {
+        ...beforeRemote.document,
+        nodes: [{
+          ...remoteNode,
+          workbench: { kind: "director", scene: { ...remoteScene, cameras: [...remoteScene.cameras!, remoteCamera] } },
+        }],
+      },
+    });
+    await expect(camera.locator('option[value="shared-camera"]')).toHaveText(remoteCamera.name);
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    await save.press("Control+z");
+    await save.press("Control+Shift+z");
+    await expect(camera.locator('option[value="shared-camera"]')).toHaveText(remoteCamera.name);
+    await director.getByRole("button", { name: "女性 · 标准", exact: true }).click();
+    await undo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    const [afterUndo]: CanvasNode[] = (await canvases.get(f.member, project.id)).document.nodes;
+    assert.deepEqual(afterUndo.workbench?.scene?.cameras, [...remoteScene.cameras!, remoteCamera]);
+    assert.equal(afterUndo.workbench?.scene?.objects.length, 1);
+    await director.getByRole("button", { name: "返回画布" }).click();
+  });
+
+  await t.test("音频接单、失败和取消期间可以保存画布，已完成版本可采用", async () => {
+    await ensureBuiltinEdgeTts(f.p);
+    const project = await canvases.create(f.admin, { title: "音频任务" }, String(f.workspace.public_id));
+    const audio = newNode("audio", 0, 0, 1);
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: {
+        nodes: [{ ...audio, id: "speech", params: { ...audio.params, model: "edge-tts" }, prompt: "开场台词" }],
+      },
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.locator('.react-flow__node[data-id="speech"]').click();
+    const prompt = page.getByRole("textbox", { name: "音频提示词" });
+    const generate = page.getByRole("button", { name: "生成音频" });
+    const submit = async () => {
+      await expect(generate).toBeEnabled({ timeout: 12000 });
+      const accepted = page.waitForResponse((res) =>
+        new URL(res.url()).pathname === `/api/canvases/${project.id}/nodes/speech/runs` &&
+        res.request().method() === "POST",
+      );
+      await generate.click();
+      const response = await accepted;
+      assert.equal(response.status(), 200, await response.text());
+      const { id } = await response.json();
+      const { rows: [job] } = await f.db.query("SELECT * FROM jobs WHERE public_id=$1", [id]);
+      assert.equal(job.state, "queued");
+      await expect(generate).toBeDisabled();
+      return job;
+    };
+    const savedAudio = async () => {
+      const [node]: CanvasNode[] = (await canvases.get(f.admin, project.id)).document.nodes;
+      return node;
+    };
+    const savePrompt = async (text: string) => {
+      await prompt.fill(text);
+      await expect.poll(savedAudio).toMatchObject({ prompt: text, active_job: null, use_media: false });
+    };
+
+    const first = await submit();
+    await savePrompt("排队时的修改");
+    await f.db.query("UPDATE jobs SET state='running' WHERE id=$1", [first.id]);
+    await savePrompt("运行时的修改");
+    await f.db.transaction((sql) => f.p.settle(sql, first, "failed", undefined, "模拟合成失败"));
+    await expect(page.getByRole("alert").filter({ hasText: "模拟合成失败" })).toBeVisible({ timeout: 12000 });
+    await savePrompt("失败后的修改");
+    const second = await submit();
+    assert.deepEqual(await f.p.cancel(f.admin, second.id), { state: "cancelled" });
+    await expect(generate).toBeEnabled({ timeout: 12000 });
+    await savePrompt("取消后的修改");
+
+    const third = await submit();
+    const audioFile = await f.p.upload(f.admin, f.workspace.id, wavFixture(), "audio/wav");
+    await f.db.transaction(async (sql) => {
+      await sql.query("INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')", [third.id, audioFile.id]);
+      await f.p.settle(sql, third, "completed", { assets: [audioFile.id] });
+    });
+    const versions = page.getByRole("button", { name: "版本", exact: true });
+    await expect(versions).toBeVisible({ timeout: 12000 });
+    assert.equal((await savedAudio()).active_job, null);
+    await versions.click();
+    await page.getByRole("button", { name: new RegExp("采用 #" + third.public_id) }).click();
+    await expect.poll(savedAudio).toMatchObject({ active_job: Number(third.public_id), use_media: false });
+    await page.getByRole("button", { name: "已采用", exact: true }).click();
+    await page.getByRole("button", { name: "跟随最新版本" }).click();
+    await expect.poll(savedAudio).toMatchObject({ active_job: null, use_media: false });
+  });
 });

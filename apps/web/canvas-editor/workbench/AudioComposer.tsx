@@ -67,7 +67,7 @@ export function AudioComposer({
       const uid = pending.current ?? crypto.randomUUID();
       pending.current = uid;
       const revision = await flush();
-      const result = await api<{ id: number }>(
+      await api(
         "/api/canvases/" + project + "/nodes/" + node.id + "/runs",
         {
           uid,
@@ -77,7 +77,7 @@ export function AudioComposer({
         },
       );
       pending.current = null;
-      edit({ active_job: result.id, use_media: false });
+      edit({ active_job: null, use_media: false });
       await refresh();
     } catch (e) {
       setError((e as Error).message);
