@@ -6929,6 +6929,7 @@ export function CanvasWorkspace({
           textApplyQueue.current = queued.catch(() => {});
           return queued;
         }}
+        onCanvasSend={doc.prepareAssistantUndo}
         onCanvasRevision={doc.syncAssistantRevision}
         onNotify={notify}
       />}

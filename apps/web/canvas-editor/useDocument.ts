@@ -92,6 +92,7 @@ export function useDocument(project: Project, userId: number) {
   const undo = useRef<Draft[]>([]),
     redo = useRef<Draft[]>([]),
     [historyTick, setHistoryTick] = useState(0);
+  const pendingAssistantUndo = useRef<{ baseRevision: number; confirmed: boolean; before?: Draft } | null>(null);
   const [error, setError] = useState(""),
     alive = useRef(true),
     rememberTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -130,6 +131,7 @@ export function useDocument(project: Project, userId: number) {
     (next: Draft, history = true, guard?: ScriptSaveGuard) => {
       const changed = !draftEquals(ref.current, next);
       if (!changed && !guard) return;
+      pendingAssistantUndo.current = null;
       if (changed && history) {
         undo.current.push(clone(ref.current));
         undo.current = undo.current.slice(-80);
@@ -271,11 +273,19 @@ export function useDocument(project: Project, userId: number) {
     return () => clearTimeout(timer);
   }, [value, status, historyTick, flush]);
   const applyRemoteRefresh = useCallback((update: Project) => {
-    ref.current = { title: update.title, document: update.document };
-    revision.current = update.revision;
     // A whole-document undo against the new revision would erase another member's edits.
     undo.current = [];
     redo.current = [];
+    const pending = pendingAssistantUndo.current;
+    pendingAssistantUndo.current = null;
+    if (pending && pending.baseRevision === revision.current && update.revision === revision.current + 1) {
+      // Only the matching assistant receipt makes a polled change undoable.
+      const before = clone(ref.current);
+      if (pending.confirmed) undo.current.push(before);
+      else pendingAssistantUndo.current = { ...pending, before };
+    }
+    ref.current = { title: update.title, document: update.document };
+    revision.current = update.revision;
     setHistoryTick((n) => n + 1);
     setValue(ref.current);
   }, []);
@@ -354,6 +364,7 @@ export function useDocument(project: Project, userId: number) {
       setError(operation + "期间画布发生了修改，请先处理保存冲突。");
       remember(); throw new Error("画布有新的本地修改，请先处理保存冲突");
     }
+    pendingAssistantUndo.current = null;
     undo.current.push(clone(ref.current)); redo.current = []; setHistoryTick(n => n + 1);
     revision.current = result.revision; ref.current = {title: result.title, document: result.document};
     setValue(ref.current); serial.current++; ack.current = serial.current; setStatus("saved"); remember();
@@ -364,14 +375,29 @@ export function useDocument(project: Project, userId: number) {
     localStorage.removeItem(key);
     location.reload();
   };
+  const prepareAssistantUndo = (baseRevision: number) => {
+    if (!alive.current || baseRevision !== revision.current || busy.current || blocked.current ||
+        hasUnsavedChanges() || pendingAssistantUndo.current?.baseRevision === baseRevision) return;
+    pendingAssistantUndo.current = { baseRevision, confirmed: false };
+  };
+  const confirmAssistantUndo = (target: number) => {
+    const pending = pendingAssistantUndo.current;
+    if (!pending || target !== pending.baseRevision + 1 || blocked.current || hasUnsavedChanges()) return;
+    pending.confirmed = true;
+    if (!pending.before || target !== revision.current) return;
+    undo.current.push(pending.before);
+    pendingAssistantUndo.current = null;
+    setHistoryTick((n) => n + 1);
+  };
   const syncAssistantRevision = async (target: number) => {
+    if (!alive.current) return;
+    confirmAssistantUndo(target);
     const version = revision.current;
     if (target <= version) return;
     const started = serial.current;
     const before = JSON.stringify(ref.current);
     const saved = await api<Project>(`/api/canvases/${project.id}`);
-    if (!alive.current || saved.revision < target || saved.revision <= revision.current) return;
-    if (busy.current) return;
+    if (!alive.current || saved.revision < target || saved.revision <= revision.current || busy.current) return;
     if (hasUnsavedChanges() || blocked.current) {
       blocked.current = true;
       setStatus("conflict");
@@ -410,6 +436,7 @@ export function useDocument(project: Project, userId: number) {
     reload,
     acceptRemote,
     refreshFromRemote,
+    prepareAssistantUndo,
     syncAssistantRevision,
     canUndo: undo.current.length > 0,
     canRedo: redo.current.length > 0,

@@ -50,6 +50,7 @@ export function FloatingCanvasAgent({
   runs,
   flushScripts,
   getCanvasRevision,
+  onCanvasSend,
   onCanvasRevision,
   onApplyChatToCanvas,
   onNotify,
@@ -73,6 +74,7 @@ export function FloatingCanvasAgent({
   runs: ReadonlyMap<number, Job>;
   flushScripts?: (docIds: string[]) => Promise<void>;
   getCanvasRevision: () => Promise<number>;
+  onCanvasSend: (revision: number) => void;
   onCanvasRevision: (revision: number) => Promise<void>;
   onApplyChatToCanvas: (
     cid: string,
@@ -346,6 +348,7 @@ export function FloatingCanvasAgent({
             onConversationTitle={portalHost ? setConversationTitle : undefined}
             composerLeading={portalHost && <div className="wb-stage-context" onKeyDown={e=>{if(e.key==="Escape" && mentionOpen){e.stopPropagation();setMentionOpen(false);}}}><button type="button" className="fm-chat-icon wb-stage-add-context" aria-label="引用剧本或画布节点" aria-expanded={mentionOpen} onClick={()=>setMentionOpen(v=>!v)}><Plus size={17}/></button>{mentionOpen && contextStrip}</div>}
             canvasRuns={runs}
+            onCanvasSend={onCanvasSend}
             onCanvasRevision={onCanvasRevision}
             workspace={workspace}
             userId={userId}

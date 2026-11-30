@@ -103,6 +103,7 @@ export async function verifyAssistantUndoDuringCollaboration(
   const url = "/api/canvases/" + project.id;
   const changes = "**" + url + "/changes?*";
   const projectRoute = "**" + url;
+  const chatUpdates = /\/api\/chats\/[^/?]+(?:\/events\?.*|\/messages)?$/;
   const collaborator = await context.browser()!.newContext({
     baseURL: origin, storageState: await context.storageState(),
   });
@@ -112,23 +113,77 @@ export async function verifyAssistantUndoDuringCollaboration(
     await page.locator('a[href*="/canvas/' + project.id + '"]').first().click();
     const title = page.getByRole("textbox", { name: "画布名称" });
     await expect(title).toHaveValue(project.title);
-    await page.route(changes, async (route) => {
-      const since = new URL(route.request().url()).searchParams.get("since");
-      await route.fulfill({ json: { revision: Number(since) } });
-    });
     await page.getByRole("button", { name: "AI 创作助手", exact: true }).click();
     const agent = page.locator(".fm-floating-agent");
+    const receipt = agent.getByText("已更新画布", { exact: true });
     const rename = async () => {
       await agent.getByRole("textbox", { name: "发送消息" }).fill("把画布改名为海岸片场");
       await agent.getByRole("button", { name: "发送", exact: true }).click();
     };
-    await rename();
-    await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
-    await page.locator(".canvas-workspace").focus();
-    await page.keyboard.press("Control+z");
-    await expect(title).toHaveValue(project.title);
-    await expect(page.locator(".save-state")).toHaveText("已保存");
+    const undoRename = async () => {
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Control+z");
+      await expect(title).toHaveValue(project.title);
+      await expect(page.locator(".save-state")).toHaveText("已保存");
+    };
+    let releaseChat!: () => void;
+    const chatHeld = new Promise<void>((resolve) => { releaseChat = resolve; });
+    await page.route(chatUpdates, async (route) => {
+      if (route.request().method() === "POST") {
+        const response = await route.fetch();
+        await chatHeld;
+        await route.fulfill({ response });
+      } else {
+        await chatHeld;
+        await route.continue();
+      }
+    });
+    try {
+      await rename();
+      await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
+      await expect(receipt).toHaveCount(0);
+    } finally {
+      releaseChat();
+    }
+    await expect(receipt).toHaveCount(1, { timeout: 20000 });
+    await undoRename();
+    console.log("PASS a canvas change received by collaboration polling before its assistant receipt is undoable");
 
+    let pausePolling = true;
+    await page.route(changes, async (route) => {
+      if (!pausePolling) return route.continue();
+      const since = new URL(route.request().url()).searchParams.get("since");
+      await route.fulfill({ json: { revision: Number(since) } });
+    });
+    let releaseRead!: () => void;
+    const readHeld = new Promise<void>((resolve) => { releaseRead = resolve; });
+    await page.route(projectRoute, async (route) => {
+      const response = await route.fetch();
+      await readHeld;
+      await route.fulfill({ response });
+    });
+    try {
+      await rename();
+      await expect(receipt).toHaveCount(2, { timeout: 20000 });
+      await title.focus();
+      const read = page.waitForResponse((response) => response.url() === origin + url);
+      releaseRead();
+      await (await read).finished();
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }));
+      await expect(title).toHaveValue(project.title);
+    } finally {
+      releaseRead();
+      await page.unroute(projectRoute);
+    }
+    await page.locator(".canvas-workspace").focus();
+    pausePolling = false;
+    await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
+    await undoRename();
+    console.log("PASS an assistant change deferred by a focused title remains undoable after polling resumes");
+
+    pausePolling = true;
     const collaboratorTitle = "协作者已修改海岸片场";
     let collaboratorEdit: Project | undefined;
     await page.route(projectRoute, async (route) => {
@@ -160,6 +215,7 @@ export async function verifyAssistantUndoDuringCollaboration(
   } finally {
     await page.unroute(projectRoute);
     await page.unroute(changes);
+    await page.unroute(chatUpdates);
     await collaborator.close();
   }
 }
