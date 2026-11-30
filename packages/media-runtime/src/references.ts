@@ -205,6 +205,8 @@ export async function normalizeReference(
       "0:a:0?",
       "-vf",
       `${scale},fps=${fps},setsar=1`,
+      "-fps_mode:v",
+      "passthrough",
       "-c:v",
       "libx264",
       "-preset",

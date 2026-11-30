@@ -84,6 +84,8 @@ test("video trim requires a video frame when the audio track sets the container 
       "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=" + videoLength,
       "-itsoffset", String(audioDelay), "-f", "lavfi", "-i", "sine=duration=" + (4 - audioDelay),
       "-map", "0:v", "-map", "1:a", "-c:v", format === "webm" ? "libvpx-vp9" : "libx264",
+      // Keep the authored track offset even on FFmpeg versions that default to constant frame rate.
+      "-fps_mode:v", "passthrough",
       "-threads", "1", "-c:a", format === "webm" ? "libopus" : "aac",
       "-f", format, path,
     ]);
@@ -112,6 +114,12 @@ test("video trim requires a video frame when the audio track sets the container 
   const delayed = await fixture("delayed-video", "mp4", { videoDelay: 2 });
   const [lateVideo, earlyAudio] = probe(join(dir, delayed.object_key)).streams;
   assert.deepEqual([Number(lateVideo.start_time), Number(earlyAudio.start_time)], [2, 0]);
+  await t.test("canvas video import keeps audio before the first picture", async () => {
+    const imported = join(dir, "imported-delayed.mp4");
+    await normalizeReference(join(dir, delayed.object_key), imported, "video", signal, mediaCommand, "canvas");
+    const [video, audio] = probe(imported).streams;
+    assert.ok(Math.abs(Number(video.start_time) - Number(audio.start_time) - 2) < 0.08);
+  });
   for (const [asset, start, end] of [[mp4, 0.5, 1.3], [delayed, 2.25, 2.75]] as const) {
     await renderCanvasMedia(storage, asset, { output: "video", start, end, preserveResolution: true }, signal, async (path, mime) => {
       assert.equal(mime, "video/mp4");

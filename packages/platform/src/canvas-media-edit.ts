@@ -484,6 +484,9 @@ export async function renderCanvasMedia(
           "setpts=PTS/" + edit.speed,
           ...(edit.interpolate?["tpad=stop_mode=clone:stop_duration=0.2",`minterpolate=fps=${edit.interpolate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir`,`trim=duration=${outputDuration}`]:["fps="+fps]),
         ].join(","),
+        // The filters set the cadence. Keep their timestamps, including any gap before the first frame.
+        "-fps_mode:v",
+        "passthrough",
         "-c:v",
         "libx264",
         "-preset",
