@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import {verifyGuidedImage} from "./canvas-finished-image-path.js";
+import { verifyBasicUpscalePixelLimit, verifyGuidedImage } from "./canvas-finished-image-path.js";
 import { verifyLargeImageEdits } from "./canvas-color-grade-path.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
@@ -145,6 +145,7 @@ export async function verifyCanvasCutout(
   await verifyGuidedImage(page, origin, workspace, p.id, source);
   await verifyLargeImageEdits(page, origin, workspace);
   await verifyLayerSizes(page, origin, workspace);
+  await verifyBasicUpscalePixelLimit(page, origin, workspace);
 }
 
 export async function verifyLayerSizes(page: Page, origin: string, workspace: number) {

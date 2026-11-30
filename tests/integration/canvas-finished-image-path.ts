@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { verifyImageTextEdit } from "./canvas-image-text-path.js";
 import { verifyRelight } from "./canvas-relight-path.js";
 import { verifyMarketingTools } from "./canvas-marketing-path.js";
@@ -7,9 +9,10 @@ import { verifyFusionBoard, verifyFusionDragConflict, verifyQuotedFusion } from 
 import { verifyPortraitTools } from "./canvas-portrait-path.js";
 import { verifyLocalSizes, verifyQuotedSizes } from "./canvas-multi-size-path.js";
 import { expect, type Page } from "@playwright/test";
-import type {
-  CanvasNode,
-  Project,
+import {
+  newNode,
+  type CanvasNode,
+  type Project,
 } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyGuidedImage(
@@ -631,4 +634,74 @@ export async function verifyGuidedImage(
     await routed.close();
   }
   await verifyFusionDragConflict(page, source, origin, workspace);
+}
+
+export async function verifyBasicUpscalePixelLimit(page: Page, origin: string, workspace: number) {
+  const api = page.request;
+  const headers = { Origin: origin, "X-Workspace-Id": String(workspace) };
+  const width = 4000, height = 3000;
+  const sources = [
+    await sharp(randomBytes(width * height * 3), { raw: { width, height, channels: 3 } }).jpeg({ quality: 78 }).toBuffer(),
+    await sharp({ create: { width, height, channels: 3, background: "#cd801a" } }).jpeg().toBuffer(),
+  ];
+  const nodes: CanvasNode[] = [];
+  for (const [index, image] of sources.entries()) {
+    const upload = await api.post("/api/assets", {
+      headers: { ...headers, "Content-Type": "image/jpeg" }, data: image,
+    });
+    assert.equal(upload.status(), 200, await upload.text());
+    const asset = await upload.json();
+    assert.deepEqual([asset.w, asset.h], [width, height]);
+    nodes.push({
+      ...newNode("image", index * 460, 100, index + 1),
+      id: "upscale-source-" + index,
+      title: "超清测试 " + index,
+      media_id: asset.id,
+      use_media: true,
+    });
+  }
+  const created = await api.post("/api/canvases", { headers, data: { title: "基础超清尺寸 " + Date.now() } });
+  assert.equal(created.status(), 200);
+  const project: Project = await created.json();
+  const path = "/api/canvases/" + project.id;
+  const written = await api.put(path + "/document", { headers, data: {
+    title: project.title, expected_revision: project.revision, document: { schemaVersion: 1, nodes, edges: [] },
+  } });
+  assert.equal(written.status(), 200, await written.text());
+  await page.setViewportSize({ width: 1494, height: 900 });
+  await page.goto("/studio");
+  await page.locator('nav [data-nav="canvas"]').click();
+  await page.locator('a[href*="/canvas/' + project.id + '"]').first().click();
+  for (const [index, node] of nodes.entries()) {
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Shift+1");
+    await page.locator(`[data-id="${node.id}"] img`).first().click({ position: { x: 20, y: 20 } });
+    await page.getByRole("toolbar", { name: "节点操作", exact: true }).getByRole("button", { name: "超清", exact: true }).click();
+    const upscale = page.getByRole("dialog", { name: "超清", exact: true });
+    await upscale.getByRole("button", { name: "超清模式" }).click();
+    await upscale.getByRole("button", { name: /基础超清/ }).click();
+    const confirm = upscale.getByRole("button", { name: "确认", exact: true });
+    await expect(confirm).toBeEnabled();
+    const shown = await upscale.locator(".wb-upscale-note").textContent();
+    const upload = page.waitForResponse((response) => response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/assets", { timeout: 60000 });
+    await confirm.click();
+    const finished = await upload;
+    assert.equal(finished.status(), 200);
+    assert.equal(new URL(finished.url()).searchParams.get("kind"), index === 0 ? "canvas-png" : null);
+    assert.equal(shown, "6531 × 4898");
+    await expect(upscale).toHaveCount(0);
+    let media: string | null | undefined;
+    await expect.poll(async () => {
+      const saved: Project = await (await api.get(path, { headers })).json();
+      const target = saved.document.edges.find((edge) => edge.source === node.id)?.target;
+      media = saved.document.nodes.find((candidate) => candidate.id === target)?.media_id;
+      return media;
+    }).toBeTruthy();
+    const bytes = await api.get("/media/" + media, { headers: { ...headers, Range: "bytes=0-23" } });
+    assert.equal(bytes.status(), 206);
+    const pngHeader = await bytes.body();
+    assert.deepEqual([pngHeader.readUInt32BE(16), pngHeader.readUInt32BE(20)], [6531, 4898]);
+  }
+  console.log("PASS basic upscale saves the same displayed geometry under 32 megapixels for detailed and flat images");
 }

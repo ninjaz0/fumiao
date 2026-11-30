@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ScanLine, Check, ChevronDown, SlidersHorizontal } from "lucide-react";
+import { referenceImagePixelLimit } from "@fumiao/original-api/asset-limits";
 import type { Studio } from "../types";
 import { loadRaster, png } from "./raster-edit";
 import {
@@ -18,10 +19,9 @@ const details: Record<Mode, string> = {
   基础超清: "提升至标准分辨率，不消耗积分",
 };
 function basicSize(image: HTMLImageElement) {
-  // Imported images use the same 64-megapixel ceiling as the upload decoder.
   const scale = Math.min(
     2,
-    Math.sqrt(64_000_000 / (image.naturalWidth * image.naturalHeight)),
+    Math.sqrt(referenceImagePixelLimit / (image.naturalWidth * image.naturalHeight)),
   );
   return {
     width: Math.max(1, Math.floor(image.naturalWidth * scale)),
@@ -76,6 +76,7 @@ export function UpscaleEdit({
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [menu]);
   const basic = mode === "基础超清";
+  const basicDimensions = basic && image ? basicSize(image) : undefined;
   const generation = useImageEditGeneration(
     studio,
     mode === "Paz超分模型" && paz ? [paz] : regular,
@@ -120,8 +121,8 @@ export function UpscaleEdit({
     setMenu(null);
     setError("");
     try {
-      if (basic) {
-        const { width, height } = basicSize(image);
+      if (basicDimensions) {
+        const { width, height } = basicDimensions;
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
@@ -238,7 +239,9 @@ export function UpscaleEdit({
           )}
         </div>
         {basic ? (
-          <span className="wb-upscale-note">提升至标准分辨率</span>
+          <span className="wb-upscale-note">
+            {basicDimensions ? `${basicDimensions.width} × ${basicDimensions.height}` : "提升至标准分辨率"}
+          </span>
         ) : (
           <>
             <div className="wb-upscale-entry">
