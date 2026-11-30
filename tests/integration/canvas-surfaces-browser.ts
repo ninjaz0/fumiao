@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,6 +13,7 @@ import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
 import { stampScriptShotIds } from "../../apps/web/canvas-editor/script-fusion.js";
 import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
+import { assetClip } from "../../apps/web/canvas-editor/workbench/sequence.js";
 import { chatsFixture } from "../helpers/chats.js";
 import { wavFixture } from "../helpers/timing.js";
 
@@ -453,6 +455,106 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("button", { name: "已采用", exact: true }).click();
     await page.getByRole("button", { name: "跟随最新版本" }).click();
     await expect.poll(savedAudio).toMatchObject({ active_job: null, use_media: false });
+  });
+
+  await t.test("浏览器保存普通旧画布时移除之前写入的空标签和排序", async () => {
+    const project = await canvases.create(f.admin, { title: "旧格式画布" }, String(f.workspace.public_id));
+    const text = { ...newNode("text", 0, 0, 1), id: "legacy", text: "旧节点" };
+    await f.db.query(
+      `UPDATE canvas_documents c SET document=$2 FROM documents d WHERE c.project_id=d.id AND d.public_id=$1`,
+      [project.id, Buffer.from(JSON.stringify({
+        schemaVersion: 1, edges: [], nodes: [{ ...text, tags: [], reference_order: [] }],
+      }))],
+    );
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    const save = page.waitForResponse((res) =>
+      new URL(res.url()).pathname === `/api/canvases/${project.id}/document` && res.request().method() === "PUT",
+    );
+    await titleInput.fill("旧格式画布已修改");
+    await titleInput.blur();
+    const receipt = await save;
+    assert.equal(receipt.status(), 200);
+    for (const n of [receipt.request().postDataJSON().document.nodes[0], (await receipt.json()).document.nodes[0]]) {
+      assert.equal(Object.hasOwn(n, "tags"), false);
+      assert.equal(Object.hasOwn(n, "reference_order"), false);
+    }
+  });
+
+  await t.test("时间线远端替换同一片段后预览和导出都使用新素材", async () => {
+    const { rows: [team] } = await f.db.query("SELECT id,public_id FROM workspaces WHERE kind='team'");
+    await f.db.query("INSERT INTO members(workspace_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [team.id, f.member.id]);
+    const red = await sharp({ create: { width: 160, height: 90, channels: 3, background: "#e02020" } }).png().toBuffer();
+    const blue = await sharp({ create: { width: 160, height: 90, channels: 3, background: "#2040e0" } }).png().toBuffer();
+    const store = async (bytes: Buffer, mime: string) => {
+      const { id } = await f.p.upload(f.admin, team.id, bytes, mime);
+      const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [id]);
+      return asset.public_id as string;
+    };
+    const redId = await store(red, "image/png");
+    const delayedId = await store(wavFixture(), "audio/wav");
+    const imageId = await store(blue, "image/png");
+    await page.route("**/media/" + redId, (route) => route.fulfill({ body: red, contentType: "image/png" }));
+    await page.route("**/media/" + imageId, (route) => route.fulfill({ body: blue, contentType: "image/png" }));
+    let release!: () => void;
+    let finish!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    await page.route("**/media/" + delayedId, async (route) => {
+      await delayed;
+      await route.fulfill({ status: 404 }).catch(() => {});
+      finish();
+    });
+    const project = await canvases.create(f.admin, { title: "共享时间线" }, String(team.public_id));
+    const clip = { ...assetClip({ id: redId, kind: "image", title: "旧图片", seconds: 0.6 }), id: "stable-clip" };
+    const timeline = {
+      ...newNode("video", 0, 0, 1), id: "timeline",
+      workbench: { kind: "timeline", ratio: "16:9", items: [clip] },
+    };
+    const save = (actor: typeof f.admin, revision: number, item: typeof clip) =>
+      canvases.save(actor, project.id, {
+        title: project.title, expected_revision: revision,
+        document: { nodes: [{ ...timeline, workbench: { ...timeline.workbench, items: [item] } }] },
+      });
+    const first = await save(f.admin, project.revision, clip);
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.locator('.react-flow__node[data-id="timeline"]').getByRole("button", { name: "打开时间线" }).click();
+    const dialog = page.getByRole("dialog", { name: "时间线", exact: true });
+    const preview = dialog.getByLabel("合成预览");
+    const color = () => preview.evaluate((el) => {
+      const canvas = el as HTMLCanvasElement;
+      return [...canvas.getContext("2d")!.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data].slice(0, 3);
+    });
+    await expect.poll(async () => (await color())[0]).toBeGreaterThan(190);
+    const image = { ...clip, media: imageId, kind: "image" as const, name: "协作者换成图片" };
+    const changed = await save(f.member, first.revision, image);
+    await expect(dialog.getByRole("button", { name: image.name, exact: true })).toBeVisible();
+    await expect.poll(color).toEqual([32, 64, 224]);
+    const request = page.waitForRequest("**/media/" + delayedId);
+    try {
+      const pending = await save(f.member, changed.revision, { ...clip, media: delayedId, kind: "audio", name: "尚未载入的音频" });
+      await request;
+      await save(f.member, pending.revision, image);
+      await expect(dialog.getByRole("button", { name: image.name, exact: true })).toBeVisible();
+      await expect.poll(color).toEqual([32, 64, 224]);
+    } finally {
+      release();
+    }
+    await finished;
+    await expect(dialog.getByText("素材读取失败，检查素材权限后重试")).toHaveCount(0);
+
+    await page.route("**/api/assets?kind=video", async (route) => {
+      const bytes = route.request().postDataBuffer()!;
+      const id = await store(bytes, "video/mp4");
+      await route.fulfill({ json: { id, w: 1280, h: 720, seconds: 0.6, kind: "ref_video" } });
+    });
+    const rendered = page.waitForRequest("**/api/assets?kind=video");
+    await dialog.getByRole("button", { name: "发送到画布", exact: true }).click();
+    const rgb = execFileSync("ffmpeg", [
+      "-v", "error", "-i", "pipe:0", "-ss", "0.15", "-frames:v", "1",
+      "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ], { input: (await rendered).postDataBuffer()! });
+    assert.ok(rgb.length === 3 && rgb[2] > 190 && rgb[0] < 60, `导出像素 = ${[...rgb]}`);
+    await expect(dialog).toHaveCount(0);
   });
 
   await t.test("普通剧本同步等待保存，源剧本过期时保留画布草稿", async () => {

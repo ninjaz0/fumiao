@@ -1,18 +1,28 @@
 import {
   canvasShotOrder,
-  canvasSourceKind,
   tailParentNode,
 } from "@fumiao/plugin-sdk/canvas-ports.js";
-import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
+import { evaluateFormConstraints, type ModelForm, type Value } from "@fumiao/plugin-sdk/model-form.js";
 import { creditUnits } from "@fumiao/platform/credit-amount.js";
+import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import type { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
 import type { StudioCatalog } from "@fumiao/platform/catalog.js";
-import type { Sql } from "@fumiao/platform/db.js";
+import { one, type Sql } from "@fumiao/platform/db.js";
 import type { PrecheckHealth, PrecheckItem } from "./batch-precheck.js";
 import type { CanvasDocument, CanvasNode } from "./canvas-draft.js";
-import { readCanvasTail, withTailCount } from "./canvas-tail.js";
+import { readCanvasTail } from "./canvas-tail.js";
 import { canvasMediaParameters } from "./canvas-values.js";
-import type { OriginalCanvases } from "./canvases.js";
+import {
+  canvasTailReferences,
+  canvasVisualPayload,
+  canvasWithTailFrame,
+  resolveCanvasSources,
+  resolveCanvasVisualBase,
+} from "./director-inputs.js";
+
+const referenceKind = { ref: "image", ref_video: "video", ref_audio: "audio" } as const;
+type ReferenceKind = (typeof referenceKind)[keyof typeof referenceKind];
+const referenceLabels = { image: "图片", video: "视频", audio: "音频" };
 
 /** Price a document or an unapplied preview using the same references and prospective parent frames. */
 export async function canvasMediaQuotes(
@@ -22,7 +32,6 @@ export async function canvasMediaQuotes(
   options: {
     projectId: string;
     workspaceId: string;
-    canvases: OriginalCanvases;
     catalog: StudioCatalog;
     bindings: CanvasSubmissionModels;
     includesImages: boolean;
@@ -32,13 +41,22 @@ export async function canvasMediaQuotes(
   const {
     projectId,
     workspaceId,
-    canvases,
     catalog,
     bindings,
     includesImages,
     requireConnection,
   } = options;
-  const nodesById = new Map(doc.nodes.map((n) => [n.id, n]));
+  const targetIds = new Set(targets.map(({ id }) => id));
+  const forms = new Map<string, ModelForm | null>();
+  async function formFor(model: string) {
+    if (!forms.has(model)) {
+      const row = await one(sql, `SELECT f.forms->c.id AS form FROM studio_catalog c
+        JOIN plugin_model_forms f ON f.plugin_id=c.plugin_id AND f.plugin_version=c.plugin_version
+        WHERE c.id=$1`, [model]);
+      forms.set(model, row?.form ?? null);
+    }
+    return forms.get(model);
+  }
   // Check referenced AssetPack revisions once.
   const packPublicIds = [
     ...new Set(targets.flatMap((n) => n.asset_packs.map((p) => p.id))),
@@ -91,82 +109,36 @@ export async function canvasMediaQuotes(
       issues.push("该节点当前有运行中的任务");
       status = "blocked";
     }
-    const connectedTexts: string[] = [];
-    const refIds = new Set<string>();
-    for (const edge of doc.edges) {
-      if (edge.target !== node.id) continue;
-      const src = nodesById.get(edge.source);
-      if (!src) continue;
-      const srcKind = canvasSourceKind(src, edge.sourcePort);
-      if (srcKind === "text") {
-        const txt = pythonStrip(src.text);
-        if (!txt) {
-          issues.push(`上游文本节点「${src.title || src.id}」为空`);
-          status = "blocked";
-        } else {
-          connectedTexts.push(txt);
-        }
-      } else if (srcKind === "image" || srcKind === "audio" || srcKind === "video") {
-        if (src.workbench?.kind === "subject" && pythonStrip(src.prompt)) connectedTexts.push(pythonStrip(src.prompt));
-        const media = src.extension
-          ? src.extension.result?.[edge.sourcePort ?? ""]
-          : await canvases.mediaForNode(sql, projectId, src);
-        refIds.add(
-          media || "pending:" + src.id + ":" + (edge.sourcePort ?? ""),
-        );
-        if (!media) {
-          // If upstream image is also being run in this batch, warn instead of hard block!
-          if (includesImages && targets.some((t) => t.id === src.id)) {
-            issues.push(
-              `依赖上游图片「${src.title || src.id}」，将按顺序先生成图片`,
-            );
-            if (status === "ready") status = "warning";
-          } else {
-            issues.push(`上游参考图「${src.title || src.id}」尚未就绪`);
-            status = "blocked";
-          }
-        }
+    const pending = new Map<string, ReferenceKind>();
+    const linked = (await resolveCanvasSources(sql, projectId, doc, node.id)).map((source) => {
+      if (source.kind === "text" || source.value) return source;
+      const src = source.node;
+      if (source.kind === "image" && includesImages && targetIds.has(src.id)) {
+        issues.push(`依赖上游图片「${src.title || src.id}」，将按顺序先生成图片`);
+        if (status === "ready") status = "warning";
+      } else {
+        issues.push(`上游参考${referenceLabels[source.kind]}「${src.title || src.id}」尚未就绪`);
+        status = "blocked";
       }
-    }
-    const combinedPrompt = [
-      ...connectedTexts,
-      ...(pythonStrip(node.prompt) ? [pythonStrip(node.prompt)] : []),
-    ].join("\n\n");
-    if (!combinedPrompt) {
-      issues.push("缺少提示词或连接的上游文本");
-      status = "blocked";
-    } else if ([...combinedPrompt].length > 12000) {
-      issues.push("提示词超过 12000 字上限");
-      status = "blocked";
-    }
+      const value = "pending:" + src.id;
+      pending.set(value, source.kind);
+      return { ...source, value };
+    });
 
+    const packMedia: string[] = [];
     for (const sel of node.asset_packs) {
       const live = livePackRevisions.get(sel.id);
       if (!live) {
         issues.push(`绑定的素材包已删除或不可访问 (${sel.id.slice(0, 6)})`);
         status = "blocked";
       } else {
-        for (const ref of live.media) refIds.add(ref);
+        packMedia.push(...live.media);
         if (live.revision !== sel.revision) {
           issues.push(`素材包「${live.name}」已有新版本，请重新选择`);
           status = "blocked";
         }
       }
     }
-    for (const ref of node.params.h3_refs ?? []) refIds.add(ref);
-    if (node.generation_mode === "first_last_frame") {
-      for (const frame of [
-        node.params.h3?.first_frame,
-        node.params.h3?.last_frame,
-      ])
-        if (frame) refIds.add(frame);
-    }
-    const totalRefs = refIds.size;
-    if (totalRefs > 9) {
-      issues.push(`参考图片合计 ${totalRefs} 张，超过上限 9 张`);
-      status = "blocked";
-    }
-
     model = node.params.model || "";
     if (!model) {
       try {
@@ -179,17 +151,70 @@ export async function canvasMediaQuotes(
       }
     }
     if (model) {
-      const tailNodeId =
-        stage === "video" &&
-        node.tail_inherited &&
-        tailParentNode(doc, node.id);
-      const planned = Boolean(tailNodeId && plannedVideos.has(tailNodeId));
-      const tail =
-        tailNodeId && !planned
-          ? await readCanvasTail(sql, projectId, workspaceId, tailNodeId, [
-              ...refIds,
-            ])
+      let referenceCount = 0;
+      try {
+        let base = await resolveCanvasVisualBase(sql, projectId, doc, node, bindings, linked);
+        const tailNodeId = stage === "video" && node.tail_inherited && tailParentNode(doc, node.id);
+        const planned = Boolean(tailNodeId && plannedVideos.has(tailNodeId));
+        const tail = tailNodeId && !planned
+          ? await readCanvasTail(sql, projectId, workspaceId, tailNodeId, canvasTailReferences(node, base.refs), node.asset_packs.map(({ id }) => id))
           : null;
+        const futureFrame = "pending:tail:" + tailNodeId;
+        const pendingTail = planned || tail?.state === "pending";
+        if (tail?.state === "completed" && !base.native?.first_frame) {
+          const frame = tail.frame ?? futureFrame;
+          if (!tail.frame) pending.set(frame, "image");
+          base = canvasWithTailFrame(base, frame);
+        }
+        const payload = canvasVisualPayload(node, base);
+        const h3 = "h3" in payload ? payload.h3 : null;
+        if (h3?.mode === "frames") {
+          requireValue(!node.asset_packs.length, 400, "首尾帧模式请在槽位中直接选择图片");
+          requireValue(!h3.video_audio.length, 400, "首尾帧模式只接收图片");
+        }
+        const refs = new Set([...payload.refs, ...packMedia]);
+        if (pendingTail) {
+          refs.add(futureFrame);
+          pending.set(futureFrame, "image");
+        }
+        referenceCount = refs.size;
+        // Pack expansion still uses the shared original pack limits.
+        requireValue(!node.asset_packs.length || referenceCount <= 9, 400, "参考图片合计最多 9 张");
+        if (!base.builtin) {
+          const values = Object.fromEntries(Object.entries({ ...node.params, ...payload.params }).filter(
+            (entry): entry is [string, Value] => ["string", "number", "boolean"].includes(typeof entry[1]),
+          ));
+          const form = await formFor(model);
+          const limits = form ? evaluateFormConstraints(form, values).references : { min: 0, max: 9 };
+          const max = h3 ? limits.max : Math.min(9, limits.max);
+          requireValue(referenceCount >= limits.min, 400, `至少选择 ${limits.min} 个参考素材`);
+          requireValue(referenceCount <= max, 400, `参考素材合计 ${referenceCount} 个，超过上限 ${max} 个`);
+          if (h3 && refs.size) {
+            const { rows } = await sql.query<{ public_id: string; original_kind: keyof typeof referenceKind }>(
+              `SELECT public_id,original_kind FROM assets
+               WHERE workspace_id=$1 AND public_id=ANY($2::text[]) AND state='ready'
+                 AND original_kind IN ('ref','ref_video','ref_audio')`,
+              [workspaceId, [...refs].filter((id) => !pending.has(id))],
+            );
+            const kinds = new Map(rows.map((row) => [row.public_id, referenceKind[row.original_kind]]));
+            const counts = { image: 0, video: 0, audio: 0 };
+            for (const id of refs) {
+              const kind = pending.get(id) ?? kinds.get(id);
+              requireValue(kind, 400, "参考素材不存在或格式不受支持");
+              requireValue(h3.mode !== "frames" || kind === "image", 400, "首尾帧模式只接收图片");
+              counts[kind]++;
+            }
+            if (limits.counts)
+              for (const kind of ["image", "video", "audio"] as const)
+                requireValue(counts[kind] <= limits.counts[kind], 400,
+                  `参考${referenceLabels[kind]}超出上限 ${limits.counts[kind]}`);
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+        issues.push(error.message);
+        status = "blocked";
+      }
       const q = await catalog.quoteReadOnly(
         sql,
         model,
@@ -209,8 +234,7 @@ export async function canvasMediaQuotes(
           kind: stage,
           requireConnection,
           nativeParams: canvasMediaParameters(node.extra_params),
-          referenceCount:
-            withTailCount(refIds, tail) + Number(Boolean(planned)),
+          referenceCount,
         },
       );
       if (!q.allowed || !q.priced) {

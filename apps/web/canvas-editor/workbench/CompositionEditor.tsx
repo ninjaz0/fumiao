@@ -44,6 +44,9 @@ type Props = {
   close(): void;
 };
 type Source = HTMLImageElement | HTMLMediaElement;
+type ClipSource = Pick<TrackItem, "media" | "kind"> & { element: Source };
+const sameSource = (source: ClipSource | undefined, item: TrackItem) =>
+  source?.media === item.media && source.kind === item.kind;
 export default function CompositionEditor({
   data,
   assets,
@@ -65,9 +68,11 @@ export default function CompositionEditor({
   const dialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null),
     frame = useRef<HTMLCanvasElement>(null);
-  const sources = useRef(new Map<string, Source>()),
+  const sources = useRef(new Map<string, ClipSource>()),
     recorder = useRef<AbortController | null>(null),
     operation = useRef(false);
+  const mixer = useRef<AudioContext | null>(null),
+    mixed = useRef(new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>());
   const live = useRef(data);
   live.current = data;
   const dragged = useRef(""),
@@ -108,36 +113,55 @@ export default function CompositionEditor({
     list.splice(to, 0, list.splice(from, 1)[0]);
     setItems(list);
   }
+  function releaseSource({ element }: ClipSource) {
+    element.onerror = null;
+    if (element instanceof HTMLMediaElement) {
+      element.onloadeddata = null;
+      element.onseeked = null;
+      element.pause();
+      const audio = mixed.current.get(element);
+      if (audio && mixer.current) audio.disconnect(mixer.current.destination);
+      mixed.current.delete(element);
+      element.removeAttribute("src");
+      element.load();
+    } else {
+      element.onload = null;
+      element.removeAttribute("src");
+    }
+  }
+  function sourceFor(item: TrackItem) {
+    const source = sources.current.get(item.id);
+    return source && sameSource(source, item) ? source.element : undefined;
+  }
   useLayoutEffect(() => {
     dialog.current?.showModal();
     return () => {
       recorder.current?.abort();
-      for (const src of sources.current.values())
-        if (src instanceof HTMLMediaElement) {
-          src.pause();
-          src.removeAttribute("src");
-          src.load();
-        }
+      for (const source of sources.current.values()) releaseSource(source);
       sources.current.clear();
     };
   }, []);
   const sourceKey = JSON.stringify(items.map((i) => [i.id, i.media, i.kind]));
-  useEffect(() => {
-    const changed = () => touch((n) => n + 1);
-    for (const [id, src] of sources.current)
-      if (!items.some((i) => i.id === id)) {
-        if (src instanceof HTMLMediaElement) {
-          src.pause();
-          src.removeAttribute("src");
-          src.load();
-        }
-        sources.current.delete(id);
-      }
+  useLayoutEffect(() => {
+    if (items.length !== sources.current.size || items.some((item) => !sourceFor(item))) {
+      recorder.current?.abort();
+      setError("");
+    }
+    const byId = new Map(items.map((item) => [item.id, item]));
+    for (const [id, source] of sources.current) {
+      const item = byId.get(id);
+      if (item && sameSource(source, item)) continue;
+      sources.current.delete(id);
+      releaseSource(source);
+    }
     for (const item of items) {
       if (sources.current.has(item.id)) continue;
       const src =
         item.kind === "image" ? new Image() : document.createElement(item.kind);
-      src.onerror = () => setError("素材读取失败，检查素材权限后重试");
+      const source = { media: item.media, kind: item.kind, element: src };
+      const current = () => sources.current.get(item.id) === source;
+      const changed = () => { if (current()) touch((n) => n + 1); };
+      src.onerror = () => { if (current()) setError("素材读取失败，检查素材权限后重试"); };
       if (src instanceof HTMLImageElement) src.onload = changed;
       else {
         src.preload = "auto";
@@ -145,27 +169,30 @@ export default function CompositionEditor({
         src.onseeked = changed;
         if (src instanceof HTMLVideoElement) src.playsInline = true;
       }
-      sources.current.set(item.id, src);
+      sources.current.set(item.id, source);
       src.src = "/media/" + item.media;
     }
   }, [sourceKey]);
   function draw(t: number, run: boolean, recording = false) {
     const ctx = frame.current?.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, w, h);
+    const { width, height } = ctx.canvas;
+    ctx.clearRect(0, 0, width, height);
     if (!layers) {
       ctx.fillStyle = "#17191d";
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(0, 0, width, height);
     }
+    const composition = recording ? data : live.current;
+    const clips = composition.items ?? [];
     const active = layers
-      ? items.filter((i) => !i.hidden).map((item) => ({ item, at: 0 }))
-      : activeClips(items, t);
+      ? clips.filter((i) => !i.hidden).map((item) => ({ item, at: 0 }))
+      : activeClips(clips, t);
     const ids = new Set(active.map((c) => c.item.id));
-    for (const [id, src] of sources.current)
+    for (const [id, { element: src }] of sources.current)
       if (!ids.has(id) && src instanceof HTMLMediaElement && !src.paused)
         src.pause();
     for (const { item, at } of active) {
-      const src = sources.current.get(item.id);
+      const src = sourceFor(item);
       if (!src) continue;
       if (src instanceof HTMLMediaElement) {
         const pos = Math.max(
@@ -191,11 +218,11 @@ export default function CompositionEditor({
       paintFrame(ctx, src, item);
       if (item.caption) drawSubtitles(ctx,[item.caption]);
     }
-    if (!layers) drawSubtitles(ctx,(live.current.subtitles??[]).filter(c=>t>=c.start && t<c.end && c.text).map(c=>c.text));
+    if (!layers) drawSubtitles(ctx,(composition.subtitles??[]).filter(c=>t>=c.start && t<c.end && c.text).map(c=>c.text));
   }
   useEffect(() => {
     if (!operation.current && !playing) draw(time, false);
-  }, [time, data, playing, ready]);
+  }, [time, data, playing, ready, busy]);
   useEffect(() => {
     if (!playing) return;
     const start = performance.now(),
@@ -214,14 +241,10 @@ export default function CompositionEditor({
     tick();
     return () => {
       cancelAnimationFrame(raf);
-      for (const src of sources.current.values())
+      for (const { element: src } of sources.current.values())
         if (src instanceof HTMLMediaElement) src.pause();
     };
   }, [playing, duration]);
-  const mixer = useRef<AudioContext | null>(null),
-    mixed = useRef(
-      new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>(),
-    );
   useEffect(
     () => () => {
       if (mixer.current) void mixer.current.close();
@@ -240,7 +263,7 @@ export default function CompositionEditor({
     const connections: MediaElementAudioSourceNode[] = [];
     try {
       for (const i of items.filter((i) => !i.hidden)) {
-        const s = sources.current.get(i.id);
+        const s = sourceFor(i);
         if (
           !s ||
           (s instanceof HTMLImageElement
@@ -251,7 +274,7 @@ export default function CompositionEditor({
       }
       let blob: Blob;
       if (layers) {
-        draw(0, false);
+        draw(0, false, true);
         blob = await new Promise<Blob>((res, rej) =>
           frame.current!.toBlob(
             (b) => (b ? res(b) : rej(new Error("图层合成失败"))),
@@ -261,13 +284,14 @@ export default function CompositionEditor({
       } else {
         if (!duration || duration > 300)
           throw new Error("时间线导出时长需在 5 分钟以内");
-        const media = [...sources.current.values()].filter(
+        const media = [...sources.current.values()].map(({ element }) => element).filter(
           (s): s is HTMLMediaElement => s instanceof HTMLMediaElement,
         );
         if (media.length) {
           const ctx = mixer.current ?? new AudioContext();
           mixer.current = ctx;
           await ctx.resume();
+          controller.signal.throwIfAborted();
           destination = ctx.createMediaStreamDestination();
           for (const el of media) {
             let source = mixed.current.get(el);
@@ -280,7 +304,7 @@ export default function CompositionEditor({
             connections.push(source);
           }
         }
-        draw(0, false);
+        draw(0, false, true);
         blob = await recordCanvas(
           frame.current,
           duration,
@@ -302,12 +326,13 @@ export default function CompositionEditor({
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
     } finally {
-      for (const src of sources.current.values())
+      for (const { element: src } of sources.current.values())
         if (src instanceof HTMLMediaElement) src.pause();
       if (destination) {
         for (const n of connections) n.disconnect(destination);
         destination.stream.getTracks().forEach((t) => t.stop());
       }
+      recorder.current = null;
       operation.current = false;
       setBusy(false);
     }

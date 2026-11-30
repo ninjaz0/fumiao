@@ -10,6 +10,7 @@ import { runCanvasPlugin } from "@fumiao/original-api/canvas-plugin-runs.js";
 import { canvasesFixture } from "../helpers/canvases.js";
 import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
 import { canvasText } from "@fumiao/original-api/canvas-values.js";
+import { OriginalBatchPrecheck } from "@fumiao/original-api/batch-precheck.js";
 
 const legacyShotPrompt = () =>
   readFile(
@@ -264,6 +265,97 @@ test("audio runs capture text from connected plugin ports and ordinary text node
     assert.equal(row.input.prompt, prompt);
     assert.equal(JSON.parse(canvasText(row.inputs)).prompt, prompt);
   }
+});
+
+test("H3 batch precheck uses plugin text and the same distinct mixed references as admission", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(f.cleanup);
+  const file = await sample();
+  const packages = new StudioPackages(f.p);
+  await packages.install(f.admin, file);
+  await packages.change(f.admin, file.id, 1, "enable");
+  const [definition] = await canvasNodeEntries(f.db);
+  const asset = async (kind: "image" | "video" | "audio") => {
+    const saved = await f.asset(randomUUID().replaceAll("-", ""), {
+      image: "ref", video: "ref_video", audio: "ref_audio",
+    }[kind]);
+    await f.db.query("UPDATE assets SET mime=$2,metadata=$3 WHERE id=$1", [
+      saved.id, { image: "image/png", video: "video/mp4", audio: "audio/wav" }[kind],
+      { width: 160, height: 90 },
+    ]);
+    if (kind !== "image")
+      await f.db.query("INSERT INTO asset_reference_media(asset_id,seconds,fps,has_audio) VALUES($1,2,24,true)", [saved.id]);
+    return saved.public_id as string;
+  };
+  const sources = async (type: "image" | "video" | "audio", count: number) =>
+    Promise.all(Array.from({ length: count }, async (_, i) => ({
+      id: type + i, type, x: 0, y: i * 260, media_id: await asset(type), use_media: true,
+    })));
+  const images = await sources("image", 10);
+  const videos = await sources("video", 4);
+  const audio = await sources("audio", 4);
+  const nine = images.slice(0, 9);
+  const scenarios = [
+    { id: "mixed", linked: [...nine, videos[0]], refs: [images[0].media_id, videos[0].media_id], ok: true },
+    { id: "at-limit", linked: [...nine, ...videos.slice(0, 3)], refs: [], ok: true },
+    { id: "total", linked: [...nine, ...videos.slice(0, 3), audio[0]], refs: [], ok: false },
+    { id: "image-limit", linked: nine, refs: [images[9].media_id], ok: false },
+    { id: "video-limit", linked: videos, refs: [], ok: false },
+    { id: "audio-limit", linked: audio, refs: [], ok: false },
+    { id: "frames", linked: nine, refs: [videos[0].media_id], ok: true },
+  ];
+  const project = await f.project([
+    ...images, ...videos, ...audio,
+    { id: "source", type: "text", x: 0, y: 0, text: "雨夜站台" },
+    {
+      id: "compose", type: "plugin", x: 350, y: 0,
+      extension: { definition, values: { framing: "中景" } },
+    },
+    ...scenarios.map(({ id, refs }, i) => ({
+      id, type: "video", x: 1300, y: i * 260,
+      generation_mode: id === "frames" ? "first_last_frame" : "omni_ref",
+      params: {
+        model: "MiniMax H3", seconds: 5, h3_refs: refs,
+        ...(id === "frames" && {
+          h3: { mode: "reference", first_frame: images[0].media_id, last_frame: images[9].media_id },
+        }),
+      },
+    })),
+  ], [
+    { id: "in", source: "source", target: "compose", targetPort: "script" },
+    ...scenarios.flatMap(({ id, linked }) => [
+      { id: id + "-text", source: "compose", sourcePort: "prompt", target: id },
+      ...linked.map(({ id: source }) => ({ id: id + "-" + source, source, target: id })),
+    ]),
+  ]);
+  const view = await runCanvasPlugin(f.canvases, f.admin, project, "compose", f.body());
+  const selection = { expected_revision: view.revision, node_ids: scenarios.map(({ id }) => id), stages: ["video"] };
+  const check = await new OriginalBatchPrecheck(f.p).precheckCanvas(f.admin, project, selection);
+  for (const { id, ok } of scenarios) {
+    const item = check.items.find(({ node_id }) => node_id === id)!;
+    assert.equal(item.status, ok ? "ready" : "blocked", JSON.stringify(item));
+  }
+  assert.equal(check.summary.runnable, 3);
+  const result = await f.runs.batchRun(f.admin, project, {
+    ...selection,
+    uid: randomUUID(),
+    price_revision: check.price_revision,
+    expected_total_credits: check.summary.exact_total_credits,
+    precheck_token: check.precheck_token,
+  });
+  assert.deepEqual(result.submitted.map(({ node }) => node).sort(), ["at-limit", "frames", "mixed"]);
+  const expected = {
+    mixed: [...nine.map(({ media_id }) => media_id), videos[0].media_id],
+    "at-limit": [...nine, ...videos.slice(0, 3)].map(({ media_id }) => media_id),
+    frames: [images[0].media_id, images[9].media_id],
+  };
+  for (const { node, job_id } of result.submitted) {
+    const { rows: [job] } = await f.db.query("SELECT input,original_view FROM jobs WHERE public_id=$1", [job_id]);
+    assert.equal(job.input.prompt, "中景：雨夜站台");
+    assert.deepEqual(job.original_view.h3_inputs.files.map(({ id }: { id: string }) => id), expected[node as keyof typeof expected]);
+  }
+  for (const { id, ok } of scenarios)
+    if (!ok) await assert.rejects(f.runs.generate(f.admin, project, id, f.body({ expected_revision: view.revision })));
 });
 
 test("canvas media ports validate workspace access and roll back failed outputs and plugin data together", async (t) => {

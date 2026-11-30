@@ -4,6 +4,18 @@ import { api, ApiError } from "./api";
 import { draftEquals } from "./performance";
 import { canvasResolution, type Doc, type Draft, type Project } from "./types";
 const clone = <T>(v: T): T => structuredClone(v);
+function draftForPersistence(draft: Draft): Draft {
+  let changed = false;
+  const nodes = draft.document.nodes.map((node) => {
+    if (node.tags?.length !== 0 && node.reference_order?.length !== 0) return node;
+    changed = true;
+    const copy = { ...node };
+    if (copy.tags?.length === 0) delete copy.tags;
+    if (copy.reference_order?.length === 0) delete copy.reference_order;
+    return copy;
+  });
+  return changed ? { ...draft, document: { ...draft.document, nodes } } : draft;
+}
 export type ScriptSyncSource = { id: string; revision: number; name: string };
 type ScriptSaveGuard = { script_id: string; script_revision: number; script_name?: string };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
@@ -94,7 +106,7 @@ export function useDocument(project: Project, userId: number) {
       } else {
         localStorage.setItem(
           key,
-          JSON.stringify({ revision: revision.current, draft: ref.current, scriptGuard: scriptGuard.current }),
+          JSON.stringify({ revision: revision.current, draft: draftForPersistence(ref.current), scriptGuard: scriptGuard.current }),
         );
       }
       return true;
@@ -172,7 +184,7 @@ export function useDocument(project: Project, userId: number) {
       return flush();
     }
     if (serial.current === ack.current) return revision.current;
-    const snapshot = clone(ref.current),
+    const snapshot = clone(draftForPersistence(ref.current)),
       seq = serial.current,
       guard = scriptGuard.current;
     const source = guardMatchesDraft(guard, snapshot) ? guard : undefined;
