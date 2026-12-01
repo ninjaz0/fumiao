@@ -181,6 +181,7 @@ import {
 } from "./script-fusion";
 import { boundsOf, cloneSelection, collapsedStackOwners, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { SelectionOverlay } from "./SelectionOverlay";
+import { DirectAudio, DirectVideo } from "../app/media-playback";
 import { AudioNodePreview } from "./workbench/AudioNodePreview";
 import { ClipEditor, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
@@ -6112,8 +6113,8 @@ export function CanvasWorkspace({
             const Icon=icons[n.type];
             return <figure key={n.id}>
               <div>{media && n.type==="image" ? <img src={mediaURL(media)} alt={n.title}/> :
-                media && n.type==="video" ? <video src={mediaURL(media)} controls playsInline preload="metadata"/> :
-                media && n.type==="audio" ? <audio src={mediaURL(media)} controls preload="metadata"/> :
+                media && n.type==="video" ? <DirectVideo source={mediaURL(media)} controls playsInline preload="metadata"/> :
+                media && n.type==="audio" ? <DirectAudio source={mediaURL(media)} controls preload="metadata"/> :
                 n.text ? <p>{n.text}</p> : <Icon size={28}/>}</div>
               <figcaption>{n.title}</figcaption>
             </figure>;
@@ -6685,7 +6686,7 @@ export function CanvasWorkspace({
           if (!extracting) { setPreview(null); setFrameError(""); }
         }}>
           <div className="media-preview">
-            {preview.node.type === "audio" ? <audio src={mediaURL(preview.media)} controls autoPlay/> : preview.node.type === "video" ? (
+            {preview.node.type === "audio" ? <DirectAudio source={mediaURL(preview.media)} controls autoPlay/> : preview.node.type === "video" ? (
               <video
                 ref={previewPlayer}
                 src={mediaURL(preview.media)}

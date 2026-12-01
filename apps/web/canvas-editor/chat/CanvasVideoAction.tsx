@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type CanvasAssistantAction } from "@fumiao/web-compat/canvas-assistant.js";
+import { DirectVideo } from "../../app/media-playback";
 import type { Job, PrecheckResponse } from "../types";
 import { chatRequest } from "./ChatWorkspace";
 
@@ -72,11 +73,11 @@ export function CanvasVideoAction({
           <p role="status">
             {video.title} · 视频已生成 #{submitted}
           </p>
-          <video
+          <DirectVideo
             controls
             playsInline
             preload="metadata"
-            src={"/media/" + run.result}
+            source={"/media/" + run.result}
             aria-label={video.title + "的视频"}
           />
         </section>

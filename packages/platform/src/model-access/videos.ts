@@ -4,6 +4,7 @@ import { one, type Sql } from "../db.js";
 import type { Platform } from "../platform.js";
 import { generationTransport, requirePublicHttps } from "../plugin-host.js";
 import { inspectProviderOutput } from "../provider-output.js";
+import { ensureFastStartMp4 } from "../media.js";
 import { DomainError, requireValue } from "../security.js";
 import { wakeTailFrameChildren } from "../tail-frame.js";
 import { resolveConnectionRevision } from "./connections.js";
@@ -338,7 +339,10 @@ async function finalize(
       signal,
       true,
     );
-    await stage(p, job, 0, bytes, metadata);
+    const fastBytes = Buffer.from(
+      await ensureFastStartMp4(bytes, metadata.mime, signal),
+    );
+    await stage(p, job, 0, fastBytes, metadata);
   }
   await publishMedia(p, job, 1);
 }

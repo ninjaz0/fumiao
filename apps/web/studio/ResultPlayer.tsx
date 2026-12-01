@@ -92,7 +92,7 @@ export function ResultPlayer({
       <video
         className="detail-video"
         playsInline
-        preload="metadata"
+        preload="auto"
         {...videoPlayback}
         aria-label="视频"
         ref={video}

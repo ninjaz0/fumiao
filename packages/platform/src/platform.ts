@@ -30,7 +30,7 @@ import {
   connectionModels,
 } from "./plugins.js";
 import { StudioCatalog } from "./catalog.js";
-import { inspectMedia } from "./media.js";
+import { ensureFastStartMp4, inspectMedia } from "./media.js";
 import type { Storage } from "./storage.js";
 import { capacity } from "./capacity.js";
 import { ReferencePacks } from "./packs.js";
@@ -1161,6 +1161,9 @@ export class Platform {
           : "audio",
     );
     mime = metadata.mime;
+    if (mime === "video/mp4") {
+      data = await ensureFastStartMp4(Buffer.from(data), mime);
+    }
     const id = randomUUID();
     await capacity(this.db, this.storage, data.length);
     try {

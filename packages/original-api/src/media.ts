@@ -146,11 +146,13 @@ export class OriginalMedia {
     let objectKey: string = asset.object_key;
     let mime: string = asset.mime;
     let usingDerivative = false;
+    let derivSize: number | undefined;
     if (variant && !download) {
       const deriv = await getReadyDerivative(this.p.db, asset.id, variant);
       if (deriv) {
         objectKey = deriv.object_key;
         mime = deriv.mime;
+        derivSize = Number(deriv.size);
         usingDerivative = true;
       } else if (variant === "poster") {
         // Some older imports and reference uploads have no derivative record yet.
@@ -158,6 +160,12 @@ export class OriginalMedia {
           await ensureDerivativeQueued(this.p.db, asset.id, mime);
         res.set("Cache-Control", "private, no-store").status(404).end();
         return;
+      } else if (
+        variant === "thumb" &&
+        req.method === "GET" &&
+        normalizeMediaMime(mime).startsWith("image/")
+      ) {
+        await ensureDerivativeQueued(this.p.db, asset.id, mime);
       }
     }
     const explicitMetadataName = !usingDerivative
@@ -202,13 +210,15 @@ export class OriginalMedia {
       res.end();
       return;
     }
-    const info = await this.p.storage.stat(objectKey);
+    const knownSize = usingDerivative ? (derivSize ?? 0) : Number(asset.size);
+    const size =
+      knownSize > 0 ? knownSize : (await this.p.storage.stat(objectKey)).size;
     await sendFile(
       req,
       res,
       {
         revalidate: !download,
-        size: info.size,
+        size,
         mime,
         modified: asset.object_modified,
         open: (start, end) =>
@@ -254,9 +264,13 @@ export class OriginalMedia {
       [key],
     );
     requireValue(file, 503, "头像文件尚未完成迁移");
-    const info = await this.p.storage.stat(file.object_key);
+    const knownAvatarSize = Number(file.size);
+    const avatarSize =
+      knownAvatarSize > 0
+        ? knownAvatarSize
+        : (await this.p.storage.stat(file.object_key)).size;
     return sendFile(req, res, {
-      size: info.size,
+      size: avatarSize,
       mime: "image/webp",
       modified: file.modified,
       open: (start, end) => this.p.storage.stream(file.object_key, start, end),

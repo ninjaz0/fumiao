@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
+import { useMediaPlayback } from "../../app/media-playback";
 import { paintAudioPeaks, readAudioPeaks } from "./audio-waveform";
 import "./AudioNodePreview.css";
 
@@ -39,6 +40,7 @@ function AudioCard({ media, title, rate = 1 }: Props) {
   const [playing, setPlaying] = useState(false);
   const [waveError, setWaveError] = useState(false);
   const [playError, setPlayError] = useState(false);
+  const playback = useMediaPlayback(media);
   useEffect(() => {
     const audio = player.current;
     if (audio) {
@@ -100,20 +102,22 @@ function AudioCard({ media, title, rate = 1 }: Props) {
     const audio = player.current;
     if (!audio) return;
     if (!audio.paused) { audio.pause(); return; }
-    if (!audio.hasAttribute("src")) audio.src = media;
+    if (!audio.hasAttribute("src")) audio.src = playback.src;
     setActivated(true);
     setPlayError(false);
     try { await audio.play(); }
     catch (error) {
-      if (player.current === audio && !(error instanceof DOMException && error.name === "AbortError"))
+      if (player.current === audio && !(error instanceof DOMException && error.name === "AbortError") && !playback.onError)
         setPlayError(true);
     }
   }
 
   return <div ref={host} className="wb-audio-node-preview">
-    <audio ref={player} src={activated ? media : undefined} preload="metadata" aria-label={title}
+    <audio ref={player} src={activated ? playback.src : undefined} preload="metadata" aria-label={title}
       onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
-      onTimeUpdate={e => setHead(e.currentTarget.currentTime)} onError={() => setPlayError(true)}/>
+      onLoadedMetadata={playback.onLoadedMetadata}
+      onTimeUpdate={e => setHead(e.currentTarget.currentTime)}
+      onError={e => { if (playback.onError) playback.onError(e); else setPlayError(true); }}/>
     <div className="wb-audio-node-controls">
       <div className="wb-audio-node-wave nodrag nowheel" onDoubleClick={e => e.stopPropagation()}>
         <canvas ref={canvas} width={columns * 2} height={72} aria-hidden="true"/>

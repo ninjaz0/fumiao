@@ -64,16 +64,34 @@ export function createReferenceToken(
   const type = referenceType(state, id);
   if (type === "Picture") {
     const image = document.createElement("img");
-    image.src = mediaURL(id);
+    const fallback = mediaURL(id) + "?variant=thumb";
+    image.src = fallback + "&delivery=direct";
     image.alt = "";
+    image.onerror = () => {
+      if (image.src !== fallback && !image.src.endsWith("?variant=thumb"))
+        image.src = fallback;
+    };
     token.append(image);
   } else if (type === "Video") {
-    const video = document.createElement("video");
-    video.src = mediaURL(id) + "#t=0.1";
-    video.preload = "metadata";
-    video.setAttribute("muted", "");
-    video.playsInline = true;
-    token.append(video);
+    const image = document.createElement("img");
+    const fallback = mediaURL(id) + "?variant=poster";
+    image.src = fallback + "&delivery=direct";
+    image.alt = "";
+    let retriedSameOrigin = false;
+    image.onerror = () => {
+      if (!retriedSameOrigin) {
+        retriedSameOrigin = true;
+        image.src = fallback;
+        return;
+      }
+      const video = document.createElement("video");
+      video.src = mediaURL(id) + "#t=0.1";
+      video.preload = "metadata";
+      video.playsInline = true;
+      video.muted = true;
+      image.replaceWith(video);
+    };
+    token.append(image);
   } else {
     const thumb = document.createElement("span");
     thumb.className = "h3-audio-thumb";

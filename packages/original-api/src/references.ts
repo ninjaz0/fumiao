@@ -8,6 +8,10 @@ import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import { canvasMediaImporter, importCanvasEdit } from "@fumiao/platform/media.js";
 import { capacity } from "@fumiao/platform/capacity.js";
 import {
+  ensureDerivativeQueued,
+  materializeDerivativeFromSource,
+} from "@fumiao/platform/derivatives.js";
+import {
   ReferenceImportError,
   ReferenceImportBusyError,
   referenceResultSchema,
@@ -109,6 +113,9 @@ export class OriginalReferences {
             name,
           ],
         );
+        await ensureDerivativeQueued(sql, id, info.mime, {
+          inlineMaterialize: true,
+        });
         controller.signal.throwIfAborted();
         const owner = await sql.query(
           "SELECT public_id FROM users WHERE id=$1",
@@ -128,6 +135,13 @@ export class OriginalReferences {
         };
       });
       object = undefined;
+      await materializeDerivativeFromSource(
+        this.p,
+        id,
+        info.mime,
+        { path: output },
+        controller.signal,
+      );
       return result;
     } catch (error) {
       if (object) await this.p.storage.remove(object);

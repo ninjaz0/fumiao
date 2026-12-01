@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { originalUI } from "@fumiao/web-compat/ui";
+import { originalUI, studioMediaOrigins } from "@fumiao/web-compat/ui";
 import { initializeHomepage } from "../home/bootstrap";
 import { homepageMember } from "../home/session";
 import "./motion.css";
@@ -41,6 +41,10 @@ export default async function Layout({
           rel="icon"
           href={`/static/mark.svg?v=${await ui.version("mark.svg")}`}
         />
+        {(studio || editor) &&
+          studioMediaOrigins().map((origin) => (
+            <link key={origin} rel="preconnect" href={origin} />
+          ))}
         {syncThemeColor && (
           <noscript
             dangerouslySetInnerHTML={{
