@@ -390,7 +390,8 @@ export class OriginalState {
   }
   /** A canvas uses the same global queue snapshot but retains the stored note
    * rather than the studio-only "waiting for model" display override. */
-  async canvasJobs(sql: Sql, workspace: string) {
+  async canvasJobs(sql: Sql, workspace: string, jobIds?: readonly string[]) {
+    if (jobIds && !jobIds.length) return [];
     const settings = await one(
       sql,
       "SELECT image_enabled FROM original_state_settings",
@@ -412,7 +413,7 @@ export class OriginalState {
       forecast.serverTime,
       forecast.jobs,
       plugins.byModel,
-      false,
+      { admissionNote: false, jobIds },
     );
   }
   private async jobs(
@@ -421,7 +422,13 @@ export class OriginalState {
     stamp: number,
     forecast: Record<string, any>,
     byModel: Map<string, ProviderPlugin>,
-    admissionNote = true,
+    {
+      admissionNote = true,
+      jobIds,
+    }: {
+      admissionNote?: boolean;
+      jobIds?: readonly string[];
+    } = {},
   ) {
     const visible = (
       await sql.query(
@@ -436,8 +443,9 @@ export class OriginalState {
       WHERE j.workspace_id=$1 AND j.plugin_id IS DISTINCT FROM 'legacy-archive' AND j.deleted_at IS NULL
         AND j.kind IN ('image','video','audio')
         AND (v.endpoint IS NULL OR j.original_uid IS NOT NULL)
+        ${jobIds ? "AND j.id=ANY($2::uuid[])" : ""}
       ORDER BY j.public_id`,
-        [workspace],
+        jobIds ? [workspace, jobIds] : [workspace],
       )
     ).rows;
     const queued = (
@@ -571,7 +579,12 @@ export class OriginalState {
       });
     }
     jobs.push(
-      ...(await new OriginalStateRecords().archivedJobs(sql, workspace, stamp)),
+      ...(await new OriginalStateRecords().archivedJobs(
+        sql,
+        workspace,
+        stamp,
+        jobIds,
+      )),
     );
     return jobs.sort((a, b) => b.id - a.id);
   }

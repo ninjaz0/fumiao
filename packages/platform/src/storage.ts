@@ -60,6 +60,7 @@ export interface Storage {
       filename?: string;
       disposition?: ContentDispositionType;
     },
+    nowMs?: number,
   ): Promise<string>;
 }
 export class DiskStorage implements Storage {
@@ -147,10 +148,19 @@ export class DiskStorage implements Storage {
     }
   }
 }
+const MAX_STAT_CACHE_ENTRIES = 4096;
+const INLINE_SIGN_WINDOW_SECONDS = 7200;
+const INLINE_EXPIRES_SECONDS = 14400;
+const ATTACHMENT_EXPIRES_SECONDS = 300;
+
 export class S3Storage implements Storage {
   client: S3Client;
   private readonly downloadClient?: S3Client;
   private readonly cosEndpoint: boolean;
+  private readonly statCache = new Map<
+    string,
+    { size: number; mime?: string; modified?: number }
+  >();
   constructor(private bucket: string) {
     const endpoint = process.env.S3_ENDPOINT || undefined;
     this.cosEndpoint =
@@ -172,6 +182,7 @@ export class S3Storage implements Storage {
     return this.downloadClient !== undefined;
   }
   async put(key: string, data: Uint8Array, mime: string) {
+    this.statCache.delete(key);
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -180,6 +191,7 @@ export class S3Storage implements Storage {
         ContentType: mime,
       }),
     );
+    this.statCache.delete(key);
   }
   async putFile(key: string, path: string, mime: string, signal?: AbortSignal) {
     await this.uploadFile(key, path, mime, false, signal);
@@ -220,7 +232,9 @@ export class S3Storage implements Storage {
           { step: "build" },
         );
       }
+      this.statCache.delete(key);
       await this.client.send(command, { abortSignal: signal });
+      this.statCache.delete(key);
     } finally {
       body.destroy();
       await file.close();
@@ -233,22 +247,36 @@ export class S3Storage implements Storage {
     return (await result.Body?.transformToByteArray())!;
   }
   async stat(key: string) {
+    const cached = this.statCache.get(key);
+    if (cached) {
+      this.statCache.delete(key);
+      this.statCache.set(key, cached);
+      return cached;
+    }
     const result = await this.client.send(
       new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
     );
-    return {
+    const entry = {
       size: result.ContentLength!,
       mime: result.ContentType,
       modified: result.LastModified
         ? result.LastModified.getTime() / 1000
         : undefined,
     };
+    this.statCache.set(key, entry);
+    if (this.statCache.size > MAX_STAT_CACHE_ENTRIES) {
+      const oldest = this.statCache.keys().next().value;
+      if (oldest !== undefined) this.statCache.delete(oldest);
+    }
+    return entry;
   }
   async remove(key: string, signal?: AbortSignal) {
+    this.statCache.delete(key);
     await this.client.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
       { abortSignal: signal },
     );
+    this.statCache.delete(key);
   }
   async stream(
     key: string,
@@ -273,18 +301,25 @@ export class S3Storage implements Storage {
       filename?: string;
       disposition?: ContentDispositionType;
     },
+    nowMs = Date.now(),
   ) {
+    const inline = response?.disposition === "inline";
     const accelerated = normalizeMediaMime(response?.mime).startsWith("video/")
       ? this.downloadClient
       : undefined;
+    const windowMs = INLINE_SIGN_WINDOW_SECONDS * 1000;
     return getSignedUrl(
       accelerated ?? this.client,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
-        ...(accelerated || response?.disposition === "inline"
-          ? { ResponseCacheControl: "private, no-store" }
-          : {}),
+        ...(inline
+          ? {
+              ResponseCacheControl: `private, max-age=${INLINE_EXPIRES_SECONDS}, immutable`,
+            }
+          : accelerated
+            ? { ResponseCacheControl: "private, no-store" }
+            : {}),
         ...(response ? { ResponseContentType: response.mime } : {}),
         ...(response?.filename
           ? {
@@ -295,7 +330,12 @@ export class S3Storage implements Storage {
             }
           : {}),
       }),
-      { expiresIn: 300 },
+      inline
+        ? {
+            expiresIn: INLINE_EXPIRES_SECONDS,
+            signingDate: new Date(Math.floor(nowMs / windowMs) * windowMs),
+          }
+        : { expiresIn: ATTACHMENT_EXPIRES_SECONDS },
     );
   }
 }

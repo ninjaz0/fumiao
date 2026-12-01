@@ -200,6 +200,78 @@ test("video URLs use the public signing endpoint without changing other media UR
   );
 });
 
+test("inline display URLs align signatures to 2-hour windows with immutable private browser caching", async (t) => {
+  const original = process.env;
+  process.env = {
+    ...original,
+    AWS_ACCESS_KEY_ID: "synthetic",
+    AWS_SECRET_ACCESS_KEY: "synthetic",
+    S3_REGION: "ap-seoul",
+    S3_ENDPOINT: "https://cos.ap-seoul.myqcloud.com",
+    S3_DOWNLOAD_ENDPOINT: "https://cos.accelerate.myqcloud.com",
+    S3_PATH_STYLE: "false",
+  };
+  delete process.env.AWS_PROFILE;
+  const storage = new S3Storage("production-fixture-1234567890");
+  let currentNow = Date.parse("2026-11-30T14:05:12.345Z");
+  t.mock.method(Date, "now", () => currentNow);
+  t.after(() => {
+    storage.client.destroy();
+    process.env = original;
+  });
+
+  const firstVideo = await storage.downloadUrl("video", {
+    mime: "video/mp4",
+    filename: "clip.mp4",
+    disposition: "inline",
+  });
+  const firstImage = await storage.downloadUrl("image", {
+    mime: "image/png",
+    disposition: "inline",
+  });
+  const parsedVideo = new URL(firstVideo);
+  assert.equal(parsedVideo.searchParams.get("X-Amz-Date"), "20261130T140000Z");
+  assert.equal(parsedVideo.searchParams.get("X-Amz-Expires"), "14400");
+  assert.equal(
+    parsedVideo.searchParams.get("response-cache-control"),
+    "private, max-age=14400, immutable",
+  );
+  const parsedImage = new URL(firstImage);
+  assert.equal(parsedImage.searchParams.get("X-Amz-Date"), "20261130T140000Z");
+  assert.equal(parsedImage.searchParams.get("X-Amz-Expires"), "14400");
+  assert.equal(
+    parsedImage.searchParams.get("response-cache-control"),
+    "private, max-age=14400, immutable",
+  );
+
+  currentNow = Date.parse("2026-11-30T15:59:59.999Z");
+  assert.equal(
+    await storage.downloadUrl("video", {
+      mime: "video/mp4",
+      filename: "clip.mp4",
+      disposition: "inline",
+    }),
+    firstVideo,
+  );
+  assert.equal(
+    await storage.downloadUrl("image", {
+      mime: "image/png",
+      disposition: "inline",
+    }),
+    firstImage,
+  );
+
+  currentNow = Date.parse("2026-11-30T16:00:01.000Z");
+  const rotatedVideo = new URL(
+    await storage.downloadUrl("video", {
+      mime: "video/mp4",
+      filename: "clip.mp4",
+      disposition: "inline",
+    }),
+  );
+  assert.equal(rotatedVideo.searchParams.get("X-Amz-Date"), "20261130T160000Z");
+});
+
 test("legacy video MIME with casing and whitespace keeps its parameters", async (t) => {
   const f = await fixture(t);
   const legacy = ' Video/MP4 ; codecs="avc1.42E01E, mp4a.40.2" ';

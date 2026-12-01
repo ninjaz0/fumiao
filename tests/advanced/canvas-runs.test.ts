@@ -15,6 +15,39 @@ import { gpuCanvas } from "@fumiao/plugin-gpu/canvas.js";
 import { OriginalJobs } from "@fumiao/original-api/jobs.js";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { databaseFixture } from "../helpers/database.js";
+import { stateJobsFixture } from "../helpers/state-jobs.js";
+
+test("Canvas history projects only linked jobs and preserves separate links to the same job", async () => {
+  const f = await stateJobsFixture();
+  try {
+    const canvas = await f.canvases.create(f.admin, {});
+    const runs = new OriginalCanvasRuns(f.p);
+    await f.job(1, "completed");
+    await f.link(canvas.id, "first", 1);
+    await f.link(canvas.id, "second", 1);
+
+    // An unrelated terminal job with incomplete legacy fields must not be projected.
+    const unrelated = await f.job(2, "completed");
+    await f.db.query("UPDATE jobs SET original_view='{}' WHERE id=$1", [
+      unrelated.id,
+    ]);
+    await f.job(3, "queued");
+    await f.job(4, "queued");
+    await f.link(canvas.id, "third", 4);
+    await f.db.query(
+      "UPDATE canvas_job_links SET fallback_media_id='fallback-media-1' WHERE node='third'",
+    );
+    const listed = await runs.list(f.admin, canvas.id);
+    assert.deepEqual(
+      listed.runs.map((run) => run.canvas_node),
+      ["third", "second", "first"],
+    );
+    assert.equal(listed.runs[0].fallback_media_id, "fallback-media-1");
+    assert.equal(listed.runs[0].eta.ahead, 1);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test("Canvas candidates freeze two plugin tasks, holds and links atomically; retries preserve their original identity and inputs", async () => {
   const f = await canvasRunsFixture();

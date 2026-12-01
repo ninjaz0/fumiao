@@ -181,6 +181,7 @@ import {
 } from "./script-fusion";
 import { boundsOf, cloneSelection, collapsedStackOwners, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { SelectionOverlay } from "./SelectionOverlay";
+import { DirectAudio, DirectVideo } from "../app/media-playback";
 import { AudioNodePreview } from "./workbench/AudioNodePreview";
 import { ClipEditor, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
@@ -928,6 +929,7 @@ export function CanvasWorkspace({
     [selectedEdges, setSelectedEdges] = useState<string[]>([]);
   const aliveRef = useRef(true),
     runsLoadedRef = useRef(false),
+    bootStudioRef = useRef({ projectId: project.id, studio: initial }),
     runsTrackerRef = useRef(
       createCanvasRunsTracker<Job>({
         reconcile: reconcileRuns,
@@ -1423,33 +1425,43 @@ export function CanvasWorkspace({
     return () => clearTimeout(timer);
   }, [toast]);
   const loadRuns = useCallback(
-    async (options: { showLoading?: boolean; silent?: boolean } = {}) => {
+    async ({
+      showLoading,
+      silent,
+      refreshStudio = true,
+    }: {
+      showLoading?: boolean;
+      silent?: boolean;
+      refreshStudio?: boolean;
+    } = {}) => {
       return runsTrackerRef.current.runFetch(
         async () => {
           const [data, state] = await Promise.all([
             api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`),
-            api<Studio>("/api/state"),
+            refreshStudio ? api<Studio>("/api/state") : undefined,
           ]);
           return { runs: data.runs, extra: state };
         },
         {
-          silent: options.silent,
+          silent,
           isAlive: () => aliveRef.current,
           onStart: () => {
-            if (options.showLoading) setRunsLoading(true);
+            if (showLoading) setRunsLoading(true);
           },
           onCommit: (nextRuns, state) => {
             runsLoadedRef.current = true;
             runsRef.current = nextRuns;
             setRuns(nextRuns);
-            const nextFp = studioFingerprint(state);
-            if (
-              !lastPolledStudioRef.current ||
-              lastPolledStudioRef.current.fp !== nextFp ||
-              studioRef.current !== lastPolledStudioRef.current.value
-            ) {
-              lastPolledStudioRef.current = { fp: nextFp, value: state };
-              setStudio(state);
+            if (state) {
+              const nextFp = studioFingerprint(state);
+              if (
+                !lastPolledStudioRef.current ||
+                lastPolledStudioRef.current.fp !== nextFp ||
+                studioRef.current !== lastPolledStudioRef.current.value
+              ) {
+                lastPolledStudioRef.current = { fp: nextFp, value: state };
+                setStudio(state);
+              }
             }
             setRunsLoaded(true);
             setRunsError("");
@@ -1488,17 +1500,42 @@ export function CanvasWorkspace({
       fp: studioFingerprint(studioRef.current),
       value: studioRef.current,
     };
-    const update = () => {
-      if (runsTrackerRef.current.hasInFlight()) return;
-      void loadRuns({ showLoading: !runsLoadedRef.current, silent: true });
+    let inFlightRefreshStudio = false;
+    let pendingStudioRefresh = false;
+    const update = (refreshStudio = true) => {
+      if (runsTrackerRef.current.hasInFlight()) {
+        if (refreshStudio && !inFlightRefreshStudio)
+          pendingStudioRefresh = true;
+        return;
+      }
+      inFlightRefreshStudio = refreshStudio;
+      pendingStudioRefresh = false;
+      void loadRuns({
+        showLoading: !runsLoadedRef.current,
+        silent: true,
+        refreshStudio,
+      }).finally(() => {
+        if (pendingStudioRefresh && aliveRef.current && !document.hidden) {
+          pendingStudioRefresh = false;
+          update(true);
+        }
+      });
     };
-    update();
+    const reuseBootStudio =
+      bootStudioRef.current.projectId === project.id &&
+      bootStudioRef.current.studio === studioRef.current;
+    update(!reuseBootStudio);
+    const onVisible = () => {
+      if (!document.hidden) update(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
     const timer = setInterval(() => {
-      if (!document.hidden) update();
+      if (!document.hidden) update(true);
     }, 5000);
     return () => {
       aliveRef.current = false;
       runsTrackerRef.current.reset([]);
+      document.removeEventListener("visibilitychange", onVisible);
       clearInterval(timer);
     };
   }, [loadRuns]);
@@ -6076,8 +6113,8 @@ export function CanvasWorkspace({
             const Icon=icons[n.type];
             return <figure key={n.id}>
               <div>{media && n.type==="image" ? <img src={mediaURL(media)} alt={n.title}/> :
-                media && n.type==="video" ? <video src={mediaURL(media)} controls playsInline preload="metadata"/> :
-                media && n.type==="audio" ? <audio src={mediaURL(media)} controls preload="metadata"/> :
+                media && n.type==="video" ? <DirectVideo source={mediaURL(media)} controls playsInline preload="metadata"/> :
+                media && n.type==="audio" ? <DirectAudio source={mediaURL(media)} controls preload="metadata"/> :
                 n.text ? <p>{n.text}</p> : <Icon size={28}/>}</div>
               <figcaption>{n.title}</figcaption>
             </figure>;
@@ -6649,7 +6686,7 @@ export function CanvasWorkspace({
           if (!extracting) { setPreview(null); setFrameError(""); }
         }}>
           <div className="media-preview">
-            {preview.node.type === "audio" ? <audio src={mediaURL(preview.media)} controls autoPlay/> : preview.node.type === "video" ? (
+            {preview.node.type === "audio" ? <DirectAudio source={mediaURL(preview.media)} controls autoPlay/> : preview.node.type === "video" ? (
               <video
                 ref={previewPlayer}
                 src={mediaURL(preview.media)}

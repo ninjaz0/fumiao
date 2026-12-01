@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { DirectVideo } from "../app/media-playback";
 import {
   Bold,
   ChevronDown,
@@ -3862,7 +3863,12 @@ function CanvasNodeDocumentEditor({
         {resolved.media && (
           <div className="fm-node-doc-media">
             {node.type === "video" ? (
-              <video src={`/media/${resolved.media}`} controls playsInline />
+              <DirectVideo
+                source={`/media/${resolved.media}`}
+                preload="metadata"
+                controls
+                playsInline
+              />
             ) : (
               <img src={`/media/${resolved.media}`} alt={node.title} />
             )}

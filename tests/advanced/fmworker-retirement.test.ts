@@ -10,6 +10,7 @@ import { Queue, QueueEvents, Worker } from "bullmq";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { one } from "@fumiao/platform/db.js";
+import { needsMp4FastStart } from "@fumiao/platform/media.js";
 import { Operations } from "@fumiao/platform/operations.js";
 import { Executor } from "@fumiao/platform/executor.js";
 import { QueueHealthPoller } from "@fumiao/platform/queue-health.js";
@@ -683,13 +684,16 @@ test("independent Flow HTTP generates and extends, settles once and refunds a re
     const completed = await load(first.body.id);
     assert.equal(completed.state, "completed", completed.error);
     assert.equal(completed.result.usage.flow_media_id, "fixture/account-owned");
-    const asset = await one(f.db, "SELECT public_id FROM assets WHERE id=$1", [
-      completed.result.assets[0],
-    ]);
-    assert.deepEqual(
-      (await request("/media/" + asset.public_id, { cookie })).body,
-      artifact,
+    const asset = await one(
+      f.db,
+      "SELECT public_id, size FROM assets WHERE id=$1",
+      [completed.result.assets[0]],
     );
+    assert.equal(needsMp4FastStart(artifact, "video/mp4"), true);
+    const served = (await request("/media/" + asset.public_id, { cookie }))
+      .body as Buffer;
+    assert.equal(needsMp4FastStart(served, "video/mp4"), false);
+    assert.equal(served.byteLength, Number(asset.size));
     assert.equal(calls.length, 1);
     assert.equal(downloads, 1);
     const extend = {

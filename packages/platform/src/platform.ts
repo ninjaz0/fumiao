@@ -30,7 +30,7 @@ import {
   connectionModels,
 } from "./plugins.js";
 import { StudioCatalog } from "./catalog.js";
-import { inspectMedia } from "./media.js";
+import { ensureFastStartMp4, inspectMedia } from "./media.js";
 import type { Storage } from "./storage.js";
 import { capacity } from "./capacity.js";
 import { ReferencePacks } from "./packs.js";
@@ -736,10 +736,14 @@ export class Platform {
         "请为不同的对话服务新建连接",
       );
     const writePause = Object.hasOwn(row, "sandbox_address_pause");
+    const resetRefresh = Object.hasOwn(row, "queue_refresh_until");
     const result = await one(
       this.db,
       "UPDATE connections SET enabled=$2,config=$3,concurrency=$4,revision=revision+1" +
         (writePause ? ",sandbox_address_pause=$6" : "") +
+        (resetRefresh
+          ? ",queue_refresh_token=NULL,queue_refresh_until=NULL"
+          : "") +
         " WHERE id=$1 AND revision=$5 RETURNING revision",
       [
         id,
@@ -1161,6 +1165,9 @@ export class Platform {
           : "audio",
     );
     mime = metadata.mime;
+    if (mime === "video/mp4") {
+      data = await ensureFastStartMp4(Buffer.from(data), mime);
+    }
     const id = randomUUID();
     await capacity(this.db, this.storage, data.length);
     try {

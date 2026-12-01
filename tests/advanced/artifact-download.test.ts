@@ -305,6 +305,7 @@ test("Executor deletes staged Muse media only after private storage put and job 
   const { mkdtemp, readFile, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
+  const { ensureFastStartMp4 } = await import("@fumiao/platform/media.js");
   const { sandboxRequest } = await import("@fumiao/platform/sandbox-request.js");
   const { chatHttp } = await import("@fumiao/plugin-sdk/chat-transport.js");
   const { manifestSchema } = await import("@fumiao/plugin-sdk/index.js");
@@ -510,7 +511,10 @@ test("Executor deletes staged Muse media only after private storage put and job 
     const savedVideoAsset = await one(f.db, "SELECT * FROM assets WHERE id=$1", [
       settledVideo.result.assets[0],
     ]);
-    assert.deepEqual(await f.p.storage.read(savedVideoAsset.object_key), videoBytes);
+    assert.deepEqual(
+      await f.p.storage.read(savedVideoAsset.object_key),
+      Buffer.from(await ensureFastStartMp4(videoBytes, "video/mp4")),
+    );
 
     // 2. Image job: even if DELETE /v1/media/frame.png returns 502, settled COS job stays completed!
     failDeleteFor = "frame.png";

@@ -48,25 +48,33 @@ queue.on("error", (error) =>
 );
 worker.on("error", (error) => console.error("Queue worker error", error.name));
 let running = false,
+  pendingDispatch = false,
   stopping = false;
 async function dispatch() {
-  if (running || stopping) return;
+  if (stopping) return;
+  if (running) {
+    pendingDispatch = true;
+    return;
+  }
   running = true;
   try {
-    await executor.recover();
-    await new StudioPackages(p).finishRemovals();
-    const rows = await executor.queueReady();
-    for (const row of rows) {
-      await queue.add(
-        "execute",
-        { id: row.id },
-        { jobId: row.id, removeOnComplete: true, removeOnFail: true },
-      );
-      await p.db.query(
-        "UPDATE outbox SET sent_at=now(),available_at=now()+interval '5 seconds' WHERE job_id=$1",
-        [row.id],
-      );
-    }
+    do {
+      pendingDispatch = false;
+      await executor.recover();
+      await new StudioPackages(p).finishRemovals();
+      const rows = await executor.queueReady();
+      for (const row of rows) {
+        await queue.add(
+          "execute",
+          { id: row.id },
+          { jobId: row.id, removeOnComplete: true, removeOnFail: true },
+        );
+        await p.db.query(
+          "UPDATE outbox SET sent_at=now(),available_at=now()+interval '5 seconds' WHERE job_id=$1",
+          [row.id],
+        );
+      }
+    } while (pendingDispatch && !stopping);
   } catch (error) {
     console.error("Dispatch retry pending", (error as Error).name);
   } finally {
@@ -79,7 +87,7 @@ const pollHealth = async () => {
   if (checkingHealth || stopping) return;
   checkingHealth = true;
   try {
-    await new QueueHealthPoller(p).refreshEnabled();
+    if (await new QueueHealthPoller(p).refreshEnabled()) void dispatch();
   } catch (error) {
     console.error("Queue health retry pending", (error as Error).name);
   } finally {

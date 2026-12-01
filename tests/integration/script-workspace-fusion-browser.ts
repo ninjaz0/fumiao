@@ -1122,9 +1122,13 @@ try {
       expect(media.status()).toBe(206);
       expect((await media.body()).subarray(4, 8).toString()).toBe("ftyp");
       const preview = agentPanel.getByLabel("新灯塔镜头的视频");
-      await expect(preview).toHaveAttribute("src", "/media/" + video.result, {
-        timeout: 20000,
-      });
+      await expect(preview).toHaveAttribute(
+        "src",
+        "/media/" + video.result + "?delivery=direct",
+        {
+          timeout: 20000,
+        },
+      );
       await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
       await playLighthouse.click();
       await expect(canvasPreview.locator("video")).toHaveAttribute("src", "/media/" + video.result);
@@ -1145,7 +1149,10 @@ try {
       await expect(
         agentPanel.getByText(/新灯塔镜头 · (已提交视频任务|视频已生成) #/),
       ).toBeVisible();
-      await expect(preview).toHaveAttribute("src", "/media/" + video.result);
+      await expect(preview).toHaveAttribute(
+        "src",
+        "/media/" + video.result + "?delivery=direct",
+      );
       await preview.evaluate(async (video: HTMLVideoElement) => {
         video.muted = true;
         await video.play();

@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Plus,X,ArrowLeftRight,Mic,AtSign} from 'lucide-react';
+import {DirectAudio,DirectVideo} from '../app/media-playback';
 import {frameAspectMatches,assetReferenceType} from './h3References';
 import {uploadH3} from './api';
 import type {Asset,H3Options} from './types';
@@ -18,7 +19,7 @@ export function H3Inputs({options,ids,assets,onChange,onAsset,onMention,onBusy}:
  const asset=(id?:string|null)=>assets.find(a=>a.id===id);
  const frames=options.mode==='frames';
  const label=(id:string)=>({Picture:'图片',Video:'视频',Audio:'音频'})[mediaType(asset(id))]+(ids.filter(k=>mediaType(asset(k))===mediaType(asset(id))).indexOf(id)+1);
- const media=(id:string,controls=false)=>mediaType(asset(id))==='Picture'?<img src={'/media/'+id} alt=""/>:mediaType(asset(id))==='Video'?<video src={'/media/'+id+'#t=0.1'} muted={!controls} controls={controls} preload="metadata" playsInline/>:controls?<audio src={'/media/'+id} controls/>:<Mic size={24}/>;
+ const media=(id:string,controls=false)=>mediaType(asset(id))==='Picture'?<img src={'/media/'+id} alt=""/>:mediaType(asset(id))==='Video'?<DirectVideo source={'/media/'+id} fragment="#t=0.1" muted={!controls} controls={controls} preload="metadata" playsInline/>:controls?<DirectAudio source={'/media/'+id} preload="metadata" controls/>:<Mic size={24}/>;
  const choose=(slot:'first_frame'|'last_frame'|null)=>{target.current=slot;picker.current?.click();};
  const upload=async(files:File[])=>{
   if(busy)return;setBusy(true);onBusy(true);setError('');let nextIds=[...ids],next={...options};const batchAssets=new Map(assets.map(a=>[a.id,a]));

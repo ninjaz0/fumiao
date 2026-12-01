@@ -28,7 +28,7 @@ import {
 } from "@fumiao/plugin-sdk/index.js";
 import { requireValue } from "./security.js";
 import { inspectProviderOutput } from "./provider-output.js";
-import { fitCanvasImage, inspectMedia } from "./media.js";
+import { ensureFastStartMp4, fitCanvasImage, inspectMedia } from "./media.js";
 import { artifactCapacity } from "./capacity.js";
 import { JobTiming } from "./timing.js";
 import {
@@ -39,7 +39,10 @@ import {
 import type { QueueHealth, QueueJob } from "@fumiao/plugin-sdk/queue.js";
 import { executableJob } from "./retired-jobs.js";
 import { hasTailChainTable, wakeTailFrameChildren } from "./tail-frame.js";
-import { ensureDerivativeQueued } from "./derivatives.js";
+import {
+  ensureDerivativeQueued,
+  materializeDerivativeFromSource,
+} from "./derivatives.js";
 import {
   isModerationRejectionMessage,
   recordCompletedJobCost,
@@ -792,14 +795,7 @@ export class Executor {
       if (!saved) return;
       const result = await this.saveArtifacts(job, receipt, controller.signal);
       await this.finish(job, "completed", result);
-      const afterFinish = await one(
-        p.db,
-        "SELECT state FROM jobs WHERE id=$1",
-        [id],
-      );
-      if (afterFinish?.state === "completed") {
-        await this.releaseSavedArtifacts(job, receipt, controller.signal);
-      }
+      await this.releaseSavedArtifacts(job, receipt, controller.signal);
     } catch (error) {
       if (error instanceof ArtifactValidationError) {
         if (error.status === 503)
@@ -1314,6 +1310,11 @@ export class Executor {
         ({ bytes, metadata } = await fitCanvasImage(bytes, metadata, job.input.canvasImageSize));
       }
       metadata.outputIndex = index;
+      if (job.kind === "video") {
+        bytes = Buffer.from(
+          await ensureFastStartMp4(bytes, metadata.mime, signal),
+        );
+      }
       await artifactCapacity(p.db, p.storage, job.id, bytes.length);
       const id = randomUUID(),
         key = `${job.id}-${index}-${id}`;
@@ -1355,7 +1356,9 @@ export class Executor {
             "INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')",
             [job.id, id],
           );
-          await ensureDerivativeQueued(sql, id, metadata.mime);
+          await ensureDerivativeQueued(sql, id, metadata.mime, {
+            inlineMaterialize: true,
+          });
           if (atomic) {
             const finalRes = result([id]);
             await p.settle(sql, current, "completed", finalRes);
@@ -1364,6 +1367,14 @@ export class Executor {
           return id;
         });
         if (saved !== id) await p.storage.remove(key);
+        else
+          await materializeDerivativeFromSource(
+            p,
+            id,
+            metadata.mime,
+            { bytes },
+            signal,
+          );
         ids.push(saved);
       } catch (error) {
         await p.storage.remove(key);
@@ -1411,6 +1422,12 @@ export class Executor {
     signal: AbortSignal,
   ) {
     try {
+      const afterFinish = await one(
+        this.platform.db,
+        "SELECT state FROM jobs WHERE id=$1",
+        [job.id],
+      );
+      if (afterFinish?.state !== "completed") return;
       const plugin = await this.platform.registry.resolve(
         this.platform.db,
         job.plugin_id,

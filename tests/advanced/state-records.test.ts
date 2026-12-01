@@ -216,6 +216,16 @@ test("state archive preserves original IDs, ownership, ordering and attempts wit
       historical,
     );
     assert.deepEqual(
+      await records.archivedJobs(f.db, wid, 1080, [
+        legacyId(data.source, "job", 42),
+      ]),
+      [historical],
+    );
+    assert.deepEqual(
+      await records.archivedJobs(f.db, wid, 1080, [randomUUID()]),
+      [],
+    );
+    assert.deepEqual(
       await records.archivedJobs(
         f.db,
         legacyId(data.source, "workspace", 9),

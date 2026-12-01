@@ -1145,7 +1145,7 @@ export async function studioBrowser(
     assert.deepEqual(providerErrors, []);
     assert.deepEqual(providerPrompts, [imagePrompt]);
     await expect(page.locator(`#job-${jobId} .asset-preview img`)).toHaveAttribute(
-      "src", "/media/" + result + "?delivery=direct", { timeout: apiTimeout },
+      "src", "/media/" + result + "?variant=thumb&delivery=direct", { timeout: apiTimeout },
     );
     await expect(page.locator("#recent-grid").locator(`#job-${jobId}`)).toBeVisible();
     const previousDraft = "尚未发送的下一张图";

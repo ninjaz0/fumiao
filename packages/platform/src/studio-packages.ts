@@ -1032,7 +1032,11 @@ export class StudioPackages {
         if (service.plugin_version === file.adapterVersion) {
           if ((service.sandbox_address_pause ?? null) !== pause)
             await sql.query(
-              "UPDATE connections SET sandbox_address_pause=$2,revision=revision+1 WHERE id=$1",
+              "UPDATE connections SET sandbox_address_pause=$2,revision=revision+1" +
+                (Object.hasOwn(service, "queue_refresh_until")
+                  ? ",queue_refresh_token=NULL,queue_refresh_until=NULL"
+                  : "") +
+                " WHERE id=$1",
               [service.id, pause],
             );
           continue;
@@ -1059,9 +1063,13 @@ export class StudioPackages {
           file.adapterVersion,
         );
         const writePause = Object.hasOwn(service, "sandbox_address_pause");
+        const resetRefresh = Object.hasOwn(service, "queue_refresh_until");
         await sql.query(
           "UPDATE connections SET plugin_version=$2,config=$3,revision=revision+1" +
             (writePause ? ",sandbox_address_pause=$4" : "") +
+            (resetRefresh
+              ? ",queue_refresh_token=NULL,queue_refresh_until=NULL"
+              : "") +
             " WHERE id=$1",
           [
             service.id,

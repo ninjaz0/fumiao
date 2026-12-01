@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DirectVideo } from "../../app/media-playback";
 import {
   Box,
   Camera,
@@ -1904,10 +1905,11 @@ function DirectorScene({
                       alt={t.name}
                     />
                   ) : (
-                    <video
+                    <DirectVideo
                       controls
+                      playsInline
                       preload="metadata"
-                      src={"/media/" + t.media}
+                      source={"/media/" + t.media}
                     />
                   )}
                   <button
