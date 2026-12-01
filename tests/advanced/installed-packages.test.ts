@@ -1148,7 +1148,7 @@ test("portable packages share a declared model across services without changing 
 test("an authenticated Git update uses the repository default branch and its committed package", async () => {
   const f = await setup(),
     file = await load("muse"),
-    next = { ...file, version: "2.2.0" };
+    next = { ...file, version: "2.3.0" };
   const repo = join(f.directory, "updates.git"),
     work = join(f.directory, "source");
   const git = (args: string[], cwd: string) =>
@@ -2540,7 +2540,10 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
   const v20 = JSON.parse(
     await readFile("plugins/muse/package/legacy-2.0.0.fmplugin.json", "utf8"),
   ) as PackageFile;
-  const v21 = await load("muse");
+  const v21 = JSON.parse(
+    await readFile("plugins/muse/package/legacy-2.1.0.fmplugin.json", "utf8"),
+  ) as PackageFile;
+  const v22 = await load("muse");
   const mp4Path = join(f.directory, "muse-upgrade.mp4");
   execFileSync("ffmpeg", [
     "-loglevel",
@@ -2558,6 +2561,7 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
   const media = await readFile(mp4Path);
   let createdTasks = 0;
   const completedTaskIds = new Set<string>();
+  const fixtureDeletes: string[] = [];
   const fixture = createServer(async (req, res) => {
     if (req.headers.authorization !== "Bearer muse-key")
       return void res.writeHead(401).end();
@@ -2600,7 +2604,17 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
         }),
       );
     }
-    if (req.url === "/v1/media/upgrade.mp4") return void res.end(media);
+    let deletedCount = 0;
+    if (req.url === "/v1/media/upgrade.mp4") {
+      if (req.method === "DELETE") {
+        fixtureDeletes.push(req.url);
+        deletedCount++;
+        return void res.end(
+          JSON.stringify({ status: "ok", deleted: deletedCount === 1 }),
+        );
+      }
+      return void res.end(media);
+    }
     res.writeHead(404).end();
   });
   fixture.listen(0, "127.0.0.1");
@@ -2821,6 +2835,37 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
     assert.equal(
       Number((await f.p.wallet(f.actor, team.id)).balance),
       80,
+    );
+    assert.deepEqual(fixtureDeletes, []);
+
+    // Upgrading from 2.1.0 to 2.2.0 retains 2.0.0 + 2.1.0 timing calibration and deletes staged media after settling
+    assert.equal(v22.version, "2.2.0");
+    assert.ok(
+      ["2.0.0", "2.1.0", "2.2.0"].every((ver) =>
+        manifestSchema.parse(v22.manifest).queue?.timingVersions.includes(ver),
+      ),
+    );
+    const pkg21 = (await f.packages.list(f.actor)).find((p) => p.id === "muse")!;
+    await f.packages.install(f.actor, v22, pkg21.revision);
+    await f.db.query(
+      "UPDATE connections SET queue_refresh_until=NULL WHERE id=$1",
+      [connId],
+    );
+    await new QueueHealthPoller(f.p).refresh(connId);
+    const job22 = await submitVideo("2.2.0 落库后删盘视频");
+    assert.equal(job22.plugin_version, "2.2.0");
+    await executor.execute(job22.id);
+    const remote22 = (
+      await one(f.db, "SELECT remote_id FROM jobs WHERE id=$1", [job22.id])
+    ).remote_id;
+    completedTaskIds.add(remote22);
+    await executor.execute(job22.id);
+    const done22 = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [job22.id]);
+    assert.equal(done22.state, "completed", done22.error);
+    assert.deepEqual(fixtureDeletes, ["/v1/media/upgrade.mp4"]);
+    assert.equal(
+      Number((await f.p.wallet(f.actor, team.id)).balance),
+      75,
     );
   } finally {
     fixture.closeAllConnections();

@@ -61,6 +61,7 @@ const artifactPlan = z.union([
   z
     .object({
       path: pathSchema,
+      releasePath: pathSchema.optional(),
       timeoutMs: z.number().int().min(100).max(90000).optional(),
     })
     .strict(),
@@ -146,11 +147,12 @@ export async function sandboxRequest(
     body?: unknown,
     idempotencyKey?: string,
     forwarded?: { host: string; scheme: string },
+    methodOverride?: "GET" | "POST" | "DELETE",
   ) {
     const url = service(config);
     url.pathname = url.pathname.replace(/\/+$/, "") + pathSchema.parse(path);
     return send(url, {
-      method: body === undefined ? "GET" : "POST",
+      method: methodOverride ?? (body === undefined ? "GET" : "POST"),
       key: String(config.apiKey),
       body,
       idempotencyKey,
@@ -521,6 +523,53 @@ export async function sandboxRequest(
             ),
           );
         throw new ArtifactDownloadError(failure.note, failure.disposition);
+      } finally {
+        response?.close();
+      }
+    },
+    async releaseArtifact({ url, config }, signal) {
+      const base = service(config);
+      function publicPart(u: URL) {
+        return { netloc: u.host, path: u.pathname.replace(/\/+$/, "") };
+      }
+      const alias =
+        typeof config.publicUrl === "string"
+          ? URL.parse(config.publicUrl)
+          : null;
+      const plan = artifactPlan.parse(
+        sync(
+          "artifact",
+          url,
+          publicPart(base),
+          alias ? publicPart(alias) : null,
+          false,
+        ),
+      );
+      if ("error" in plan)
+        throw new ArtifactDownloadError(plan.error, "failed");
+      if (!("releasePath" in plan) || !plan.releasePath) return;
+      let response;
+      try {
+        response = await open(
+          config,
+          plan.releasePath,
+          signal,
+          plan.timeoutMs ?? 10000,
+          64 * 1024,
+          undefined,
+          undefined,
+          undefined,
+          "DELETE",
+        );
+        for await (const _ of response.body) {
+          // drain
+        }
+        requireValue(
+          response.status === 404 ||
+            (response.status >= 200 && response.status < 300),
+          502,
+          "临时媒体清理失败",
+        );
       } finally {
         response?.close();
       }

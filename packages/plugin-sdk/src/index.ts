@@ -26,6 +26,7 @@ import {
   artifactDownloadPolicySchema,
   type ArtifactDownloadPolicy,
   type ArtifactDownloadRequest,
+  type ArtifactReleaseRequest,
 } from "./download.js";
 export * from "./download.js";
 import {
@@ -199,6 +200,10 @@ export interface ProviderPlugin {
     request: ArtifactDownloadRequest,
     signal: AbortSignal,
   ): Promise<Uint8Array>;
+  releaseArtifact?(
+    request: ArtifactReleaseRequest,
+    signal: AbortSignal,
+  ): Promise<void>;
   originalState?: OriginalState;
   originalEstimate?: OriginalEstimate;
   manifest: Manifest;

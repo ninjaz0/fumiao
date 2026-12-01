@@ -94,7 +94,7 @@ const forbiddenExtraHeaders = new Set([
 export async function chatHttp(
   url: URL,
   options: {
-    method: "GET" | "POST";
+    method: "GET" | "POST" | "DELETE";
     key?: string;
     forwarded?: { host: string; scheme: string };
     extraHeaders?: Record<string, string>;
