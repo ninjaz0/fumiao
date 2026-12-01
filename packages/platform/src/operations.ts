@@ -181,11 +181,13 @@ export class Operations {
         );
       }
       const writePause = Object.hasOwn(row, "sandbox_address_pause");
+      const resetQueueRefresh = Object.hasOwn(row, "queue_refresh_until");
       requireValue(!pause || writePause, 503, "请先执行连接准入迁移");
       const updated = await one(
         sql,
         "UPDATE connections SET plugin_version=$2,config=$3,revision=revision+1" +
           (publicConnection ? "" : ",enabled=false") +
+          (resetQueueRefresh ? ",queue_refresh_token=NULL,queue_refresh_until=NULL" : "") +
           (writePause ? ",sandbox_address_pause=$5" : "") +
           " WHERE id=$1 AND revision=$4 RETURNING id",
         [
