@@ -421,7 +421,11 @@ test("faststartStoredVideos checks 4 KB prefix, skips already-faststart videos w
     [tailId],
   );
   assert.notEqual(updatedTail.object_key, tailKey);
-  await assert.rejects(() => f.p.storage.stat(tailKey));
+  assert.equal(
+    (await f.p.storage.stat(tailKey)).size,
+    tailMoov.byteLength,
+    "online apply keeps replaced key intact for active 4-hour presigned URLs",
+  );
   const remuxedBytes = await origRead(updatedTail.object_key);
   assert.equal(needsMp4FastStart(remuxedBytes, "video/mp4"), false);
   assert.equal(Number(updatedTail.size), remuxedBytes.byteLength);
@@ -435,4 +439,26 @@ test("faststartStoredVideos checks 4 KB prefix, skips already-faststart videos w
     remuxed: 0,
   });
   assert.deepEqual(fullReads, []);
+
+  // Maintenance-window deleteReplaced removes unreferenced old object keys
+  const pruneTailId = randomUUID();
+  const pruneTailKey = "legacy-prune-tail-" + randomUUID().replaceAll("-", "");
+  await f.p.storage.put(pruneTailKey, tailMoov, "video/mp4");
+  await f.db.query(
+    `INSERT INTO assets(id, public_id, workspace_id, owner_id, object_key, mime, size, state, original_kind, metadata)
+     VALUES ($1, $2, $3, $4, $5, 'video/mp4', $6, 'ready', 'video', '{}')`,
+    [
+      pruneTailId,
+      pruneTailId.replaceAll("-", ""),
+      f.workspace.id,
+      f.admin.id,
+      pruneTailKey,
+      tailMoov.byteLength,
+    ],
+  );
+  const pruned = await faststartStoredVideos(f.db, f.p.storage, "apply", {
+    deleteReplaced: true,
+  });
+  assert.equal(pruned.remuxed, 1);
+  await assert.rejects(() => f.p.storage.stat(pruneTailKey));
 });

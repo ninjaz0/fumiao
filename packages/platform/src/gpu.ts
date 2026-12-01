@@ -580,7 +580,9 @@ export class GpuGateway {
           "INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')",
           [id, aid],
         );
-        await ensureDerivativeQueued(sql, aid, metadata.mime);
+        await ensureDerivativeQueued(sql, aid, metadata.mime, {
+          inlineMaterialize: true,
+        });
         const result = { assets: [aid], ...(lease ? { lease } : {}) };
         await this.p.settle(
           sql,

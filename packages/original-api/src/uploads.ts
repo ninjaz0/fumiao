@@ -231,7 +231,9 @@ export class OriginalUploads {
               "INSERT INTO asset_provenance(asset_id,source_id,source_public_id,frame_seconds) VALUES($1,$2,$3,$4)",
               [id, provenance.id, provenance.key, provenance.seconds],
             );
-          await ensureDerivativeQueued(sql, id, info.mime);
+          await ensureDerivativeQueued(sql, id, info.mime, {
+            inlineMaterialize: true,
+          });
         });
       } catch (error) {
         await this.p.storage.remove(id);

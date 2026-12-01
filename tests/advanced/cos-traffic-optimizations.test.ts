@@ -13,6 +13,10 @@ import { databaseFixture } from "../helpers/database.js";
 import { one } from "@fumiao/platform/db.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { GpuGateway } from "@fumiao/platform/gpu.js";
+import {
+  ensureDerivativeQueued,
+  listPendingDerivatives,
+} from "@fumiao/platform/derivatives.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
 import type { ProviderPlugin } from "@fumiao/plugin-sdk/index.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
@@ -133,6 +137,20 @@ test("same-origin media reads and 304 revalidations skip storage.stat and enqueu
       [asset.id],
     );
     assert.equal(queued?.state, "pending");
+    assert.deepEqual(await listPendingDerivatives(f.db, 16), [
+      { asset_id: asset.id, variant: "thumb" },
+    ]);
+
+    // Inline-materializing claims are shielded from DerivativeQueue sweeps while fresh
+    const inlineAsset = await f.p.upload(admin, team, png, "image/png");
+    await ensureDerivativeQueued(f.db, inlineAsset.id, "image/png", {
+      inlineMaterialize: true,
+    });
+    assert.deepEqual(
+      await listPendingDerivatives(f.db, 16),
+      [{ asset_id: asset.id, variant: "thumb" }],
+      "fresh inline derivative claim is hidden from background DerivativeQueue sweep",
+    );
   } finally {
     await app.close();
     await f.cleanup();

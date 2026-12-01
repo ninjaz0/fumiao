@@ -33,7 +33,9 @@ export function useMediaPlayback(source: string, fragment = "") {
       if (!retry || retry.source !== source) return;
       resume.current = undefined;
       if (retry.time > 0) {
-        media.currentTime = Math.min(retry.time, media.duration);
+        media.currentTime = Number.isFinite(media.duration)
+          ? Math.min(retry.time, media.duration)
+          : retry.time;
       }
       if (retry.play) void media.play().catch(() => {});
     },

@@ -1355,7 +1355,9 @@ export class Executor {
             "INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')",
             [job.id, id],
           );
-          await ensureDerivativeQueued(sql, id, metadata.mime);
+          await ensureDerivativeQueued(sql, id, metadata.mime, {
+            inlineMaterialize: true,
+          });
           if (atomic) {
             const finalRes = result([id]);
             await p.settle(sql, current, "completed", finalRes);

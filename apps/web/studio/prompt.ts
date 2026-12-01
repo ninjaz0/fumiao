@@ -77,9 +77,19 @@ export function createReferenceToken(
     const fallback = mediaURL(id) + "?variant=poster";
     image.src = fallback + "&delivery=direct";
     image.alt = "";
+    let retriedSameOrigin = false;
     image.onerror = () => {
-      if (image.src !== fallback && !image.src.endsWith("?variant=poster"))
+      if (!retriedSameOrigin) {
+        retriedSameOrigin = true;
         image.src = fallback;
+        return;
+      }
+      const video = document.createElement("video");
+      video.src = mediaURL(id) + "#t=0.1";
+      video.preload = "metadata";
+      video.playsInline = true;
+      video.muted = true;
+      image.replaceWith(video);
     };
     token.append(image);
   } else {

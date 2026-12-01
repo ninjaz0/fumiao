@@ -113,7 +113,9 @@ export class OriginalReferences {
             name,
           ],
         );
-        await ensureDerivativeQueued(sql, id, info.mime);
+        await ensureDerivativeQueued(sql, id, info.mime, {
+          inlineMaterialize: true,
+        });
         controller.signal.throwIfAborted();
         const owner = await sql.query(
           "SELECT public_id FROM users WHERE id=$1",
@@ -133,9 +135,13 @@ export class OriginalReferences {
         };
       });
       object = undefined;
-      await materializeDerivativeFromSource(this.p, id, info.mime, {
-        path: output,
-      });
+      await materializeDerivativeFromSource(
+        this.p,
+        id,
+        info.mime,
+        { path: output },
+        controller.signal,
+      );
       return result;
     } catch (error) {
       if (object) await this.p.storage.remove(object);

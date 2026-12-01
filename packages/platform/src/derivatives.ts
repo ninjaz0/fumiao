@@ -49,11 +49,13 @@ export async function ensureDerivativeQueued(
   sql: Sql,
   assetId: string,
   mime: string,
+  { inlineMaterialize = false }: { inlineMaterialize?: boolean } = {},
 ): Promise<DerivativeVariant | null> {
   const variant = defaultDerivativeVariant(mime);
   if (!variant) return null;
   if (!(await hasDerivativesTable(sql))) return null;
-  const placeholderKey = `pend-${randomUUID().replaceAll("-", "")}`;
+  const prefix = inlineMaterialize ? "inln-" : "pend-";
+  const placeholderKey = `${prefix}${randomUUID().replaceAll("-", "")}`;
   await sql.query(
     `INSERT INTO asset_derivatives(asset_id, variant, object_key, mime, width, height, size, state)
      VALUES($1, $2, $3, $4, 1, 1, 0, 'pending')
@@ -81,6 +83,7 @@ export async function listPendingDerivatives(
      FROM asset_derivatives d
      JOIN assets a ON a.id = d.asset_id AND a.state = 'ready'
      WHERE d.state = 'pending'
+       AND (d.object_key NOT LIKE 'inln-%' OR d.created_at < now() - interval '60 seconds')
      ORDER BY d.created_at ASC
      LIMIT $1`,
     [limit],
@@ -111,7 +114,10 @@ async function readStreamToBuffer(
   return Buffer.concat(chunks);
 }
 
-async function extractVideoPosterPng(videoPath: string): Promise<Buffer> {
+async function extractVideoPosterPng(
+  videoPath: string,
+  signal?: AbortSignal,
+): Promise<Buffer> {
   const attempts: string[][] = [
     [
       "-hide_banner",
@@ -150,14 +156,17 @@ async function extractVideoPosterPng(videoPath: string): Promise<Buffer> {
   ];
   let lastErr: unknown;
   for (const args of attempts) {
+    signal?.throwIfAborted();
     try {
       const { stdout } = await execFileAsync("ffmpeg", args, {
         encoding: "buffer",
         maxBuffer: 16 * 1024 * 1024,
         timeout: 30_000,
+        signal,
       });
       if (stdout.length > 0) return stdout;
     } catch (err) {
+      if (signal?.aborted) throw err;
       lastErr = err;
     }
   }
@@ -183,8 +192,11 @@ async function encodeImageThumb(input: Buffer | string) {
   };
 }
 
-async function encodeVideoPosterFromFile(videoFile: string) {
-  const png = await extractVideoPosterPng(videoFile);
+async function encodeVideoPosterFromFile(
+  videoFile: string,
+  signal?: AbortSignal,
+) {
+  const png = await extractVideoPosterPng(videoFile, signal);
   const out = await sharp(png)
     .resize({
       width: 480,
@@ -210,7 +222,24 @@ export async function materializeDerivativeFromSource(
   signal?: AbortSignal,
 ): Promise<DerivativeRow | null> {
   const variant = defaultDerivativeVariant(mime);
-  if (!variant || signal?.aborted) return null;
+  if (!variant) return null;
+  const releaseInlineClaim = async () => {
+    await p.db
+      .query(
+        `UPDATE asset_derivatives
+            SET object_key = 'pend-' || substring(object_key FROM 6)
+          WHERE asset_id = $1
+            AND variant = $2
+            AND state = 'pending'
+            AND object_key LIKE 'inln-%'`,
+        [assetId, variant],
+      )
+      .catch(() => {});
+  };
+  if (signal?.aborted) {
+    await releaseInlineClaim();
+    return null;
+  }
   if (!(await hasDerivativesTable(p.db).catch(() => false))) return null;
   const existing = await getReadyDerivative(p.db, assetId, variant).catch(
     () => null,
@@ -231,13 +260,13 @@ export async function materializeDerivativeFromSource(
         "path" in source ? source.path : Buffer.from(source.bytes),
       );
     } else if ("path" in source) {
-      encoded = await encodeVideoPosterFromFile(source.path);
+      encoded = await encodeVideoPosterFromFile(source.path, signal);
     } else {
       const dir = await mkdtemp(join(tmpdir(), "fumiao-poster-inline-"));
       try {
         const videoFile = join(dir, "input.bin");
         await writeFile(videoFile, source.bytes, { mode: 0o600, signal });
-        encoded = await encodeVideoPosterFromFile(videoFile);
+        encoded = await encodeVideoPosterFromFile(videoFile, signal);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
@@ -275,6 +304,7 @@ export async function materializeDerivativeFromSource(
     return saved as DerivativeRow;
   } catch {
     if (uploaded) await p.storage.remove(objectKey).catch(() => {});
+    await releaseInlineClaim();
     return null;
   }
 }

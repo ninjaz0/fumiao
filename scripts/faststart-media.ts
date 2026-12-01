@@ -8,7 +8,7 @@ import {
 import { DiskStorage, S3Storage, type Storage } from "@fumiao/platform/storage.js";
 import { normalizeMediaMime } from "@fumiao/plugin-sdk/media-filename.js";
 
-const PREFIX_INSPECT_BYTES = 4096;
+const PREFIX_INSPECT_BYTES = 65_536;
 
 async function readStreamBytes(stream: Readable): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -22,6 +22,7 @@ export async function faststartStoredVideos(
   db: Database,
   storage: Storage,
   mode: "dry-run" | "apply" = "dry-run",
+  { deleteReplaced = false }: { deleteReplaced?: boolean } = {},
 ) {
   const { rows } = await db.query<{
     id: string;
@@ -96,13 +97,15 @@ export async function faststartStoredVideos(
       continue;
     }
 
-    const stillReferenced = await one(
-      db,
-      "SELECT 1 FROM assets WHERE object_key = $1 LIMIT 1",
-      [row.object_key],
-    );
-    if (!stillReferenced) {
-      await storage.remove(row.object_key).catch(() => {});
+    if (deleteReplaced) {
+      const stillReferenced = await one(
+        db,
+        "SELECT 1 FROM assets WHERE object_key = $1 LIMIT 1",
+        [row.object_key],
+      );
+      if (!stillReferenced) {
+        await storage.remove(row.object_key).catch(() => {});
+      }
     }
     remuxed++;
   }
@@ -111,11 +114,17 @@ export async function faststartStoredVideos(
 }
 
 if (import.meta.main) {
-  const [flag = "--dry-run", ...extra] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const flag = args[0] ?? "--dry-run";
+  const deleteReplaced = args.slice(1).includes("--delete-replaced");
+  const validArgs =
+    (flag === "--dry-run" && args.length <= 1) ||
+    (flag === "--apply" &&
+      args.slice(1).every((arg) => arg === "--delete-replaced"));
   const { DATABASE_URL, MEDIA_DIRECTORY, S3_BUCKET } = process.env;
-  if (extra.length || (flag !== "--dry-run" && flag !== "--apply") || !DATABASE_URL) {
+  if (!validArgs || !DATABASE_URL) {
     throw new Error(
-      "Set DATABASE_URL (and S3_BUCKET or MEDIA_DIRECTORY), then use --dry-run or --apply",
+      "Set DATABASE_URL (and S3_BUCKET or MEDIA_DIRECTORY), then use --dry-run or --apply [--delete-replaced]",
     );
   }
   const db = new Postgres(DATABASE_URL);
@@ -126,6 +135,7 @@ if (import.meta.main) {
       db,
       storage,
       flag === "--apply" ? "apply" : "dry-run",
+      { deleteReplaced },
     );
     console.log(JSON.stringify(summary));
   } finally {
