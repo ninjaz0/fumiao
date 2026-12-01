@@ -540,7 +540,7 @@ export default function Home({ logo }: { logo: string }) {
                     <h3>{"素材"}</h3>
                     <p>
                       {
-                        "把人物、服装、场景、风格或产品整理成素材包，每包最多九张有序图片；提交时固定所用版本。"
+                        "为镜头添加人物、服装或场景参考图，可以上传图片，也可以从资产中选择。"
                       }
                     </p>
                   </div>
@@ -784,7 +784,7 @@ export default function Home({ logo }: { logo: string }) {
                 <li>
                   <strong>{"团队内容共同使用"}</strong>
                   <span>
-                    {"成员共享作品、画布、素材包和对话，使用团队共用积分。"}
+                    {"成员共享作品、画布、参考素材和对话，使用团队共用积分。"}
                   </span>
                 </li>
                 {"\n              "}

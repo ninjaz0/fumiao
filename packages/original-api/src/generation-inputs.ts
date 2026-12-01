@@ -96,7 +96,8 @@ export async function expandOriginalPacks(
           LEFT JOIN assets a ON a.id=s.id::uuid AND a.state='ready' AND a.workspace_id=d.workspace_id
           ORDER BY s.position) AS media
       FROM documents d
-      WHERE d.public_id=ANY($1::text[]) AND d.workspace_id=$2 AND d.kind='pack' AND NOT d.deleted
+      LEFT JOIN asset_pack_meta m ON m.pack_id=d.id
+      WHERE d.public_id=ANY($1::text[]) AND (d.workspace_id=$2 OR COALESCE(m.scope,'workspace')='global') AND d.kind='pack' AND NOT d.deleted
       ORDER BY d.id ${lock ? "FOR SHARE OF d" : ""}`,
     [ids, workspaceId],
   );

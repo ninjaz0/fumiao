@@ -4,8 +4,7 @@ import { requireValue } from "@fumiao/platform/security.js";
 import { OriginalLibrary } from "./library.js";
 import type { ChatContextInput } from "./chat-draft.js";
 import { canvasDocumentJson } from "./canvas-values.js";
-/** Read the preserved original document inside the same PostgreSQL transaction.
- * Full canvas mutation/adoption is deliberately a separate, not yet mounted contract. */
+/** Bind the user message and its references to the version the editor actually saw. */
 export async function chatCanvasContext(
   p: Platform,
   sql: Sql,
@@ -83,7 +82,20 @@ export async function chatCanvasContext(
     }
   }
 
+  if (input.canvas_assistant) {
+    requireValue(
+      !("tokenId" in actor && actor.tokenId) && !input.writeback,
+      403,
+      "画布对话编辑需要用户会话",
+    );
+  }
+  const selected = new Set(input.selected_node_ids ?? input.node_ids);
   const baseResult: Record<string, any> = {
+    ...(input.canvas_assistant && {
+      canvas_assistant: true,
+      expected_revision: row.revision,
+      selected_nodes: document.nodes.map((node: {id: string}) => node.id).filter((id: string) => selected.has(id)),
+    }),
     project: row.public_id,
     node: resolvedNode ? resolvedNode.id : "",
     title: resolvedNode ? resolvedNode.title : String(row.title ?? ""),

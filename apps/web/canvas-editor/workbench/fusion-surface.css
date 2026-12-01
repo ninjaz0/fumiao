@@ -1,0 +1,212 @@
+.fusion-surface {
+  position: relative;
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+  color: #202127;
+}
+
+.fusion-surface .fusion-board {
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--fusion-ar)));
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: repeating-conic-gradient(#f1f1f2 0% 25%, white 0% 50%) 0 0 / 16px 16px;
+}
+
+.fusion-surface .fusion-board:focus-visible {
+  outline: 2px solid #4285ff;
+  outline-offset: 3px;
+}
+.fusion-surface .fusion-board > canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.fusion-surface:is([data-tool="pen"], [data-tool="arrow"], [data-tool="erase"]) .fusion-board {
+  cursor: crosshair;
+}
+.fusion-surface[data-tool="text"] .fusion-board {
+  cursor: text;
+}
+.fusion-surface .fusion-outline-clip {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  clip-path: inset(-8px);
+  pointer-events: none;
+}
+.fusion-surface .fusion-selection-box {
+  position: absolute;
+  box-sizing: border-box;
+  outline: 1.5px solid #3985ff;
+  pointer-events: none;
+}
+.fusion-surface .fusion-selection-box[data-mark="true"] {
+  outline-style: dashed;
+}
+
+.fusion-surface button:is(.fusion-layer-handle, .fusion-art-handle) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  width: 15px;
+  height: 15px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: auto;
+  touch-action: none;
+}
+.fusion-surface .fusion-layer-handle::after {
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px solid #3681fb;
+  background: #fff;
+  content: "";
+}
+.fusion-surface button.fusion-art-handle {
+  display: none;
+  z-index: 1;
+}
+[data-fusion-full] .fusion-surface button.fusion-art-handle {
+  display: grid;
+}
+.fusion-surface .fusion-art-handle::after {
+  width: 5px;
+  height: 5px;
+  border: 1px solid #898c93;
+  border-radius: 1px;
+  box-sizing: border-box;
+  background: #fff;
+  content: "";
+}
+.fusion-surface .fusion-art-handle:is([data-handle="w"], [data-handle="e"])::after {
+  width: 3px;
+  height: 18px;
+}
+.fusion-surface .fusion-art-handle:is([data-handle="n"], [data-handle="s"])::after {
+  width: 18px;
+  height: 3px;
+}
+.fusion-surface .fusion-art-handle:disabled {
+  pointer-events: none;
+  opacity: 0.45;
+}
+.fusion-surface button[data-handle]:focus-visible {
+  outline: 2px solid #3985ff;
+  outline-offset: 1px;
+}
+.fusion-surface [data-handle="nw"] {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+.fusion-surface [data-handle="n"] {
+  left: 50%;
+  top: 0;
+  cursor: ns-resize;
+}
+.fusion-surface [data-handle="ne"] {
+  left: 100%;
+  top: 0;
+  cursor: nesw-resize;
+}
+.fusion-surface [data-handle="e"] {
+  left: 100%;
+  top: 50%;
+  cursor: ew-resize;
+}
+.fusion-surface [data-handle="se"] {
+  left: 100%;
+  top: 100%;
+  cursor: nwse-resize;
+}
+.fusion-surface [data-handle="s"] {
+  left: 50%;
+  top: 100%;
+  cursor: ns-resize;
+}
+.fusion-surface [data-handle="sw"] {
+  left: 0;
+  top: 100%;
+  cursor: nesw-resize;
+}
+.fusion-surface [data-handle="w"] {
+  left: 0;
+  top: 50%;
+  cursor: ew-resize;
+}
+.fusion-surface .fusion-selection-tools {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  width: max-content;
+  transform: translate(-50%, calc(-100% - 10px));
+  pointer-events: auto;
+  cursor: default;
+}
+.fusion-surface textarea.fusion-text-input {
+  position: absolute;
+  z-index: 4;
+  box-sizing: content-box;
+  width: max(100px, 8em);
+  max-width: 85%;
+  min-height: 1.2em;
+  margin: -2px 0 0 -3px;
+  padding: 2px 3px;
+  outline: 2px solid #3985ff;
+  border: 0;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 92%);
+  line-height: 1.2;
+  font-family: system-ui, sans-serif;
+  font-weight: 500;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fusion-surface .fusion-surface-message {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 2px 8px #0002;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.fusion-surface .fusion-surface-message button {
+  padding: 2px 5px;
+  color: #296fde;
+}

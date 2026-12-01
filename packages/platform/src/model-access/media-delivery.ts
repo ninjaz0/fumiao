@@ -86,8 +86,8 @@ export async function readReferences(p: Platform, job: Record<string, any>) {
     const asset = await one(
       p.db,
       `SELECT a.object_key,a.mime,a.size FROM assets a JOIN job_assets ja ON a.id=ja.asset_id
-      WHERE a.id=$1 AND ja.job_id=$2 AND ja.role='input' AND a.workspace_id=$3 AND a.state='ready'`,
-      [id, job.id, job.workspace_id],
+      WHERE a.id=$1 AND ja.job_id=$2 AND ja.role='input' AND a.state='ready'`,
+      [id, job.id],
     );
     requireValue(
       asset && asset.mime.startsWith("image/"),

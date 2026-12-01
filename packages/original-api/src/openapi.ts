@@ -69,6 +69,18 @@ export const SESSION_ONLY_OPENAPI_ROUTES: readonly SessionOnlyRouteDoc[] = [
   },
   {
     method: "GET",
+    template: "/api/canvases/:key/changes",
+    tag: "Canvas",
+    summary: "轮询画布远端修订增量变更（仅浏览器会话）",
+  },
+  {
+    method: "POST",
+    template: "/api/assets/:key/clip",
+    tag: "Assets",
+    summary: "执行工作区私有音视频裁剪、变速、分离音轨或动态海报导出（仅浏览器会话）",
+  },
+  {
+    method: "GET",
     template: "/api/budgets",
     tag: "Billing",
     summary: "读取当前工作区及项目预算策略与内容安全策略（仅浏览器会话）",

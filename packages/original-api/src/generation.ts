@@ -14,8 +14,16 @@ import { capacity, JOB_RESERVE } from "@fumiao/platform/capacity.js";
 import { executableJob } from "@fumiao/platform/retired-jobs.js";
 import { expandOriginalPacks, originalTask } from "./generation-inputs.js";
 import { acceptTask, type AcceptTaskMeta } from "@fumiao/platform/accept.js";
+import { enforceAgentPolicyInTx } from "@fumiao/platform/agent-policy.js";
+import {
+  ensureH3ReferenceAudioAsset,
+  ensureH3ReferenceVideoAsset,
+  needsH3VideoDerivative,
+  type H3DerivedMediaAsset,
+} from "@fumiao/platform/h3-reference-video.js";
 import { saveSubmissionForecast } from "@fumiao/platform/submission-forecast.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
+import { validateH3References } from "./h3-references.js";
 import { OriginalLibrary } from "./library.js";
 import { parseDraft } from "./drafts.js";
 import {
@@ -40,6 +48,33 @@ export type DirectorGenerationQuote = {
   routeRevision?: string;
   priceRevisionId?: string;
 };
+
+type SubmissionMeta = AcceptTaskMeta & { expectedRefs?: readonly string[] };
+
+function verifyConfirmedRefs(meta: SubmissionMeta | undefined, refs: readonly string[]) {
+  const expected = meta?.expectedRefs;
+  if (expected === undefined) return;
+  requireValue(
+    !meta?.tailParentJobId && expected.length === refs.length && expected.every((ref, index) => ref === refs[index]),
+    409,
+    "参考素材已变更，请重新核对后生成",
+  );
+}
+
+async function hasGlobalPackImageRead(sql: Sql, row: Record<string, any>) {
+  if (row.original_kind !== "ref") return false;
+  return Boolean(
+    await one(
+      sql,
+      `SELECT 1 FROM document_assets da
+       JOIN documents d ON d.id=da.document_id
+       JOIN asset_pack_meta m ON m.pack_id=d.id
+       WHERE da.asset_id=$1 AND d.kind='pack' AND NOT d.deleted AND m.scope='global'
+       LIMIT 1`,
+      [row.id],
+    ),
+  );
+}
 
 export class OriginalGeneration {
   constructor(readonly p: Platform) {}
@@ -68,7 +103,216 @@ export class OriginalGeneration {
     );
     return resource.task;
   }
+  async prewarmH3DerivedVideos(
+    user: OriginalActor,
+    value: {
+      uid?: string;
+      kind: OriginalDraft["kind"];
+      model: string;
+      prompt?: string;
+      seconds?: number;
+      refs: string[];
+      asset_packs?: OriginalDraft["asset_packs"];
+      h3?: OriginalDraft["h3"];
+    },
+    selected?: string,
+  ) {
+    if (
+      value.kind !== "video" ||
+      value.h3?.mode !== "reference" ||
+      !["", "MiniMax H3"].includes(value.model)
+    )
+      return;
+    const modelId = value.model || "MiniMax H3";
+    const workspace = await new OriginalIdentity(this.p).activeWorkspace(
+      this.p.db,
+      user,
+      selected,
+    );
+    if (user.tokenId || user.agentAction) {
+      try {
+        await enforceAgentPolicyInTx(this.p.db, String(workspace.id), {
+          approvedProposalId: user.agentAction?.approvedProposalId ?? null,
+        });
+      } catch {
+        return;
+      }
+    }
+    if (value.uid) {
+      const existing = await one(
+        this.p.db,
+        `SELECT id FROM jobs
+         WHERE deleted_at IS NULL
+           AND (original_uid = $1 OR (owner_id = $2 AND catalog_id = $3 AND studio_client_uid = $4))
+         LIMIT 1`,
+        [`${user.public_id}-${value.uid}`, user.id, modelId, value.uid],
+      );
+      if (existing) return;
+    }
+    const catalog = (await new StudioCatalog(this.p.db).catalog(this.p.db))[modelId];
+    if (!catalog) return;
+    if (await hasStudioPackages(this.p.db)) {
+      const pluginAccepts = await one(
+        this.p.db,
+        "SELECT studio_plugin_accepts($1) AS ok",
+        [catalog.plugin_id],
+      );
+      if (!pluginAccepts?.ok) return;
+    }
+    const modelAllowed = await one(
+      this.p.db,
+      "SELECT studio_model_allowed($1,$2) AS allowed",
+      [modelId, workspace.id],
+    );
+    if (!modelAllowed?.allowed) return;
+    let effectiveRefs = value.refs;
+    const packAuthorized = new Set<string>();
+    if (value.asset_packs?.length) {
+      try {
+        const expanded = await expandOriginalPacks(
+          this.p.db,
+          workspace.id,
+          {
+            prompt: value.prompt ?? "",
+            refs: [...value.refs],
+            asset_packs: [...value.asset_packs],
+          } as OriginalDraft,
+          false,
+        );
+        effectiveRefs = expanded.refs;
+        for (const s of expanded.snapshots) {
+          for (const m of s.media) packAuthorized.add(m.toLowerCase());
+        }
+      } catch {
+        return;
+      }
+    }
+    const ids = [...new Set(effectiveRefs.map((id) => id.toLowerCase()))];
+    if (!ids.length) return;
+    const { rows } = await this.p.db.query(
+      `SELECT a.*, r.seconds, r.fps, r.has_audio, r.name,
+              drv.seconds AS drv_seconds, drv.fps AS drv_fps, drv.has_audio AS drv_has_audio
+       FROM assets a
+       LEFT JOIN asset_reference_media r ON r.asset_id = a.id
+       LEFT JOIN LATERAL (
+         SELECT r2.seconds, r2.fps, r2.has_audio
+         FROM assets d
+         JOIN asset_reference_media r2 ON r2.asset_id = d.id
+         WHERE d.workspace_id = $2
+           AND d.state = 'ready'
+           AND d.metadata->>'derived_from' = a.public_id
+           AND d.metadata->>'derivation' IN ('h3_ref_video', 'h3_ref_audio')
+         ORDER BY d.created_at DESC, d.id DESC
+         LIMIT 1
+       ) drv ON a.original_kind IN ('video', 'audio')
+       WHERE a.public_id = ANY($1::text[]) AND a.state = 'ready'`,
+      [ids, workspace.id],
+    );
+    const byPub = new Map(rows.map((row) => [String(row.public_id), row]));
+    for (const id of ids) {
+      const row = byPub.get(id);
+      if (row && !packAuthorized.has(id) && !(await hasGlobalPackImageRead(this.p.db, row))) {
+        await new OriginalLibrary(this.p).access(
+          this.p.db,
+          user,
+          { kind: "asset", row },
+          workspace.id,
+        );
+      }
+    }
+    const roleKind = {
+      ref: "image",
+      ref_video: "video",
+      ref_audio: "audio",
+      video: "video",
+      audio: "audio",
+    } as const;
+    const items = effectiveRefs.map((rawId) => {
+      const id = rawId.toLowerCase();
+      const row = byPub.get(id);
+      requireValue(
+        row && Object.hasOwn(roleKind, row.original_kind),
+        400,
+        "参考素材不存在或格式不受支持",
+      );
+      const rawDuration = Number(row.metadata?.duration);
+      const seconds =
+        row.seconds ??
+        row.drv_seconds ??
+        (Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null);
+      const fps =
+        row.fps ??
+        row.drv_fps ??
+        (row.original_kind === "video" ? 24 : null);
+      const hasAudio =
+        row.has_audio ??
+        row.drv_has_audio ??
+        (row.original_kind === "video"
+          ? row.metadata?.audio !== undefined
+            ? Boolean(row.metadata.audio)
+            : true
+          : row.original_kind === "audio"
+            ? true
+            : null);
+      return {
+        id,
+        kind: roleKind[row.original_kind as keyof typeof roleKind],
+        width: Number(row.metadata?.width || 0),
+        height: Number(row.metadata?.height || 0),
+        seconds: seconds === null ? null : Number(seconds),
+        fps: fps === null ? null : Number(fps),
+        hasAudio: hasAudio === null ? null : Boolean(hasAudio),
+      };
+    });
+    validateH3References(
+      {
+        mode: value.h3.mode,
+        targetSeconds: Number(value.seconds ?? 5),
+        videoAudio: value.h3.video_audio,
+      },
+      items,
+    );
+    for (const id of ids) {
+      const row = byPub.get(id)!;
+      if (
+        row.original_kind === "video" ||
+        (row.original_kind === "ref_video" &&
+          needsH3VideoDerivative({
+            fps: Number(row.fps),
+            width: Number(row.metadata?.width || 0),
+            height: Number(row.metadata?.height || 0),
+          }))
+      ) {
+        await ensureH3ReferenceVideoAsset(
+          this.p,
+          user.id,
+          workspace.id,
+          {
+            id: row.id,
+            public_id: row.public_id,
+            object_key: row.object_key,
+            name: row.name ?? "",
+          },
+          AbortSignal.timeout(90_000),
+        );
+      } else if (row.original_kind === "audio") {
+        await ensureH3ReferenceAudioAsset(
+          this.p,
+          user.id,
+          workspace.id,
+          {
+            id: row.id,
+            public_id: row.public_id,
+            object_key: row.object_key,
+            name: row.name ?? "",
+          },
+          AbortSignal.timeout(90_000),
+        );
+      }
+    }
+  }
   async submit(user: OriginalActor, value: OriginalDraft, selected?: string) {
+    await this.prewarmH3DerivedVideos(user, value, selected);
     return this.p.db.transaction((sql) =>
       this.submitOn(sql, user, value, selected),
     );
@@ -99,7 +343,7 @@ export class OriginalGeneration {
     value: OriginalDraft,
     selected?: string,
     priceRevision: number | bigint | null = value.price_revision,
-    meta?: AcceptTaskMeta,
+    meta?: SubmissionMeta,
     director?: { checked?: CheckedDirectorVisual; quote: DirectorGenerationQuote },
   ) {
     const result = await this.evaluateSubmission(sql, user, value, selected, priceRevision, meta,
@@ -114,7 +358,7 @@ export class OriginalGeneration {
     value: OriginalDraft,
     selected: string | undefined,
     priceRevision: number | bigint | null,
-    meta: AcceptTaskMeta | undefined,
+    meta: SubmissionMeta | undefined,
     director?: { mode: "quote" | "submit"; checked?: CheckedDirectorVisual; quote?: DirectorGenerationQuote },
   ): Promise<{ id: number } | DirectorGenerationQuote> {
     const quoting = director?.mode === "quote";
@@ -191,7 +435,13 @@ export class OriginalGeneration {
         !Object.hasOwn(draft.params ?? {}, "seconds") && !draft.provided.includes("seconds");
       // Keep the generation fingerprint compatible with receipts issued before
       // explicit native quotes. A quote authorizes the order, not its content.
-      const fingerprintDraft: Record<string, unknown> = { ...draft, ...(previous && native ? { price_revision: Number(previous.price_revision) } : {}), ...(useRouteDuration ? { seconds: undefined } : {}), provided: undefined };
+      const fingerprintDraft: Record<string, unknown> = {
+        ...draft,
+        ...(previous && native ? { price_revision: Number(previous.price_revision) } : {}),
+        ...(useRouteDuration ? { seconds: undefined } : {}),
+        ...(meta?.canvasImageSize ? { canvasImageSize: meta.canvasImageSize } : {}),
+        provided: undefined,
+      };
       delete fingerprintDraft.route_revision;
       delete fingerprintDraft.price_revision_id;
       delete fingerprintDraft.max_charge;
@@ -234,6 +484,7 @@ export class OriginalGeneration {
         adapter?.validate(draft, "before-retry");
       }
       if (native) {
+        verifyConfirmedRefs(meta, draft.refs);
         const route = await resolvePublishedRoute(sql, draft.model);
         requireValue(route, 409, "模型线路已更新");
         if (draft.parent)
@@ -261,6 +512,7 @@ export class OriginalGeneration {
             draft,
             !quoting,
             Boolean(meta?.tailParentJobId),
+            new Set(snapshots.flatMap((s) => s.media)),
           );
           requireValue(pythonStrip(draft.prompt), 400, "请输入提示词");
           const binding = await directorBasis({
@@ -391,6 +643,15 @@ export class OriginalGeneration {
           );
       }
       const references: OriginalReference[] = [];
+      const h3RefMode = Boolean(
+        catalog.plugin_id === "gpu" &&
+          draft.kind === "video" &&
+          draft.h3?.mode === "reference",
+      );
+      const allowedRoles = h3RefMode
+        ? [...new Set([...plan.roles, "video", "audio"])]
+        : plan.roles;
+      const packAuthorizedMedia = new Set(snapshots.flatMap((s) => s.media));
       // Lock authorized assets deterministically, retain request order separately.
       const rows = new Map<string, any>();
       for (const id of [...new Set(plan.refs)].sort())
@@ -407,16 +668,22 @@ export class OriginalGeneration {
       for (const id of plan.refs) {
         const row = rows.get(id);
         requireValue(
-          row && plan.roles.includes(row.original_kind),
+          row && allowedRoles.includes(row.original_kind),
           plan.missing.status,
           plan.missing.message,
         );
-        await new OriginalLibrary(this.p).access(
-          sql,
-          user,
-          { kind: "asset", row },
-          workspace.id,
-        );
+        if (!packAuthorizedMedia.has(id) && !(await hasGlobalPackImageRead(sql, row))) {
+          await new OriginalLibrary(this.p).access(
+            sql,
+            user,
+            { kind: "asset", row },
+            workspace.id,
+          );
+        }
+        const rawDuration = Number(row.metadata?.duration);
+        const fallbackSeconds =
+          row.seconds ??
+          (Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null);
         references.push({
           id: row.id,
           publicId: row.public_id,
@@ -425,14 +692,26 @@ export class OriginalGeneration {
           size: Number(row.size),
           width: Number(row.metadata.width || 0),
           height: Number(row.metadata.height || 0),
-          ...(row.seconds === null
+          ...(fallbackSeconds === null
             ? {}
             : {
                 reference: {
-                  seconds: row.seconds,
-                  fps: row.fps,
-                  has_audio: row.has_audio,
-                  name: row.name,
+                  seconds: Number(fallbackSeconds),
+                  fps:
+                    row.fps === null
+                      ? row.original_kind === "video"
+                        ? 24
+                        : 0
+                      : Number(row.fps),
+                  has_audio:
+                    row.has_audio === null
+                      ? row.original_kind === "video"
+                        ? row.metadata?.audio !== undefined
+                          ? Boolean(row.metadata.audio)
+                          : true
+                        : true
+                      : Boolean(row.has_audio),
+                  name: String(row.name ?? ""),
                 },
               }),
         });
@@ -443,6 +722,153 @@ export class OriginalGeneration {
           400,
           plan.referenceBytes.message,
         );
+      const sourceReferences = [...references];
+      let adapterDraft = draft;
+      const derivedToSource = new Map<string, string>();
+      if (catalog.plugin_id === "gpu" && draft.kind === "video" && draft.h3) {
+        const roleKind = {
+          ref: "image",
+          ref_video: "video",
+          ref_audio: "audio",
+          video: "video",
+          audio: "audio",
+        } as const;
+        if (draft.h3.mode === "reference" && !quoting) {
+          const sourceToDerived = new Map<string, H3DerivedMediaAsset>();
+          for (let i = 0; i < references.length; i++) {
+            const ref = references[i];
+            const needsVideo =
+              ref.role === "video" ||
+              (ref.role === "ref_video" &&
+                Boolean(
+                  ref.reference &&
+                    needsH3VideoDerivative({
+                      fps: ref.reference.fps ?? 0,
+                      width: ref.width,
+                      height: ref.height,
+                    }),
+                ));
+            const needsAudio = ref.role === "audio";
+            if (!needsVideo && !needsAudio) continue;
+            let derived = sourceToDerived.get(ref.publicId);
+            if (!derived) {
+              const rawRow = rows.get(ref.publicId)!;
+              derived = needsVideo
+                ? await ensureH3ReferenceVideoAsset(
+                    this.p,
+                    user.id,
+                    workspace.id,
+                    {
+                      id: rawRow.id,
+                      public_id: rawRow.public_id,
+                      object_key: rawRow.object_key,
+                      name: rawRow.name ?? "",
+                    },
+                    AbortSignal.timeout(90_000),
+                    sql,
+                  )
+                : await ensureH3ReferenceAudioAsset(
+                    this.p,
+                    user.id,
+                    workspace.id,
+                    {
+                      id: rawRow.id,
+                      public_id: rawRow.public_id,
+                      object_key: rawRow.object_key,
+                      name: rawRow.name ?? "",
+                    },
+                    AbortSignal.timeout(90_000),
+                    sql,
+                  );
+              const locked = await one(
+                sql,
+                "SELECT id FROM assets WHERE id=$1 AND workspace_id=$2 AND state='ready' FOR KEY SHARE",
+                [derived.id, workspace.id],
+              );
+              requireValue(locked, 409, "参考素材状态已变更，请重试");
+              sourceToDerived.set(ref.publicId, derived);
+              derivedToSource.set(derived.public_id, ref.publicId);
+            }
+            references[i] = {
+              id: derived.id,
+              publicId: derived.public_id,
+              role: derived.role,
+              mime: derived.mime,
+              size: derived.size,
+              width: derived.width,
+              height: derived.height,
+              reference: {
+                seconds: derived.seconds,
+                fps: derived.fps ?? 0,
+                has_audio: derived.has_audio,
+                name: derived.name,
+              },
+            };
+          }
+          if (sourceToDerived.size) {
+            const mapId = (id: string) =>
+              sourceToDerived.get(id.toLowerCase())?.public_id ?? id;
+            adapterDraft = {
+              ...draft,
+              refs: draft.refs.map(mapId),
+              h3: {
+                ...draft.h3,
+                video_audio: draft.h3.video_audio.map(mapId),
+              },
+            };
+          }
+        } else if (draft.h3.mode === "reference" && quoting) {
+          for (let i = 0; i < references.length; i++) {
+            const ref = references[i];
+            if (ref.role === "audio") {
+              references[i] = { ...ref, role: "ref_audio", mime: "audio/wav" };
+            } else if (
+              ref.role === "video" ||
+              (ref.role === "ref_video" &&
+                ref.reference &&
+                needsH3VideoDerivative({
+                  fps: ref.reference.fps ?? 0,
+                  width: ref.width,
+                  height: ref.height,
+                }))
+            ) {
+              const scale = Math.min(
+                1,
+                1280 / Math.max(ref.width || 1, ref.height || 1),
+              );
+              references[i] = {
+                ...ref,
+                role: "ref_video",
+                width: ref.width
+                  ? Math.max(2, Math.floor((ref.width * scale) / 2) * 2)
+                  : 0,
+                height: ref.height
+                  ? Math.max(2, Math.floor((ref.height * scale) / 2) * 2)
+                  : 0,
+                reference: ref.reference
+                  ? { ...ref.reference, fps: 24 }
+                  : undefined,
+              };
+            }
+          }
+        }
+        validateH3References(
+          {
+            mode: adapterDraft.h3!.mode,
+            targetSeconds: adapterDraft.seconds,
+            videoAudio: adapterDraft.h3!.video_audio,
+          },
+          references.map((ref) => ({
+            id: ref.publicId,
+            kind: roleKind[ref.role as keyof typeof roleKind] ?? "image",
+            width: ref.width,
+            height: ref.height,
+            seconds: ref.reference?.seconds ?? null,
+            fps: ref.reference?.fps ?? null,
+            hasAudio: ref.reference?.has_audio ?? null,
+          })),
+        );
+      }
       const admit = async () => {
         if (!plan.admission || quoting) return;
         await sql.query(
@@ -467,7 +893,7 @@ export class OriginalGeneration {
       };
       const source = director?.checked?.source;
       if (source) await new OriginalLibrary(this.p).access(sql, user, { kind: "job", row: source.row }, workspace.id);
-      const prepared = await adapter.prepare(draft, {
+      const prepared = await adapter.prepare(adapterDraft, {
         references,
         owner: {
           id: Number(user.public_id),
@@ -499,6 +925,11 @@ export class OriginalGeneration {
         500,
         "插件原提交冻结结果无效",
       );
+      const publicRefs = prepared.references.map(id => references.find(ref => ref.id === id)!.publicId);
+      verifyConfirmedRefs(
+        meta,
+        publicRefs.map((id) => derivedToSource.get(id) ?? id),
+      );
       // Mandatory core checks also prevent an adapter from bypassing admission/capacity.
       await admit();
       if (!quoting) await capacity(sql, this.p.storage, JOB_RESERVE);
@@ -510,13 +941,18 @@ export class OriginalGeneration {
         priceRevision ?? undefined,
         !quoting,
       );
+      requireValue(
+        draft.max_charge === undefined || creditUnits(String(quote.amount)) <= creditUnits(draft.max_charge),
+        409,
+        "当前报价超过已确认的最高积分，请重新确认",
+      );
       if (director) {
         // The adapter may generate a random seed. Bind the actual selected service
         // and authorized reference metadata and compare its resolved price tier.
         const binding = await directorBasis({
           model: model.id, plugin: model.plugin_id, version: model.plugin_version,
           config: typeof model.config === "string" ? hash(model.config) : model.config,
-          references,
+          references: sourceReferences,
         });
         const exactAmount = formatCredits(creditUnits(String(quote.amount)));
         const actual: DirectorGenerationQuote = { amount: quote.amount, exactAmount, key: quote.key, binding };
@@ -552,6 +988,7 @@ export class OriginalGeneration {
           projectId: meta?.projectId ?? null,
           nodeId: meta?.nodeId ?? null,
           executionKey: meta?.executionKey ?? uid,
+          canvasImageSize: meta?.canvasImageSize,
         },
       );
       const row = await one(
@@ -563,9 +1000,7 @@ export class OriginalGeneration {
           draft.parent,
           JSON.stringify({
             ...prepared.view,
-            refs: prepared.references.map(
-              (id) => references.find((a) => a.id === id)!.publicId,
-            ),
+            refs: publicRefs,
           }),
         ],
       );

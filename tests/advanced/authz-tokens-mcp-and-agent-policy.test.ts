@@ -391,11 +391,8 @@ test("F031: unified Agent spending policy blocks plan_only across REST/MCP, enfo
   // 3. `propose_and_confirm` requires a server-verified user-approved (`applied`) proposal!
   await policies.set(f.admin, { execution_policy: "propose_and_confirm" }, wsPublicId);
 
-  // Create a pending proposal via Bearer token (allowed!)
-  const propResp = await fetch(`${http.url}/api/canvases/${canvasId}/proposals`, {
-    method: "POST",
-    headers: bearerHeaders,
-    body: JSON.stringify({
+  // An approval from the previous release still restricts legacy token submissions.
+  const prop = await proposals.create(f.admin, canvasId, {
       title: "加一张新分镜图",
       summary: "等待审批",
       base_revision: canvasRev,
@@ -416,11 +413,7 @@ test("F031: unified Agent spending policy blocks plan_only across REST/MCP, enfo
           },
         },
       ],
-    }),
-  });
-  assert.equal(propResp.status, 200);
-  const prop = (await propResp.json()) as { id: string };
-
+    });
   // Bearer token CANNOT self-approve its own proposal (403)!
   const selfApply = await fetch(
     `${http.url}/api/canvases/${canvasId}/proposals/${prop.id}/apply`,
@@ -758,6 +751,18 @@ test("F035: REST allowlist and OpenAPI spec stay 1-to-1 with real NestJS control
   };
   const retired = await fetch(`${http.url}/api/series`, { headers: cookieHeaders });
   assert.equal(retired.status, 404);
+
+  const proposalsPath = `${http.url}/api/canvases/${created.id}/proposals`;
+  const history = await fetch(proposalsPath, { headers: cookieHeaders });
+  assert.equal(history.status, 200);
+  for (const suffix of ["", "/legacy-proposal/apply", "/legacy-proposal/reject"]) {
+    const response = await fetch(proposalsPath + suffix, {
+      method: "POST",
+      headers: cookieHeaders,
+      body: "{}",
+    });
+    assert.equal(response.status, 410, await response.text());
+  }
 
   const archivePath = `${http.url}/api/canvases/${created.id}/archive`;
   const withoutSession = await fetch(archivePath, { method: "PUT" });

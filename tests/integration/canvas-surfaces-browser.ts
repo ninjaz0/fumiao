@@ -1,0 +1,922 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { chromium, expect } from "@playwright/test";
+import { build } from "esbuild";
+import { OriginalCanvases, canvasConflict } from "@fumiao/original-api/canvases.js";
+import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
+import { emptyStage, type Stage, type StageObject } from "@fumiao/web-compat/canvas-workbench.js";
+import sharp from "sharp";
+import { OriginalPacks } from "@fumiao/original-api/packs.js";
+import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
+import { stampScriptShotIds } from "../../apps/web/canvas-editor/script-fusion.js";
+import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
+import { assetClip } from "../../apps/web/canvas-editor/workbench/sequence.js";
+import { stageFrame } from "../../apps/web/canvas-editor/workbench/stage-animation.js";
+import type { createStageView } from "../../apps/web/canvas-editor/workbench/stage-renderer.js";
+import { chatsFixture } from "../helpers/chats.js";
+import { wavFixture } from "../helpers/timing.js";
+
+test("旧画布直接进入画布，双标签可往返文档，保存保留历史镜头与导演台数据", async (t) => {
+  const f = await chatsFixture();
+  let closeBrowser: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    await closeBrowser?.();
+    await f.cleanup();
+  });
+  await f.db.query(
+    "INSERT INTO studio_plugin_profile(mode) VALUES('compatible') ON CONFLICT DO NOTHING",
+  );
+
+  const canvases = new OriginalCanvases(f.p);
+  const created = await canvases.create(
+    f.admin,
+    { title: "旧画布双标签验收" },
+    String(f.workspace.public_id),
+  );
+  const script = await new OriginalScriptDocuments(f.p).create(f.admin, { path: "开场.md", body_md: "雨后的街灯" }, String(f.workspace.public_id));
+  const image = await sharp({ create: { width: 24, height: 24, channels: 3, background: "#456" } }).png().toBuffer();
+  const uploaded = await f.p.upload(f.admin, f.workspace.id, image, "image/png");
+  const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [uploaded.id]);
+  const oldPack = await new OriginalPacks(f.p).save(f.admin, {
+    name: "旧场景参考", purpose: "scene", media: [asset.public_id],
+  }, String(f.workspace.public_id));
+  const selection = { id: oldPack.id, revision: oldPack.revision };
+  const saved = await canvases.save(
+    f.admin,
+    created.id,
+    {
+      title: created.title,
+      expected_revision: created.revision,
+      document: {
+        schemaVersion: 1,
+        nodes: [
+          { ...newNode("text", -640, 160, 1), id: "scene", title: "场记", text: "雨后的街灯" },
+          {
+            id: "shot_1",
+            type: "video",
+            title: "S01-01 开场",
+            x: -120,
+            y: 160,
+            width: 320,
+            height: 240,
+            text: "",
+            prompt: "雨夜街道",
+            asset_packs: [selection],
+            narration_text: "",
+            color: "none",
+            params: {},
+          } as any,
+        ],
+        edges: [{ id: "scene-shot", source: "scene", target: "shot_1" }],
+        shots: ["shot_1"],
+        director: { script_id: script.id, script_revision: script.revision, shot_ids: ["shot_1"] },
+      },
+    },
+  );
+  assert.equal(saved.revision, 2);
+
+  const bundle = await build({
+    stdin: {
+      loader: "tsx",
+      resolveDir: join(process.cwd(), "apps/web"),
+      contents: `
+        import { createRoot } from "react-dom/client";
+        import CanvasEditor from "./canvas-editor/CanvasEditor";
+        import { createStageView } from "./canvas-editor/workbench/stage-renderer";
+        window.createStageViewForTest = createStageView;
+        createRoot(document.getElementById("root")).render(<CanvasEditor loadingLogo="" />);
+      `,
+    },
+    bundle: true,
+    write: false,
+    jsx: "automatic",
+    outdir: "browser",
+    external: ["/static/*"],
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const baseline = await readFile("baseline/production/static/canvas.css", "utf8");
+
+  const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  closeBrowser = async () => {
+    await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+    await browser.close();
+  };
+
+  let nextSaveOverride: { status: number; detail: string } | null = null;
+
+  await page.route("https://canvas-surfaces.test/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (path === "/editor.js") {
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: bundle.outputFiles.find((o) => o.path.endsWith(".js"))!.text,
+      });
+    }
+    if (path === "/editor.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        body: baseline + bundle.outputFiles.find((o) => o.path.endsWith(".css"))!.text,
+      });
+    }
+    if (path.startsWith("/canvas/")) {
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<meta charset="utf-8"><link rel="stylesheet" href="/editor.css"><div id="root"></div><script src="/editor.js"></script>',
+      });
+    }
+    if (!path.startsWith("/api/")) {
+      return route.fulfill({ status: 404, body: "" });
+    }
+    if (path === `/api/canvases/${created.id}/document` && req.method() === "PUT" && nextSaveOverride) {
+      const override = nextSaveOverride;
+      nextSaveOverride = null;
+      return route.fulfill({ status: override.status, json: { detail: override.detail } });
+    }
+    const body = req.method() === "GET" ? undefined : (req.postDataJSON() ?? undefined);
+    const result = await f.request(req.method(), path + url.search, body, 0);
+    return route.fulfill({ status: result.status, json: result.body });
+  });
+
+  const url = `https://canvas-surfaces.test/canvas/${created.id}`;
+  const nav = page.locator(".fm-surface-switcher");
+  const shot = page.locator('.react-flow__node[data-id="shot_1"]');
+  const submitted: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") submitted.push(new URL(request.url()).pathname);
+  });
+  await page.goto(url);
+  for (const [mode, width, height] of [
+    ["split", 320, 568],
+    ["list", 375, 812],
+    ["list", 1440, 900],
+  ] as const) {
+    await page.evaluate((value) => localStorage.setItem("fm-canvas-view-mode", value), mode);
+    await page.setViewportSize({ width, height });
+    await page.reload();
+    await expect(nav.getByRole("tab")).toHaveText(["画布", "文档"]);
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".fm-view-switch, .fm-docked-storyboard, .fm-director-desk")).toHaveCount(0);
+    await shot.click();
+    await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
+    await expect(page.getByRole("button", { name: /镜头列表|在导演台查看/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "移除历史参考 旧场景参考" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "素材包", exact: true })).toHaveCount(0);
+    const switcher = await nav.boundingBox();
+    const orb = await page.locator(".fm-agent-orb").boundingBox();
+    assert.ok(switcher && orb);
+    assert.ok(switcher.x + switcher.width <= orb.x || orb.x + orb.width <= switcher.x ||
+      switcher.y + switcher.height <= orb.y || orb.y + orb.height <= switcher.y, `导航与助手重叠 · ${width}px`);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await expect(page.locator(".fm-doc-workspace")).toBeVisible();
+    await expect(shot).toBeHidden();
+    await nav.getByRole("tab", { name: "画布" }).click();
+    await expect(shot).toBeVisible();
+  }
+  assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
+
+  const rail = page.getByRole("complementary", { name: "添加节点" });
+  const textTool = rail.getByRole("button", { name: "添加文本", exact: true });
+  const textCaption = rail.getByText("文本", { exact: true });
+  const directorCaption = rail.getByText("3D 导演台", { exact: true });
+  await expect(rail.getByRole("button", { name: "导演工具箱" })).toHaveCount(0);
+  await expect(textTool).not.toHaveAttribute("title", /./);
+  await expect(textCaption).toHaveCSS("opacity", "0");
+  const beforeHover = await textTool.boundingBox();
+  await textTool.hover();
+  await expect(textCaption).toHaveCSS("opacity", "1");
+  await expect(directorCaption).toHaveCSS("opacity", "1");
+  await expect(textCaption).toHaveCSS("transition-property", /opacity/);
+  assert.deepEqual(await textTool.boundingBox(), beforeHover, "悬停时图标的点击位置保持稳定");
+  await directorCaption.hover();
+  await expect(directorCaption).toHaveCSS("opacity", "1");
+  await page.mouse.move(850, 110);
+  await expect(textCaption).toHaveCSS("opacity", "0");
+  await expect(textCaption).toHaveCSS("pointer-events", "none");
+  await textTool.focus();
+  await page.keyboard.press("Tab");
+  await expect(rail.getByRole("button", { name: "添加图片", exact: true })).toBeFocused();
+  await expect(directorCaption).toHaveCSS("opacity", "1");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(textCaption).toHaveCSS("transition-duration", "0s");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.locator(".react-flow__pane").click({ button: "right", position: { x: 800, y: 160 } });
+  const addMenu = page.locator(".context-menu");
+  await expect(addMenu.getByRole("button", { name: "3D 导演台", exact: true })).toBeVisible();
+  await expect(addMenu.getByRole("button", { name: /^(相机|配色|风格|运镜)$/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // An unrelated 409 stays retryable. Only an actual revision conflict blocks saving.
+  const titleInput = page.getByRole("textbox", { name: "画布名称" });
+  nextSaveOverride = { status: 409, detail: "主剧本文档版本不存在" };
+  await titleInput.fill("旧画布双标签验收 · 可重试修改");
+  await titleInput.blur();
+  await expect(page.locator(".save-state")).toHaveText("保存失败，重试");
+  await page.locator(".save-state").click();
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+
+  const reopened = await canvases.get(f.admin, created.id);
+  assert.deepEqual(reopened.document.director, saved.document.director);
+  assert.deepEqual(reopened.document.shots, saved.document.shots);
+
+  assert.deepEqual(reopened.document.nodes.find((n: CanvasNode) => n.id === "shot_1")?.asset_packs, [selection]);
+  const detach = page.getByRole("button", { name: "移除历史参考 旧场景参考" });
+  if (!(await detach.isVisible())) await shot.click();
+  await detach.click();
+  await expect(detach).toHaveCount(0);
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+  const detached = await canvases.get(f.admin, created.id);
+  assert.deepEqual(detached.document.nodes.find((n: CanvasNode) => n.id === "shot_1")?.asset_packs, []);
+  assert.deepEqual(detached.document.edges, saved.document.edges);
+  assert.deepEqual(detached.document.director, saved.document.director);
+
+  nextSaveOverride = { status: 409, detail: canvasConflict };
+  await titleInput.fill("旧画布双标签验收 · 真并发冲突");
+  await titleInput.blur();
+  await expect(page.locator(".save-state")).toHaveText("保存冲突");
+
+  // A legacy tab may have stopped between saving the script and saving its canvas.
+  await new OriginalScriptDocuments(f.p).update(f.admin, script.id, {
+    expected_revision: script.revision,
+    body_md: "协作者更新了源文档",
+  }, String(f.workspace.public_id));
+  const state = await f.request("GET", "/api/state", undefined, 0);
+  await page.evaluate(({ userId, project, scriptId, scriptRevision }) => {
+    sessionStorage.setItem("fm-canvas-editor", "legacy");
+    localStorage.setItem(`fm-canvas-${userId}-${project.id}-legacy`, JSON.stringify({
+      revision: project.revision,
+      draft: { title: "未保存的画布草稿", document: { ...project.document,
+        nodes: project.document.nodes.map((node: CanvasNode) => node.id === "shot_1" ? { ...node, params: { ...node.params, resolution: "原生" } } : node),
+      } },
+      scriptGuard: { script_id: scriptId, script_revision: scriptRevision },
+    }));
+  }, { userId: state.body.me.id, project: detached, scriptId: script.id, scriptRevision: script.revision });
+  await page.reload();
+  await expect(titleInput).toHaveValue("未保存的画布草稿");
+  const conflict = page.locator(".save-banner");
+  await expect(conflict).toContainText("源剧本已更新");
+  const download = page.waitForEvent("download");
+  await conflict.getByRole("button", { name: "下载本地副本" }).click();
+  const backup = JSON.parse(await readFile((await (await download).path())!, "utf8"));
+  assert.equal(backup.title, "未保存的画布草稿");
+  assert.equal(backup.document.nodes.find((node: CanvasNode) => node.id === "shot_1").params.resolution, "1K");
+  assert.deepEqual(backup.document.director, saved.document.director);
+  await conflict.getByRole("button", { name: "重新载入" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "重新载入" }).click();
+  await expect(titleInput).toHaveValue(reopened.title);
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+
+  await page.getByRole("button", { name: "3D 导演台", exact: true }).click();
+  const director = page.getByRole("dialog", { name: "3D 导演台", exact: true });
+  await expect(director).toHaveCount(0);
+  await page.locator(".react-flow__node.selected").getByRole("button", { name: "进入导演台" }).click();
+  await director.getByRole("button", { name: "知道了" }).click();
+  await director.getByRole("button", { name: "男性 · 标准", exact: true }).click();
+  await director.getByRole("tab", { name: "动态预演" }).click();
+  await director.getByLabel("确认覆盖动态预演场景").check();
+  await director.getByRole("button", { name: "覆盖并切换" }).click();
+  await director.getByLabel("总时长", { exact: true }).fill("4");
+  await director.getByLabel("帧率", { exact: true }).selectOption("24");
+  await director.getByRole("button", { name: "记录机位" }).click();
+  await director.getByRole("button", { name: "时间轴", exact: true }).click();
+  await expect(director.getByRole("button", { name: "机位 0 秒关键帧" })).toBeVisible();
+  await director.getByRole("button", { name: "返回画布" }).click();
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+  const withScene = (await canvases.get(f.admin, created.id)).document;
+  const rig = withScene.nodes.find((n: CanvasNode) => n.workbench?.kind === "director")!.workbench!;
+  assert.equal(rig.scene!.objects.length, 1);
+  assert.equal(rig.scene!.duration, 20);
+  assert.equal(rig.rehearsal!.duration, 4);
+  assert.equal(rig.rehearsal!.fps, 24);
+  assert.equal(rig.rehearsal!.frames!.length, 1);
+  assert.deepEqual(withScene.director, saved.document.director);
+  await page.getByRole("button", { name: "资产管理", exact: true }).click();
+  const manager = page.getByRole("complementary", { name: "资产管理" });
+  await manager.getByRole("searchbox", { name: "搜索资产" }).fill("导演台");
+  await expect(manager.getByRole("button", { name: "导演台 1", exact: true })).toBeVisible();
+  await manager.getByRole("button", { name: "资产布局" }).click();
+  await manager.getByRole("button", { name: "列表视图" }).click();
+  await manager.getByRole("button", { name: "导演台 1的操作" }).click();
+  await manager.getByRole("menuitem", { name: "重命名" }).click();
+  await manager.getByRole("textbox", { name: "资产名称" }).fill("取景草案");
+  await manager.getByRole("button", { name: "保存名称" }).click();
+  await manager.getByRole("searchbox", { name: "搜索资产" }).fill("取景草案");
+  await expect(manager.getByRole("button", { name: "取景草案", exact: true })).toBeVisible();
+  const splitter = manager.getByRole("separator", { name: "资产管理宽度" });
+  await splitter.press("ArrowRight");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "332");
+  await manager.getByRole("tab", { name: "全部资产" }).click();
+  await manager.getByRole("button", { name: "关闭资产管理" }).click();
+  await nav.getByRole("tab", { name: "文档" }).click();
+  await expect(nav.getByRole("tab", { name: "文档" })).toHaveAttribute("aria-selected", "true");
+
+  const framedCube: StageObject = {
+    id: "painted-cube", name: "移动红色方块", kind: "cube", color: "#ff120a",
+    position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], pose: "standing",
+  };
+  await t.test("同一机位在预览、拍照和录制中保持取景范围", async () => {
+    const stage: Stage = {
+      ...emptyStage(), objects: [framedCube], eye: [0, 0.5, 9], target: [0, 0.5, 0], lens: 50,
+      background: "#000000", showFloor: false, grid: false, shadows: false,
+    };
+    const spans = await page.evaluate(async scene => {
+      const host = document.createElement("div");
+      host.style.cssText = "width:640px;height:320px;position:absolute;inset:0";
+      document.body.append(host);
+      const create = (window as Window & { createStageViewForTest?: typeof createStageView }).createStageViewForTest!;
+      const view = create(host, { select() {}, move() {}, camera() {} });
+      const canvas = document.createElement("canvas"),
+        video = document.createElement("canvas"),
+        photo = document.createElement("canvas");
+      try {
+        view.update(scene, null, "translate");
+        view.update(scene, null, "translate");
+        view.preview(canvas, { id: "shot", name: "测试机位", eye: scene.eye, target: scene.target, lens: scene.lens }, "1:1");
+        video.width = video.height = 512;
+        view.recordFrame(video);
+        const image = await createImageBitmap(await view.capture("1:1"));
+        photo.width = image.width;
+        photo.height = image.height;
+        photo.getContext("2d")!.drawImage(image, 0, 0);
+        image.close();
+        const spans = [];
+        for (const frame of [canvas, video, photo]) {
+          const { width, height } = frame;
+          const pixels = frame.getContext("2d")!.getImageData(0, 0, width, height).data;
+          let top = height, bottom = -1;
+          for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+              const i = (y * width + x) * 4;
+              if (pixels[i] > 80 && pixels[i] > 2 * Math.max(pixels[i + 1], pixels[i + 2])) {
+                top = Math.min(top, y);
+                bottom = Math.max(bottom, y);
+              }
+            }
+          }
+          spans.push((bottom - top + 1) / height);
+        }
+        return spans;
+      } finally {
+        view.dispose();
+        host.remove();
+      }
+    }, stage);
+    assert.ok(spans[0] > 0.1, JSON.stringify(spans));
+    assert.ok(spans.slice(1).every(span => Math.abs(span - spans[0]) < 0.03), JSON.stringify(spans));
+  });
+
+  await t.test("预演中记录机位保留演员轨道并使用当前位置", async () => {
+    const project = await canvases.create(f.admin, { title: "预演记机位" });
+    const scene: Stage = { ...emptyStage(), duration: 8, objects: [framedCube], lens: 30 };
+    const end: Stage = { ...scene, lens: 70, objects: [{ ...framedCube, position: [4, 0, 0] }] };
+    const frames = [stageFrame(scene, 0), stageFrame(end, 8)];
+    await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision,
+      document: { nodes: [{ ...newNode("image", 0, 0, 1), id: "moving-camera", workbench: {
+        kind: "director", scene, rehearsal: { ...scene, frames }, mode: "dynamic",
+      } }] },
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.getByRole("button", { name: "进入导演台" }).click();
+    await director.getByRole("button", { name: "播放预演" }).click();
+    const time = director.getByLabel("预演时间");
+    await expect.poll(async () => Number(await time.inputValue())).toBeGreaterThan(0.8);
+    await director.getByRole("button", { name: "记录机位" }).click();
+    await director.getByRole("button", { name: "暂停预演" }).click();
+    await director.getByRole("button", { name: "保存场景" }).click();
+    await expect(director.getByRole("button", { name: "保存场景" })).toHaveText("已保存");
+    const { document } = await canvases.get(f.admin, project.id);
+    const [first, sampled, last] = document.nodes[0].workbench!.rehearsal!.frames!;
+    assert.deepEqual([first, last], frames);
+    assert.ok(sampled.time > 0 && sampled.time < 8);
+    assert.deepEqual(sampled.actors, []);
+    assert.ok(Math.abs(sampled.lens - (30 + sampled.time * 5)) < 0.001, JSON.stringify(sampled));
+  });
+
+  await t.test("导演台撤销和重做以协作者最新场景为起点", async () => {
+    const { rows: [team] } = await f.db.query("SELECT id,public_id FROM workspaces WHERE kind='team'");
+    await f.db.query("INSERT INTO members(workspace_id,user_id) VALUES($1,$2)", [team.id, f.member.id]);
+    const project = await canvases.create(f.admin, { title: "共享导演台" }, String(team.public_id));
+    const rigNode = { ...newNode("image", 0, 0, 1), id: "stage", workbench: { kind: "director", scene: emptyStage() } };
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { nodes: [rigNode] },
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.getByRole("button", { name: "进入导演台" }).click();
+    const undo = director.getByRole("button", { name: "撤销场景操作" });
+    const redo = director.getByRole("button", { name: "重做场景操作" });
+    const save = director.getByRole("button", { name: "保存场景" });
+    const camera = director.getByLabel("预览机位");
+    await director.getByRole("button", { name: "男性 · 标准", exact: true }).click();
+    await director.getByRole("button", { name: "女性 · 标准", exact: true }).click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    await expect(undo).toBeEnabled();
+    await expect(redo).toBeEnabled();
+
+    const local = await canvases.get(f.admin, project.id);
+    const [node]: CanvasNode[] = local.document.nodes;
+    const scene = node.workbench!.scene!;
+    assert.equal(scene.objects.length, 1);
+    const reordered = Object.fromEntries(Object.entries(scene).reverse());
+    const sameScene = await canvases.save(f.member, project.id, {
+      title: "协作者改了标题",
+      expected_revision: local.revision,
+      document: { ...local.document, nodes: [{ ...node, workbench: { kind: "director", scene: reordered } }] },
+    });
+    await expect(page.locator('input[aria-label="画布名称"]')).toHaveValue(sameScene.title);
+    await expect(undo).toBeEnabled();
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    await undo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+
+    const beforeRemote = await canvases.get(f.member, project.id);
+    const [remoteNode]: CanvasNode[] = beforeRemote.document.nodes;
+    const remoteScene = remoteNode.workbench!.scene!;
+    const remoteCamera = { ...remoteScene.cameras![0], id: "shared-camera", name: "协作者机位" };
+    await canvases.save(f.member, project.id, {
+      title: beforeRemote.title,
+      expected_revision: beforeRemote.revision,
+      document: {
+        ...beforeRemote.document,
+        nodes: [{
+          ...remoteNode,
+          workbench: { kind: "director", scene: { ...remoteScene, cameras: [...remoteScene.cameras!, remoteCamera] } },
+        }],
+      },
+    });
+    await expect(camera.locator('option[value="shared-camera"]')).toHaveText(remoteCamera.name);
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    await save.press("Control+z");
+    await save.press("Control+Shift+z");
+    await expect(camera.locator('option[value="shared-camera"]')).toHaveText(remoteCamera.name);
+    await director.getByRole("button", { name: "女性 · 标准", exact: true }).click();
+    await undo.click();
+    await save.click();
+    await expect(save).toHaveText("已保存");
+    const [afterUndo]: CanvasNode[] = (await canvases.get(f.member, project.id)).document.nodes;
+    assert.deepEqual(afterUndo.workbench?.scene?.cameras, [...remoteScene.cameras!, remoteCamera]);
+    assert.equal(afterUndo.workbench?.scene?.objects.length, 1);
+    await director.getByRole("button", { name: "返回画布" }).click();
+  });
+
+  await t.test("全景图上传完成时保留切换模式后的场景编辑", async () => {
+    const png = await sharp({ create: { width: 64, height: 32, channels: 3, background: "#481" } }).png().toBuffer();
+    const project = await canvases.create(f.admin, { title: "全景上传时切换场景" }, String(f.workspace.public_id));
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { nodes: [{
+        ...newNode("image", 0, 0, 1), id: "importing-stage",
+        workbench: { kind: "director", mode: "dynamic", scene: emptyStage(), rehearsal: emptyStage() },
+      }] },
+    });
+    let release!: () => void;
+    let uploadedId: string;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/assets", async (route) => {
+      await delayed;
+      const stored = await f.p.upload(f.admin, f.workspace.id, png, "image/png");
+      const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [stored.id]);
+      uploadedId = asset.public_id;
+      await route.fulfill({ json: { id: asset.public_id, w: 64, h: 32, kind: "ref" } });
+    }, { times: 1 });
+    try {
+      await page.goto(new URL("/canvas/" + project.id, url).href);
+      await page.getByRole("button", { name: "进入导演台" }).click();
+      await director.getByText("相机与全景", { exact: true }).click();
+      const upload = page.waitForRequest("**/api/assets");
+      const chooser = page.waitForEvent("filechooser");
+      await director.locator(".wb-stage-camera-options").getByRole("button", { name: "导入全景图", exact: true }).click();
+      await (await chooser).setFiles({ name: "晚到的全景图.png", mimeType: "image/png", buffer: png });
+      await upload;
+      await director.getByRole("tab", { name: "静态预演" }).click();
+      await director.getByRole("button", { name: "女性 · 标准", exact: true }).click();
+      const completed = page.waitForResponse("**/api/assets");
+      release();
+      await completed;
+      await expect(director.getByLabel("全景背景").locator(`option[value="${uploadedId!}"]`)).toHaveCount(1);
+      await expect(director.getByRole("tab", { name: "静态预演" })).toHaveAttribute("aria-selected", "true");
+      await director.getByRole("button", { name: "保存场景" }).click();
+      await expect(director.getByRole("button", { name: "保存场景" })).toHaveText("已保存");
+      const stage = (await canvases.get(f.admin, project.id)).document.nodes[0].workbench;
+      assert.equal(stage?.mode, "static");
+      assert.equal(stage?.scene?.objects.length, 1);
+      assert.equal(stage?.rehearsal?.panorama, undefined);
+    } finally {
+      release();
+    }
+  });
+
+  await t.test("等待私有全景背景加载才能拍照，重试导出实际背景像素", async () => {
+    const red = await sharp({ create: { width: 64, height: 32, channels: 3, background: "#f00000" } }).png().toBuffer();
+    const stored = await f.p.upload(f.admin, f.workspace.id, red, "image/png");
+    const { rows: [panorama] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [stored.id]);
+    const project = await canvases.create(f.admin, { title: "慢速全景背景" }, String(f.workspace.public_id));
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { nodes: [{
+        ...newNode("image", 0, 0, 1), id: "panorama-stage",
+        workbench: {
+          kind: "director",
+          scene: { ...emptyStage(), panorama: panorama.public_id, grid: false, showFloor: false, background: "#000000" },
+        },
+      }] },
+    });
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    const mediaPath = "**/media/" + panorama.public_id;
+    let loads = 0;
+    await page.route(mediaPath, async (route) => {
+      if (++loads === 1) {
+        await delayed;
+        await route.fulfill({ status: 503 });
+      } else {
+        await route.fulfill({ body: red, contentType: "image/png" });
+      }
+    });
+    let png: Buffer | undefined;
+    await page.route("**/api/assets", async (route) => {
+      png = route.request().postDataBuffer()!;
+      const out = await f.p.upload(f.admin, f.workspace.id, png, "image/png");
+      const { rows: [output] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [out.id]);
+      await route.fulfill({ json: { id: output.public_id, w: 1280, h: 720, kind: "ref" } });
+    }, { times: 1 });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    const requested = page.waitForRequest(mediaPath);
+    await page.getByRole("button", { name: "进入导演台" }).click();
+    const photo = director.getByRole("button", { name: "拍照到画布", exact: true });
+    try {
+      await requested;
+      await director.getByRole("button", { name: "拍摄", exact: true }).click();
+      await photo.click();
+      await expect(director.getByRole("alert")).toContainText("全景背景正在加载");
+      assert.equal(png, undefined);
+    } finally {
+      release();
+    }
+    await expect.poll(async () => {
+      if (!png) await photo.click();
+      return Boolean(png);
+    }).toBe(true);
+    assert.equal(loads, 2);
+    const pixel = await sharp(png!).extract({ left: 640, top: 360, width: 1, height: 1 }).raw().toBuffer();
+    assert.ok(pixel[0] > 180 && pixel[1] < 15 && pixel[2] < 15, `全景中心像素 = ${[...pixel]}`);
+    await expect(director).toHaveCount(0);
+  });
+
+  await t.test("音频接单、失败和取消期间可以保存画布，已完成版本可采用", async () => {
+    await ensureBuiltinEdgeTts(f.p);
+    const project = await canvases.create(f.admin, { title: "音频任务" }, String(f.workspace.public_id));
+    const audio = newNode("audio", 0, 0, 1);
+    const linkedText = { ...newNode("text", -420, 0, 1), id: "speech-text", text: "引导" };
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: {
+        nodes: [{ ...audio, id: "speech", params: { ...audio.params, model: "edge-tts" }, prompt: "开场台词" }, linkedText],
+        edges: [{ id: "linked-text", source: linkedText.id, target: "speech" }],
+      },
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.locator('.react-flow__node[data-id="speech"]').click();
+    const composer = page.getByRole("region", { name: "音频生成器" });
+    const prompt = composer.getByRole("textbox", { name: "音频提示词" });
+    const model = page.getByLabel("音频模型", { exact: true });
+    const generate = page.getByRole("button", { name: "生成音频" });
+    await expect(composer.getByText("0 积分", { exact: true })).toBeVisible();
+    await prompt.fill("😀".repeat(296));
+    await expect(composer.getByText("300 / 300 字")).toBeVisible();
+    await expect(generate).toBeEnabled();
+    await prompt.fill("😀".repeat(297));
+    await expect(composer.getByText("301 / 300 字")).toBeVisible();
+    await expect(generate).toBeDisabled();
+    await expect(prompt).toHaveValue("😀".repeat(297));
+    await prompt.fill("开场台词");
+    const runPath = `/api/canvases/${project.id}/nodes/speech/runs`;
+    let runs = 0;
+    page.on("request", (req) => {
+      if (req.method() === "POST" && new URL(req.url()).pathname === runPath) runs++;
+    });
+    let releaseSave!: () => void;
+    const heldSave = new Promise<void>((resolve) => { releaseSave = resolve; });
+    const docPath = `/api/canvases/${project.id}/document`;
+    const waiting = page.waitForRequest((req) => req.method() === "PUT" && new URL(req.url()).pathname === docPath);
+    await page.route("**" + docPath, async (route) => {
+      await heldSave;
+      await route.fallback();
+    }, { times: 1 });
+    await prompt.fill("保存中的台词");
+    await generate.click();
+    try {
+      await waiting;
+      await expect(model).toBeDisabled();
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Control+z");
+    } finally {
+      releaseSave();
+    }
+    await expect(composer.getByRole("alert")).toContainText("画布已更新，请重新核对节点和报价");
+    await expect(prompt).toHaveValue("开场台词");
+    assert.equal(runs, 0);
+    const submit = async (button = generate, original?: unknown) => {
+      await expect(button).toBeEnabled({ timeout: 12000 });
+      const accepted = page.waitForResponse((res) =>
+        new URL(res.url()).pathname === runPath &&
+        res.request().method() === "POST",
+      );
+      await button.click();
+      const response = await accepted;
+      assert.equal(response.status(), 200, await response.text());
+      assert.equal(response.request().postDataJSON().max_charge, "0");
+      if (original) assert.deepEqual(response.request().postDataJSON(), original);
+      const { id } = await response.json();
+      const { rows: [job] } = await f.db.query("SELECT * FROM jobs WHERE public_id=$1", [id]);
+      assert.equal(job.state, "queued");
+      await expect(generate).toBeDisabled();
+      return job;
+    };
+    const savedAudio = async () => {
+      const [node]: CanvasNode[] = (await canvases.get(f.admin, project.id)).document.nodes;
+      return node;
+    };
+    const savePrompt = async (text: string) => {
+      await prompt.fill(text);
+      await expect.poll(savedAudio).toMatchObject({ prompt: text, active_job: null, use_media: false });
+    };
+
+    let original: unknown;
+    await page.route("**" + runPath, async (route) => {
+      original = route.request().postDataJSON();
+      await route.fulfill({ status: 503, json: { detail: "模拟提交响应丢失" } });
+    }, { times: 1 });
+    await generate.click();
+    await expect(composer.getByRole("alert")).toContainText("模拟提交响应丢失");
+    assert.ok(original);
+    await page.reload();
+    await page.locator('.react-flow__node[data-id="speech"]').click();
+    const first = await submit(composer.getByRole("button", { name: "重试上次音频提交" }), original);
+    await savePrompt("排队时的修改");
+    await f.db.query("UPDATE jobs SET state='running' WHERE id=$1", [first.id]);
+    await savePrompt("运行时的修改");
+    await f.db.transaction((sql) => f.p.settle(sql, first, "failed", undefined, "模拟合成失败"));
+    await expect(page.getByRole("alert").filter({ hasText: "模拟合成失败" })).toBeVisible({ timeout: 12000 });
+    await savePrompt("失败后的修改");
+    const second = await submit();
+    assert.deepEqual(await f.p.cancel(f.admin, second.id), { state: "cancelled" });
+    await expect(generate).toBeEnabled({ timeout: 12000 });
+    await savePrompt("取消后的修改");
+
+    let holdRunList = false;
+    await page.route(`**/api/canvases/${project.id}/runs`, async (route) => {
+      if (holdRunList) await route.fulfill({ status: 503, json: { detail: "模拟任务列表加载失败" } });
+      else await route.fallback();
+    });
+    await page.route("**" + runPath, async (route) => {
+      const result = await f.request("POST", runPath, route.request().postDataJSON(), 0);
+      holdRunList = true;
+      await route.fulfill({ status: result.status, json: result.body });
+    }, { times: 1 });
+    const accepted = page.waitForResponse((res) =>
+      new URL(res.url()).pathname === runPath && res.request().method() === "POST",
+    );
+    const before = runs;
+    await generate.click();
+    const receipt = await accepted;
+    assert.equal(receipt.status(), 200);
+    const { id } = await receipt.json();
+    const { rows: [third] } = await f.db.query("SELECT * FROM jobs WHERE public_id=$1", [id]);
+    const reloadRun = composer.getByRole("button", { name: "重新加载音频任务" });
+    await expect(reloadRun).toBeEnabled();
+    await expect(composer.getByRole("alert")).toContainText("音频已提交");
+    const audioFile = await f.p.upload(f.admin, f.workspace.id, wavFixture(), "audio/wav");
+    await f.db.transaction(async (sql) => {
+      await sql.query("INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')", [third.id, audioFile.id]);
+      await f.p.settle(sql, third, "completed", { assets: [audioFile.id] });
+    });
+    holdRunList = false;
+    await reloadRun.click();
+    const versions = page.getByRole("button", { name: "版本", exact: true });
+    await expect(versions).toBeVisible({ timeout: 12000 });
+    assert.equal(runs, before + 1);
+    assert.equal((await savedAudio()).active_job, null);
+    await versions.click();
+    await page.getByRole("button", { name: new RegExp("采用 #" + third.public_id) }).click();
+    await expect.poll(savedAudio).toMatchObject({ active_job: Number(third.public_id), use_media: false });
+    await page.getByRole("button", { name: "已采用", exact: true }).click();
+    await page.getByRole("button", { name: "跟随最新版本" }).click();
+    await expect.poll(savedAudio).toMatchObject({ active_job: null, use_media: false });
+  });
+
+  await t.test("浏览器保存普通旧画布时移除之前写入的空标签和排序", async () => {
+    const project = await canvases.create(f.admin, { title: "旧格式画布" }, String(f.workspace.public_id));
+    const text = { ...newNode("text", 0, 0, 1), id: "legacy", text: "旧节点" };
+    await f.db.query(
+      `UPDATE canvas_documents c SET document=$2 FROM documents d WHERE c.project_id=d.id AND d.public_id=$1`,
+      [project.id, Buffer.from(JSON.stringify({
+        schemaVersion: 1, edges: [], nodes: [{ ...text, tags: [], reference_order: [] }],
+      }))],
+    );
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    const save = page.waitForResponse((res) =>
+      new URL(res.url()).pathname === `/api/canvases/${project.id}/document` && res.request().method() === "PUT",
+    );
+    await titleInput.fill("旧格式画布已修改");
+    await titleInput.blur();
+    const receipt = await save;
+    assert.equal(receipt.status(), 200);
+    for (const n of [receipt.request().postDataJSON().document.nodes[0], (await receipt.json()).document.nodes[0]]) {
+      assert.equal(Object.hasOwn(n, "tags"), false);
+      assert.equal(Object.hasOwn(n, "reference_order"), false);
+    }
+  });
+
+  await t.test("时间线换源后导出新素材，后台退出可重试，协作者改画幅时保留导出尺寸", async () => {
+    const { rows: [team] } = await f.db.query("SELECT id,public_id FROM workspaces WHERE kind='team'");
+    await f.db.query("INSERT INTO members(workspace_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [team.id, f.member.id]);
+    const red = await sharp({ create: { width: 160, height: 90, channels: 3, background: "#e02020" } }).png().toBuffer();
+    const blue = await sharp({ create: { width: 160, height: 90, channels: 3, background: "#2040e0" } }).png().toBuffer();
+    const store = async (bytes: Buffer, mime: string) => {
+      const { id } = await f.p.upload(f.admin, team.id, bytes, mime);
+      const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [id]);
+      return asset.public_id as string;
+    };
+    const redId = await store(red, "image/png");
+    const delayedId = await store(wavFixture(), "audio/wav");
+    const imageId = await store(blue, "image/png");
+    await page.route("**/media/" + redId, (route) => route.fulfill({ body: red, contentType: "image/png" }));
+    await page.route("**/media/" + imageId, (route) => route.fulfill({ body: blue, contentType: "image/png" }));
+    let release!: () => void;
+    let finish!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    await page.route("**/media/" + delayedId, async (route) => {
+      await delayed;
+      await route.fulfill({ status: 404 }).catch(() => {});
+      finish();
+    });
+    const project = await canvases.create(f.admin, { title: "共享时间线" }, String(team.public_id));
+    const clip = { ...assetClip({ id: redId, kind: "image", title: "旧图片", seconds: 3.5 }), id: "stable-clip" };
+    const timeline = {
+      ...newNode("video", 0, 0, 1), id: "timeline",
+      workbench: { kind: "timeline", ratio: "16:9", items: [clip] },
+    };
+    const save = (actor: typeof f.admin, revision: number, item: typeof clip, ratio = "16:9") =>
+      canvases.save(actor, project.id, {
+        title: project.title, expected_revision: revision,
+        document: { nodes: [{ ...timeline, workbench: { ...timeline.workbench, ratio, items: [item] } }] },
+      });
+    const first = await save(f.admin, project.revision, clip);
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await page.locator('.react-flow__node[data-id="timeline"]').getByRole("button", { name: "打开时间线" }).click();
+    const dialog = page.getByRole("dialog", { name: "时间线", exact: true });
+    const preview = dialog.getByLabel("合成预览");
+    const color = () => preview.evaluate((el) => {
+      const canvas = el as HTMLCanvasElement;
+      return [...canvas.getContext("2d")!.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data].slice(0, 3);
+    });
+    await expect.poll(async () => (await color())[0]).toBeGreaterThan(190);
+    const image = { ...clip, media: imageId, kind: "image" as const, name: "协作者换成图片" };
+    const changed = await save(f.member, first.revision, image);
+    await expect(dialog.getByRole("button", { name: image.name, exact: true })).toBeVisible();
+    await expect.poll(color).toEqual([32, 64, 224]);
+    const request = page.waitForRequest("**/media/" + delayedId);
+    let latest = changed;
+    try {
+      const pending = await save(f.member, changed.revision, { ...clip, media: delayedId, kind: "audio", name: "尚未载入的音频" });
+      await request;
+      latest = await save(f.member, pending.revision, image);
+      await expect(dialog.getByRole("button", { name: image.name, exact: true })).toBeVisible();
+      await expect.poll(color).toEqual([32, 64, 224]);
+    } finally {
+      release();
+    }
+    await finished;
+    await expect(dialog.getByText("素材读取失败，检查素材权限后重试")).toHaveCount(0);
+
+    let uploads = 0;
+    await page.route("**/api/assets?kind=video", async (route) => {
+      uploads++;
+      const bytes = route.request().postDataBuffer()!;
+      const id = await store(bytes, "video/mp4");
+      await route.fulfill({ json: { id, w: 1280, h: 720, seconds: clip.duration, kind: "ref_video" } });
+    });
+    const publish = dialog.getByRole("button", { name: "发送到画布", exact: true });
+    await page.evaluate(() => {
+      const capture = HTMLCanvasElement.prototype.captureStream;
+      HTMLCanvasElement.prototype.captureStream = function (rate) {
+        const stream = capture.call(this, rate);
+        HTMLCanvasElement.prototype.captureStream = capture;
+        queueMicrotask(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, value: true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        return stream;
+      };
+    });
+    try {
+      await publish.click();
+      await expect(dialog.getByRole("alert")).toContainText("录制需要保持当前标签页可见");
+      assert.equal(uploads, 0);
+    } finally {
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    await publish.click();
+    const exporting = dialog.getByRole("button", { name: "正在导出…", exact: true });
+    await expect(exporting).toBeVisible();
+    const resized = { ...image, name: "协作者改成竖屏" };
+    await save(f.member, latest.revision, resized, "9:16");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(dialog.getByRole("button", { name: resized.name, exact: true })).toBeVisible();
+    await expect(exporting).toBeVisible();
+    assert.deepEqual(await preview.evaluate((el: HTMLCanvasElement) => [el.width, el.height]), [1280, 720]);
+    await expect(dialog.getByLabel("合成画幅")).toBeDisabled();
+    const rendered = await page.waitForRequest("**/api/assets?kind=video");
+    const bytes = rendered.postDataBuffer()!;
+    const resolution = execFileSync("ffprobe", [
+      "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", "pipe:0",
+    ], { input: bytes, encoding: "utf8" });
+    assert.equal(resolution.trim(), "1280,720");
+    const rgb = execFileSync("ffmpeg", [
+      "-v", "error", "-xerror", "-i", "pipe:0", "-ss", "3.0", "-frames:v", "1",
+      "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ], { input: bytes });
+    assert.ok(rgb.length === 3 && rgb[2] > 190 && rgb[0] < 60, `导出像素 = ${[...rgb]}`);
+    await expect(dialog).toHaveCount(0);
+  });
+
+  await t.test("普通剧本同步等待保存，源剧本过期时保留画布草稿", async () => {
+    const scripts = new OriginalScriptDocuments(f.p);
+    const workspace = String(f.workspace.public_id);
+    const script = await scripts.create(f.admin, {
+      path: "并发取景.md",
+      body_md: stampScriptShotIds("# EP01\n\n### S01 车站 夜 内\n\n△镜头扫过空站台。").markdown.replaceAll("\n", "\r\n"),
+    }, workspace);
+    const project = await canvases.create(f.admin, { title: "剧本同步冲突" }, workspace);
+    const path = `/api/canvases/${project.id}/document`;
+    let releaseSave!: () => void;
+    const held = new Promise<void>((resolve) => { releaseSave = resolve; });
+    await page.route("**" + path, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    const dialog = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
+    const isSave = (url: string, method: string) => new URL(url).pathname === path && method === "PUT";
+    const started = page.waitForRequest((req) => isSave(req.url(), req.method()));
+    const response = page.waitForResponse((res) => isSave(res.url(), res.request().method()));
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    let stillWaiting = false;
+    try {
+      await started;
+      stillWaiting = await dialog.getByRole("button", { name: "正在落图…" }).isVisible();
+      assert.equal((await scripts.get(f.admin, script.id, workspace)).revision, script.revision);
+      await scripts.update(f.admin, script.id, {
+        expected_revision: script.revision,
+        body_md: script.body_md + "\n\n△协作者补写了到站列车。",
+      }, workspace);
+    } finally {
+      releaseSave();
+    }
+    const saved = await response;
+    assert.equal(saved.status(), 409, await saved.text());
+    assert.ok(stillWaiting, "同步确认期间应保留剧本预览和进度提示");
+    assert.deepEqual({
+      id: saved.request().postDataJSON().expected_script_id,
+      revision: saved.request().postDataJSON().expected_script_revision,
+    }, { id: script.id, revision: script.revision });
+    await expect(nav.getByRole("tab", { name: "文档" })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog.getByRole("alert")).toContainText("并发取景.md");
+    await expect(dialog.getByRole("alert")).toContainText("已更新");
+    await expect(page.locator(".save-banner")).toContainText("草稿保存在本机");
+    const draft = await page.evaluate((id) => {
+      const key = Object.keys(localStorage).find((value) => value.startsWith("fm-canvas-") && value.includes("-" + id + "-"));
+      return key ? JSON.parse(localStorage.getItem(key)!) : null;
+    }, project.id);
+    assert.ok(draft.draft.document.nodes.some((node: CanvasNode) => node.extra_params?.script_doc_id === script.id));
+    assert.deepEqual(await canvases.get(f.admin, project.id), project);
+  });
+});

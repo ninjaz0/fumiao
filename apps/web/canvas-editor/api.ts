@@ -12,6 +12,31 @@ export function setWorkspace(id: number) {
 export function workspaceURL(path: string) {
   return canvasURL(path, workspaceId);
 }
+export function canvasBatchKey(
+  workspace: number,
+  project: string,
+  ids: string[],
+  stages: string[],
+) {
+  return [
+    "fm-batch-uid",
+    workspace,
+    project,
+    [...new Set(ids)].sort().join(","),
+    [...new Set(stages)].sort().join(","),
+  ].join(":");
+}
+export function canvasBatchUid(key: string) {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && /^[0-9a-f-]{36}$/i.test(saved)) return saved;
+  } catch {}
+  const uid = crypto.randomUUID();
+  try {
+    localStorage.setItem(key, uid);
+  } catch {}
+  return uid;
+}
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -80,8 +105,28 @@ export function downloadJSON(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function uploadH3(file:File):Promise<any> {
-  const kind=file.type.startsWith('video/')?'video':file.type.startsWith('audio/')?'audio':'image';
-  const response=await fetch(kind==='image'?'/api/assets':'/api/h3/references?kind='+kind,{method:'POST',credentials:'same-origin',headers:{...(workspaceId?{'X-Workspace-Id':workspaceId}:{}),'X-File-Name':encodeURIComponent(file.name)},body:file});
-  const result=await response.json();if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'上传失败，请重试');return result;
+export type CanvasExportFormat = "canvas-png" | "fusion-png" | "edited-audio" | "edited-video";
+export async function uploadH3(file: File, canvasMedia = false, format?: CanvasExportFormat, signal?: AbortSignal): Promise<any> {
+  const kind = file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "audio" : "image";
+  let path = "/api/assets";
+  if (format) {
+    const mime = format === "edited-audio" ? "audio/wav" : format === "edited-video" ? "video/mp4" : "image/png";
+    if (file.type !== mime) throw new Error("文件类型与画布导出格式不一致");
+    path += "?kind=" + format;
+  } else if (kind !== "image") {
+    path = (canvasMedia ? "/api/assets?kind=" : "/api/h3/references?kind=") + kind;
+  }
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    signal,
+    headers: {
+      ...(workspaceId ? { "X-Workspace-Id": workspaceId } : {}),
+      "X-File-Name": encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "上传失败，请重试");
+  return result;
 }

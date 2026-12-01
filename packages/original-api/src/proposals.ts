@@ -17,6 +17,7 @@ import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalCanvases, canvasConflict } from "./canvases.js";
 import {
+  canvasNodeFields,
   parseCanvasDocument,
   type CanvasDocument,
   type CanvasNode,
@@ -34,7 +35,7 @@ export type { AgentExecutionPolicy };
 export { agentPolicyFields, proposalApplyFields, proposalCreateFields };
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
-const NODE_TYPES = new Set(["text", "image", "video", "sticky", "group"]);
+const NODE_TYPES = new Set(["text", "image", "video", "audio", "sticky", "group", "plugin"]);
 const COLORS = new Set(["none", "mint", "blue", "purple", "orange", "yellow"]);
 const GEN_MODES = new Set([
   "first_frame",
@@ -47,7 +48,8 @@ export type CanvasProposalOp =
   | {
       op: "add_node";
       temp_id: string;
-      type: "text" | "image" | "video" | "sticky" | "group";
+      type: CanvasNode["type"];
+      fields?: Record<string, unknown>;
       title: string;
       x: number;
       y: number;
@@ -79,6 +81,8 @@ export type CanvasProposalOp =
       sourcePort?: string;
       targetPort?: string;
     }
+  | { op: "update_edge"; id: string; patch: Record<string, unknown> }
+  | { op: "set_canvas"; title?: string; bgm?: CanvasDocument["bgm"]; loudnorm?: boolean }
   | { op: "remove_edge"; id: string }
   | { op: "set_shots"; shots: string[] };
 
@@ -90,6 +94,44 @@ function validCoord(v: unknown, fallback = 0): number {
     "画布坐标无效",
   );
   return v as number;
+}
+
+function editableNodeFields(value: unknown): Record<string, unknown> {
+  requireValue(
+    value && typeof value === "object" && !Array.isArray(value),
+    400,
+    "节点属性必须为对象",
+  );
+  for (const key of Object.keys(value)) {
+    requireValue(
+      Object.hasOwn(canvasNodeFields, key) && key !== "id" && key !== "type",
+      400,
+      `不可修改的节点属性：${key}`,
+    );
+  }
+  return value as Record<string, unknown>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function mergeCanvasFields<T extends Record<string, unknown>>(
+  base: T,
+  patch: Record<string, unknown>,
+): T {
+  const changes = Object.fromEntries(
+    Object.entries(patch).map(([key, value]) => {
+      const before = Object.hasOwn(base, key) ? base[key] : undefined;
+      return [
+        key,
+        isRecord(before) && isRecord(value)
+          ? mergeCanvasFields(before, value)
+          : value,
+      ];
+    }),
+  );
+  return { ...base, ...changes };
 }
 
 function parseProposalOp(raw: unknown): CanvasProposalOp {
@@ -110,10 +152,18 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
       400,
       "add_node 节点类型无效",
     );
-    const title = typeof obj.title === "string" ? obj.title.slice(0, 80) : "";
+    const slicePoints = (s: string, max: number) =>
+      [...s]
+        .slice(0, max)
+        .join("")
+        .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+    const title = typeof obj.title === "string" ? slicePoints(obj.title, 80) : "";
     const out: CanvasProposalOp = {
       op: "add_node",
       temp_id: obj.temp_id,
+      ...(obj.fields !== undefined
+        ? { fields: editableNodeFields(obj.fields) }
+        : {}),
       type: obj.type as any,
       title,
       x: validCoord(obj.x, 0),
@@ -126,12 +176,14 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
       obj.height <= 3200
         ? { height: obj.height }
         : {}),
-      ...(typeof obj.text === "string" ? { text: obj.text.slice(0, 12000) } : {}),
+      ...(typeof obj.text === "string"
+        ? { text: slicePoints(obj.text, 12000) }
+        : {}),
       ...(typeof obj.prompt === "string"
-        ? { prompt: obj.prompt.slice(0, 12000) }
+        ? { prompt: slicePoints(obj.prompt, 12000) }
         : {}),
       ...(typeof obj.narration_text === "string"
-        ? { narration_text: obj.narration_text.slice(0, 300) }
+        ? { narration_text: slicePoints(obj.narration_text, 300) }
         : {}),
       ...(typeof obj.color === "string" && COLORS.has(obj.color)
         ? { color: obj.color as any }
@@ -163,21 +215,11 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
       400,
       "update_node patch 无效",
     );
-    const allowedKeys = new Set([
-      "title",
-      "text",
-      "prompt",
-      "narration_text",
-      "x",
-      "y",
-      "generation_mode",
-      "cinematography",
-    ]);
-    const patch: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj.patch)) {
-      if (allowedKeys.has(k)) patch[k] = v;
-    }
-    return { op: "update_node", id: obj.id, patch };
+    return {
+      op: "update_node",
+      id: obj.id,
+      patch: editableNodeFields(obj.patch),
+    };
   }
   if (obj.op === "remove_node") {
     requireValue(
@@ -207,6 +249,61 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
         ? { targetPort: obj.targetPort.slice(0, 32) }
         : {}),
     };
+  }
+  if (obj.op === "set_canvas") {
+    if (obj.title !== undefined)
+      requireValue(
+        typeof obj.title === "string" &&
+          obj.title.trim().length > 0 &&
+          [...obj.title].length <= 80,
+        400,
+        "画布名称无效",
+      );
+    return {
+      op: "set_canvas",
+      ...(obj.title !== undefined && { title: obj.title.trim() }),
+      ...(obj.bgm !== undefined && { bgm: obj.bgm }),
+      ...(obj.loudnorm !== undefined && { loudnorm: obj.loudnorm }),
+    };
+  }
+  if (obj.op === "update_edge") {
+    requireValue(
+      typeof obj.id === "string" &&
+        ID_RE.test(obj.id) &&
+        obj.patch &&
+        typeof obj.patch === "object" &&
+        !Array.isArray(obj.patch) &&
+        Object.keys(obj.patch).every((k) =>
+          ["source", "target", "sourcePort", "targetPort"].includes(k),
+        ),
+      400,
+      "连线属性无效",
+    );
+    const patch: Record<string, unknown> = {};
+    for (const key of ["source", "target"] as const) {
+      if (obj.patch[key] !== undefined) {
+        requireValue(
+          typeof obj.patch[key] === "string" && ID_RE.test(obj.patch[key]),
+          400,
+          "连线属性无效",
+        );
+        patch[key] = obj.patch[key];
+      }
+    }
+    for (const key of ["sourcePort", "targetPort"] as const) {
+      if (obj.patch[key] !== undefined) {
+        requireValue(
+          obj.patch[key] === null || typeof obj.patch[key] === "string",
+          400,
+          "连线属性无效",
+        );
+        patch[key] =
+          typeof obj.patch[key] === "string" && obj.patch[key]
+            ? [...obj.patch[key]].slice(0, 32).join("")
+            : null;
+      }
+    }
+    return { op: "update_edge", id: obj.id, patch };
   }
   if (obj.op === "remove_edge") {
     requireValue(
@@ -239,6 +336,7 @@ export function applyCanvasProposalOps(
   allocateId: () => string = () => randomUUID(),
 ): {
   document: CanvasDocument;
+  title?: string;
   ops: CanvasProposalOp[];
   tempMap: Record<string, string>;
   addedNodes: CanvasNode[];
@@ -249,7 +347,9 @@ export function applyCanvasProposalOps(
   const nodes = baseDoc.nodes.map((n) => ({ ...n, params: { ...n.params } }));
   const edges = baseDoc.edges.map((e) => ({ ...e }));
   let shots = baseDoc.shots ? [...baseDoc.shots] : undefined;
-  const tempMap: Record<string, string> = {};
+  const tempMap: Record<string, string> = Object.create(null);
+  let title: string | undefined;
+  const settings = { ...baseDoc };
   const addedNodes: CanvasNode[] = [];
   const affectedGenNodeSet = new Set<string>();
 
@@ -257,7 +357,11 @@ export function applyCanvasProposalOps(
 
   for (const op of ops) {
     if (op.op === "add_node") {
-      requireValue(!tempMap[op.temp_id], 400, `重复的临时节点标识：${op.temp_id}`);
+      requireValue(
+        !tempMap[op.temp_id],
+        400,
+        `重复的临时节点标识：${op.temp_id}`,
+      );
       const realId = allocateId();
       tempMap[op.temp_id] = realId;
       const node: any = {
@@ -282,7 +386,10 @@ export function applyCanvasProposalOps(
         ...(op.generation_mode ? { generation_mode: op.generation_mode } : {}),
         ...(op.cinematography ? { cinematography: op.cinematography } : {}),
         ...(op.params ? { params: op.params } : {}),
+        ...op.fields,
       };
+      if (typeof node.parent_id === "string")
+        node.parent_id = resolveId(node.parent_id);
       nodes.push(node);
       addedNodes.push(node);
       if (op.type === "image" || op.type === "video") {
@@ -292,7 +399,11 @@ export function applyCanvasProposalOps(
       const targetId = resolveId(op.id);
       const idx = nodes.findIndex((n) => n.id === targetId);
       requireValue(idx >= 0, 404, `提案引用的节点不存在：${op.id}`);
-      nodes[idx] = { ...nodes[idx], ...op.patch };
+      const node = nodes[idx];
+      const patch = { ...op.patch };
+      if (typeof patch.parent_id === "string")
+        patch.parent_id = resolveId(patch.parent_id);
+      nodes[idx] = mergeCanvasFields(node, patch);
       if (nodes[idx].type === "image" || nodes[idx].type === "video") {
         affectedGenNodeSet.add(targetId);
       }
@@ -301,6 +412,8 @@ export function applyCanvasProposalOps(
       const idx = nodes.findIndex((n) => n.id === targetId);
       requireValue(idx >= 0, 404, `提案要删除的节点不存在：${op.id}`);
       nodes.splice(idx, 1);
+      for (const node of nodes)
+        if (node.parent_id === targetId) node.parent_id = null;
       affectedGenNodeSet.delete(targetId);
       for (let i = edges.length - 1; i >= 0; i--) {
         if (edges[i].source === targetId || edges[i].target === targetId) {
@@ -318,6 +431,24 @@ export function applyCanvasProposalOps(
         ...(op.sourcePort ? { sourcePort: op.sourcePort } : {}),
         ...(op.targetPort ? { targetPort: op.targetPort } : {}),
       });
+    } else if (op.op === "set_canvas") {
+      if (op.title !== undefined) title = op.title;
+      if (op.bgm !== undefined) {
+        settings.bgm = settings.bgm && op.bgm ? mergeCanvasFields(settings.bgm, op.bgm) : op.bgm;
+      }
+      if (op.loudnorm !== undefined) settings.loudnorm = op.loudnorm;
+    } else if (op.op === "update_edge") {
+      const edge = edges.find((e) => e.id === op.id);
+      requireValue(edge, 404, "连线不存在");
+      for (const [k, v] of Object.entries(op.patch)) {
+        if ((k === "sourcePort" || k === "targetPort") && !v) {
+          delete edge[k];
+        } else {
+          (edge as Record<string, unknown>)[k] = v;
+        }
+      }
+      edge.source = resolveId(edge.source);
+      edge.target = resolveId(edge.target);
     } else if (op.op === "remove_edge") {
       const idx = edges.findIndex((e) => e.id === op.id);
       if (idx >= 0) edges.splice(idx, 1);
@@ -327,15 +458,14 @@ export function applyCanvasProposalOps(
   }
 
   const parsedDoc = parseCanvasDocument({
-    schemaVersion: 1,
+    ...settings,
     nodes,
     edges,
     ...(shots !== undefined ? { shots } : {}),
-    ...(baseDoc.bgm !== undefined ? { bgm: baseDoc.bgm } : {}),
-    ...(baseDoc.loudnorm !== undefined ? { loudnorm: baseDoc.loudnorm } : {}),
   });
 
   return {
+    title,
     document: parsedDoc,
     ops,
     tempMap,
@@ -349,7 +479,10 @@ export class OriginalAgentPolicies {
   constructor(readonly p: Platform) {
     this.identity = new OriginalIdentity(p);
   }
-  async readPolicy(sql: Sql, workspaceId: string): Promise<AgentExecutionPolicy> {
+  async readPolicy(
+    sql: Sql,
+    workspaceId: string,
+  ): Promise<AgentExecutionPolicy> {
     return readAgentExecutionPolicy(sql, workspaceId);
   }
   /** Checks whether the workspace currently has an active enabled `cap` budget policy. */
@@ -556,7 +689,6 @@ export class OriginalCanvasProposals {
           projectId: project.id,
           workspaceId: project.workspace_id,
           bindings,
-          canvases: this.canvases,
           catalog: this.catalog,
           includesImages: true,
           requireConnection: false,

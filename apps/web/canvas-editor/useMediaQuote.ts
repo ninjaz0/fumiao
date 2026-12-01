@@ -7,7 +7,7 @@ type Quote = {
   error?: string;
   retryable?: boolean;
 };
-type Item = {
+export type CanvasQuoteItem = {
   kind: string;
   model: string;
   params: Record<string, unknown>;
@@ -16,14 +16,14 @@ type Item = {
   count: number;
 };
 
-export function useMediaQuote(
-  item: Item | null,
+export function useMediaQuotes(
+  items: CanvasQuoteItem[] | null,
   workspace: number,
   revision: number,
   parentRun?: { id: number; status: string; result: string | null },
 ) {
   const [attempt, setAttempt] = useState(0);
-  const request = item && JSON.stringify({ items: [item] });
+  const request = items?.length ? JSON.stringify({ items }) : null;
   const key =
     request &&
     JSON.stringify([
@@ -35,7 +35,12 @@ export function useMediaQuote(
       parentRun?.result,
       attempt,
     ]);
-  const [result, setResult] = useState<Quote & { key: string }>();
+  const [result, setResult] = useState<{
+    key: string;
+    quotes?: Quote[];
+    error?: string;
+    retryable?: boolean;
+  }>();
   useEffect(() => {
     if (!key || !request) return;
     let live = true;
@@ -53,8 +58,7 @@ export function useMediaQuote(
               price_revision_id?: string;
             }[];
           }>("/api/quotes/batch", JSON.parse(request));
-          const item = response.items[0];
-          const quote =
+          const quotes = response.items.map((item) =>
             item?.allowed &&
             item.priced &&
             item.route_revision &&
@@ -67,8 +71,9 @@ export function useMediaQuote(
                     max_charge: item.exact_credits,
                   },
                 }
-              : { error: item?.reason || "无法取得当前线路报价" };
-          if (live) setResult({ key, ...quote });
+              : { error: item?.reason || "无法取得当前线路报价" },
+          );
+          if (live) setResult({ key, quotes });
         } catch (error) {
           if (live)
             setResult({
@@ -90,5 +95,25 @@ export function useMediaQuote(
   return {
     ...(result?.key === key ? result : undefined),
     refresh: () => setAttempt((n) => n + 1),
+  };
+}
+
+export function useMediaQuote(
+  item: CanvasQuoteItem | null,
+  workspace: number,
+  revision: number,
+  parentRun?: { id: number; status: string; result: string | null },
+) {
+  const batch = useMediaQuotes(
+    item ? [item] : null,
+    workspace,
+    revision,
+    parentRun,
+  );
+  return {
+    ...batch.quotes?.[0],
+    error: batch.error ?? batch.quotes?.[0]?.error,
+    retryable: batch.retryable,
+    refresh: batch.refresh,
   };
 }

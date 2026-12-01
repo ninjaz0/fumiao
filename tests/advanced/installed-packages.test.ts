@@ -563,7 +563,8 @@ test("sandbox chat import freezes the program, requires HTTP and secrets, and re
       undefined,
     );
     const changed = structuredClone(file);
-    changed.version = "2.1.1";
+    const [major, minor, patch] = file.version.split(".").map(Number);
+    changed.version = `${major}.${minor}.${patch + 1}`;
     const chat = changed.manifest!.chat as { sandbox: { program: string } };
     chat.sandbox.program += " ";
     const [installed] = await f.packages.list(f.actor);
@@ -2829,7 +2830,7 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
 });
 
 test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-slot concurrency while preserving custom limits, and unlocks multi-account parallel generation", async () => {
-  const f = await setup("063_canvas_director_batch_basis.sql");
+  const f = await setup("065_canvas_assistant_video_retry.sql");
   const v20 = JSON.parse(
     await readFile("plugins/muse/package/legacy-2.0.0.fmplugin.json", "utf8"),
   ) as PackageFile;
@@ -2946,7 +2947,7 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     );
     await f.packages.change(f.actor, "muse", 1, "enable");
     await f.db.query(
-      "UPDATE studio_packages SET update_info=$1::jsonb, checked_at=now() WHERE id='muse'",
+      "UPDATE studio_packages SET update_url=NULL, update_info=$1::jsonb, checked_at=now() WHERE id='muse'",
       [JSON.stringify({ id: "muse", version: "2.1.0", package: "muse.fmplugin.json", sha256: "0".repeat(64), notes: "pending" })],
     );
     const team = await one(
@@ -3003,16 +3004,23 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
       "queued",
     );
 
+    // Simulate worker outbox backoff on queued job before migration
+    await f.db.query(
+      "UPDATE outbox SET available_at=now()+interval '30 seconds' WHERE job_id=$1",
+      [job20Queued.id],
+    );
+
     // Run database migration (and run twice to verify idempotency)
     await migrate(f.db);
     await migrate(f.db);
 
     const pkgRow = await one(
       f.db,
-      "SELECT version,previous_version,update_info,checked_at FROM studio_packages WHERE id='muse'",
+      "SELECT version,previous_version,update_url,update_info,checked_at FROM studio_packages WHERE id='muse'",
     );
     assert.equal(pkgRow.version, "2.1.0");
     assert.equal(pkgRow.previous_version, "2.0.0");
+    assert.equal(pkgRow.update_url, null, "admin-disabled update_url=NULL is preserved");
     assert.equal(pkgRow.update_info, null);
     assert.equal(pkgRow.checked_at, null);
 
@@ -3024,25 +3032,10 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     assert.equal(customConn.plugin_version, "2.1.0");
     assert.equal(customConn.concurrency, 4);
 
-    // Canonical equality check: re-installing v21 is a clean no-op, and rollback + re-upgrade succeeds
-    const listedAfterMigrate = (await f.packages.list(f.actor)).find(
-      (p) => p.id === "muse",
-    )!;
-    assert.equal(listedAfterMigrate.version, "2.1.0");
-    assert.equal(listedAfterMigrate.previousVersion, "2.0.0");
-    assert.deepEqual(
-      await f.packages.install(f.actor, v21, listedAfterMigrate.revision),
-      { id: "muse", version: "2.1.0" },
-    );
-    await f.packages.install(f.actor, v20, listedAfterMigrate.revision, true);
-    const listedAfterRollback = (await f.packages.list(f.actor)).find(
-      (p) => p.id === "muse",
-    )!;
-    assert.equal(listedAfterRollback.version, "2.0.0");
-    await f.packages.install(f.actor, v21, listedAfterRollback.revision);
-
-    // Without manual SQL manipulation of queue_refresh_until, refreshEnabled immediately probes 2.1.0
-    await poller.refreshEnabled();
+    // Without manual SQL manipulation or package reinstall, refreshEnabled immediately probes SQL-migrated 2.1.0 and wakes outbox
+    assert.equal(await poller.refreshEnabled(), true);
+    const readyIds = (await executor.queueReady()).map((r) => r.id);
+    assert.ok(readyIds.includes(job20Queued.id), "outbox backoff is cleared on ready health probe");
     const healthAfter = await one(
       f.db,
       "SELECT revision,queue_health_revision,queue_health FROM connections WHERE id=$1",
@@ -3051,7 +3044,7 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     assert.equal(healthAfter.queue_health_revision, healthAfter.revision);
     assert.equal(healthAfter.queue_health.capacity, 3);
 
-    // Submit 2 new 2.1.0 jobs while job20Running is STILL active -> all 3 accounts run concurrently!
+    // Submit 2 new 2.1.0 jobs directly against SQL-migrated state while job20Running is STILL active -> all 3 accounts run concurrently!
     const job21A = await submitVideo("升级后并发任务 A");
     const job21B = await submitVideo("升级后并发任务 B");
     assert.equal(job21A.plugin_version, "2.1.0");
@@ -3071,6 +3064,24 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
       "running",
     );
     assert.equal(createdTasks, 3, "3 accounts execute 3 video jobs in parallel");
+
+    // Canonical equality check: re-installing v21 is a clean no-op, and rollback + re-upgrade succeeds
+    const listedAfterMigrate = (await f.packages.list(f.actor)).find(
+      (p) => p.id === "muse",
+    )!;
+    assert.equal(listedAfterMigrate.version, "2.1.0");
+    assert.equal(listedAfterMigrate.previousVersion, "2.0.0");
+    assert.deepEqual(
+      await f.packages.install(f.actor, v21, listedAfterMigrate.revision),
+      { id: "muse", version: "2.1.0" },
+    );
+    await f.packages.install(f.actor, v20, listedAfterMigrate.revision, true);
+    const listedAfterRollback = (await f.packages.list(f.actor)).find(
+      (p) => p.id === "muse",
+    )!;
+    assert.equal(listedAfterRollback.version, "2.0.0");
+    await f.packages.install(f.actor, v21, listedAfterRollback.revision);
+    await poller.refreshEnabled();
 
     // Connection updates also clear queue_refresh_until so refreshEnabled probes immediately
     const latestConn = (await f.p.studioConnections(f.actor)).find(

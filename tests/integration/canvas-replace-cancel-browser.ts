@@ -158,6 +158,8 @@ test(
         page.getByAltText("Original image", { exact: true }),
       ).toHaveJSProperty("naturalWidth", 240);
       await node.click();
+      await node.click({button:"right"});
+      await page.locator(".wb-context-media summary").click();
       await page.getByRole("button", { name: "替换内容", exact: true }).click();
       const input = page.locator('input[type="file"]').first();
       await input.evaluate((input) => {

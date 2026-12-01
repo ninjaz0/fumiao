@@ -10,7 +10,7 @@ import {
   canvasDocumentBytes,
   canvasVoiceIds,
 } from "@fumiao/original-api/canvas-values.js";
-import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
+import { parseCanvasDocument, type CanvasNode } from "@fumiao/original-api/canvas-draft.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
 import { directorBasis, directorShotIds } from "@fumiao/web-compat/director.js";
 import { museLifecycle } from "@fumiao/plugin-muse/lifecycle.js";
@@ -436,6 +436,33 @@ test("director synchronization requires the reviewed script revision when guarde
   }
 });
 
+test("ordinary canvas sync requires the reviewed revision of a script in the same workspace", async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  const canvas = await f.canvases.create(f.admin, {});
+  const scripts = new OriginalScriptDocuments(f.p);
+  const script = await scripts.create(f.admin, { path: "本集.md", body_md: "旧稿" });
+  const foreign = await scripts.create(f.member, { path: "他人的剧本.md", body_md: "私有稿" });
+  const revised = await scripts.update(f.admin, script.id, {
+    expected_revision: script.revision,
+    body_md: "新稿",
+  });
+  const synchronize = (id: string, revision: number) => f.canvases.save(f.admin, canvas.id, {
+    expected_revision: canvas.revision,
+    expected_script_id: id,
+    expected_script_revision: revision,
+    title: canvas.title,
+    document: { nodes: [node("synced", "text", { text: "同步结果" })] },
+  });
+  await assert.rejects(synchronize(script.id, script.revision), { status: 409 });
+  await assert.rejects(synchronize(foreign.id, foreign.revision), { status: 404 });
+  assert.deepEqual(await f.canvases.get(f.admin, canvas.id), canvas);
+  const accepted = await synchronize(script.id, revised.revision);
+  assert.equal(accepted.revision, canvas.revision + 1);
+  assert.equal(accepted.document.nodes[0].text, "同步结果");
+  assert.equal(accepted.document.director, undefined);
+});
+
 test("director state round-trips and cannot reference off-list shots", async () => {
   const f = await canvasesFixture();
   try {
@@ -676,6 +703,32 @@ test("Canvas saves protect references and roll back document, revision and relat
     await f.cleanup();
   }
 });
+test("Canvas keeps a full-size repaint template private and drops it when the reference changes", async (t) => {
+  const f = await canvasesFixture();
+  t.after(() => f.cleanup());
+  const canvas = await f.canvases.create(f.admin, {});
+  const reference = await f.asset("a".repeat(32));
+  const fullSize = await f.asset("b".repeat(32));
+  const replacement = await f.asset("c".repeat(32));
+  const privateAsset = await f.asset("d".repeat(32), "ref", f.memberSpace, f.member);
+  const attachment = { reference_id: reference.public_id, full_size_id: fullSize.public_id };
+  const template = node("guide", "image", { media_id: reference.public_id, edit_template: true, repaint_template: attachment });
+  const save = (revision: number, guide: typeof template) => f.canvases.save(f.admin, canvas.id, {
+    title: canvas.title, expected_revision: revision, document: { nodes: [guide] },
+  });
+  const saved = await save(canvas.revision, template);
+  assert.deepEqual(saved.document.nodes[0].repaint_template, attachment);
+  const media = new OriginalMedia(f.p);
+  await assert.rejects(f.db.transaction((sql) => media.protect(sql, fullSize.id)), /素材正在画布中使用/);
+  await assert.rejects(save(saved.revision, {
+    ...template, repaint_template: { ...attachment, full_size_id: privateAsset.public_id },
+  }), { status: 404 });
+  assert.deepEqual((await f.canvases.get(f.admin, canvas.id)).document.nodes[0].repaint_template, attachment);
+  const replaced = await save(saved.revision, { ...template, media_id: replacement.public_id });
+  assert.equal(replaced.document.nodes[0].repaint_template, undefined);
+  await f.db.transaction((sql) => media.protect(sql, fullSize.id));
+});
+
 test("Linked output protection follows current canvas nodes, including outputs completed after the last save", async () => {
   const f = await canvasesFixture();
   try {
@@ -722,14 +775,78 @@ test("Linked output protection follows current canvas nodes, including outputs c
     await f.cleanup();
   }
 });
+test("Duplicating a canvas freezes generated and selected audio in its workspace", async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  const source = await f.canvases.create(f.admin, {}, String(f.team.public_id));
+  const older = await f.asset("a".repeat(32), "audio", f.team, f.admin);
+  const newer = await f.asset("b".repeat(32), "audio", f.team, f.admin);
+  const selected = await f.asset("c".repeat(32), "audio", f.team, f.admin);
+  await f.job(21, "audio", "completed", older.id, f.team);
+  await f.job(22, "audio", "completed", newer.id, f.team);
+  await f.job(23, "audio", "running", undefined, f.team);
+  for (const name of ["latest", "pinned", "selected"]) {
+    await f.link(source.id, name, 21);
+    await f.link(source.id, name, 22);
+  }
+  await f.link(source.id, "waiting", 23);
+  const saved = await f.canvases.save(f.admin, source.id, {
+    expected_revision: source.revision,
+    title: source.title,
+    document: {
+      nodes: [
+        node("latest", "audio"),
+        node("pinned", "audio", { active_job: 21 }),
+        node("selected", "audio", { media_id: selected.public_id, use_media: true }),
+        node("waiting", "audio"),
+      ],
+    },
+  });
+  const copy = await f.canvases.duplicate(f.member, source.id);
+  assert.equal(copy.workspace, Number(f.team.public_id));
+  const copiedNodes: CanvasNode[] = copy.document.nodes;
+  assert.deepEqual(
+    copiedNodes.map(({ id, media_id, active_job }) => [id, media_id, active_job]),
+    [
+      ["latest", newer.public_id, null],
+      ["pinned", older.public_id, null],
+      ["selected", selected.public_id, null],
+      ["waiting", null, null],
+    ],
+  );
+  assert.ok(copiedNodes.filter((node) => node.media_id).every((node) => node.use_media));
+  const { rows } = await f.db.query(
+    `SELECT r.node,a.public_id FROM canvas_media_refs r
+     JOIN assets a ON a.id=r.asset_id JOIN documents d ON d.id=r.project_id
+     WHERE d.public_id=$1 ORDER BY r.node`,
+    [copy.id],
+  );
+  assert.deepEqual(rows, [
+    { node: "latest", public_id: newer.public_id },
+    { node: "pinned", public_id: older.public_id },
+    { node: "selected", public_id: selected.public_id },
+  ]);
+  assert.equal((await one(f.db, `SELECT count(*)::int AS count FROM canvas_job_links l
+    JOIN documents d ON d.id=l.project_id WHERE d.public_id=$1`, [copy.id])).count, 0);
+  const original = await f.canvases.get(f.member, source.id);
+  assert.equal(original.revision, saved.revision);
+  assert.deepEqual(original.document, saved.document);
+
+  // A stale link to an output outside the workspace must not grant access to it.
+  await f.db.query("UPDATE assets SET workspace_id=$1 WHERE id=$2", [f.memberSpace.id, newer.id]);
+  await assert.rejects(f.canvases.duplicate(f.member, source.id), { status: 404 });
+  assert.equal((await f.canvases.list(f.member, String(f.team.public_id))).projects.length, 2);
+});
 test("Team editing retains personal privacy and concurrent revisions have one winner", async () => {
   const f = await canvasesFixture();
   try {
     const privateCanvas = await f.canvases.create(f.member, {});
+    await assert.rejects(f.canvases.changes(f.admin, privateCanvas.id, "1"), {status:404});
     await assert.rejects(f.canvases.get(f.admin, privateCanvas.id), {
       status: 404,
     });
     const p = await f.canvases.create(f.admin, {}, String(f.team.public_id));
+    assert.deepEqual(await f.canvases.changes(f.member, p.id, "1"), {revision:1});
     const results = await Promise.allSettled(
       [f.admin, f.member].map((u, i) =>
         f.canvases.save(u, p.id, {

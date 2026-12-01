@@ -1,7 +1,7 @@
 import { publishedRouteAccessSql } from "@fumiao/platform/model-access/published-routes.js";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { hasModelAccess } from "@fumiao/platform/studio-plugin-profile.js";
-import { ChatProviders } from "@fumiao/platform/chat-providers.js";
+import { ChatProviders, preferredOfficialChat } from "@fumiao/platform/chat-providers.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { requireValue, DomainError } from "@fumiao/platform/security.js";
 import {
@@ -34,7 +34,7 @@ export class OriginalChatSettings {
       }
       if (await hasModelAccess(sql)) {
         const native = await sql.query(
-          `SELECT c.id, c.descriptor, c.display_label
+          `SELECT c.id, c.descriptor, c.display_label, r.capabilities
           FROM model_access_publications p JOIN studio_catalog c ON c.id=p.catalog_id
           JOIN model_access_route_revisions r ON r.id=p.route_revision_id JOIN connections s ON s.id=r.connection_id
           WHERE p.purpose='chat' AND s.enabled AND NOT s.removed
@@ -46,12 +46,15 @@ export class OriginalChatSettings {
             models[row.id] = {
               ...row.descriptor,
               billing: "token",
+              canvas_tools: row.capabilities.tools ?? row.capabilities.names?.includes("tools") ?? false,
               label: row.display_label ?? row.descriptor.label,
             };
           }
       }
+      const preferred = preferredOfficialChat(providers, models);
       return {
         models,
+        ...(preferred ? { default_model: preferred } : {}),
         pricing: await catalog.prices(sql),
         credits: await new OriginalCredits(this.p).wallet(
           sql,
@@ -105,13 +108,16 @@ export class OriginalChatSettings {
         // cannot lose their endpoint/concurrency changes.
         const locked = (
           await sql.query(
-            "SELECT config FROM connections WHERE id=$1 FOR UPDATE",
+            "SELECT * FROM connections WHERE id=$1 FOR UPDATE",
             [row.id],
           )
         ).rows[0];
         requireValue(locked, 409, "连接配置已更新，请刷新");
+        const resetQueueRefresh = Object.hasOwn(locked, "queue_refresh_until")
+          ? ",queue_refresh_token=NULL,queue_refresh_until=NULL"
+          : "";
         await sql.query(
-          "UPDATE connections SET config=$2,revision=revision+1 WHERE id=$1",
+          `UPDATE connections SET config=$2,revision=revision+1${resetQueueRefresh} WHERE id=$1`,
           [
             row.id,
             this.p.vault.seal(

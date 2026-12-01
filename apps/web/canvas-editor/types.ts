@@ -1,3 +1,4 @@
+import type { Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import type { CanvasExtension, CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import {acceptsCanvasEdge,canvasSourceKind} from "@fumiao/plugin-sdk/canvas-ports";
 import {
@@ -12,7 +13,7 @@ import {
   type SpeechPackCandidate,
 } from "@fumiao/plugin-sdk/speech-routing";
 import { matchChoiceMenuRect } from "./choice-menu-position";
-export type Kind = "text" | "image" | "video" | "sticky" | "plugin" | "group";
+export type Kind = "text" | "image" | "video" | "audio" | "sticky" | "plugin" | "group";
 export type CanvasGenerationMode =
   | "first_frame"
   | "first_last_frame"
@@ -28,6 +29,8 @@ export type CinematographySpec = {
 };
 export type PrecheckStage = "image" | "video" | "narration" | "dialogue";
 export type PrecheckItem = {
+  route_revision?: string;
+  price_revision_id?: string;
   node_id: string;
   line_id?: string;
   title: string;
@@ -106,9 +109,19 @@ export type CanvasNode = {
   tail_inherited?: boolean;
   dialogue_lines?: DialogueLine[];
   parent_id?: string | null;
+  stack_collapsed?: boolean;
+  edit_template?: boolean;
+  repaint_template?: { reference_id: string; full_size_id: string };
+  panoramic?: boolean;
+  animated_poster?: boolean;
+  poster_ratio?: number;
+  output_size?: import("@fumiao/plugin-sdk/canvas-image-size.js").CanvasImageSize;
   generation_mode?: CanvasGenerationMode;
   grid_layout?: "2x2" | "3x3" | null;
   cinematography?: CinematographySpec | null;
+  workbench?: Workbench;
+  reference_order?: string[];
+  tags?: string[];
   extra_params?: Record<string, unknown> | null;
   asset_packs?: {id:string;revision:number;name?:string}[];
   id: string;
@@ -165,6 +178,7 @@ export type Job = {
   kind: "image" | "video" | "audio";
   status: string;
   result: string | null;
+  fallback_media_id?: string;
   result_mime?: string;
   note: string;
   prompt: string;
@@ -231,10 +245,15 @@ export const defaults: Params = {
   resolution: "1K",
   image_quality: "medium",
 };
+// Providers may display "原生". The saved canvas format uses a size preset.
+export function canvasResolution(value: unknown): Params["resolution"] {
+  return value === "2K" || value === "4K" ? value : "1K";
+}
 export const names: Record<Kind, string> = {
   text: "文本",
   image: "图片",
   video: "视频",
+  audio: "音频",
   sticky: "便签",
   plugin: "插件",
   group: "工作流组",
@@ -260,18 +279,21 @@ export const newNode = (
   params: { ...defaults },
 });
 export function resolveNode(node: CanvasNode, runs: Job[]) {
-  const list = runs.filter((j) => j.canvas_node === node.id);
+  return resolveNodeRuns(node, runs.filter((j) => j.canvas_node === node.id));
+}
+export function resolveNodeRuns(node: CanvasNode, list: readonly Job[]) {
   const latest = list[0];
   const run = node.use_media
     ? undefined
     : node.active_job
       ? list.find((j) => j.id === node.active_job)
       : latest;
+  const fallback = node.active_job ? null : (run?.fallback_media_id ?? null);
   return {
     run,
     latest,
     list,
-    media: run ? (run.status === "done" ? run.result : null) : node.media_id,
+    media: run ? (run.status === "done" && run.result ? run.result : fallback) : node.media_id,
   };
 }
 export function linkedValue(node: CanvasNode, edge: CanvasEdge, runs: Job[]) {
@@ -318,7 +340,7 @@ export function connectionError(
           doc.nodes.find((n) => n.id === e.source)!,
           e.sourcePort,
         ) === "image",
-    ).length >= 9
+    ).length >= (["layers","timeline"].includes(b.workbench?.kind??"") ? 64 : 9)
   )
     return "最多连接 9 张参考图片";
   const seen = new Set<string>();
@@ -356,6 +378,16 @@ export function createClipboardSnapshot(
 ): CanvasClipboard | null {
   if (!selectedIds.length) return null;
   const ids = new Set(selectedIds);
+  const children = new Map<string, string[]>();
+  for (const node of doc.nodes) {
+    if (!node.parent_id) continue;
+    const siblings = children.get(node.parent_id) ?? [];
+    siblings.push(node.id);
+    children.set(node.parent_id, siblings);
+  }
+  for (const id of ids) {
+    for (const child of children.get(id) ?? []) ids.add(child);
+  }
   const nodes = doc.nodes.filter((n) => ids.has(n.id));
   if (!nodes.length) return null;
   const matched = new Set(nodes.map((n) => n.id));
@@ -580,43 +612,6 @@ export function hasCanvasSelectionToolbar(
   return Boolean(single && !editing);
 }
 
-export type BatchShotPlan = {
-  videoIds: string[];
-  addedIds: string[];
-  nextShots: string[];
-  allInShots: boolean;
-};
-
-export function resolveBatchShots(
-  nodes: readonly Pick<CanvasNode, "id" | "type">[],
-  selectedIds: readonly string[],
-  existingShots: readonly string[] = [],
-): BatchShotPlan {
-  const selectedSet = new Set(selectedIds);
-  const videoIds: string[] = [];
-  const seenVideos = new Set<string>();
-  for (const node of nodes) {
-    if (
-      node.type === "video" &&
-      selectedSet.has(node.id) &&
-      !seenVideos.has(node.id)
-    ) {
-      seenVideos.add(node.id);
-      videoIds.push(node.id);
-    }
-  }
-  const inShots = new Set(existingShots);
-  const addedIds = videoIds.filter((id) => !inShots.has(id));
-  return {
-    videoIds,
-    addedIds,
-    nextShots: addedIds.length
-      ? [...existingShots, ...addedIds]
-      : [...existingShots],
-    allInShots: videoIds.length > 0 && addedIds.length === 0,
-  };
-}
-
 export function videoModelAcceptsSingleFirstFrame(
   studio: Pick<Studio, "video_models" | "model_catalog" | "model_forms">,
   modelId: string,
@@ -721,7 +716,6 @@ export type NextShotContinuation = {
   model: string;
   label: string;
   switched: boolean;
-  shotTitle: string;
   previewHint: string;
   previewButtonLabel: string;
 };
@@ -746,9 +740,6 @@ export function resolveNextShotContinuation(
     model,
     label,
     switched,
-    shotTitle: switched
-      ? `抽取尾帧并用 ${label} 续接下一镜`
-      : `抽取尾帧续接下一镜（${label}）`,
     previewHint: `，或设为 ${label} 下一镜头的首帧。`,
     previewButtonLabel: switched
       ? `用作 ${label} 下一镜头首帧`
@@ -815,29 +806,6 @@ export function resolveOptionMenuFloatingRect(input: {
     width,
     maxHeight,
   };
-}
-
-export function reconcileCanvasRightDocks(input: {
-  prevWindowWidth: number;
-  windowWidth: number;
-  viewMode: "canvas" | "split" | "list";
-  agentDock: boolean;
-  prevAgentDockedWidth: number;
-  agentDockedWidth: number;
-}): { closeAgentDock: boolean; switchSplitToCanvas: boolean } {
-  if (
-    input.windowWidth <= 1100 &&
-    input.viewMode !== "canvas" &&
-    input.agentDock
-  ) {
-    if (input.prevWindowWidth > 1100) {
-      return { closeAgentDock: true, switchSplitToCanvas: false };
-    }
-    if (input.prevAgentDockedWidth === 0 && input.agentDockedWidth > 0) {
-      return { closeAgentDock: false, switchSplitToCanvas: true };
-    }
-  }
-  return { closeAgentDock: false, switchSplitToCanvas: false };
 }
 
 export function resolveCanvasWorkspaceTop(input: {

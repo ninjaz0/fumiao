@@ -181,14 +181,14 @@ test("executeChatTool 阻止跨绑定画布与跨工作区画布读写绕过", a
   );
   assert.equal(crossWsRead.ok, false);
   assert.equal(crossWsRead.status, 403);
-  assert.match(crossWsRead.error, /不属于当前对话所在工作区/);
+  assert.match(crossWsRead.error, /仅允许操作绑定的画布/);
 
   const crossWsPropose = JSON.parse(
     await executeChatTool(
       store,
       turnRow.id,
       lease,
-      { ...baseTool, builtin: "propose_canvas_changes" },
+      { ...baseTool, builtin: "edit_canvas" },
       call,
       {
         project_id: canvasB.id,
@@ -202,7 +202,7 @@ test("executeChatTool 阻止跨绑定画布与跨工作区画布读写绕过", a
   );
   assert.equal(crossWsPropose.ok, false);
   assert.equal(crossWsPropose.status, 403);
-  assert.match(crossWsPropose.error, /不属于当前对话所在工作区/);
+  assert.match(crossWsPropose.error, /仅允许操作绑定的画布/);
 });
 
 test("内置模型连接默认支持并发执行，且超过 4 小时未拿到成片的重试转为人工核查", async (t) => {

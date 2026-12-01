@@ -42,6 +42,19 @@ const resources: CanvasValidationResources = {
     return false;
   },
 };
+test("only video nodes persist an optional animated poster flag", () => {
+  const parse = (type: string, fields = {}) => parseCanvasDocument({ nodes: [node("source", type, fields)] }).nodes[0];
+  assert.equal(Object.hasOwn(parse("video"), "animated_poster"), false);
+  assert.equal(parse("video", { animated_poster: true }).animated_poster, true);
+  assert.equal(parse("video", { animated_poster: false }).animated_poster, false);
+  assert.throws(() => parse("video", { animated_poster: "true" }), { status: 422 });
+  assert.throws(() => parse("image", { animated_poster: true }), { status: 422 });
+  assert.equal(parse("video", { animated_poster: true, poster_ratio: 420 / 320 }).poster_ratio, 420 / 320);
+  for (const value of [0, -1, Infinity, true, "1"]) {
+    assert.throws(() => parse("video", { animated_poster: true, poster_ratio: value }), { status: 422 });
+  }
+  assert.throws(() => parse("video", { animated_poster: false, poster_ratio: 1 }), { status: 422 });
+});
 test("Canvas parser preserves null-vs-empty shots, Unicode, literal booleans and rejects prototype-shaped extras", () => {
   assert.deepEqual(parseCanvasDocument({}), {
     schemaVersion: 1,
@@ -99,6 +112,30 @@ test("Canvas parser preserves null-vs-empty shots, Unicode, literal booleans and
   ])
     assert.throws(() => parseCanvasDocument({ nodes: [bad] }), ValidationError);
 });
+test("ordinary canvas saves omit empty workbench fields and keep applied settings", () => {
+  const reference = "b".repeat(32);
+  const { document } = parseCanvasSave({
+    expected_revision: 1,
+    title: "旧画布",
+    document: {
+      nodes: [
+        node("original", "text", { text: "旧节点" }),
+        node("cleared", "image", { tags: [], reference_order: [] }),
+        node("features", "video", { tags: ["blue", "mint"], reference_order: [reference] }),
+        node("stack", "group", { stack_collapsed: false }),
+      ],
+    },
+  });
+  const [original, cleared, features, stack] = parseCanvasDocument(document).nodes;
+  for (const n of [original, cleared]) {
+    assert.equal(Object.hasOwn(n, "tags"), false);
+    assert.equal(Object.hasOwn(n, "reference_order"), false);
+  }
+  assert.deepEqual(features.tags, ["blue", "mint"]);
+  assert.deepEqual(features.reference_order, [reference]);
+  assert.equal(stack.stack_collapsed, false);
+});
+
 test("Graph checks preserve the source precedence, DAG sharing and nine-image limit", async () => {
   resourceCalls.length = 0;
   const validate = (nodes: any[], edges: any[] = [], shots?: string[]) =>
@@ -321,4 +358,26 @@ test("Partial canvas model catalog allows manual sticky/text/blank nodes while p
     ),
     { status: 404, message: "内容不存在或无权访问" },
   );
+});
+
+test("workbench edits validate before saving and authorize every layer, clip and panorama in the project workspace", async () => {
+  const {emptyStage}=await import("@fumiao/web-compat/canvas-workbench.js");
+  const imageKey="a".repeat(32),audioKey="b".repeat(32);
+  const clip={id:"clip",name:"声音",kind:"audio",media:audioKey,start:0,duration:3,volume:1,x:0,y:0,scale:1,opacity:1,hidden:false};
+  const stage={...emptyStage(),panorama:imageKey};
+  const document=parseCanvasDocument({nodes:[node("d","image",{workbench:{kind:"director",scene:stage}}),
+    node("t","video",{workbench:{kind:"timeline",ratio:"16:9",items:[clip]}}),node("a","audio",{media_id:audioKey})]});
+  const visited:string[]=[];
+  const lookup:CanvasValidationResources={...resources,async media(key){return {
+    kind:key===audioKey?"ref_audio":"ref",mime:key===audioKey?"audio/wav":"image/jpeg",async authorize(){visited.push(key)}};
+  }};
+  await validateCanvasDocument(document,models,lookup);
+  assert.deepEqual(visited,[imageKey,audioKey,audioKey]);
+  const director=parseCanvasDocument({nodes:[node("d","image",{media_id:imageKey,workbench:{kind:"director",scene:stage,rehearsal:stage,takes:[{media:imageKey,name:"取景图",kind:"image"}]}})]});
+  assert.deepEqual(await validateCanvasDocument(director,models,lookup),[{node:"d",media:imageKey}]);
+
+  await assert.rejects(validateCanvasDocument(document,models,{...lookup,async media(){return {kind:"ref",mime:"image/jpeg",async authorize(){throw new DomainError(404,"无权访问")}}}}),{status:404});
+  assert.throws(()=>parseCanvasDocument({nodes:[node("bad","text",{workbench:{kind:"director",scene:stage}})]}));
+  assert.throws(()=>parseCanvasDocument({nodes:[node("bad","image",{workbench:{kind:"layers",ratio:"16:9",items:[clip]}})]}));
+  assert.throws(()=>parseCanvasDocument({nodes:[node("bad","image",{workbench:{kind:"director",scene:{...stage,lens:10000}}})]}));
 });

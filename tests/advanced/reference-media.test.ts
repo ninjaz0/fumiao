@@ -154,6 +154,27 @@ test("real H3 conversion normalizes streams without metadata and rejects wrong o
   }
 });
 
+test("canvas video import preserves display geometry when normalizing anamorphic input", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "fumiao-canvas-aspect-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const input = join(directory, "source.mp4");
+  execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x576:rate=25:duration=2",
+    "-vf", "setsar=16/15", "-threads", "2", "-c:v", "libx264", input,
+  ]);
+  const output = join(directory, "canvas.mp4");
+  const saved = await normalizeReference(input, output, "video", signal(), mediaCommand, "canvas");
+  assert.deepEqual([saved.w, saved.h, saved.fps], [768, 576, 25]);
+  const stream = JSON.parse(execFileSync("ffprobe", [
+    "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=sample_aspect_ratio,display_aspect_ratio",
+    "-of", "json", output,
+  ], { encoding: "utf8" })).streams[0];
+  assert.equal(stream.sample_aspect_ratio, "1:1");
+  assert.equal(stream.display_aspect_ratio, "4:3");
+  const reference = await normalizeReference(input, join(directory, "reference.mp4"), "video", signal());
+  assert.deepEqual([reference.w, reference.h, reference.fps], [720, 576, 24]);
+});
+
 test("reference slots bound concurrency, cancel queued work and wait for active cancellation cleanup", async () => {
   const entered = deferred(),
     release = deferred(),

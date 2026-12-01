@@ -191,7 +191,15 @@ export class QueueHealthPoller {
         c.revision,
       ],
     );
-    return Boolean(updated);
+    if (updated && health.ready) {
+      await this.p.db.query(
+        `UPDATE outbox o SET available_at=now() FROM jobs j
+         WHERE o.job_id=j.id AND j.connection_id=$1 AND j.state='queued' AND o.available_at>now()`,
+        [id],
+      );
+      return true;
+    }
+    return false;
   }
   async refreshEnabled(): Promise<boolean> {
     const hasPackages = await hasStudioPackages(this.p.db);

@@ -1,3 +1,5 @@
+import { referenceImagePixelLimit } from "./limits.js";
+
 /** Pillow-compatible Lanczos sampling and centered fit. Algorithm reference:
  * Pillow 13.0.0 libImaging/Resample.c and ImageOps.fit (see ../PILLOW-LICENSE).
  * Keeping the coefficient precision and pass order preserves the original crop. */
@@ -137,7 +139,7 @@ export function avatarFit(source: Pixels) {
   return resize(rgb(source), 256, 256, [left, top, left + size, top + size]);
 }
 export function referenceSize(width: number, height: number) {
-  const factor = Math.sqrt(32_000_000 / (width * height)),
+  const factor = Math.sqrt(referenceImagePixelLimit / (width * height)),
     x = Math.max(1, Math.floor(width * factor)),
     y = Math.max(1, Math.floor(height * factor)),
     aspect = width / height;

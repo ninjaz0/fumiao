@@ -1,6 +1,6 @@
 import { creditUnits, formatCredits } from "@fumiao/platform/credit-amount.js";
 import { randomUUID } from "node:crypto";
-import { directorBatchUnclaimed, directorTargetKey, type DirectorBatchSelection, type DirectorTarget } from "@fumiao/web-compat/director.js";
+import { directorBatchUnclaimed, directorTargetKey, keepsDirectorMedia, type DirectorBatchSelection, type DirectorTarget } from "@fumiao/web-compat/director.js";
 import { canvasShotOrder, tailParentNode } from "@fumiao/plugin-sdk/canvas-ports.js";
 import type { Platform } from "@fumiao/platform/platform.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
@@ -24,6 +24,7 @@ import {
   parseCanvasDocument,
 } from "./canvas-draft.js";
 import {
+  canvasBatchItemUid,
   canvasBatchRequestHash,
   directorDraft,
   directorLinkNode,
@@ -44,8 +45,12 @@ import {
 import { resolveDialogueInput } from "./dialogue.js";
 import {
   canvasNarrationInput,
+  canvasRawPrompt,
+  canvasTailReferences,
   canvasVisualPayload,
+  canvasWithTailFrame,
   directorRenderedVoice,
+  resolveCanvasSources,
   resolveCanvasVisualBase,
   resolveDirectorInput,
 } from "./director-inputs.js";
@@ -67,6 +72,7 @@ type Run = {
   route_revision?: string;
   price_revision_id?: string;
   max_charge?: string;
+  expected_refs?: string[];
   uid: string;
   expected_revision: number | bigint;
   price_revision: number | bigint | null;
@@ -76,6 +82,7 @@ type BatchRunResponse = {
   skipped: { node: string; stage: PrecheckStage; reason: string; line_id?: string }[];
   total_credits: number;
   exact_total_credits?: string;
+  revision?: number;
 };
 export class OriginalCanvasRuns {
   readonly canvases: OriginalCanvases;
@@ -97,7 +104,7 @@ export class OriginalCanvasRuns {
           const p = await this.canvases.project(sql, user, project);
           const links = (
             await sql.query(
-              `SELECT l.id::text,l.node,l.inputs,j.public_id AS job,
+              `SELECT l.id::text,l.node,l.inputs,l.fallback_media_id,j.public_id AS job,
                 j.original_view->'audio_settings' AS audio_settings, j.input->'params' AS prepared_audio
                 FROM canvas_job_links l JOIN jobs j ON j.id=l.job_id
           WHERE l.project_id=$1 AND j.deleted_at IS NULL ORDER BY l.id DESC`,
@@ -170,6 +177,7 @@ export class OriginalCanvasRuns {
                 ...(Object.keys(voice).length ? { audio_settings: voice } : {}),
                 link_id: parseCanvasRunJson(l.id),
                 canvas_node: l.node,
+                ...(l.fallback_media_id ? { fallback_media_id: l.fallback_media_id } : {}),
                 inputs,
                 batch: byJob.get(j.id) ?? null,
                 model_label: bindings.rules.get(j.model)?.showModelLabel
@@ -215,6 +223,7 @@ export class OriginalCanvasRuns {
     uid: string,
     job: number,
     inputs: unknown,
+    fallbackMedia: string | null = null,
   ) {
     const row = await one(
       sql,
@@ -223,7 +232,7 @@ export class OriginalCanvasRuns {
     );
     requireValue(row, 409, "这次提交已处理，请刷新画布");
     await sql.query(
-      "INSERT INTO canvas_job_links(project_id,node,job_id,owner_id,uid,inputs,created) VALUES($1,$2,$3,$4,$5,$6,$7)",
+      "INSERT INTO canvas_job_links(project_id,node,job_id,owner_id,uid,inputs,created,fallback_media_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
       [
         p.id,
         node,
@@ -232,6 +241,7 @@ export class OriginalCanvasRuns {
         uid,
         canvasBytes(JSON.stringify(inputs)),
         Math.floor(this.clock()),
+        fallbackMedia,
       ],
     );
     const hasJobProjects = await one(
@@ -251,8 +261,7 @@ export class OriginalCanvasRuns {
     user: OriginalActor,
     nid: string,
     body: Run,
-    allowBusy = false,
-    seedOffset = 0,
+    { allowBusy = false, seedOffset = 0, retainBatchMedia = false } = {},
   ) {
     const old = await this.previous(sql, user, body.uid);
     if (old) {
@@ -267,9 +276,9 @@ export class OriginalCanvasRuns {
     const doc = parseCanvasDocument(canvasDocumentJson(p.document));
     const node = doc.nodes.find((item) => item.id === nid);
     requireValue(
-      node && (node.type === "image" || node.type === "video"),
+      node && !node.workbench && (node.type === "image" || node.type === "video" || node.type === "audio"),
       400,
-      "请选择图片或视频节点",
+      "请选择可生成的媒体节点",
     );
     if (user.tokenId || user.agentAction) {
       await enforceAgentPolicyInTx(sql, String(p.workspace_id), {
@@ -284,23 +293,38 @@ export class OriginalCanvasRuns {
       409,
       "这个节点还有生成任务，请等待完成",
     );
-    const params = node.params;
-    const base = await resolveCanvasVisualBase(sql, p.id, doc, node);
-    let { refs, native } = base;
-    const { builtin, rule } = base;
+    if (node.type === "audio") {
+      requireValue(!allowBusy && !seedOffset, 400, "音频节点只支持单次生成");
+      const catalog = await new StudioCatalog(this.p.db).catalog(sql);
+      requireValue(catalog[node.params.model]?.kind === "audio", 400, "请选择已启用的音频模型");
+      const sources = await resolveCanvasSources(sql, p.id, doc, nid);
+      const text = sources.flatMap(({ kind, value }) => kind === "text" && value ? [value] : []);
+      const prompt = canvasRawPrompt(text, node);
+      const draft = parseDraft("audio", {
+        uid: uuid5(namespaceUrl, `fumiao:canvas:${p.public_id}:${nid}:${body.uid}`),
+        model: node.params.model, prompt, instruction: node.narration_instruction,
+        ...(node.extra_params && {params: node.extra_params}), price_revision: body.price_revision,
+      }, catalog);
+      if (body.max_charge !== undefined) draft.max_charge = body.max_charge;
+      const result = await this.generation.submitOn(sql,user,draft,String(p.workspace_number),body.price_revision,{
+        projectId:String(p.id),nodeId:nid,executionKey:`canvas-run:${p.id}:${nid}:${body.uid}`,
+        expectedRefs: body.expected_refs,
+      });
+      await this.link(sql,p,user,nid,body.uid,result.id,{revision:p.revision,prompt,model:node.params.model,instruction:node.narration_instruction});
+      return result;
+    }
+    let base = await resolveCanvasVisualBase(sql, p.id, doc, node);
+    const { builtin } = base;
     // F028: Automatic tail-frame chain discovery for video shots marked `tail_inherited: true`.
     // Never touches shots where `tail_inherited` is falsy (preserves explicit first frames).
     let pendingTailParentJobId: string | null = null;
     if (node.type === "video" && node.tail_inherited) {
       const prevNodeId = tailParentNode(doc, nid);
       if (prevNodeId) {
-        const frameRefs = node.generation_mode === "first_last_frame"
-          ? [params.h3?.first_frame, params.h3?.last_frame].filter((id): id is string => Boolean(id))
-          : node.generation_mode === "omni_ref" ? params.h3_refs : [];
-        const tail = await readCanvasTail(sql, p.id, p.workspace_id, prevNodeId, [...refs, ...frameRefs], node.asset_packs.map(pack => pack.id));
+        const tail = await readCanvasTail(sql, p.id, p.workspace_id, prevNodeId, canvasTailReferences(node, base.refs), node.asset_packs.map(pack => pack.id));
         if (tail?.state === "pending") {
           pendingTailParentJobId = tail.job;
-        } else if (tail?.state === "completed" && !native?.first_frame) {
+        } else if (tail?.state === "completed" && !base.native?.first_frame) {
           let frame = tail.frame;
           if (!frame) {
             try {
@@ -310,16 +334,12 @@ export class OriginalCanvasRuns {
               // Legacy plugins can generate without an optional inherited frame.
             }
           }
-          if (frame && rule?.nativeH3) {
-            native = { ...(native ?? {last_frame:null, video_audio:[]}), mode:"frames", first_frame:frame };
-          } else if (frame && !refs.includes(frame)) {
-            refs = [frame, ...refs];
-          }
+          if (frame) base = canvasWithTailFrame(base, frame);
         }
       }
     }
 
-    const payload = canvasVisualPayload(node, { ...base, refs, native }, seedOffset);
+    const payload = canvasVisualPayload(node, base, seedOffset);
     const draft = parseDraft(
       node.type,
       {
@@ -332,6 +352,9 @@ export class OriginalCanvasRuns {
       },
       await new StudioCatalog(this.p.db).catalog(sql),
     );
+    const fallbackMedia = retainBatchMedia && !node.use_media && !node.active_job && !keepsDirectorMedia(doc, node)
+      ? await this.canvases.mediaForNode(sql, p.id, node)
+      : null;
     const result = await this.generation.submitOn(
       sql,
       user,
@@ -343,6 +366,8 @@ export class OriginalCanvasRuns {
         nodeId: nid,
         executionKey: `canvas-run:${p.id}:${nid}:${body.uid}`,
         tailParentJobId: pendingTailParentJobId,
+        canvasImageSize: node.output_size,
+        expectedRefs: body.expected_refs,
       },
     ).catch((error: unknown) => {
       if (builtin && error instanceof DomainError && error.status === 400)
@@ -356,7 +381,7 @@ export class OriginalCanvasRuns {
       sources: base.sources,
       params: node.params,
       asset_packs: node.asset_packs,
-    });
+    }, fallbackMedia);
     if (pendingTailParentJobId && (await hasTailChainTable(sql))) {
       const childRow = await one(
         sql,
@@ -376,17 +401,77 @@ export class OriginalCanvasRuns {
     }
     return result;
   }
+  private async prewarmNodeH3References(
+    user: OriginalActor,
+    projectKey: string,
+    nodeId: string,
+    body: Pick<Run, "uid" | "expected_revision">,
+  ) {
+    const snapshot = await this.p.db.transaction(async (sql) => {
+      const p = await this.canvases.project(sql, user, projectKey);
+      if (p.revision !== body.expected_revision) return null;
+      const old = await this.previous(sql, user, body.uid);
+      if (old) return null;
+      const doc = parseCanvasDocument(canvasDocumentJson(p.document));
+      const node = doc.nodes.find((item) => item.id === nodeId);
+      if (!node || node.type !== "video" || node.workbench) return null;
+      if (user.tokenId || user.agentAction) {
+        try {
+          await enforceAgentPolicyInTx(sql, String(p.workspace_id), {
+            projectId: String(p.id),
+            nodeId,
+            executionKey: `canvas-run:${p.id}:${nodeId}:${body.uid}`,
+            approvedProposalId: user.agentAction?.approvedProposalId ?? null,
+          });
+        } catch {
+          return null;
+        }
+      }
+      try {
+        const base = await resolveCanvasVisualBase(sql, p.id, doc, node);
+        const payload = canvasVisualPayload(node, base);
+        if (!("h3" in payload) || payload.h3?.mode !== "reference") return null;
+        return {
+          workspaceNumber: String(p.workspace_number),
+          model: payload.model,
+          prompt: payload.prompt,
+          seconds: payload.seconds,
+          refs: payload.refs,
+          asset_packs: payload.asset_packs,
+          h3: payload.h3,
+        };
+      } catch {
+        return null;
+      }
+    });
+    if (!snapshot) return;
+    await this.generation.prewarmH3DerivedVideos(
+      user,
+      {
+        kind: "video",
+        model: snapshot.model,
+        prompt: snapshot.prompt,
+        seconds: snapshot.seconds,
+        refs: snapshot.refs,
+        asset_packs: snapshot.asset_packs,
+        h3: snapshot.h3,
+      },
+      snapshot.workspaceNumber,
+    );
+  }
   async generate(
     user: OriginalActor,
     project: string,
     node: string,
     value: unknown,
+    { retainBatchMedia = false } = {},
   ) {
     const body = parseBody(value, canvasRunFields, true) as Run;
+    await this.prewarmNodeH3References(user, project, node, body);
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
       await this.ownerLock(sql, user);
-      return this.createOn(sql, p, user, node, body);
+      return this.createOn(sql, p, user, node, body, { retainBatchMedia });
     });
   }
   async candidates(
@@ -398,6 +483,7 @@ export class OriginalCanvasRuns {
     const body = parseBody(value, canvasCandidatesFields, true) as Run & {
       count: 1 | 2;
     };
+    await this.prewarmNodeH3References(user, project, node, body);
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
       await this.ownerLock(sql, user);
@@ -430,8 +516,7 @@ export class OriginalCanvasRuns {
               user,
               node,
               { ...body, uid: uuid5(body.uid, `candidate:${index}`) },
-              index > 0,
-              index,
+              { allowBusy: index > 0, seedOffset: index },
             )
           ).id,
         );
@@ -868,7 +953,7 @@ export class OriginalCanvasRuns {
     const unclaimed = (message: string) => director ? directorBatchUnclaimed + message : message;
     const claimId = randomUUID();
     const itemUid = (node: string, stage: PrecheckStage) =>
-      uuid5(body.uid, `batch:${projectKey}:${node}:${stage}`);
+      canvasBatchItemUid(body.uid, projectKey, node, stage);
     const ensureClaim = (row: unknown) =>
       requireValue(
         row,
@@ -1219,6 +1304,12 @@ export class OriginalCanvasRuns {
         const key = directorTargetKey(target);
         const item = allowed?.has(key) ? checked[key] : undefined;
         try {
+          if (target.stage === "video" && item) {
+            await this.prewarmNodeH3References(user, projectKey, node, {
+              uid: uuid5(body.uid, `director:${init.projectUuid}:${key}`),
+              expected_revision: body.expected_revision,
+            });
+          }
           const result = await this.p.db.transaction(async (sql) => {
             await refreshClaim(sql);
             return this.submitDirectorItem(sql, user, projectKey, body, director, target, item);
@@ -1392,7 +1483,7 @@ export class OriginalCanvasRuns {
               price_revision: body.price_revision,
               ...nativeQuotes[node.id + ":" + stage],
               uid,
-            });
+            }, { retainBatchMedia: true });
             submitted.push({ node: node.id, stage, job_id: res.id });
           } else if (stage === "narration") {
             if (!pythonStrip(node.narration_text)) {
@@ -1461,12 +1552,19 @@ export class OriginalCanvasRuns {
       total_credits: Number(totalCredits),
       exact_total_credits: totalCredits,
     };
-    if (resume) {
+    const acceptedMedia = new Map(submitted.flatMap(({ node, stage, job_id }) =>
+      stage === "image" || stage === "video" ? [[node, job_id] as const] : [],
+    ));
+    if (resume || acceptedMedia.size) {
       return this.p.db.transaction(async (sql) => {
         const project = await this.canvases.project(sql, user, projectKey, true);
-        return project.revision === effectiveExpectedRevision
-          ? complete(sql, init.projectUuid, response)
-          : recoverEditedBatch(sql, init.projectUuid, allowedKeys);
+        if (project.revision === effectiveExpectedRevision && acceptedMedia.size) {
+          const revision = await this.canvases.followBatchMediaLocked(sql, user, project, acceptedMedia);
+          if (revision !== undefined) response.revision = revision;
+        } else if (resume && project.revision !== effectiveExpectedRevision) {
+          return recoverEditedBatch(sql, init.projectUuid, allowedKeys);
+        }
+        return init.hasRunsTable ? complete(sql, init.projectUuid, response) : response;
       });
     }
     return init.hasRunsTable ? complete(this.p.db, init.projectUuid, response) : response;

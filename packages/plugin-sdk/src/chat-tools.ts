@@ -107,7 +107,7 @@ export type ToolCall = {
 
 export const toolFragmentSchema = z
   .object({
-    index: z.number().int().min(0).max(7),
+    index: z.number().int().min(0).max(63),
     id: z.string().max(128).optional(),
     type: z.literal("function").optional(),
     function: z

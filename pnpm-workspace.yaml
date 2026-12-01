@@ -17,6 +17,7 @@ publicHoistPattern:
   - '*'
 # One version per third-party dependency for the whole workspace.
 catalog:
+  '@mediapipe/tasks-vision': '0.10.32'
   '@aws-sdk/client-s3': ^3.0.0
   '@aws-sdk/s3-request-presigner': ^3.0.0
   '@electric-sql/pglite': ^0.3.0
@@ -25,11 +26,14 @@ catalog:
   '@nestjs/platform-express': ^11.1.0
   '@phenomen/libavif-wasm': '1.4.203'
   '@playwright/test': ^1.65.1
+  '@tesseract.js-data/chi_sim': '1.0.0'
+  '@tesseract.js-data/eng': '1.0.0'
   '@types/express': ^5.0.0
   '@types/node': ^24.0.0
   '@types/pg': ^8.15.0
   '@types/react-dom': ^19.2.0
   '@types/react': ^19.2.0
+  '@types/three': '0.187.0'
   '@xyflow/react': ^12.9.3
   ajv: ^8.17.1
   bullmq: ^5.0.0
@@ -51,7 +55,10 @@ catalog:
   rxjs: ^7.8.2
   sharp: ^0.35.5
   stream-json: '3.9.0'
+  tesseract.js: '7.0.0'
+  tesseract.js-core: '7.0.0'
   tsx: ^4.20.0
+  three: '0.187.0'
   typescript-eslint: '8.72.2'
   typescript: ^5.9.0
   zod: ^4.0.0

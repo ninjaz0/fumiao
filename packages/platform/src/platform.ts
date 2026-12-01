@@ -921,8 +921,16 @@ export class Platform {
         400,
         "模型参数无效",
       );
+      const packAuthorizedAssetIds = new Set(expanded?.packAssetIds ?? []);
       if (model.plugin_manifest.inputPreparation) {
-        const prepared = await prepareSubmission(this, sql, model, input, wid);
+        const prepared = await prepareSubmission(
+          this,
+          sql,
+          model,
+          input,
+          wid,
+          packAuthorizedAssetIds,
+        );
         input = { ...input, ...prepared };
       } else {
         requireValue(
@@ -940,8 +948,8 @@ export class Platform {
         for (const id of input.references) {
           const asset = await one(
             sql,
-            "SELECT id,mime FROM assets WHERE id=$1 AND workspace_id=$2 AND state='ready' FOR KEY SHARE",
-            [id, wid],
+            "SELECT id,mime FROM assets WHERE id=$1 AND (workspace_id=$2 OR id=ANY($3::uuid[])) AND state='ready' FOR KEY SHARE",
+            [id, wid, [...packAuthorizedAssetIds]],
           );
           requireValue(asset, 404, "参考素材不可访问");
           requireValue(
