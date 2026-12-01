@@ -1,4 +1,5 @@
 import { imageCapabilities, imageFormats } from "./image-formats.js";
+import { completionModels } from "@fumiao/plugin-sdk/chat.js";
 import { videoCapabilities } from "./video-parameters.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -25,6 +26,7 @@ import { PluginRegistry } from "../plugins.js";
 import {
   chatCredentialDonor,
   ChatProviders,
+  legacyOpenAIGrant,
   type ChatConnection,
 } from "../chat-providers.js";
 import type { Platform } from "../platform.js";
@@ -299,8 +301,7 @@ async function borrowedKey(
   requireValue(
     source?.provider === "openai" &&
       !source.apiKey &&
-      provider?.models?.length === 1 &&
-      provider.models[0] === "gpt-4.1" &&
+      Array.isArray(provider?.models) && legacyOpenAIGrant(provider) &&
       provider.defaultConfig.baseUrl === "https://api.openai.com/v1/" &&
       (row.manifest.chat.sandbox ||
         (provider.credentialFallback?.model === "gpt-image-2.6-sunburst" &&
@@ -345,6 +346,7 @@ function reusable(source: ChatConnection) {
     source.plugin.manifest.id === "compatible-chat" &&
     source.row &&
     source.configured &&
+    completionModels(source.provider).length > 0 &&
     (!source.borrowedFrom ||
       (source.provider.id === "openai" &&
         source.provider.models.length === 1 &&
@@ -370,7 +372,7 @@ export async function reusableConnections(sql: Sql, p: Platform) {
     base_url: String(
       source.config.baseUrl || source.provider.defaultConfig.baseUrl,
     ).replace(/\/+$/, ""),
-    models: source.provider.models,
+    models: completionModels(source.provider),
     borrowed: !!source.borrowedFrom,
   }));
 }
@@ -591,7 +593,8 @@ export class ModelAccessConnections {
         api_key: source.borrowedFrom ? "" : key,
         default_video_protocol: null,
       };
-      const scope = chatScope(source.provider.models);
+      const models = completionModels(source.provider);
+      const scope = chatScope(models);
       if (source.borrowedFrom) {
         config.borrowed = {
           donor: source.borrowedFrom,
@@ -608,7 +611,7 @@ export class ModelAccessConnections {
       await writeRevision(sql, this.vault, id, 1, config, scope);
       const snapshots = await originalModelSnapshots(
         sql,
-        source.provider.models,
+        models,
         source.plugin.manifest.id,
       );
       await sql.query(

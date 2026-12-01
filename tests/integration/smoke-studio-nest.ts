@@ -50,14 +50,12 @@ import {
 } from "./studio-nest-restore.js";
 import { mediaProviderFixture } from "./studio-nest-restore-media.js";
 import { auditRoutes } from "./studio-nest-routes.js";
-import { verifyDirectorDesk } from "./studio-director-desk.js";
 import { verifyRemoteProvider } from "./studio-remote-provider.js";
 import { verifyStudioReplicas } from "./studio-nest-replicas.js";
 
 const host = "127.0.0.1";
 const restoring = process.argv.includes("--restore");
 const https = process.argv.includes("--https");
-const directorDesk = process.argv.includes("--director-desk");
 const remoteProvider = process.argv.includes("--remote-provider");
 const replicas = process.argv.includes("--replicas");
 const useS3 = restoring || replicas || process.argv.includes("--s3");
@@ -351,6 +349,80 @@ async function startSeaweed(ports: number[], cwd: string) {
   };
 }
 
+const lighthousePrompt = "海面上的灯塔，缓慢推进";
+function canvasAssistantReply(body: {
+  messages: { role: string; content: string }[];
+}) {
+  const userIndex = body.messages.map((message) => message.role).lastIndexOf("user");
+  const message = body.messages[userIndex]?.content ?? "";
+  const renameTwice = message.includes("先把画布改名为海湾片场，再改名为海岸片场");
+  const rename = renameTwice || message.includes("把画布改名为海岸片场");
+  if (!rename && !message.includes("给当前画布加一个灯塔镜头并生成视频"))
+    return;
+  const results = body.messages
+    .slice(userIndex + 1)
+    .filter((message) => message.role === "tool");
+  const last = results.length ? JSON.parse(results.at(-1)!.content) : null;
+  function call(name: string, args: Record<string, unknown>) {
+    return {
+      delta: {
+        tool_calls: [
+          {
+            index: 0,
+            id: "canvas_" + results.length,
+            type: "function",
+            function: { name, arguments: JSON.stringify(args) },
+          },
+        ],
+      },
+      finish_reason: "tool_calls",
+    };
+  }
+  let choice;
+  if (!last) {
+    choice = call("fm_read_canvas_graph", {});
+  } else if (!rename && results.length === 1) {
+    choice = call("fm_read_canvas_graph", {model_kind: "video"});
+  } else if (last.graph) {
+    const model = last.graph.models?.find((m: { id: string }) => m.id === "flow:veo-3.1-quality-4s-landscape");
+    if (!rename) assert.ok(model, "Veo must be discoverable on this workspace");
+    const operation = rename
+      ? { op: "set_canvas", title: renameTwice ? "海湾片场" : "海岸片场" }
+      : {
+          op: "add_node",
+          temp_id: "lighthouse",
+          type: "video",
+          title: "新灯塔镜头",
+          x: 120,
+          y: 160,
+          prompt: lighthousePrompt,
+          params: { model: model.id },
+        };
+    choice = call("fm_edit_canvas", {
+      base_revision: last.graph.revision,
+      operations_json: JSON.stringify([operation]),
+    });
+  } else if (renameTwice && last.ok && results.length === 2) {
+    choice = call("fm_edit_canvas", {
+      base_revision: last.revision,
+      operations_json: JSON.stringify([{ op: "set_canvas", title: "海岸片场" }]),
+    });
+  } else if (!rename && last.nodes?.lighthouse) {
+    choice = call("fm_generate_canvas_video", {
+      base_revision: last.revision,
+      node_id: last.nodes.lighthouse,
+    });
+  } else {
+    choice = {
+      delta: { content: rename ? "已修改画布名称。" : "已更新灯塔镜头。" },
+      finish_reason: "stop",
+    };
+  }
+  return (
+    "data: " + JSON.stringify({ choices: [choice] }) + "\n\ndata: [DONE]\n\n"
+  );
+}
+
 async function seed(platform: Platform) {
   const {
     rows: [admin],
@@ -381,7 +453,25 @@ async function seed(platform: Platform) {
       "adjust",
     );
   });
-  provider = await chatProviderFixture();
+  const verifyingAssistant = process.argv.includes("--canvas-assistant");
+  if (verifyingAssistant) {
+    mediaProvider = await mediaProviderFixture(lighthousePrompt);
+    mediaProvider.recover();
+    const video = await platform.createConnection(admin, {
+      name: "Loopback canvas video",
+      pluginId: flowText.manifest.id,
+      version: flowText.manifest.version,
+      config: mediaProvider.config("flow-saved"),
+    });
+    await platform.updateConnection(admin, video.id, {
+      revision: 1,
+      enabled: true,
+      concurrency: 1,
+    });
+  }
+  provider = await chatProviderFixture(
+    verifyingAssistant ? canvasAssistantReply : undefined,
+  );
   provider.setWire("stream", {
     raw: [
       'data: {"choices":[{"delta":{"content":"隔离验收回复"}}]}',
@@ -757,8 +847,8 @@ async function startData(
       "-p",
       String(dbPort),
       "-k",
-      // A short socket path also works on macOS, where sockaddr is 104 bytes.
-      directory,
+      // macOS sockaddr_un caps socket paths at 103 bytes; TCP loopback needs no Unix socket when TMPDIR is long.
+      directory.length <= 80 ? directory : "",
     ]);
   const startRedis = () =>
     launch(process.env.REDIS_SERVER || "redis-server", [
@@ -848,7 +938,6 @@ async function start() {
   if (
     !https &&
     !remoteProvider &&
-    !directorDesk &&
     !replicas &&
     !process.argv.includes("--serve")
   )
@@ -976,10 +1065,6 @@ async function start() {
       profileEnv.REDIS_URL,
       s3,
     );
-    return;
-  }
-  if (directorDesk) {
-    await verifyDirectorDesk(p, webOrigin, user);
     return;
   }
   if (remoteProvider) {

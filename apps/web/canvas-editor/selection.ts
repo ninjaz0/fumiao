@@ -1,0 +1,191 @@
+import { detachScriptShotClaim } from "./script-fusion";
+import {
+  resolveNode,
+  type CanvasClipboard,
+  type CanvasNode,
+  type Job,
+} from "./types";
+
+type Point = { x: number; y: number };
+export const layouts = {
+  grid: "宫格布局",
+  row: "水平排列",
+  column: "垂直排列",
+  left: "左对齐",
+  center: "水平居中",
+  right: "右对齐",
+  top: "顶对齐",
+  middle: "垂直居中",
+  bottom: "底对齐",
+  across: "水平等距分布",
+  down: "垂直等距分布",
+} as const;
+export type Layout = keyof typeof layouts;
+
+export function collapsedStackOwners(nodes: CanvasNode[]) {
+  const result = new Map<string, string>();
+  if (!nodes.some((n) => n.type === "group" && n.stack_collapsed))
+    return result;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const n of nodes) {
+    let parent = n.parent_id;
+    const visited = new Set([n.id]);
+    while (parent && !visited.has(parent)) {
+      visited.add(parent);
+      const group = byId.get(parent);
+      if (group?.type !== "group") break;
+      if (group.stack_collapsed) result.set(n.id, group.id);
+      parent = group.parent_id;
+    }
+  }
+  return result;
+}
+
+export function boundsOf(nodes: CanvasNode[]) {
+  const x = Math.min(...nodes.map((n) => n.x));
+  const y = Math.min(...nodes.map((n) => n.y));
+  return {
+    x,
+    y,
+    width: Math.max(...nodes.map((n) => n.x + n.width)) - x,
+    height: Math.max(...nodes.map((n) => n.y + n.height)) - y,
+  };
+}
+
+/** Positions in the saved document are absolute, including group members. */
+export function moveNodes(
+  nodes: CanvasNode[],
+  positions: Map<string, Point>,
+  resized?: ReadonlySet<string>,
+) {
+  if (!positions.size) return nodes;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  return nodes.map((node) => {
+    let at: CanvasNode | undefined = node;
+    const visited = new Set<string>();
+    while (at && !visited.has(at.id)) {
+      const target = positions.get(at.id);
+      if (target && (at === node || !resized?.has(at.id))) {
+        const dx = target.x - at.x,
+          dy = target.y - at.y;
+        return dx || dy ? { ...node, x: node.x + dx, y: node.y + dy } : node;
+      }
+      visited.add(at.id);
+      at = at.parent_id ? byId.get(at.parent_id) : undefined;
+    }
+    return node;
+  });
+}
+
+export function layoutSelection(
+  nodes: CanvasNode[],
+  ids: string[],
+  layout: Layout,
+) {
+  const picked = new Set(ids);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const roots = nodes.filter((n) => {
+    if (!picked.has(n.id)) return false;
+    const seen = new Set([n.id]);
+    let parent = n.parent_id;
+    while (parent && !seen.has(parent)) {
+      if (picked.has(parent)) return false;
+      seen.add(parent);
+      parent = byId.get(parent)?.parent_id;
+    }
+    return true;
+  });
+  if (roots.length < 2) return nodes;
+  const bounds = boundsOf(roots);
+  const positions = new Map<string, Point>();
+  if (layout === "grid" || layout === "row" || layout === "column") {
+    const columns =
+      layout === "row"
+        ? roots.length
+        : layout === "column"
+          ? 1
+          : Math.ceil(Math.sqrt(roots.length));
+    const ordered = roots.sort((a, b) =>
+      layout === "row" ? a.x - b.x || a.y - b.y : a.y - b.y || a.x - b.x,
+    );
+    let y = bounds.y;
+    for (let i = 0; i < ordered.length; i += columns) {
+      const row = ordered.slice(i, i + columns);
+      let x = bounds.x;
+      for (const n of row) {
+        positions.set(n.id, { x, y });
+        x += n.width + 60;
+      }
+      y += Math.max(...row.map((n) => n.height)) + 80;
+    }
+  } else if (layout === "across" || layout === "down") {
+    if (roots.length < 3) return nodes;
+    const axis = layout === "across" ? "x" : "y";
+    const size = layout === "across" ? "width" : "height";
+    const ordered = roots.sort((a, b) => a[axis] - b[axis]);
+    const last = ordered[ordered.length - 1];
+    let cursor = ordered[0][axis];
+    const gap =
+      (last[axis] +
+        last[size] -
+        cursor -
+        ordered.reduce((sum, n) => sum + n[size], 0)) /
+      (ordered.length - 1);
+    for (const n of ordered) {
+      positions.set(n.id, { x: n.x, y: n.y, [axis]: cursor });
+      cursor += n[size] + gap;
+    }
+  } else {
+    for (const n of roots) {
+      let { x, y } = n;
+      if (layout === "left") x = bounds.x;
+      if (layout === "center") x = bounds.x + (bounds.width - n.width) / 2;
+      if (layout === "right") x = bounds.x + bounds.width - n.width;
+      if (layout === "top") y = bounds.y;
+      if (layout === "middle") y = bounds.y + (bounds.height - n.height) / 2;
+      if (layout === "bottom") y = bounds.y + bounds.height - n.height;
+      positions.set(n.id, { x, y });
+    }
+  }
+  return moveNodes(nodes, positions);
+}
+
+export function cloneSelection(
+  source: CanvasClipboard,
+  runs: Job[],
+  offset: Point,
+  portable = false,
+) {
+  const ids = new Map(source.nodes.map((n) => [n.id, crypto.randomUUID()]));
+  const nodes = source.nodes.map((node) => {
+    const n = detachScriptShotClaim(structuredClone(node));
+    const media = resolveNode(node, runs).media;
+    delete n.narration_job;
+    delete n.narration_pending;
+    if (portable) delete n.params.flow_source_job;
+    if (n.dialogue_lines)
+      n.dialogue_lines = n.dialogue_lines.map((line) => {
+        const { audio_job, audio_pending, audio_stale, ...copy } = line;
+        return copy;
+      });
+    return {
+      ...n,
+      id: ids.get(n.id)!,
+      x: n.x + offset.x,
+      y: n.y + offset.y,
+      parent_id: n.parent_id
+        ? (ids.get(n.parent_id) ?? (portable ? null : n.parent_id))
+        : null,
+      media_id: media,
+      active_job: null,
+      use_media: Boolean(media),
+    };
+  });
+  const edges = source.edges.map((e) => ({
+    ...e,
+    id: crypto.randomUUID(),
+    source: ids.get(e.source)!,
+    target: ids.get(e.target)!,
+  }));
+  return { nodes, edges };
+}

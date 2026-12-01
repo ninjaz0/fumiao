@@ -27,9 +27,12 @@ export class ChatExecution {
         "SELECT id, workspace_id FROM chat_conversations WHERE id=$1 FOR UPDATE",
         [turn.conversation_id],
       );
-      turn = await one(sql, "SELECT * FROM chat_turns WHERE id=$1 FOR UPDATE", [
-        id,
-      ]);
+      turn = await one(
+        sql,
+        `SELECT t.*, m.context AS assistant_context FROM chat_turns t
+         JOIN chat_messages m ON m.id=t.assistant_message WHERE t.id=$1 FOR UPDATE OF t`,
+        [id],
+      );
       if (turn.state !== "running" || turn.lease_token || turn.started !== null)
         return null;
       const lease = randomUUID();

@@ -5,7 +5,51 @@ import { chatsFixture } from "../helpers/chats.js";
 import { one } from "@fumiao/platform/db.js";
 import { chatText } from "@fumiao/platform/chat-values.js";
 import { chatContext } from "@fumiao/platform/chat-context.js";
+import { canvasBatchRequestHash } from "@fumiao/original-api/batch-precheck.js";
+import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import type { OriginalActor } from "@fumiao/original-api/identity.js";
+
+test("canvas assistant video retry is registered, session-scoped and persists across chat reload", async (t) => {
+  const f = await chatsFixture();
+  t.after(() => f.cleanup());
+  const node = "retry-video", call = "retry-test", uid = randomUUID();
+  const canvases = new OriginalCanvases(f.p);
+  const canvas = await canvases.create(f.admin, { title: "待重新报价的画布" });
+  const saved = await canvases.save(f.admin, canvas.id, { expected_revision: canvas.revision,
+    title: canvas.title, document: { nodes: [{ id: node, type: "video", title: "待重新报价的视频", x: 0, y: 0 }], edges: [] } });
+  const project = await one(f.db, "SELECT id FROM documents WHERE public_id=$1", [canvas.id]);
+  const { conversation } = await f.chats.create(f.admin, {
+    model: "deepseek-flash",
+    context: { project: canvas.id, expected_revision: saved.revision, canvas_assistant: true },
+  });
+  const context = { canvas_actions: [{
+    call, signature: "fixture", project: canvas.id, revision: saved.revision,
+    video: { uid, node, owner: Number(f.admin.public_id), title: "待重新报价的视频" },
+  }] };
+  const message = await one(f.db,
+    `INSERT INTO chat_messages(conversation_id,role,state,model,created,context)
+     SELECT id,'assistant','complete','deepseek-flash',$2,$3 FROM chat_conversations WHERE public_id=$1 RETURNING public_id`,
+    [conversation.id, Date.now() / 1000, JSON.stringify(context)]);
+  await f.db.query(
+    `INSERT INTO canvas_batch_runs(owner_id,project_id,uid,request_hash,status,response)
+     VALUES($1,$2,$3,$4,'completed',$5::jsonb)`,
+    [f.admin.id, project!.id, uid, canvasBatchRequestHash({ node_ids: [node], stages: ["video"] }),
+      JSON.stringify({ submitted: [], skipped: [{ node, stage: "video", reason: "画布版本已变更" }], total_credits: 0 })]);
+  const path = "/api/chats/" + conversation.id;
+  const body = { uid, call, node, message: Number(message!.public_id) };
+  const denied = await f.request("POST", path + "/video-retry", body, 1);
+  assert.ok([403, 404].includes(denied.status));
+  const response = await f.request("POST", path + "/video-retry", body);
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const currentUid = (snapshot: { messages: { context: string }[] }) =>
+    JSON.parse(snapshot.messages.at(-1)!.context).canvas_actions[0].video.uid;
+  const rotated = currentUid(response.body);
+  assert.notEqual(rotated, uid);
+  assert.equal((await f.request("POST", path + "/video-retry", { ...body, uid: rotated })).status, 409);
+  const refreshed = await f.request("GET", path);
+  assert.equal(refreshed.status, 200);
+  assert.equal(currentUid(refreshed.body), rotated);
+});
 
 test("Original chat reservations, stops, retry history and settlement share one PostgreSQL authority and preserve text bytes", async () => {
   const f = await chatsFixture();

@@ -36,7 +36,6 @@ const apiTimeout = 20_000;
 
 export async function verifyDirectorPreview(page: Page, readCanvas: () => Promise<Project>) {
   const dialog = page.getByRole("dialog", { name: "导演镜头参数" });
-  const view = page.getByRole("group", { name: "画布与分镜表视图切换" });
   const trigger = page.locator(".node-composer").getByRole("button", { name: /^导演参数/ });
   const video = async () => (await readCanvas()).document.nodes.find(({ type }) => type === "video");
   const openParameters = async () => {
@@ -48,7 +47,7 @@ export async function verifyDirectorPreview(page: Page, readCanvas: () => Promis
     await dialog.getByRole("button", { name: `导演参数-${field}：不限定`, exact: true }).click();
     await dialog.getByRole("option", { name: value, exact: true }).click();
   };
-  await view.getByRole("button", { name: "画布", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "添加图片", exact: true }).click();
   await openParameters();
   await select("光影", "黄金时刻");
@@ -74,34 +73,31 @@ export async function verifyDirectorPreview(page: Page, readCanvas: () => Promis
   await dialog.getByRole("button", { name: "应用" }).click();
   await expect.poll(async () => (await video())?.cinematography).toMatchObject({ shot_size: "特写" });
 
-  // Center the selected video to clear the top navigation.
+  await expect(page.getByRole("button", { name: /镜头列表/ })).toHaveCount(0);
   await page.keyboard.press("Shift+Digit2");
-  await page.getByRole("button", { name: "加入镜头列表", exact: true }).click();
-  await view.getByRole("button", { name: "镜头列表", exact: true }).click();
-  const shotParameters = page.getByRole("button", { name: "镜头 1 导演参数" });
-  await shotParameters.click();
+  await openParameters();
   await expect(dialog.getByRole("button", { name: "导演参数-景别：特写" })).toBeVisible();
   await select("氛围", "复古胶片");
   await dialog.getByRole("button", { name: "应用" }).click();
-  await expect(shotParameters).toBeFocused();
+  await expect(trigger).toBeFocused();
   const applied = { shot_size: "特写", mood: "复古胶片" };
   await expect.poll(async () => (await video())?.cinematography).toMatchObject(applied);
   assert.ok((await readCanvas()).document.nodes
     .filter(({ type }) => type === "image")
     .every(({ cinematography }) => !cinematography?.lighting));
 
-  await view.getByRole("button", { name: "画布", exact: true }).click();
-  await page.getByRole("button", { name: "撤销 ⌘Z", exact: true }).click();
+  await page.locator(".canvas-workspace").focus();
+  await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await video())?.cinematography).toEqual({ shot_size: "特写" });
-  assert.ok((await readCanvas()).document.shots?.includes((await video())!.id));
-  await page.getByRole("button", { name: "重做 ⌘⇧Z", exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect.poll(async () => (await video())?.cinematography).toMatchObject(applied);
-  await view.getByRole("button", { name: "镜头列表", exact: true }).click();
+  const savedVideo = await video();
+  assert.ok(savedVideo);
   await page.reload();
-  await shotParameters.click();
+  await page.locator(`.react-flow__node[data-id="${savedVideo.id}"]`).click();
+  await openParameters();
   await expect(dialog.getByRole("button", { name: "导演参数-氛围：复古胶片" })).toBeVisible();
   await dialog.getByRole("button", { name: "取消" }).click();
-  await view.getByRole("button", { name: "画布", exact: true }).click();
 }
 
 async function checkCreditHistoryRefresh(page: Page, state: StudioState) {

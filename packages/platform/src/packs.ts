@@ -594,7 +594,8 @@ export class ReferencePacks {
     );
     const refs = [...references],
       prompts = [prompt.trim()],
-      snapshots = [];
+      snapshots = [],
+      packAssetIds: string[] = [];
     // Deterministic lock order; prompt/media order remains the user's selection.
     const rows = new Map<string, any>();
     for (const pack of [...selected].sort((a, b) => a.id.localeCompare(b.id)))
@@ -610,7 +611,10 @@ export class ReferencePacks {
         409,
         `素材包“${pack.name}”已更新，请重新选择后生成`,
       );
-      for (const id of row.body.assets) if (!refs.includes(id)) refs.push(id);
+      for (const id of row.body.assets) {
+        if (!packAssetIds.includes(id)) packAssetIds.push(id);
+        if (!refs.includes(id)) refs.push(id);
+      }
       const indexes = row.body.assets
         .map((id: string) => `<Picture ${refs.indexOf(id) + 1}>`)
         .join(", ");
@@ -632,6 +636,6 @@ export class ReferencePacks {
       400,
       "参考图片合计最多 9 张，提示词和素材说明合计最多 12000 字",
     );
-    return { prompt: expanded, references: refs, snapshots };
+    return { prompt: expanded, references: refs, snapshots, packAssetIds };
   }
 }

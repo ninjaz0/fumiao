@@ -608,8 +608,13 @@ export class OriginalPairedAgent {
   private async referenceIds(sql: Sql, job: Job) {
     const refs = (
       await sql.query(
-        "SELECT a.public_id FROM unnest($1::uuid[]) WITH ORDINALITY AS r(id,i) JOIN assets a ON a.id=r.id AND a.workspace_id=$2 ORDER BY r.i",
-        [job.input.references, job.workspace_id],
+        `SELECT a.public_id FROM unnest($1::uuid[]) WITH ORDINALITY AS r(id,i)
+         JOIN assets a ON a.id=r.id
+           AND (a.workspace_id=$2 OR EXISTS (
+             SELECT 1 FROM job_assets ja WHERE ja.job_id=$3 AND ja.asset_id=a.id AND ja.role='input'
+           ))
+         ORDER BY r.i`,
+        [job.input.references, job.workspace_id, job.id],
       )
     ).rows.map((row) => row.public_id);
     requireValue(
@@ -728,8 +733,12 @@ export class OriginalPairedAgent {
       const job = await this.assignment(sql, credential, id);
       const asset = await one(
         sql,
-        "SELECT * FROM assets WHERE public_id=$1 AND workspace_id=$2 AND id=ANY($3::uuid[]) AND state='ready'",
-        [key, job.workspace_id, job.input.references],
+        `SELECT a.* FROM assets a WHERE a.public_id=$1
+           AND (a.workspace_id=$2 OR EXISTS (
+             SELECT 1 FROM job_assets ja WHERE ja.job_id=$4 AND ja.asset_id=a.id AND ja.role='input'
+           ))
+           AND a.id=ANY($3::uuid[]) AND a.state='ready'`,
+        [key, job.workspace_id, job.input.references, job.id],
       );
       requireValue(asset, 403, "素材不属于本任务");
       return asset;

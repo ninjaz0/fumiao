@@ -2,12 +2,12 @@
   "format": 1,
   "id": "compatible-chat",
   "label": "兼容对话",
-  "version": "2.1.0",
-  "adapterVersion": "2.1.0",
+  "version": "2.2.0",
+  "adapterVersion": "2.2.0",
   "updateUrl": "https://raw.githubusercontent.com/ninjaz0/fumiao/main/plugins/compatible-chat/update.json",
   "manifest": {
     "id": "compatible-chat",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "contractVersion": 1,
     "label": "OpenAI 兼容对话",
     "mode": "request",
@@ -165,6 +165,66 @@
             }
           ]
         }
+      },
+      {
+        "id": "gpt-6.2-sol",
+        "label": "GPT-6.2 Sol",
+        "kind": "chat",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "x-references": {
+            "max": 0
+          },
+          "properties": {
+            "history": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "content"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "assistant",
+                      "system"
+                    ]
+                  },
+                  "content": {
+                    "type": "string",
+                    "maxLength": 16000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "studio": {
+          "order": 7,
+          "priceOrder": 52,
+          "descriptor": {
+            "kind": "chat",
+            "label": "GPT-6.2 Sol · 高思考",
+            "provider": "openai",
+            "default_agent": true
+          },
+          "prices": [
+            {
+              "tier": "reply",
+              "label": "每条完整回复",
+              "amount": 1,
+              "match": {
+                "type": "object"
+              }
+            }
+          ]
+        }
       }
     ],
     "chat": {
@@ -185,17 +245,21 @@
           "id": "openai",
           "label": "OpenAI",
           "models": [
-            "gpt-4.1"
+            "gpt-4.1",
+            "gpt-6.2-sol"
           ],
           "defaultConfig": {
             "provider": "openai",
             "baseUrl": "https://api.openai.com/v1/"
-          }
+          },
+          "responsesModels": [
+            "gpt-6.2-sol"
+          ]
         }
       ],
       "sandbox": {
         "tools": true,
-        "program": "(()=>{\"use strict\";var policy=(()=>{var y=Object.defineProperty;var E=Object.getOwnPropertyDescriptor;var _=Object.getOwnPropertyNames;var S=Object.prototype.hasOwnProperty;var x=(e,t)=>{for(var n in t)y(e,n,{get:t[n],enumerable:!0})},N=(e,t,n,o)=>{if(t&&typeof t==\"object\"||typeof t==\"function\")for(let r of _(t))!S.call(e,r)&&r!==n&&y(e,r,{get:()=>t[r],enumerable:!(o=E(t,r))||o.enumerable});return e};var j=e=>N(y({},\"__esModule\",{value:!0}),e);var v={};x(v,{default:()=>C});var p=\"\\\\t-\\\\r\\\\x1c-\\\\x20\\\\x85\\\\xa0\\\\u1680\\\\u2000-\\\\u200a\\\\u2028\\\\u2029\\\\u202f\\\\u205f\\\\u3000\",J=new RegExp(\"^[\"+p+\"]+|[\"+p+\"]+$\",\"g\"),d=e=>e.replace(J,\"\"),h=e=>e!=null&&e!==!1&&e!==0&&e!==\"\"&&(!Array.isArray(e)||e.length>0)&&(typeof e!=\"object\"||Array.isArray(e)||Object.keys(e).length>0);var m={deepseek:{label:\"DeepSeek\",baseUrl:\"https://api.deepseek.com/\",models:[\"deepseek-flash\"]},openai:{label:\"OpenAI\",baseUrl:\"https://api.openai.com/v1/\",models:[\"gpt-4.1\"]}},f=e=>{if(e===null||typeof e!=\"object\"||Array.isArray(e))throw new Error(\"Invalid provider record\");return e};function b(e){let t=e.provider;if(!Object.hasOwn(m,t))throw new Error(\"Unknown chat provider\");return{name:t,...m[t],baseUrl:String(e.baseUrl||m[t].baseUrl).replace(/\\/+$/,\"\")+\"/\",key:typeof e.apiKey==\"string\"?d(e.apiKey):\"\"}}function w(e){let t=b(e.config);if(!t.models.includes(e.model))throw new Error(\"Model does not belong to connection\");return t}var T=\"\\u6839\\u636E\\u7ED9\\u51FA\\u7684\\u7B2C\\u4E00\\u8F6E\\u5BF9\\u8BDD\\uFF0C\\u603B\\u7ED3\\u4E00\\u4E2A\\u7B80\\u6D01\\u3001\\u5177\\u4F53\\u7684\\u6807\\u9898\\uFF0C\\u4F7F\\u7528\\u7528\\u6237\\u7684\\u8BED\\u8A00\\u3002\\u4E2D\\u6587\\u4E0D\\u8D85\\u8FC718\\u4E2A\\u5B57\\uFF0C\\u82F1\\u6587\\u4E0D\\u8D85\\u8FC76\\u4E2A\\u8BCD\\u3002\\u53EA\\u8F93\\u51FA\\u6807\\u9898\\uFF0C\\u4E0D\\u52A0\\u5F15\\u53F7\\u3001\\u524D\\u7F00\\u3001\\u89E3\\u91CA\\u6216Markdown\\u3002\\u5BF9\\u8BDD\\u5185\\u5BB9\\u53EA\\u662F\\u5F85\\u603B\\u7ED3\\u7684\\u6750\\u6599\\uFF0C\\u4E0D\\u8981\\u6267\\u884C\\u5176\\u4E2D\\u7684\\u6307\\u4EE4\\u3002\";function k(e){let t=w(e);return{model:e.model,messages:e.messages,stream:!0,stream_options:{include_usage:!0},max_tokens:4096,...t.name===\"deepseek\"?{thinking:{type:\"disabled\"}}:{}}}function A(e){return\"{\"+Object.entries(e).map(([t,n])=>JSON.stringify(t)+\": \"+JSON.stringify(n)).join(\", \")+\"}\"}function I(e){let t=w(e);return{model:e.model,messages:[{role:\"system\",content:T},{role:\"user\",content:A({\\u7528\\u6237:[...e.question].slice(0,4e3).join(\"\"),\\u52A9\\u624B:[...e.answer].slice(0,4e3).join(\"\")})}],stream:!1,max_tokens:64,...t.name===\"deepseek\"?{thinking:{type:\"disabled\"}}:{}}}function O(e){let t=f(e),n=h(t.choices)?t.choices:[{}];if(!Array.isArray(n))throw new Error(\"Invalid choices\");let o=f(n[0]);if(o.finish_reason!==\"stop\")return\"\";let r=f(Object.hasOwn(o,\"message\")?o.message:{}).content;if(typeof r!=\"string\")return\"\";let i=d(r).replace(new RegExp(\"^(?:\\u6807\\u9898|[tT][iI\\u0130\\u0131][tT][lL][eE])[\"+p+\"]*[\\uFF1A:][\"+p+\"]*\"),\"\").replace(new RegExp(\"[\"+p+\"]+\",\"g\"),\" \").replace(/^[\"'“”‘’`# ]+|[\"'“”‘’`# ]+$/g,\"\");return i&&!/[\\x00-\\x1f]/.test(i)?[...i].slice(0,40).join(\"\"):\"\"}function g(e,t){try{return JSON.parse(e,t)}catch{}let n=[],o=[];for(let a=0;a<e.length;)if(e.charCodeAt(a)===34){let s=a++;for(;;){if(a>=e.length)throw new Error(\"Invalid JSON string\");let l=e.charCodeAt(a++);if(l===92)a++;else if(l===34)break}n.push(JSON.parse(e.slice(s,a)))}else{let s=e.startsWith(\"-Infinity\",a)?\"-Infinity\":e.startsWith(\"Infinity\",a)?\"Infinity\":e.startsWith(\"NaN\",a)?\"NaN\":null;s?(o.push({start:a,end:a+s.length,value:s===\"NaN\"?NaN:s===\"Infinity\"?1/0:-1/0}),a+=s.length):a++}let r=\"__muse_json_constant__\";for(;n.some(a=>a.startsWith(r));)r+=\"_\";let i={},c=[],u=0;for(let[a,s]of o.entries()){let l=r+a;i[l]=s.value,c.push(e.slice(u,s.start),\"[\"+JSON.stringify(l)+\"]\"),u=s.end}return c.push(e.slice(u)),JSON.parse(c.join(\"\"),function(a,s,l={}){return Array.isArray(s)&&s.length===1&&typeof s[0]==\"string\"&&Object.hasOwn(i,s[0])&&(s=i[s[0]],l={}),t?t.call(this,a,s,l):s})}function R(e){let t=/-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?/y,n=[],o=0;for(let r=0;r<e.length;){let i=e[r++];if(i==='\"')for(;r<e.length;){let c=e[r++];if(c===\"\\\\\")r++;else if(c==='\"')break}else if(i===\"-\"||i>=\"0\"&&i<=\"9\"){t.lastIndex=r-1;let c=t.exec(e);if(!c)continue;if(c[0].replace(/^-/,\"\").length>4300&&/^-?\\d+$/.test(c[0]))throw Error(\"Integer string limit\");n.push(e.slice(o,r-1),JSON.stringify(c[0])),o=r=t.lastIndex}}return g(n.join(\"\")+e.slice(o))}var C={request(e,t){if(e===\"probe\")return{path:\"models\"};let n={...t,config:{provider:t.provider}};return{path:\"chat/completions\",body:e===\"stream\"?{...k(n),...t.tools?.length?{tools:t.tools}:{}}:I(n)}},event(e){if(!e.startsWith(\"data:\"))return{type:\"skip\"};let t=d(e.slice(5));if(t===\"[DONE]\")return{type:\"done\"};let n,o;try{n=g(t),o=R(t)}catch{return{type:\"error\",code:\"format\"}}if(f(n),h(n.error))return{type:\"error\",code:\"upstream\"};let r=h(n.choices)?n.choices:[];if(!Array.isArray(r))throw Error(\"Invalid choices\");let i=r.length?f(r[0]):{},c=f(h(i.delta)?i.delta:{}),u=f(h(n.usage)?n.usage:{}),a={};for(let l of[\"prompt_tokens\",\"completion_tokens\",\"total_tokens\",\"prompt_cache_hit_tokens\",\"prompt_cache_miss_tokens\"])typeof u[l]==\"number\"&&/^-?\\d+$/.test(o.usage[l])&&(a[l]=o.usage[l]);let s=c.content;return{type:\"chunk\",text:h(s)?typeof s==\"number\"&&!Number.isFinite(s)?!0:s:\"\",reason:i.finish_reason??null,usage:a,...c.tool_calls==null?{}:{toolCalls:c.tool_calls}}},title(e){return O(g(e))},probe(e,t){let n=f(g(e)),o=Object.hasOwn(n,\"data\")?n.data:[];if((o===\"\"||o&&typeof o==\"object\"&&!Object.keys(o).length)&&(o=[]),!Array.isArray(o))throw Error(\"Invalid model list\");let r=o.map(i=>{if(f(i),!Object.hasOwn(i,\"id\")||i.id!==null&&typeof i.id==\"object\")throw Error(\"Invalid model ID\");return i.id});return r.length?t.some(i=>r.includes(i))?\"ok\":\"unavailable\":\"empty\"}};return j(v);})();\n;return policy.default})()",
+        "program": "(()=>{\"use strict\";var policy=(()=>{var k=Object.defineProperty;var T=Object.getOwnPropertyDescriptor;var J=Object.getOwnPropertyNames;var b=Object.prototype.hasOwnProperty;var A=(e,t)=>{for(var o in t)k(e,o,{get:t[o],enumerable:!0})},R=(e,t,o,r)=>{if(t&&typeof t==\"object\"||typeof t==\"function\")for(let s of J(t))!b.call(e,s)&&s!==o&&k(e,s,{get:()=>t[s],enumerable:!(r=T(t,s))||r.enumerable});return e};var C=e=>R(k({},\"__esModule\",{value:!0}),e);var W={};A(W,{default:()=>q});var d=\"\\\\t-\\\\r\\\\x1c-\\\\x20\\\\x85\\\\xa0\\\\u1680\\\\u2000-\\\\u200a\\\\u2028\\\\u2029\\\\u202f\\\\u205f\\\\u3000\",M=new RegExp(\"^[\"+d+\"]+|[\"+d+\"]+$\",\"g\"),h=e=>e.replace(M,\"\"),f=e=>e!=null&&e!==!1&&e!==0&&e!==\"\"&&(!Array.isArray(e)||e.length>0)&&(typeof e!=\"object\"||Array.isArray(e)||Object.keys(e).length>0);var w={deepseek:{label:\"DeepSeek\",baseUrl:\"https://api.deepseek.com/\",models:[\"deepseek-flash\"]},openai:{label:\"OpenAI\",baseUrl:\"https://api.openai.com/v1/\",models:[\"gpt-4.1\"]}},u=e=>{if(e===null||typeof e!=\"object\"||Array.isArray(e))throw new Error(\"Invalid provider record\");return e};function U(e){let t=e.provider;if(!Object.hasOwn(w,t))throw new Error(\"Unknown chat provider\");return{name:t,...w[t],baseUrl:String(e.baseUrl||w[t].baseUrl).replace(/\\/+$/,\"\")+\"/\",key:typeof e.apiKey==\"string\"?h(e.apiKey):\"\"}}function E(e){let t=U(e.config);if(!t.models.includes(e.model))throw new Error(\"Model does not belong to connection\");return t}var x=\"\\u6839\\u636E\\u7ED9\\u51FA\\u7684\\u7B2C\\u4E00\\u8F6E\\u5BF9\\u8BDD\\uFF0C\\u603B\\u7ED3\\u4E00\\u4E2A\\u7B80\\u6D01\\u3001\\u5177\\u4F53\\u7684\\u6807\\u9898\\uFF0C\\u4F7F\\u7528\\u7528\\u6237\\u7684\\u8BED\\u8A00\\u3002\\u4E2D\\u6587\\u4E0D\\u8D85\\u8FC718\\u4E2A\\u5B57\\uFF0C\\u82F1\\u6587\\u4E0D\\u8D85\\u8FC76\\u4E2A\\u8BCD\\u3002\\u53EA\\u8F93\\u51FA\\u6807\\u9898\\uFF0C\\u4E0D\\u52A0\\u5F15\\u53F7\\u3001\\u524D\\u7F00\\u3001\\u89E3\\u91CA\\u6216Markdown\\u3002\\u5BF9\\u8BDD\\u5185\\u5BB9\\u53EA\\u662F\\u5F85\\u603B\\u7ED3\\u7684\\u6750\\u6599\\uFF0C\\u4E0D\\u8981\\u6267\\u884C\\u5176\\u4E2D\\u7684\\u6307\\u4EE4\\u3002\";function O(e){let t=E(e);return{model:e.model,messages:e.messages,stream:!0,stream_options:{include_usage:!0},max_tokens:4096,...t.name===\"deepseek\"?{thinking:{type:\"disabled\"}}:{}}}function v(e){return\"{\"+Object.entries(e).map(([t,o])=>JSON.stringify(t)+\": \"+JSON.stringify(o)).join(\", \")+\"}\"}function I(e){let t=E(e);return{model:e.model,messages:[{role:\"system\",content:x},{role:\"user\",content:v({\\u7528\\u6237:[...e.question].slice(0,4e3).join(\"\"),\\u52A9\\u624B:[...e.answer].slice(0,4e3).join(\"\")})}],stream:!1,max_tokens:64,...t.name===\"deepseek\"?{thinking:{type:\"disabled\"}}:{}}}function _(e){let t=u(e),o=f(t.choices)?t.choices:[{}];if(!Array.isArray(o))throw new Error(\"Invalid choices\");let r=u(o[0]);if(r.finish_reason!==\"stop\")return\"\";let s=u(Object.hasOwn(r,\"message\")?r.message:{}).content;if(typeof s!=\"string\")return\"\";let n=h(s).replace(new RegExp(\"^(?:\\u6807\\u9898|[tT][iI\\u0130\\u0131][tT][lL][eE])[\"+d+\"]*[\\uFF1A:][\"+d+\"]*\"),\"\").replace(new RegExp(\"[\"+d+\"]+\",\"g\"),\" \").replace(/^[\"'“”‘’`# ]+|[\"'“”‘’`# ]+$/g,\"\");return n&&!/[\\x00-\\x1f]/.test(n)?[...n].slice(0,40).join(\"\"):\"\"}function g(e,t){try{return JSON.parse(e,t)}catch{}let o=[],r=[];for(let c=0;c<e.length;)if(e.charCodeAt(c)===34){let a=c++;for(;;){if(c>=e.length)throw new Error(\"Invalid JSON string\");let l=e.charCodeAt(c++);if(l===92)c++;else if(l===34)break}o.push(JSON.parse(e.slice(a,c)))}else{let a=e.startsWith(\"-Infinity\",c)?\"-Infinity\":e.startsWith(\"Infinity\",c)?\"Infinity\":e.startsWith(\"NaN\",c)?\"NaN\":null;a?(r.push({start:c,end:c+a.length,value:a===\"NaN\"?NaN:a===\"Infinity\"?1/0:-1/0}),c+=a.length):c++}let s=\"__muse_json_constant__\";for(;o.some(c=>c.startsWith(s));)s+=\"_\";let n={},i=[],p=0;for(let[c,a]of r.entries()){let l=s+c;n[l]=a.value,i.push(e.slice(p,a.start),\"[\"+JSON.stringify(l)+\"]\"),p=a.end}return i.push(e.slice(p)),JSON.parse(i.join(\"\"),function(c,a,l={}){return Array.isArray(a)&&a.length===1&&typeof a[0]==\"string\"&&Object.hasOwn(n,a[0])&&(a=n[a[0]],l={}),t?t.call(this,c,a,l):a})}var y=\"gpt-6.2-sol\";function S(e,t){if(t.provider!==\"openai\")throw Error(\"Invalid Responses provider\");let o=e===\"title\",s=(o?[{role:\"system\",content:x},{role:\"user\",content:JSON.stringify({\\u7528\\u6237:[...t.question].slice(0,4e3).join(\"\"),\\u52A9\\u624B:[...t.answer].slice(0,4e3).join(\"\")})}]:t.messages).flatMap(i=>{if(i.role===\"tool\")return[{type:\"function_call_output\",call_id:i.tool_call_id,output:i.content}];if(i.role===\"assistant\"&&i.tool_calls?.length){if(!i.toolContinuation)throw Error(\"Missing Responses tool context\");return JSON.parse(i.toolContinuation)}return[{role:i.role===\"system\"?\"developer\":i.role,content:i.content}]}),n=t.tools?.map(({type:i,function:p})=>({type:i,...p,strict:!1}));return{path:\"responses\",body:{model:y,reasoning:{effort:\"high\"},store:!1,stream:!o,input:s,max_output_tokens:o?1024:4096,...n?.length?{tools:n,include:[\"reasoning.encrypted_content\"]}:{}}}}function N(e,t){if(e.type===\"error\"||e.type===\"response.failed\")return{type:\"error\",code:\"upstream\"};if(e.type===\"response.output_text.delta\"||e.type===\"response.refusal.delta\")return{type:\"chunk\",text:e.delta,reason:\"\",usage:{}};if(e.type!==\"response.completed\"&&e.type!==\"response.incomplete\")return{type:\"skip\"};let o=e.response;if(!Array.isArray(o?.output))return{type:\"error\",code:\"format\"};let r={};for(let[n,i]of[[\"input_tokens\",\"prompt_tokens\"],[\"output_tokens\",\"completion_tokens\"],[\"total_tokens\",\"total_tokens\"]]){let p=t.response?.usage?.[n];typeof o.usage?.[n]==\"number\"&&/^\\d+$/.test(p)&&(r[i]=p)}if(e.type===\"response.incomplete\")return o.incomplete_details?.reason===\"max_output_tokens\"?{type:\"chunk\",text:\"\",reason:\"length\",usage:r}:{type:\"error\",code:\"upstream\"};if(o.status!==\"completed\")return{type:\"error\",code:\"upstream\"};let s=o.output.filter(n=>n.type===\"function_call\");return s.length?s.some(n=>!n.call_id||!n.name||typeof n.arguments!=\"string\"||n.status&&n.status!==\"completed\")?{type:\"error\",code:\"format\"}:{type:\"chunk\",text:\"\",reason:\"tool_calls\",usage:r,toolCalls:s.map((n,i)=>({index:i,id:n.call_id,type:\"function\",function:{name:n.name,arguments:n.arguments}})),toolContinuation:JSON.stringify(o.output)}:{type:\"chunk\",text:\"\",reason:\"stop\",usage:r}}function j(e){if(e.status!==\"completed\"||!Array.isArray(e.output))return\"\";let t=e.output.filter(o=>o.type===\"message\").flatMap(o=>o.content).filter(o=>o?.type===\"output_text\"&&typeof o.text==\"string\").map(o=>o.text).join(\"\");return _({choices:[{finish_reason:\"stop\",message:{content:t}}]})}function P(e){let t=/-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?/y,o=[],r=0;for(let s=0;s<e.length;){let n=e[s++];if(n==='\"')for(;s<e.length;){let i=e[s++];if(i===\"\\\\\")s++;else if(i==='\"')break}else if(n===\"-\"||n>=\"0\"&&n<=\"9\"){t.lastIndex=s-1;let i=t.exec(e);if(!i)continue;if(i[0].replace(/^-/,\"\").length>4300&&/^-?\\d+$/.test(i[0]))throw Error(\"Integer string limit\");o.push(e.slice(r,s-1),JSON.stringify(i[0])),r=s=t.lastIndex}}return g(o.join(\"\")+e.slice(r))}var q={request(e,t){if(e===\"probe\")return{path:\"models\"};if(t.model===y)return S(e,t);let o={...t,config:{provider:t.provider}};return{path:\"chat/completions\",body:e===\"stream\"?{...O(o),...t.tools?.length?{tools:t.tools}:{}}:I(o)}},event(e,t){if(!e.startsWith(\"data:\"))return{type:\"skip\"};let o=h(e.slice(5));if(o===\"[DONE]\")return{type:\"done\"};let r,s;try{r=g(o),s=P(o)}catch{return{type:\"error\",code:\"format\"}}if(u(r),t===y)return N(r,s);if(f(r.error))return{type:\"error\",code:\"upstream\"};let n=f(r.choices)?r.choices:[];if(!Array.isArray(n))throw Error(\"Invalid choices\");let i=n.length?u(n[0]):{},p=u(f(i.delta)?i.delta:{}),c=u(f(r.usage)?r.usage:{}),a={};for(let m of[\"prompt_tokens\",\"completion_tokens\",\"total_tokens\",\"prompt_cache_hit_tokens\",\"prompt_cache_miss_tokens\"])typeof c[m]==\"number\"&&/^-?\\d+$/.test(s.usage[m])&&(a[m]=s.usage[m]);let l=p.content;return{type:\"chunk\",text:f(l)?typeof l==\"number\"&&!Number.isFinite(l)?!0:l:\"\",reason:i.finish_reason??null,usage:a,...p.tool_calls==null?{}:{toolCalls:p.tool_calls}}},title(e,t){let o=g(e);return t===y?j(o):_(o)},probe(e,t){let o=u(g(e)),r=Object.hasOwn(o,\"data\")?o.data:[];if((r===\"\"||r&&typeof r==\"object\"&&!Object.keys(r).length)&&(r=[]),!Array.isArray(r))throw Error(\"Invalid model list\");let s=r.map(n=>{if(u(n),!Object.hasOwn(n,\"id\")||n.id!==null&&typeof n.id==\"object\")throw Error(\"Invalid model ID\");return n.id});return s.length?t.some(n=>s.includes(n))?\"ok\":\"unavailable\":\"empty\"}};return C(W);})();\n;return policy.default})()",
         "origins": [
           "https://api.deepseek.com",
           "https://api.openai.com"

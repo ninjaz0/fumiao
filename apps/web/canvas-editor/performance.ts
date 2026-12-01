@@ -1,5 +1,5 @@
 import { Position, type NodeHandle } from "@xyflow/react";
-import type { CanvasNode, Draft, Job, Studio } from "./types";
+import { resolveNodeRuns, type CanvasNode, type Draft, type Job, type Studio } from "./types";
 
 export const VIRTUALIZATION_NODE_THRESHOLD = 24;
 
@@ -43,7 +43,7 @@ export function buildNodeHandles(
       });
     }
   }
-  if (node.type === "image" || node.type === "video") {
+  if (node.type === "image" || node.type === "video" || node.type === "audio") {
     handles.push({
       type: "target",
       position: Position.Left,
@@ -56,7 +56,7 @@ export function buildNodeHandles(
   if (
     node.type === "text" ||
     node.type === "image" ||
-    (node.type === "video" && videoPort)
+    node.type === "audio" || (node.type === "video" && videoPort)
   ) {
     handles.push({
       type: "source",
@@ -85,19 +85,7 @@ export function resolveNodeFromIndex(
   node: CanvasNode,
   runsByNode: ReadonlyMap<string, readonly Job[]>,
 ) {
-  const list = runsByNode.get(node.id) ?? [];
-  const latest = list[0];
-  const run = node.use_media
-    ? undefined
-    : node.active_job
-      ? list.find((j) => j.id === node.active_job)
-      : latest;
-  return {
-    run,
-    latest,
-    list,
-    media: run ? (run.status === "done" ? run.result : null) : node.media_id,
-  };
+  return resolveNodeRuns(node, runsByNode.get(node.id) ?? []);
 }
 
 function shallowJobValueEqual(a: unknown, b: unknown): boolean {
@@ -112,6 +100,7 @@ function jobEqual(a: Job, b: Job): boolean {
     a.id !== b.id ||
     a.status !== b.status ||
     a.result !== b.result ||
+    a.fallback_media_id !== b.fallback_media_id ||
     a.note !== b.note ||
     a.canvas_node !== b.canvas_node ||
     a.kind !== b.kind ||
@@ -232,9 +221,9 @@ export function draftEquals(a: Draft, b: Draft): boolean {
 export function computeGridGap(zoom: number): number {
   const safeZoom = Math.max(0.05, zoom);
   return (
-    24 *
+    18 *
     safeZoom *
-    2 ** Math.max(0, Math.ceil(Math.log2(16 / (24 * safeZoom))))
+    2 ** Math.max(0, Math.ceil(Math.log2(16 / (18 * safeZoom))))
   );
 }
 
@@ -243,6 +232,7 @@ export function computeOverlayPositions(params: {
   windowSize: { w: number; h: number };
   node: Pick<CanvasNode, "x" | "y" | "width" | "height" | "type"> | null;
   panelHeight: number;
+  fromInput?: boolean;
 }) {
   const { viewport, windowSize, node, panelHeight } = params;
   const nodeRect = node
@@ -254,12 +244,14 @@ export function computeOverlayPositions(params: {
       }
     : null;
   const toolbarBelow = Boolean(nodeRect && nodeRect.y < 150);
+  // Keep the footer above the viewport controls and the assistant button.
+  const bottomInset = node?.type === "text" ? 80 : 60;
   const composerTop = nodeRect
     ? Math.max(
         100,
         Math.min(
           nodeRect.y + nodeRect.h + (toolbarBelow ? 70 : 20),
-          windowSize.h - panelHeight - (node?.type === "text" ? 80 : 20),
+          windowSize.h - panelHeight - bottomInset,
         ),
       )
     : 100;
@@ -293,13 +285,11 @@ export function computeOverlayPositions(params: {
         }
       : null,
     downstream: {
-      left: Math.min(
-        windowSize.w - 190,
-        Math.max(80, (nodeRect?.x || 100) + (nodeRect?.w || 200) + 35),
-      ),
+      left: Math.max(8, Math.min(windowSize.w - 188,
+        params.fromInput ? (nodeRect?.x ?? 100) - 215 : (nodeRect?.x ?? 100) + (nodeRect?.w ?? 200) + 35)),
       top: Math.min(
         windowSize.h - 160,
-        Math.max(80, (nodeRect?.y || 100) + (nodeRect?.h || 100) / 2),
+        Math.max(72, (nodeRect?.y ?? 100) + (nodeRect?.h ?? 100) / 2),
       ),
     },
   };

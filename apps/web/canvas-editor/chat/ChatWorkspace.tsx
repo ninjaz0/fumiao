@@ -1,3 +1,7 @@
+import {createPortal} from "react-dom";
+import {canvasActions} from "@fumiao/web-compat/canvas-assistant.js";
+import {CanvasVideoAction} from "./CanvasVideoAction";
+import type {Job} from "../types";
 import {useEffect,useLayoutEffect,useRef,useState,useMemo,type ClipboardEvent,type MouseEvent} from 'react';
 import {ArrowUp,Square,Plus,Copy,Check,RotateCcw,Trash2,Pencil,PanelLeft,X,FileText,MessageSquare,ArrowDown,LoaderCircle,ExternalLink} from 'lucide-react';
 import {marked} from 'marked';
@@ -13,10 +17,10 @@ import {chatSettingsHref,hasAvailableChatModels} from './guidance';
 export type Message={id:number;role:'user'|'assistant';content:string;state:string;model:string;author_name:string;error?:string;turn?:string|null;context:string;reply_to:number|null};
 type Snapshot={conversation:Conversation;messages:Message[];accepted_turn?:string};
 type PendingSend={cid:string;body:{uid:string;model:string;text:string;expected_revision:number;price_revision:string|number;retry:number|null;context?:ChatContext;max_charge?:string}};
-type Config={models:Record<string,{label:string;provider:string;billing?:"token"}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
-export type ChatContext={project:string;node:string;expected_revision:number;writeback?:boolean;script_ids?:string[];node_ids?:string[]};
+type Config={default_model?:string;models:Record<string,{label:string;provider:string;billing?:"token";canvas_tools?:boolean}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
+export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
 export type ApplyOptions={automatic?:boolean;expectedRevision?:number;expectedText?:string;targetNode?:string;targetProject?:string;uid?:string};
-type Props={workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;inline?:boolean;onActivityChange?:(active:boolean)=>void;project?:string;node?:string;nodeTitle?:string;getContext?:()=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
+type Props={draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;stage?:boolean;stageHeader?:HTMLElement|null;composerLeading?:React.ReactNode;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(firstRevision:number,lastRevision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:()=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
 class ApiError extends Error {constructor(public status:number,message:string){super(message)}}
 export async function chatRequest<T=any>(workspace:number,path:string,body?:unknown,method?:string):Promise<T>{
  const r=await fetch(path,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',headers:{'Content-Type':'application/json','X-Workspace-Id':String(workspace)},body:body===undefined?undefined:JSON.stringify(body)});
@@ -72,12 +76,14 @@ export function ChatWorkspace(props:Props){
  };
  const req=<T=any,>(path:string,body?:unknown,method?:string)=>chatRequest<T>(workspace,path,body,method);
  const loadList=async()=>{const started=acceptConversation.startList();try{const r=await req<{conversations:Conversation[]}>('/api/chats'+(project?'?project='+encodeURIComponent(project)+'&node='+encodeURIComponent(node||''):''));if(alive.current){setList(items=>acceptConversation.reconcile(r.conversations,items,started));setListError('');if(initialHistory.current&&compact&&!current.current&&r.conversations.length){const id=r.conversations[0].id;current.current=id;setCid(id);sessionStorage.setItem(scope+'-active',id)}initialHistory.current=false}}catch(e){if(alive.current)setListError((e as Error).message);throw e}finally{if(alive.current)setListLoading(false)}};
- const loadConfig=async()=>{const c=await req<Config>('/api/chat/config');if(alive.current){cfgRef.current=c;setConfig(c);setModel(m=>m in c.models?m:Object.keys(c.models)[0]||'')}};
+ const loadConfig=async()=>{const c=await req<Config>('/api/chat/config');if(alive.current){cfgRef.current=c;setConfig(c);setModel(m=>m in c.models?m:c.default_model||Object.keys(c.models)[0]||'')}};
  const update=(s:Snapshot)=>{if(!alive.current||!acceptConversation(s.conversation))return;if(s.conversation.id===current.current)setData(s);setList(items=>[s.conversation,...items.filter(c=>c.id!==s.conversation.id)].sort((a,b)=>b.updated-a.updated));};
  const updateDraft=(value:string,pasted=false)=>{setDraft(value);setPendingDraft(null);if(!pasted&&value.length<DRAFT_LIMIT)setClipped(0);const key=scope+'-draft-'+current.current;if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key)};
  const measurePaste=(e:ClipboardEvent<HTMLTextAreaElement>)=>{const field=e.currentTarget,text=e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n');let room=DRAFT_LIMIT-field.value.length+field.selectionEnd-field.selectionStart;if(/[\uD800-\uDBFF]/.test(text[room-1]??''))room--;setClipped(room<text.length?[...text.slice(room)].length:0)};
  const applyPresetDraft=(value:string)=>{if(!draft.trim()||draft===value){updateDraft(value);input.current?.focus();return}setPendingDraft(value)};
  const confirmPendingDraft=()=>{if(pendingDraft===null)return;updateDraft(pendingDraft);input.current?.focus()};
+ const lastSuggestion=useRef("");
+ useEffect(()=>{const next=props.draftSuggestion;if(!next||lastSuggestion.current===next.id||listLoading)return;lastSuggestion.current=next.id;applyPresetDraft(next.text)},[props.draftSuggestion,listLoading]);
  const cancelPendingDraft=()=>{setPendingDraft(null);input.current?.focus()};
  const choose=(id:string)=>{setDraft(sessionStorage.getItem(scope+'-draft-'+id)||'');setPendingDraft(null);setClipped(0);const found=list.find(c=>c.id===id);if(found&&config?.models[found.model])setModel(found.model);current.current=id;setCid(id);setData(null);setError('');setRename(null);setPicker(null);setHistory(false);pending.current=null;setLoading(!!id);follow.current=true;setNewBelow(false);sessionStorage.setItem(scope+'-active',id)};
  const switchConversation=(id:string)=>{
@@ -111,8 +117,34 @@ export function ChatWorkspace(props:Props){
    .catch(e=>{if(alive.current)setError((e as Error).message)})
    .finally(()=>{forgetWrite(message.id);writing.current=null;if(alive.current)setApplying(false)});
  },[data,writes,project,node]);
+ const canvasUpdates = useMemo(() => new Map(data?.messages.filter(m => m.role === 'assistant').map(m => [
+   m.id, canvasActions(m.context).filter(a => a.project === project),
+ ]) || []), [data?.messages, project]);
+ const [firstEditedRevision, editedRevision] = useMemo(() => {
+  let first = 0, latest = 0;
+  // Use consecutive receipts from a single reply. Separate replies may have other edits between them.
+  for (const actions of canvasUpdates.values()) {
+   let start = 0, end = 0;
+   for (const action of actions) {
+    if (!action.nodes) continue;
+    if (!start || action.revision !== end + 1) start = action.revision;
+    end = action.revision;
+   }
+   if (end > latest) {
+    first = start;
+    latest = end;
+   }
+  }
+  return [first, latest];
+ }, [canvasUpdates]);
+ const receiveRevision = useRef(props.onCanvasRevision);
+ receiveRevision.current = props.onCanvasRevision;
+ useEffect(() => {
+  if (editedRevision) void receiveRevision.current?.(firstEditedRevision, editedRevision).catch(e => { if(alive.current) setError(e.message); });
+ }, [firstEditedRevision, editedRevision, project]);
  const running=!!data?.conversation.active_turn;
  const activeWork=busy||running||applying||Object.keys(writes).length>0;
+ useEffect(()=>{props.onConversationTitle?.(data?.conversation.title || "新会话")},[data?.conversation.title,props.onConversationTitle]);
  const activityCallback=useRef(props.onActivityChange);activityCallback.current=props.onActivityChange;
  useEffect(()=>{activityCallback.current?.(activeWork)},[activeWork]);
  const native=config?.models[model]?.billing==="token";
@@ -171,6 +203,9 @@ export function ChatWorkspace(props:Props){
  };
  const transmit=async(p:PendingSend,replay=false)=>{
   const {cid:sentId,body}=p;
+  if (body.context?.canvas_assistant && body.context.project === project) {
+    props.onCanvasSend?.(body.context.expected_revision);
+  }
   let result:Snapshot;
   try{result=await req<Snapshot>('/api/chats/'+sentId+'/messages',body)}
   catch(e){
@@ -264,6 +299,10 @@ export function ChatWorkspace(props:Props){
   </form>
  </div>;
  const headerTitle=compact?props.nodeTitle||'AI 写作':data?.conversation.title||'新对话';
+ const chatHeader=(<header className="fm-chat-header"><button type="button" className="fm-chat-icon fm-chat-history-toggle" ref={historyToggle} aria-expanded={history} aria-label="对话历史" onClick={()=>setHistory(!history)}><PanelLeft size={18}/></button>
+    {rename!==null?<form className="fm-chat-rename" onSubmit={e=>{e.preventDefault();void safely(async()=>{update(await req('/api/chats/'+cid,{title:rename,expected_revision:data!.conversation.revision},'PATCH'));setRename(null)})}}><input autoFocus maxLength={80} aria-label="对话名称" value={rename} onChange={e=>setRename(e.target.value)}/><button className="fm-chat-icon" type="submit" disabled={busy||!rename.trim()} aria-label="保存名称"><Check size={16}/></button><button className="fm-chat-icon" type="button" onClick={()=>setRename(null)} aria-label="取消改名"><X size={16}/></button></form>:<h1 title={headerTitle}>{headerTitle}</h1>}
+    <div className="fm-chat-header-actions">{data&&!compact&&rename===null&&<button type="button" className="fm-chat-icon" aria-label="重命名对话" disabled={busy} onClick={()=>setRename(data.conversation.title)}><Pencil size={16}/></button>}{data?.conversation.can_delete&&<button type="button" className="fm-chat-icon" aria-label="删除对话" disabled={running||busy} onClick={()=>void remove()}><Trash2 size={16}/></button>}{compact&&<button type="button" className="fm-chat-icon" aria-label="新对话" disabled={busy&&creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/></button>}{props.onClose&&<button type="button" className="fm-chat-icon" aria-label="关闭 AI 写作" onClick={props.onClose}><X size={18}/></button>}</div>
+   </header>);
  return <div onKeyDown={e=>{if(e.key==='Escape'&&pendingDraft!==null){cancelPendingDraft();e.stopPropagation();return}if(e.key==='Escape'&&history){setHistory(false);e.stopPropagation()}}} data-history-overlay={historyOverlay||undefined} className={'fm-chat '+(compact?'fm-chat-compact ':'')+(history?'fm-chat-history-open':'')}>
   <aside className="fm-chat-history" aria-label="对话历史" inert={historyOverlay&&!history}>
    <div className="fm-chat-history-top"><h2>对话</h2><button type="button" className="fm-chat-icon" aria-label="关闭对话历史" ref={historyClose} onClick={()=>setHistory(false)}><X size={18}/></button></div>
@@ -272,14 +311,21 @@ export function ChatWorkspace(props:Props){
   </aside>
   {historyOverlay&&history&&<button type="button" className="fm-chat-history-backdrop" aria-hidden="true" tabIndex={-1} onClick={()=>setHistory(false)}/>}
   <section className="fm-chat-main" aria-label="AI 对话" inert={historyOverlay&&history}>
-   <header className="fm-chat-header"><button type="button" className="fm-chat-icon fm-chat-history-toggle" ref={historyToggle} aria-expanded={history} aria-label="对话历史" onClick={()=>setHistory(!history)}><PanelLeft size={18}/></button>
-    {rename!==null?<form className="fm-chat-rename" onSubmit={e=>{e.preventDefault();void safely(async()=>{update(await req('/api/chats/'+cid,{title:rename,expected_revision:data!.conversation.revision},'PATCH'));setRename(null)})}}><input autoFocus maxLength={80} aria-label="对话名称" value={rename} onChange={e=>setRename(e.target.value)}/><button className="fm-chat-icon" type="submit" disabled={busy||!rename.trim()} aria-label="保存名称"><Check size={16}/></button><button className="fm-chat-icon" type="button" onClick={()=>setRename(null)} aria-label="取消改名"><X size={16}/></button></form>:<h1 title={headerTitle}>{headerTitle}</h1>}
-    <div className="fm-chat-header-actions">{data&&!compact&&rename===null&&<button type="button" className="fm-chat-icon" aria-label="重命名对话" disabled={busy} onClick={()=>setRename(data.conversation.title)}><Pencil size={16}/></button>}{data?.conversation.can_delete&&<button type="button" className="fm-chat-icon" aria-label="删除对话" disabled={running||busy} onClick={()=>void remove()}><Trash2 size={16}/></button>}{compact&&<button type="button" className="fm-chat-icon" aria-label="新对话" disabled={busy&&creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/></button>}{props.onClose&&<button type="button" className="fm-chat-icon" aria-label="关闭 AI 写作" onClick={props.onClose}><X size={18}/></button>}</div>
-   </header>
+   {props.stageHeader?createPortal(chatHeader,props.stageHeader):chatHeader}
    <div className="fm-chat-scroll" ref={scroll} onScroll={()=>{const e=scroll.current!;follow.current=e.scrollHeight-e.scrollTop-e.clientHeight<80;if(follow.current)setNewBelow(false)}}>
     <div className="fm-chat-messages">
-     {(loading||(!config&&!error))&&!data?<p className="fm-chat-empty-note" role="status">正在载入对话…</p>:!data?.messages.length?(noModels?<div className="fm-chat-empty fm-chat-empty-unavailable" role="status"><MessageSquare size={28} strokeWidth={1.5}/><h2>暂无可用对话模型</h2><p>{canConfigure?'当前空间暂无可用对话模型，请前往设置完成配置或开通模型权限。':'当前空间暂无可用对话模型，请联系管理员开通。'}</p>{canConfigure&&<div className="fm-chat-empty-actions">{renderConfigureAction(true)}</div>}</div>:<div className="fm-chat-empty"><MessageSquare size={28} strokeWidth={1.5}/><h2>{compact?'想怎样修改这段文字？':'从一个想法开始'}</h2><p>{compact?'回复完成后更新节点文字，可撤销。':'构思故事、打磨文案，或整理下一支视频的提示词。'}</p><div className="fm-chat-starters">{(compact?['润色这段文字','改写成视频提示词']:['帮我构思一段视频脚本','把灵感整理成拍摄提纲']).map(s=><button type="button" key={s} onClick={()=>applyPresetDraft(s)}>{s}<ArrowUp size={14}/></button>)}</div></div>):data.messages.map((m,index)=><article key={m.id} className={'fm-chat-message '+m.role}>
+     {(loading||(!config&&!error))&&!data?<p className="fm-chat-empty-note" role="status">正在载入对话…</p>:!data?.messages.length?(noModels?<div className="fm-chat-empty fm-chat-empty-unavailable" role="status"><MessageSquare size={28} strokeWidth={1.5}/><h2>暂无可用对话模型</h2><p>{canConfigure?'当前空间暂无可用对话模型，请前往设置完成配置或开通模型权限。':'当前空间暂无可用对话模型，请联系管理员开通。'}</p>{canConfigure&&<div className="fm-chat-empty-actions">{renderConfigureAction(true)}</div>}</div>:<div className="fm-chat-empty"><MessageSquare size={28} strokeWidth={1.5}/><h2>{props.stage?'让想象在导演台成形':props.onCanvasRevision?'想在画布上做些什么？':compact?'想怎样修改这段文字？':'从一个想法开始'}</h2><p>{props.onCanvasRevision?'可以调整节点和连线、修改镜头，或生成视频。':compact?'回复完成后更新节点文字，可撤销。':'构思故事、打磨文案，或整理下一支视频的提示词。'}</p><div className="fm-chat-starters">{(props.onCanvasRevision?['帮我整理画布布局','用当前镜头生成视频']:compact?['润色这段文字','改写成视频提示词']:['帮我构思一段视频脚本','把灵感整理成拍摄提纲']).map(s=><button type="button" key={s} onClick={()=>applyPresetDraft(s)}>{s}<ArrowUp size={14}/></button>)}</div></div>):data.messages.map((m,index)=><article key={m.id} className={'fm-chat-message '+m.role}>
       {m.role==='user'?<><div className="fm-chat-author">{m.author_name||'你'}</div><div className="fm-chat-bubble">{m.content}</div>{JSON.parse(m.context||'{}').node&&<small className="fm-chat-context-tag"><FileText size={13}/>含节点文字</small>}</>:<><div className="fm-chat-author">{config?.models[m.model]?.label||({'deepseek-flash':'DeepSeek Flash','gpt-4.1':'GPT-4.1'}[m.model]||m.model)}</div>{m.content?<Markdown text={m.content}/>:m.state==='running'?<p className="fm-chat-wait fm-state-change" role="status"><LoaderCircle size={15} className="fm-chat-spinner"/>正在回复</p>:null}{m.state!=='running'&&m.state!=='complete'&&<p className="fm-chat-incomplete fm-state-change">{m.error||(m.state==='stopped'?'已停止，积分已退回':'回复中断，积分已退回')}</p>}
+       {props.onCanvasRevision && canvasUpdates.get(m.id)?.map(a => a.video
+         ? <CanvasVideoAction key={a.video.node} action={a} workspace={workspace} userId={userId} runs={props.canvasRuns}
+             onRetry={async uid => {
+               const result = await req<Snapshot & { canvas_revision: number }>(
+                 '/api/chats/' + data.conversation.id + '/video-retry', { uid, message: m.id, call: a.call, node: a.video!.node },
+               );
+               update(result);
+               return result.canvas_revision;
+             }} />
+         : <small className="fm-chat-written" key={a.call}><Check size={14}/>已更新画布</small>)}
        <div className="fm-chat-message-actions">{m.content&&<button type="button" aria-label="复制回答" title={copied===m.id?'已复制':'复制回答'} onClick={()=>void copy(m)}>{copied===m.id?<Check className="fm-state-change" size={16}/>:<Copy className="fm-state-change" size={16}/>}</button>}{m.state==='complete'&&<>{updatedMessage===m.id&&<span className="fm-chat-written fm-state-change"><Check size={14}/>已更新文字</span>}{props.onApply&&(()=>{const src=data.messages.find(item=>item.id===m.reply_to);let ctx:any={};try{ctx=JSON.parse(src?.context||'{}')}catch{}return Boolean(ctx.node&&typeof ctx.text==='string'&&(!project||!ctx.project||ctx.project===project))?<button type="button" disabled={busy||applying} onClick={()=>void adopt(m,'replace')}>替换文字</button>:null})()}<button type="button" disabled={busy} onClick={()=>void adopt(m,'new')}><Plus size={14}/>{compact?'新建文本节点':'放入画布'}</button>{applied?.message===m.id&&<a href={'/canvas/'+applied.id+'?workspace='+workspace} onClick={props.openCanvas}>打开画布<ExternalLink size={13}/></a>}</>}{index===data.messages.length-1&&['failed','stopped','interrupted'].includes(m.state)&&<button type="button" disabled={!canRetry} onClick={()=>void send(m.id)}><RotateCcw size={14}/>重试{native&&retryOffer.quote&&` · 最高 ${retryOffer.quote.max_charge} 积分`}</button>}</div>{bills.filter(b=>b.message===m.id||(b.superseded&&b.user_message===m.reply_to)).map(b=><ChatBill key={b.turn} bill={b}/>)}</>}
      </article>)}{billError}
     </div>
@@ -294,8 +340,9 @@ export function ChatWorkspace(props:Props){
     {error&&<div className="fm-chat-error" role="alert"><span>{error}</span><button type="button" className="fm-chat-icon" aria-label="关闭错误提示" onClick={()=>setError('')}><X size={16}/></button></div>}
     {draftConfirmBanner}
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
-     <textarea ref={input} aria-label="发送消息" placeholder={model?(compact?'说说你的修改想法…':'发送消息…'):'暂无可用模型'} value={draft} maxLength={DRAFT_LIMIT} rows={2} onChange={e=>updateDraft(e.target.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste')} onPaste={measurePaste} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}}}/>
-     {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
+     {props.onCanvasRevision && model && config?.models[model]?.canvas_tools === false && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
+     <textarea ref={input} aria-label="发送消息" placeholder={model?(props.stage?'描述场景、角色走位和运镜…':compact?'说说你的修改想法…':'发送消息…'):'暂无可用模型'} value={draft} maxLength={DRAFT_LIMIT} rows={2} onChange={e=>updateDraft(e.target.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste')} onPaste={measurePaste} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}}}/>
+     {(model||running)&&<div className="fm-chat-composer-bottom">{props.composerLeading}{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
     </form>
     {draftLimit}
     {confirmSend}{!waiting&&creditNotice}

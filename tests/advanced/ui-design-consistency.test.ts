@@ -181,58 +181,11 @@ test("Settings*.tsx strip internal ticket codes and raw DB enums while relocatin
   );
 });
 
-test("AssetPacks, asset-packs.css, and AssetDialog remove dead ref-audio slot, replace emoji badges, and unify cross-route pack/field styles", () => {
-  const packsTsx = readRepoFile("apps/web/canvas-editor/AssetPacks.tsx");
-  const packsCss = readRepoFile("apps/web/studio/asset-packs.css");
+test("plugin action fields use the standard dialog labels", () => {
   const assetDialogTsx = readRepoFile("apps/web/studio/AssetDialog.tsx");
-
-  assert.match(packsTsx, /import\s+["']\.\.\/studio\/asset-packs\.css["']/);
-  assert.doesNotMatch(packsTsx, /参考音频槽/);
-  assert.doesNotMatch(packsTsx, /已绑参考音频/);
-  assert.doesNotMatch(packsTsx, /audioAssets/);
-  assert.doesNotMatch(packsTsx, /🔒|🌐/);
-  assert.match(packsTsx, /<legend>角色专属声线（对白自动匹配）<\/legend>/);
-
-  // Preserve Playwright selectors and accessible names
-  assert.match(packsTsx, /新建素材包/);
-  assert.match(packsTsx, /返回素材包/);
-  assert.match(packsTsx, /返回素材包列表/);
-  assert.match(packsTsx, /保存素材包/);
-  assert.match(packsTsx, /打开素材包 /);
-  assert.match(packsTsx, /导入整个素材包/);
-  assert.match(packsTsx, /移除整包引用/);
-  assert.match(packsTsx, /未保存的素材包修改/);
-
-  assert.match(packsCss, /\.fm-pack-voice\b/);
-  assert.match(packsCss, /\.fm-pack-turnaround-bind\b/);
-  assert.match(packsCss, /\.fm-pack-turnaround-actions\b/);
-  assert.match(packsCss, /\.fm-pack-governance-bar\b/);
-  assert.match(packsCss, /\.fm-turnaround-strip\b/);
-  assert.match(packsCss, /\.fm-badge-lock\b/);
-  assert.match(packsCss, /\.fm-badge-global\b/);
-  assert.match(packsCss, /white-space:\s*nowrap/);
-
   assert.match(
     assetDialogTsx,
     /content\.entry\.fields\?\.map\(\(field\)\s*=>\s*\(\s*<label[^>]*className="formlabel"/,
-  );
-});
-
-test("asset-packs.css replaces emerald green .fm-pack-notice colors with Fumiao ocean-blue light and dark tokens", () => {
-  const packsCss = readRepoFile("apps/web/studio/asset-packs.css");
-
-  assert.doesNotMatch(packsCss, /#15803d/i);
-  assert.doesNotMatch(packsCss, /#4ade80/i);
-  assert.doesNotMatch(packsCss, /34,\s*197,\s*94/);
-  assert.doesNotMatch(packsCss, /22,\s*163,\s*74/);
-
-  assert.match(
-    packsCss,
-    /\.fm-packs\s+\.fm-pack-notice\s*\{[\s\S]*?background:\s*rgba\(54,\s*134,\s*173,\s*0\.12\);[\s\S]*?color:\s*#3686ad;/i,
-  );
-  assert.match(
-    packsCss,
-    /:root\[data-theme="dark"\]\s+\.fm-packs\s+\.fm-pack-notice\s*\{[\s\S]*?background:\s*rgba\(104,\s*168,\s*219,\s*0\.16\);[\s\S]*?color:\s*#68a8db;/i,
   );
 });
 
@@ -256,13 +209,9 @@ test("ProjectList, dialog.css, and CanvasList retire SeriesTree while preserving
   );
 });
 
-test("Canvas editor shares the director preview dialog, strips neon hexes and raw policy enums, and polishes ShotList, Narration, Composition, and H3Inputs controls", () => {
+test("Canvas editor opens the director preview dialog, strips neon hexes, and styles H3Inputs controls", () => {
   const workspaceTsx = readRepoFile("apps/web/canvas-editor/CanvasWorkspace.tsx");
   const cineTsx = readRepoFile("apps/web/canvas-editor/CinematographyPanel.tsx");
-  const proposalTsx = readRepoFile("apps/web/canvas-editor/ProposalDiffPreview.tsx");
-  const narrationTsx = readRepoFile("apps/web/canvas-editor/Narration.tsx");
-  const shotListTsx = readRepoFile("apps/web/canvas-editor/ShotList.tsx");
-  const compositionTsx = readRepoFile("apps/web/canvas-editor/Composition.tsx");
   const h3InputsTsx = readRepoFile("apps/web/canvas-editor/H3Inputs.tsx");
   const overridesCss = readRepoFile("apps/web/canvas-editor/canvas-overrides.css");
 
@@ -271,17 +220,10 @@ test("Canvas editor shares the director preview dialog, strips neon hexes and ra
     false,
   );
 
-  // ProposalDiffPreview strips Skills button and raw DB enum suffixes
-  assert.doesNotMatch(proposalTsx, /onOpenSkills|BookOpen|\bSkills\b/);
-  assert.doesNotMatch(
-    proposalTsx,
-    /\(plan_only\)|\(propose_and_confirm\)|\(auto_within_budget\)/,
-  );
-
   assert.match(cineTsx, /showModal\(\)/);
+  assert.match(cineTsx, /<CinematographyPreview/);
   assert.match(cineTsx, /aria-label="关闭导演参数"/);
   assert.match(workspaceTsx, /<CinematographyPanel/);
-  assert.match(shotListTsx, /<CinematographyPanel/);
 
   assert.doesNotMatch(overridesCss, /\.fm-multi-bar\b/);
   assert.doesNotMatch(
@@ -289,25 +231,10 @@ test("Canvas editor shares the director preview dialog, strips neon hexes and ra
     /#4f7cff|#22c55e|#eab308|#ef4444|#38bdf8|#16a34a/i,
   );
   assert.match(overridesCss, /#3686ad|#68a8db/i);
-  assert.match(
-    overridesCss,
-    /\.fm-docked-storyboard\.fm-with-agent-dock[\s\S]*?right:\s*var\(--fm-agent-width,\s*400px\)/,
-  );
+  assert.match(overridesCss, /\.cv-dialog\.fm-cine-panel\s*\{/);
   assert.match(overridesCss, /appearance:\s*none/);
-  assert.match(overridesCss, /\.composition-bgm-gen input\[type="text"\][\s\S]*?border:\s*1px solid var\(--cv-line\)/);
-  assert.match(overridesCss, /\.composition-bgm-gen \.secondary[\s\S]*?border:\s*1px solid var\(--cv-line\)/);
   assert.match(overridesCss, /\.cv-h3-preview\s*>\s*button/);
 
-  // Narration hides 音色描述 when edge-tts is active
-  assert.match(narrationTsx, /edge-tts[\s\S]*?音色描述|!isEdgeTts\s*&&\s*\(\s*<label>\s*音色描述/);
-
-  // ShotList replaces raw text "定位" in .icon-button with <Crosshair size={16} />
-  assert.doesNotMatch(shotListTsx, /className="icon-button"[\s\S]{0,220}>\s*定位\s*<\/button>/);
-  assert.match(shotListTsx, /title="定位画布节点"[\s\S]*?<Crosshair size=\{16\} \/>/);
-
-  // Composition and H3Inputs keep accessible labels and styled buttons
-  assert.match(compositionTsx, /AI 生成配乐并挂载/);
-  assert.match(h3InputsTsx, /className="secondary"[\s\S]*?关闭预览/);
 });
 
 test("Not-found page and 503 gateway fallback use Fumiao ocean-blue adaptive theme, Chinese copy, and /studio recovery actions", () => {

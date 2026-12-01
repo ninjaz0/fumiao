@@ -150,12 +150,33 @@ export async function validateCanvasDocument(
     for (const media of dialogueOutputs) {
       if (!refs.some((ref) => ref.node === node.id && ref.media === media)) refs.push({ node: node.id, media });
     }
+    const inputs = new Map<string, string>();
+    if (node.repaint_template) inputs.set(node.repaint_template.full_size_id, "image");
+    for (const item of [...node.workbench?.items ?? [], ...node.workbench?.takes ?? []]) {
+      requireValue(!inputs.has(item.media) || inputs.get(item.media) === item.kind,
+        400, "同一素材的轨道类型不一致");
+      inputs.set(item.media, item.kind);
+    }
+    for (const scene of [node.workbench?.scene,node.workbench?.rehearsal]) {
+      const key = scene?.panorama;
+      if (!key) continue;
+      requireValue(!inputs.has(key) || inputs.get(key) === "image", 400, "全景素材必须是图片");
+      inputs.set(key,"image");
+    }
+    for (const [key, kind] of inputs) {
+      const asset = await resources.media(key);
+      requireValue(asset && asset.mime?.split("/")[0] === kind, 400, "画布工具的素材不存在或类型不匹配");
+      await asset.authorize();
+      if (key!==node.media_id && !refs.some(ref => ref.node === node.id && ref.media === key))
+        refs.push({ node: node.id, media: key });
+    }
     if (node.media_id) {
       const media = await resources.media(node.media_id);
       requireValue(
         media &&
-          ["image", "video"].includes(node.type) &&
-          media.kind === (node.type === "video" ? "video" : "ref"),
+          (node.type === "image" && media.kind === "ref" ||
+           node.type === "video" && ["video", "ref_video"].includes(media.kind) ||
+           node.type === "audio" && ["audio", "ref_audio"].includes(media.kind)),
         400,
         "节点素材不存在或类型不匹配",
       );
@@ -198,7 +219,8 @@ export async function validateCanvasDocument(
       (incoming.get(b.id) ?? 0) +
       Number(canvasSourceKind(a, edge.sourcePort) === "image");
     incoming.set(b.id, count);
-    requireValue(count <= 9, 400, "每个节点最多连接 9 张参考图片");
+    const limit=["layers","timeline"].includes(b.workbench?.kind??"") ? 64 : 9;
+    requireValue(count <= limit, 400, "每个节点最多连接 "+limit+" 张参考图片");
   }
   const visited = new Set<string>(),
     visiting = new Set<string>();

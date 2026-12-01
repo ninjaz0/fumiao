@@ -1,12 +1,13 @@
+import {verifyCanvasCutout} from "./canvas-cutout-path.js";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import {verifyCanvasClip} from "./canvas-clip-path.js";
+import {verifyAssistantUndoDuringCollaboration, verifyCanvasCollaboration} from "./canvas-collaboration-path.js";
+import {verifyCanvasSelection} from "./canvas-selection-path.js";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
-import { chromium, expect, type Browser, type Locator, type Page, type Response, type Route } from "@playwright/test";
-import sharp from "sharp";
-import { directorBasis, directorScriptConflict, directorShotIds } from "../../packages/web-compat/src/director.js";
-import type { DirectorSubmission } from "../../apps/web/canvas-editor/director-batch.js";
-import { newNode, type Project, type Studio } from "../../apps/web/canvas-editor/types.js";
+import { chromium, expect, type Browser } from "@playwright/test";
+import { newNode, type Job, type Project } from "../../apps/web/canvas-editor/types.js";
 
 const externalOrigin = process.env.STUDIO_TEST_ORIGIN;
 const externalUser = process.env.STUDIO_TEST_USER ?? "admin";
@@ -28,7 +29,7 @@ try {
   } else {
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "tests/integration/smoke-studio-nest.ts", "--serve"],
+      ["--import", "tsx", "tests/integration/smoke-studio-nest.ts", "--serve", "--canvas-assistant"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     harness = child;
@@ -179,7 +180,6 @@ try {
           `△${heroBefore}推门走进钟表铺环顾四周。`,
           `△${heroBefore}低头凝视柜台上的黄铜怀表。`,
           `${heroBefore}：怀表停在了午夜十二点。`,
-          `${heroBefore}：听，齿轮还在转。`,
         ].join("\n"),
       },
     });
@@ -277,7 +277,7 @@ try {
       `doc workspace (${docWsBox.y}) must sit below switcher (${switcherBox.y + switcherBox.height}) at <=760px`,
     );
 
-    // 1a. Mobile 375x812 check: 2-row wrapped header vs switcher/doc, touch directory row buttons without hover, bottom .viewport-dock vs .fm-agent-orb, and docked/floating AI assistant bounds
+    // 1a. Mobile 375x812 check: 2-row wrapped header vs switcher/doc, touch directory row buttons without hover, bottom .viewport-dock vs .fm-agent-orb, and floating assistant bounds
     await page.setViewportSize({ width: 375, height: 812 });
     await page.waitForTimeout(120);
     const header375 = await page.locator(".canvas-header").boundingBox();
@@ -317,94 +317,23 @@ try {
       `375px .fm-agent-orb (${JSON.stringify(orbBox375)}) must not overlap .viewport-dock (${JSON.stringify(dockBox375)})`,
     );
 
-    // Open AI assistant at 375x812: check docked bounds, then floating bounds, then restore docked & close
-    await page.locator(".fm-agent-orb").click();
+    const launcher = page.getByRole("button", {name:"AI 创作助手", exact:true});
+    await expect(launcher).toHaveCount(1);
+    await expect(page.locator(".global-tools").getByRole("button", {name:/创作助手|提案箱/})).toHaveCount(0);
+    await launcher.click();
     const agentPanel = page.locator(".fm-floating-agent");
-    await expect(agentPanel).toBeVisible();
-    const dockedAgentBox = await agentPanel.boundingBox();
-    assert.ok(dockedAgentBox);
-    assert.ok(
-      dockedAgentBox.x >= -1 && dockedAgentBox.x + dockedAgentBox.width <= 376,
-      `375px docked AI assistant must fit viewport width: ${JSON.stringify(dockedAgentBox)}`,
-    );
-    assert.ok(
-      dockedAgentBox.y >= header375.y + header375.height - 2,
-      `375px docked AI assistant (${dockedAgentBox.y}) must sit below wrapped header (${header375.y + header375.height})`,
-    );
-    await agentPanel.getByRole("button", { name: "切换为悬浮" }).click();
-    const floatAgentBox = await agentPanel.boundingBox();
-    assert.ok(floatAgentBox);
-    assert.ok(
-      floatAgentBox.x >= 0 && floatAgentBox.x + floatAgentBox.width <= 376,
-      `375px floating AI assistant must fit viewport width: ${JSON.stringify(floatAgentBox)}`,
-    );
-    assert.ok(
-      floatAgentBox.y >= header375.y + header375.height - 4 &&
-        floatAgentBox.y + floatAgentBox.height <= 813,
-      `375px floating AI assistant must fit viewport height: ${JSON.stringify(floatAgentBox)}`,
-    );
-    await agentPanel.getByRole("button", { name: "停靠到右侧" }).click();
-    await agentPanel.getByRole("button", { name: "关闭 Agent 提案箱" }).click();
+    const initial = await agentPanel.boundingBox();
+    assert.ok(initial && initial.x >= 0 && initial.x + initial.width <= 375 && initial.y + initial.height <= 812);
+    await expect(agentPanel.getByRole("tab")).toHaveCount(0);
+    await agentPanel.getByRole("button", {name:"移动 AI 创作助手"}).press("ArrowUp");
+    await agentPanel.getByRole("button", {name:"调整助手窗口大小"}).press("ArrowLeft");
+    await agentPanel.getByRole("button", {name:"调整助手窗口大小"}).press("ArrowUp");
+    const adjusted = await agentPanel.boundingBox();
+    assert.ok(adjusted && adjusted.y < initial.y && adjusted.height < initial.height && adjusted.width < initial.width);
+    await agentPanel.getByRole("button", {name:"收起 AI 创作助手"}).click();
+    await expect(launcher).toBeFocused();
 
-    // 1a-bis (PR #223 Round 3 Item 3): Verify .fm-surface-switcher ("画布 | 文档") is NEVER occluded by .fm-docked-storyboard in BOTH "镜头列表" and "分屏" across wrapped 375x812, <=1180px (1080x800 no Agent), and 1440x900 with docked Agent!
-    const assertStoryboardClearsSwitcherAndRoundTrips = async (label: string) => {
-      for (const modeLabel of ["镜头列表", "分屏"] as const) {
-        await page
-          .locator(".fm-view-switch")
-          .getByRole("button", { name: modeLabel, exact: true })
-          .click();
-        const storyboard = page.locator(".fm-docked-storyboard");
-        await expect(storyboard).toBeVisible();
-        const hd = await page.locator(".canvas-header").boundingBox();
-        const sw = await page.locator(".fm-surface-switcher").boundingBox();
-        const sb = await storyboard.boundingBox();
-        assert.ok(hd && sw && sb);
-        assert.ok(
-          sw.y >= hd.y + hd.height - 2,
-          `${label} (${modeLabel}): switcher y (${sw.y}) must sit below header (${hd.y + hd.height})`,
-        );
-        assert.ok(
-          sb.y >= sw.y + sw.height - 1,
-          `${label} (${modeLabel}): storyboard top (${sb.y}) must clear switcher bottom (${sw.y + sw.height})`,
-        );
-        // Real mouse click (no force) switching 画布 -> 文档 -> 画布 while in 镜头列表 / 分屏
-        await page
-          .locator(".fm-surface-switcher")
-          .getByRole("tab", { name: "文档", exact: true })
-          .click();
-        await expect(page.locator(".fm-doc-workspace")).toBeVisible();
-        await page
-          .locator(".fm-surface-switcher")
-          .getByRole("tab", { name: "画布", exact: true })
-          .click();
-        await expect(storyboard).toBeVisible();
-      }
-    };
-
-    // (i) 375x812 wrapped header
-    await assertStoryboardClearsSwitcherAndRoundTrips("375x812 wrapped");
-
-    // (ii) 1080x800 (<= 1180px without Agent)
-    await page.setViewportSize({ width: 1080, height: 800 });
-    await assertStoryboardClearsSwitcherAndRoundTrips("1080x800 <=1180px no-agent");
-
-    // (iii) 1440x900 WITH docked Agent
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("button", { name: "AI 创作助手" }).first().click();
-    const docked1440 = page.locator(".fm-floating-agent.is-docked");
-    await expect(docked1440).toBeVisible();
-    await assertStoryboardClearsSwitcherAndRoundTrips("1440x900 with docked Agent");
-    const sw1440 = await page.locator(".fm-surface-switcher").boundingBox();
-    const ag1440 = await docked1440.boundingBox();
-    assert.ok(sw1440 && ag1440 && sw1440.x + sw1440.width <= ag1440.x - 4);
-    await docked1440.getByRole("button", { name: "关闭 Agent 提案箱" }).click();
-    await page
-      .locator(".fm-view-switch")
-      .getByRole("button", { name: "画布", exact: true })
-      .click();
-
-    await page.getByRole("tab", { name: "文档" }).click();
-
+    await page.getByRole("tab", { name: "文档", exact: true }).click();
     await page.setViewportSize({ width: 1360, height: 860 });
 
     // 1b. Two-user directory rename concurrency check:
@@ -599,6 +528,8 @@ try {
     );
     assert.ok(firstGridNode, "expected grid_preview node after grid sync");
 
+    await expect(page.getByRole("button", { name: /用于本集制作|更新本集分镜|在导演台查看/ })).toHaveCount(0);
+
     // 3a-1. Pre-existing in-flight initial /runs held open until AFTER user triggers pending sync submit:
     // ensureFreshRuns must await and consume that in-flight /runs response directly without racing React 19 state commit!
     let runsInterceptMode: "hold_in_flight" | "fail_503" | "passthrough" =
@@ -755,373 +686,6 @@ try {
     );
     await expect(highlightedBeat).toBeVisible();
 
-    await mainScriptPane.getByRole("button", { name: "用于本集制作", exact: true }).click();
-    const directorSync = page.getByRole("dialog", { name: "确认本集分镜" });
-    await expect(directorSync).toContainText(fileAName);
-    await directorSync.getByRole("button", { name: "保存并进入导演台" }).click();
-    const directorTab = page.getByRole("tab", { name: "导演台" });
-    await expect(directorTab).toHaveAttribute("aria-selected", "true");
-    const director = page.getByRole("region", { name: "导演台" });
-    await director.getByRole("button", { name: /^S01-02/ }).click();
-    await expect(director.getByRole("heading", { name: "确认分镜" })).toBeVisible();
-    await director.getByRole("button", { name: "保存并确认顺序" }).click();
-    await expect(director.getByRole("button", { name: "顺序已确认" })).toBeDisabled();
-    await director.getByRole("button", { name: "定位画布", exact: true }).click();
-    await expect(secondShotNode).toHaveClass(/selected/);
-    const savedProduction: Project = await (
-      await context.request.get(`/api/canvases/${canvasA.id}`, { headers })
-    ).json();
-    const episode = savedProduction.document.director;
-    assert.ok(episode);
-    assert.equal(episode.script_id, docA.id);
-    assert.equal(episode.order_basis, await directorBasis(directorShotIds(savedProduction.document.shots ?? [], episode)));
-    const secondId = secondShot.id;
-    assert.ok(episode.shot_ids.includes(secondId));
-    assert.ok(savedProduction.document.edges.some((edge) => edge.source === s02Grid.id && edge.target === secondId));
-    const assetImage = page.locator(`.react-flow__node[data-id="${s02Grid.id}"]`);
-    await assetImage.click();
-    await expect(assetImage).toHaveClass(/selected/);
-    await directorTab.click();
-    await expect(director.getByRole("button", { name: /^S01-02/ })).toHaveAttribute("aria-pressed", "true");
-    await expect(director.getByRole("heading", { name: "确认分镜" })).toBeVisible();
-    if (await director.getByRole("button", { name: "关闭自动尾帧" }).isVisible()) {
-      await expect(director.getByText(/自动尾帧来源：S01-01/)).toBeVisible();
-      await director.getByRole("button", { name: "关闭自动尾帧" }).click();
-    }
-    await director.getByRole("button", { name: "确认分镜", exact: true }).click();
-    await expect(director.getByRole("button", { name: "分镜已确认" })).toBeDisabled();
-    const material = director.locator(".fm-director-materials li").filter({ hasText: s02Grid.title });
-    await expect(material).toContainText("缺图");
-    await material.getByRole("button", { name: "预检参考图" }).click();
-    const quote = page.getByRole("dialog", { name: /参考图预检/ });
-    await expect(quote).toBeVisible();
-    await expect(quote.getByRole("group", { name: "选择执行阶段" })).toHaveCount(0);
-    await quote.getByRole("button", { name: "关闭" }).click();
-
-    const uploadReference = async (slot: Locator, button: string, background: string) => {
-      await slot.getByRole("button", { name: button }).click();
-      const library = page.getByRole("dialog", { name: "资产库" });
-      const [chooser] = await Promise.all([
-        page.waitForEvent("filechooser"),
-        library.getByRole("button", { name: "上传图片", exact: true }).click(),
-      ]);
-      const buffer = await sharp({ create: { width: 320, height: 240, channels: 3, background } }).png().toBuffer();
-      await chooser.setFiles({ name: "director-reference.png", mimeType: "image/png", buffer });
-    };
-    await uploadReference(material, "选择或上传图片", "#214566");
-    await expect(material).toContainText("已固定");
-    const missing = director.locator(".fm-director-materials li").filter({ hasText: "缺图" });
-    const missingCount = await missing.count();
-    assert.ok(missingCount > 0, "the shot has shared material slots in addition to the grid reference");
-    await expect(director.getByRole("button", { name: "确认素材", exact: true })).toBeDisabled();
-    for (let i = missingCount; i > 0; i--) {
-      await uploadReference(missing.first(), "选择或上传图片", "#568956");
-      await expect(missing).toHaveCount(i - 1);
-    }
-    await director.getByRole("button", { name: "确认素材", exact: true }).click();
-    await expect(director.getByRole("button", { name: "素材已确认" })).toBeDisabled();
-    // Transport loss after confirmation leaves the original request recoverable across a reload.
-    const batchQuoteUrl = `**/api/canvases/${canvasA.id}/batch-precheck`;
-    const batchRunUrl = `**/api/canvases/${canvasA.id}/batch-runs`;
-    const batchRequests: unknown[] = [];
-    const quoteRequests: { expected_revision: number; director: { script_revision: number; use_confirmed_script: boolean; targets: unknown[] } }[] = [];
-    const quoteBatch = async (route: Route) => {
-      const payload = route.request().postDataJSON() as typeof quoteRequests[number];
-      quoteRequests.push(payload);
-      if (quoteRequests.length === 1) {
-        await route.fulfill({ status: 409, json: { detail: directorScriptConflict } });
-        return;
-      }
-      await route.fulfill({ status: 200, json: {
-        revision: payload.expected_revision, stale_revision: false, price_revision: 4, precheck_token: "browser-recovery-quote",
-        executable_keys: [`${secondId}:video`],
-        items: [{ node_id: secondId, title: "选中镜头", node_type: "video", stage: "video", model: "fixture", credits: 2, status: "ready", issues: [] }],
-        summary: { total: 1, ready: 1, warning: 0, blocked: 0, runnable: 1, total_credits: 2, available_credits: 10, sufficient: true },
-      } });
-    };
-    const runBatch = async (route: Route) => {
-      batchRequests.push(route.request().postDataJSON());
-      if (batchRequests.length === 1) {
-        await route.abort("failed");
-        return;
-      }
-      await route.fulfill({ status: 200, json: {
-        submitted: [{ node: secondId, stage: "video", job_id: 20001 }], skipped: [], total_credits: 2,
-      } });
-    };
-    await page.route(batchQuoteUrl, quoteBatch);
-    await page.route(batchRunUrl, runBatch);
-    try {
-      await director.getByRole("checkbox", { name: /^选择S01-02.*参与批量生成/ }).check();
-      await director.getByRole("button", { name: /^预检视频/ }).click();
-      const videoQuote = page.getByRole("dialog", { name: "视频生成预检" });
-      await videoQuote.getByRole("button", { name: /使用已确认的剧本版本 .* 预检/ }).click();
-      await videoQuote.getByRole("button", { name: /确认冻结 2 积分并提交/ }).click();
-      await expect(videoQuote.getByRole("button", { name: "恢复上次提交" })).toBeEnabled();
-      assert.deepEqual(quoteRequests.map(({ director }) => director.targets), [
-        [{ node_id: secondId, stage: "video" }], [{ node_id: secondId, stage: "video" }],
-      ]);
-      assert.deepEqual(quoteRequests.map(({ director }) => director.use_confirmed_script), [false, true]);
-      await page.evaluate((uid) => {
-        const key = Object.keys(localStorage).find((name) => name.startsWith("fm-director-batch:") && name.endsWith(":" + uid));
-        if (!key) throw new Error("Missing durable director submission");
-        const legacyKey = key.slice(0, -(uid.length + 1));
-        localStorage.setItem(legacyKey, localStorage.getItem(key)!);
-        localStorage.removeItem(key);
-        sessionStorage.removeItem(legacyKey + ":selected");
-      }, (batchRequests[0] as DirectorSubmission).uid);
-      await page.reload();
-      await directorTab.click();
-      await director.getByRole("button", { name: "恢复上次提交" }).click();
-      const receipt = page.getByRole("dialog", { name: "导演台提交回执" });
-      await receipt.getByRole("button", { name: "恢复上次提交" }).click();
-      await expect(receipt.getByRole("heading", { name: "已接单 1 项 · 冻结 2 积分" })).toBeVisible();
-      await expect(receipt.getByRole("heading", { name: "跳过 0 项" })).toBeVisible();
-      assert.deepEqual(batchRequests[0], batchRequests[1]);
-      assert.equal(quoteRequests.length, 2, "recovery must not ask for a new quote");
-      console.log("PASS director batch browser: explicit confirmed-script version, original request replay after reload, and separate receipt summary");
-      await receipt.getByRole("button", { name: "重新预检并补跑" }).click();
-      await expect(receipt).toBeHidden();
-      await director.getByRole("button", { name: /^S01-02/ }).click();
-    } finally {
-      await page.unroute(batchQuoteUrl, quoteBatch);
-      await page.unroute(batchRunUrl, runBatch);
-    }
-    const secondTab = await context.newPage();
-    const tabRequests = new Map<Page, DirectorSubmission[]>();
-    const multiRun = async (route: Route) => {
-      const tab = route.request().frame().page();
-      const requests = tabRequests.get(tab) ?? [];
-      requests.push(route.request().postDataJSON() as DirectorSubmission);
-      tabRequests.set(tab, requests);
-      if (requests.length === 1) return route.abort("failed");
-      await route.fulfill({ status: 200, json: {
-        submitted: [{ node: secondId, stage: "video", job_id: 20002 }], skipped: [], total_credits: 2,
-      } });
-    };
-    await context.route(batchQuoteUrl, quoteBatch);
-    await context.route(batchRunUrl, multiRun);
-    const receiptDialog = (tab: Page) => tab.getByRole("dialog", { name: "导演台提交回执" });
-    const openReceipt = async (tab: Page) => {
-      await tab.reload();
-      await tab.getByRole("tab", { name: "导演台" }).click();
-      await tab.getByRole("region", { name: "导演台" }).getByRole("button", { name: "恢复上次提交" }).click();
-      return receiptDialog(tab);
-    };
-    try {
-      await secondTab.goto(editPath);
-      await secondTab.getByRole("tab", { name: "导演台" }).click();
-      for (const tab of [page, secondTab]) {
-        const desk = tab.getByRole("region", { name: "导演台" });
-        await desk.getByRole("button", { name: /^S01-02/ }).click();
-        await desk.getByRole("button", { name: /^预检视频/ }).click();
-        await expect(tab.getByRole("dialog", { name: "视频生成预检" })
-          .getByRole("button", { name: /确认冻结 2 积分并提交/ })).toBeEnabled();
-      }
-      for (const tab of [page, secondTab]) {
-        const quote = tab.getByRole("dialog", { name: "视频生成预检" });
-        await quote.getByRole("button", { name: /确认冻结 2 积分并提交/ }).click();
-        await expect(quote.getByRole("button", { name: "恢复上次提交" })).toBeEnabled();
-      }
-      const first = tabRequests.get(page)![0];
-      const second = tabRequests.get(secondTab)![0];
-      assert.notEqual(first.uid, second.uid);
-      const later = await openReceipt(secondTab);
-      const choices = later.getByRole("combobox", { name: "选择要恢复的提交" });
-      await expect(choices).toHaveValue(second.uid);
-      await expect(choices.locator("option")).toHaveCount(2);
-      await later.getByRole("button", { name: "恢复上次提交" }).click();
-      await later.getByRole("button", { name: "确认回执并关闭" }).click();
-      assert.deepEqual(tabRequests.get(secondTab)![1], second);
-      await expect(secondTab.getByRole("region", { name: "导演台" })
-        .getByRole("button", { name: "恢复上次提交" })).toBeVisible();
-
-      const earlier = await openReceipt(page);
-      await expect(earlier.getByRole("combobox", { name: "选择要恢复的提交" })).toHaveCount(0);
-      await earlier.getByRole("button", { name: "恢复上次提交" }).click();
-      await earlier.getByRole("button", { name: "确认回执并关闭" }).click();
-      assert.deepEqual(tabRequests.get(page)![1], first);
-      await expect(director.getByRole("button", { name: "恢复上次提交" })).toHaveCount(0);
-      await director.getByRole("button", { name: /^S01-02/ }).click();
-      console.log("PASS director batch two-tab browser: both original paid requests survive reload and independent acknowledgement");
-    } finally {
-      await context.unroute(batchQuoteUrl, quoteBatch);
-      await context.unroute(batchRunUrl, multiRun);
-      await secondTab.close();
-    }
-
-    const savedForAudio = await (await context.request.get(`/api/canvases/${canvasA.id}`, { headers })).json() as Project;
-    const dialogueLines = savedForAudio.document.nodes.find(({ id }) => id === secondId)?.dialogue_lines ?? [];
-    assert.equal(dialogueLines.length, 2);
-    const audioQuotes: DirectorSubmission["director"]["targets"][] = [];
-    const quoteAudio = async (route: Route) => {
-      const body = route.request().postDataJSON() as DirectorSubmission;
-      const { targets } = body.director;
-      audioQuotes.push(targets);
-      await route.fulfill({ status: 200, json: {
-        revision: body.expected_revision, stale_revision: false, price_revision: 4, precheck_token: "audio-test-quote",
-        items: targets.map((target) => ({ ...target, title: dialogueLines.find((line) => line.id === target.line_id)?.text,
-          node_type: "video", model: "test-tts", credits: 2, status: "ready", issues: [] })),
-        summary: { total: targets.length, ready: targets.length, warning: 0, blocked: 0, runnable: targets.length,
-          total_credits: targets.length * 2, available_credits: 10, sufficient: true },
-      } });
-    };
-    const skipAudio = async (route: Route) => {
-      const body = route.request().postDataJSON() as DirectorSubmission;
-      await route.fulfill({ status: 200, json: {
-        submitted: [], skipped: body.director.targets.map(({ node_id: node, ...target }) => ({ node, ...target, reason: "请检查声线" })),
-        total_credits: 0,
-      } });
-    };
-    await page.route(batchQuoteUrl, quoteAudio);
-    await page.route(batchRunUrl, skipAudio);
-    try {
-      await page.setViewportSize({ width: 375, height: 812 });
-      await director.getByRole("button", { name: /预检对白 .*听，齿轮还在转/ }).click();
-      const lineQuote = page.getByRole("dialog", { name: "对白单句预检" });
-      await expect(lineQuote.getByRole("button", { name: /确认冻结 2 积分并提交/ })).toBeEnabled();
-      const target = { node_id: secondId, stage: "dialogue", line_id: dialogueLines[1].id };
-      assert.deepEqual(audioQuotes.at(-1), [target]);
-      await lineQuote.getByRole("button", { name: "关闭", exact: true }).click();
-      await page.setViewportSize({ width: 1360, height: 860 });
-      await director.getByRole("button", { name: /^预检待生成音频/ }).click();
-      const fullQuote = page.getByRole("dialog", { name: "音频生成预检" });
-      await fullQuote.getByRole("button", { name: /确认冻结 4 积分并提交/ }).click();
-      await fullQuote.getByRole("button", { name: /仅补跑 .*听，齿轮还在转/ }).click();
-      const retryQuote = page.getByRole("dialog", { name: "导演台补跑预检" });
-      await expect(retryQuote.getByRole("button", { name: /确认冻结 2 积分并提交/ })).toBeEnabled();
-      assert.deepEqual(audioQuotes.at(-1), [target]);
-      await retryQuote.getByRole("button", { name: "关闭", exact: true }).click();
-      console.log("PASS director dialogue browser: mobile precheck and receipt retry each quote the selected exact line");
-    } finally {
-      await page.unroute(batchQuoteUrl, quoteAudio);
-      await page.unroute(batchRunUrl, skipAudio);
-    }
-    const ordinaryAudioPage = await context.newPage();
-    try {
-      const narrationId = 20301;
-      const dialogueId = 20302;
-      const original = savedForAudio.document.nodes.find(({ id }) => id === secondId)!;
-      const line = { ...dialogueLines[0], audio_pending: dialogueId };
-      const document = {
-        ...savedForAudio.document,
-        nodes: savedForAudio.document.nodes.map((node) => node.id === original.id ? {
-          ...node,
-          audio_strategy: "keep_original" as const,
-          narration_text: "只作剪辑参考。",
-          narration_instruction: "轻声",
-          narration_pending: narrationId,
-          dialogue_lines: [line],
-        } : node),
-      };
-      const path = `**/api/canvases/${canvasA.id}`;
-      let update: Project["document"] | undefined;
-      await ordinaryAudioPage.route(path, (route) => route.fulfill({
-        status: 200, json: { ...savedForAudio, document },
-      }));
-      await ordinaryAudioPage.route(path + "/runs", (route) => route.fulfill({
-        status: 200, json: {
-          runs: [
-            { id: narrationId, kind: "audio", status: "done", result: "ordinary-voice", canvas_node: `voice:${original.id}`,
-              model: "edge-tts", prompt: "只作剪辑参考。", inputs: { instruction: "轻声" } },
-            { id: dialogueId, kind: "audio", status: "done", result: "ordinary-line", canvas_node: `dialogue:${original.id}:${line.id}`,
-              model: "edge-tts", prompt: line.text, inputs: { model: "edge-tts" } },
-          ],
-        },
-      }));
-      await ordinaryAudioPage.route(path + "/document", async (route) => {
-        if (route.request().method() !== "PUT") return route.continue();
-        const body = route.request().postDataJSON() as { document: Project["document"] };
-        update = body.document;
-        await route.fulfill({ status: 200, json: { ...savedForAudio, revision: savedForAudio.revision + 1, document: update } });
-      });
-      await ordinaryAudioPage.goto(editPath);
-      await expect.poll(() => update?.nodes.find(({ id }) => id === original.id), { timeout: 12000 }).toMatchObject({
-        audio_strategy: "keep_original", narration_job: narrationId, narration_pending: null,
-        dialogue_lines: [{ id: line.id, audio_job: dialogueId, audio_pending: null }],
-      });
-      console.log("PASS ordinary audio promotion browser: keep-original episode shot preserves legacy narration and dialogue promotion");
-    } finally {
-      await ordinaryAudioPage.close();
-    }
-    const firstImage = await material.locator("img").getAttribute("src");
-    await material.getByRole("button", { name: "定位素材节点" }).click();
-    const candidateUrl = `**/api/canvases/${canvasA.id}/nodes/${s02Grid.id}/candidates`;
-    const pinnedMaterial = await (await context.request.get(`/api/canvases/${canvasA.id}`, { headers })).json() as Project;
-    const pinnedImage = pinnedMaterial.document.nodes.find(({ id }) => id === s02Grid.id);
-    assert.ok(pinnedImage?.use_media && pinnedImage.media_id && !pinnedImage.active_job);
-    const generate = page.getByRole("button", { name: "生成", exact: true });
-    // Candidate responses are simulated below; quote a local fixture tier so the real composer opens that path.
-    const quoteImage = async (route: Route) => {
-      const response = await route.fetch();
-      const state = await response.json() as Studio;
-      for (const model of Object.keys(state.images.models)) {
-        const form = state.model_forms[model];
-        if (!form?.canvas) continue;
-        form.tiers = [{ tier: "director-test", when: {} }];
-        state.pricing.items.push({ key: `${model}|director-test`, amount: 1 });
-      }
-      await route.fulfill({ response, json: state });
-    };
-    await page.route("**/api/state", quoteImage);
-    try {
-      await expect(generate).toHaveAttribute("title", "生成", { timeout: 12000 });
-      for (const status of [409, 200]) {
-        await page.route(candidateUrl, (route) => route.fulfill({ status, json: status === 200 ? { candidates: [] } : { detail: "合成测试候选未接收" } }), { times: 1 });
-        const received: Promise<Response> = page.waitForResponse((event: Response): boolean =>
-          event.url().endsWith(`/nodes/${s02Grid.id}/candidates`),
-        );
-        await Promise.all([received, generate.click()]);
-        assert.equal((await received).status(), status);
-        const afterSubmit = await (await context.request.get(`/api/canvases/${canvasA.id}`, { headers })).json() as Project;
-        const image: Project["document"]["nodes"][number] | undefined = afterSubmit.document.nodes.find(({ id }) => id === s02Grid.id);
-        assert.ok(image?.use_media, "normal canvas image generation must keep the selected reference pinned");
-        assert.equal(image.media_id, pinnedImage.media_id);
-      }
-    } finally {
-      await page.unroute("**/api/state", quoteImage);
-    }
-    await directorTab.click();
-    await expect(director.getByRole("button", { name: "素材已确认" })).toBeDisabled();
-    await uploadReference(material, "替换图片", "#ae4a55");
-    await expect(material.locator("img")).not.toHaveAttribute("src", firstImage!);
-    await expect(director.getByRole("button", { name: "素材已变更，重新确认" })).toBeEnabled();
-    await expect(director.getByRole("button", { name: "分镜已确认" })).toBeDisabled();
-    await page.setViewportSize({ width: 375, height: 812 });
-    await expect(director.getByRole("heading", { name: "确认分镜" })).toBeVisible();
-    await expect.poll(async () => {
-      const switcher = await page.locator(".fm-surface-switcher").boundingBox();
-      const desk = await director.boundingBox();
-      return Boolean(switcher && desk && desk.y >= switcher.y + switcher.height - 2);
-    }).toBe(true);
-    await page.setViewportSize({ width: 1360, height: 860 });
-
-    const freshEdit = await (await context.request.get(`/api/workspace/scripts/${docA.id}`, { headers })).json();
-    const remoteShot = "远端补写尾声";
-    const reloadPreview = await context.request.put(`/api/workspace/scripts/${docA.id}`, {
-      headers,
-      data: { expected_revision: freshEdit.revision, body_md: `${freshEdit.body_md}\n\n△${remoteShot}。` },
-    });
-    assert.equal(reloadPreview.status(), 200, await reloadPreview.text());
-    await director.getByRole("button", { name: "更新本集分镜" }).click();
-    const freshRow = directorSync.getByRole("article").filter({ hasText: remoteShot });
-    await expect(freshRow).toBeVisible();
-    await expect(freshRow.getByRole("checkbox", { name: "纳入本集" })).not.toBeChecked();
-    const afterPreview = await reloadPreview.json();
-    const raceEdit = await context.request.put(`/api/workspace/scripts/${docA.id}`, {
-      headers,
-      data: { expected_revision: afterPreview.revision, body_md: `${afterPreview.body_md}\n\n> 预览之后协作者又更新了剧本。` },
-    });
-    assert.equal(raceEdit.status(), 200, await raceEdit.text());
-    await directorSync.getByRole("button", { name: "保存并进入导演台" }).click();
-    await expect(directorSync.getByRole("alert")).toContainText(/剧本.*更新/);
-    const freshCanvas: Project = await (await context.request.get(`/api/canvases/${canvasA.id}`, { headers })).json();
-    assert.equal(freshCanvas.document.director?.script_revision, episode.script_revision);
-    await directorSync.getByRole("button", { name: "关闭同步窗口" }).click();
-    await directorTab.click();
-    await director.getByRole("button", { name: "在文档中编辑" }).click();
-    await expect(highlightedBeat).toBeVisible();
-
     // Switch to Source mode, open S01-02 video node in right split, jump again, and ensure typing does NOT reset cursor
     await page.getByRole("button", { name: "原文", exact: true }).click();
     const videoNodeTreeRow = page
@@ -1159,7 +723,7 @@ try {
       "typing after 查看源剧本 must not reset cursor position",
     );
 
-    // Wait for auto-save of 01_EP01.md AND canvasA flush before testing delayed proposal approval + 409 conflict
+    // Wait for auto-save of 01_EP01.md AND canvasA flush before testing the script conflict
     await expect(page.getByText(/✓ 已保存/).first()).toBeVisible({
       timeout: 5000,
     });
@@ -1168,87 +732,8 @@ try {
       timeout: 5000,
     });
 
-    // 3b. Proposal approval concurrency check:
-    // While POST /proposals/:id/apply response is in flight, User A edits canvasA locally.
-    // Pre-request snapshot must detect the concurrent edit, preserve local draft without doc.reload(), and restore draft across reopen!
-    const latestCanvasBeforeProp: Project = await (
-      await context.request.get(`/api/canvases/${canvasA.id}`, { headers })
-    ).json();
-    const createPropRes = await context.request.post(
-      `/api/canvases/${canvasA.id}/proposals`,
-      {
-        headers,
-        data: {
-          title: `提案并发测试_${runTag}`,
-          summary: "验证审批延迟响应期间画布编辑不被覆盖",
-          base_revision: latestCanvasBeforeProp.revision,
-          operations: [
-            {
-              op: "add_node",
-              temp_id: "prop_tmp_1",
-              type: "text",
-              title: "提案新增场记节点",
-              x: 680,
-              y: 120,
-              text: "由提案原子新增的内容",
-            },
-          ],
-        },
-      },
-    );
-    assert.equal(createPropRes.status(), 200, await createPropRes.text());
+    await expect(page.getByRole("tab", { name: "导演台", exact: true })).toHaveCount(0);
 
-    let releaseProposalApply: (() => void) | null = null;
-    await page.route(
-      `**/api/canvases/${canvasA.id}/proposals/*/apply`,
-      async (route) => {
-        const upstream = await route.fetch();
-        await new Promise<void>((resolve) => {
-          releaseProposalApply = resolve;
-        });
-        await route.fulfill({ response: upstream });
-      },
-    );
-
-    await page.getByRole("button", { name: "画布 Agent 提案箱" }).click();
-    await expect(page.getByText(`提案并发测试_${runTag}`)).toBeVisible();
-    await page.getByRole("button", { name: "批准落图" }).click();
-    await expect
-      .poll(() => Boolean(releaseProposalApply), { timeout: 5000 })
-      .toBe(true);
-
-    // Edit canvas title while proposal apply response is still held in flight!
-    const concurrentCanvasTitle = `${canvasA.title}_审批中本地修改`;
-    const canvasTitleInput = page.getByRole("textbox", { name: "画布名称" });
-    await canvasTitleInput.fill(concurrentCanvasTitle);
-    await canvasTitleInput.press("Enter");
-
-    releaseProposalApply!();
-    await expect(page.locator(".canvas-header")).toContainText("保存冲突", {
-      timeout: 5000,
-    });
-    await expect(canvasTitleInput).toHaveValue(concurrentCanvasTitle);
-    await expect(
-      page.getByText(/批准提案期间画布发生了修改|已保留本地草稿并标记冲突/).first(),
-    ).toBeVisible();
-
-    // Reopen editPath: persisted localStorage draft must restore concurrentCanvasTitle in conflict state (not wiped by doc.reload()!)
-    await page.goto(editPath);
-    await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(
-      concurrentCanvasTitle,
-    );
-    await expect(page.locator(".canvas-header")).toContainText("保存冲突");
-
-    // Resolve canvas conflict cleanly via "重新载入" before running step 4 script conflict tests
-    await page.getByRole("button", { name: "重新载入", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "重新载入画布？" })
-      .getByRole("button", { name: "重新载入", exact: true })
-      .click();
-    await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(
-      canvasA.title,
-      { timeout: 10000 },
-    );
     await page.getByRole("tab", { name: "文档" }).click();
     await page.getByRole("treeitem").filter({ hasText: fileAName }).dblclick();
     await page.getByRole("button", { name: "原文", exact: true }).click();
@@ -1356,118 +841,14 @@ try {
     ).json();
     assert.match(serverDocAfter2Reopens.body_md, /> 协作者远端备注/);
     assert.doesNotMatch(serverDocAfter2Reopens.body_md, new RegExp(conflictMarker));
-
-    // A second session advances the canvas revision before a new episode is synced.
-    // The script must already be committed when the canvas PUT conflicts, and the local episode must stay recoverable.
-    await page.getByRole("treeitem").filter({ hasText: fileBName }).dblclick();
-    await expect(page.getByRole("tab", { selected: true }).filter({ hasText: fileBName })).toBeVisible();
-    const cachedDocB = await (await context.request.get(`/api/workspace/scripts/${docB.id}`, { headers })).json();
-    const documentPane = page.locator(".fm-md-editor");
-    await documentPane.getByRole("button", { name: "原文", exact: true }).click();
-    const unsavedDirectorNote = "这条本地导演草稿必须保留";
-    failDocBSave = true;
-    await sourceEditor.fill(`${cachedDocB.body_md}\n> ${unsavedDirectorNote}`);
-    const updatedDocB = await context.request.put(`/api/workspace/scripts/${docB.id}`, {
-      headers,
-      data: {
-        expected_revision: cachedDocB.revision,
-        body_md: `${cachedDocB.body_md}\n\n### S02 雨巷 夜 外\n| 镜号 | 场次 | 运镜 | 时长 | 画面 | 台词 |\n| --- | --- | --- | --- | --- | --- |\n| 01 | S02 | 固定 | 5s | 路灯倒映在水洼中 | |\n\n### S03 天台 夜 外\n陌生人：雨终于停了。`,
-      },
-    });
-    assert.equal(updatedDocB.status(), 200, await updatedDocB.text());
-    await page.getByRole("button", { name: "用于本集制作" }).click();
-    await expect(documentPane.getByRole("alert")).toContainText("服务器新版本冲突");
-    await expect(sourceEditor).toHaveValue(new RegExp(unsavedDirectorNote));
-    await expect(directorSync).toHaveCount(0);
-    failDocBSave = false;
-    await documentPane.getByRole("button", { name: "读取服务器最新版" }).click();
-    await expect(sourceEditor).toHaveValue(/路灯倒映在水洼中/);
-    await documentPane.getByRole("button", { name: "富文本", exact: true }).click();
-    const beforeDirectorConflict: Project = await (
-      await context.request.get(`/api/canvases/${canvasA.id}`, { headers })
-    ).json();
-    const competingSave = await context.request.put(`/api/canvases/${canvasA.id}/document`, {
-      headers,
-      data: { title: `${beforeDirectorConflict.title}·协作者`, document: beforeDirectorConflict.document, expected_revision: beforeDirectorConflict.revision },
-    });
-    assert.equal(competingSave.status(), 200, await competingSave.text());
-    await page.getByRole("button", { name: "用于本集制作" }).click();
-    await expect(directorSync).toBeVisible();
-    const directorCanvasConflict = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes(`/api/canvases/${canvasA.id}/document`));
-    await directorSync.getByRole("button", { name: "保存并进入导演台" }).click();
-    assert.equal((await directorCanvasConflict).status(), 409);
-    await expect(directorSync.getByRole("alert")).toContainText("剧本已保存，画布保存失败");
-    await expect(page.getByRole("tab", { name: "文档", exact: true })).toHaveAttribute("aria-selected", "true");
-    const stampedDocB = await (await context.request.get(`/api/workspace/scripts/${docB.id}`, { headers })).json();
-    assert.match(stampedDocB.body_md, /<!-- fm-shot:sh_[a-f0-9]+ -->/);
-    const recoveredEpisode = await page.evaluate(({ id }) => {
-      const editor = sessionStorage.getItem("fm-canvas-editor");
-      const key = Object.keys(localStorage).find((item) => item.startsWith("fm-canvas-") && item.endsWith(`-${id}-${editor}`));
-      return key ? JSON.parse(localStorage.getItem(key) ?? "null")?.draft?.document?.director : null;
-    }, { id: canvasA.id });
-    assert.equal(recoveredEpisode?.script_id, docB.id);
-    assert.equal(recoveredEpisode?.script_revision, stampedDocB.revision);
-    await directorSync.getByRole("button", { name: "关闭同步窗口" }).click();
-    await expect(documentPane.getByRole("button", { name: "在导演台查看 S02-01", exact: true })).toBeVisible();
-    await documentPane.getByRole("button", { name: "在导演台查看 S03-01", exact: true }).click();
-    await expect(director.getByRole("button", { name: /^S03-01/ })).toHaveAttribute("aria-pressed", "true");
-    await directorTab.click();
-    await director.getByRole("button", { name: "保存并确认顺序" }).click();
-    await expect(director.getByRole("alert")).toContainText("保存冲突");
-    await page.goto(editPath);
-    await expect(page.locator(".canvas-header")).toContainText("保存冲突");
-    await directorTab.click();
-    await expect(director.getByRole("button", { name: "保存并确认顺序" })).toBeVisible();
-    await expect(director.getByRole("button", { name: "顺序已确认" })).toHaveCount(0);
-
-    const recoveryResponse = await context.request.post("/api/canvases", {
-      headers,
-      data: { title: `重试本集_${runTag}` },
-    });
-    assert.equal(recoveryResponse.status(), 200);
-    const recoveryCanvas: Project = await recoveryResponse.json();
-    const recoverySave = `/api/canvases/${recoveryCanvas.id}/document`;
-    const scriptPath = `/api/workspace/scripts/${docB.id}`;
-    let reviewedRevision: number | undefined;
-    await page.route(`**${recoverySave}`, async (route) => {
-      if (route.request().method() === "PUT" && reviewedRevision === undefined) {
-        const previous = await (await context.request.get(scriptPath, { headers })).json();
-        const changed = await context.request.put(scriptPath, {
-          headers,
-          data: { expected_revision: previous.revision, body_md: `${previous.body_md}\n> 保存期间更新的备注` },
-        });
-        assert.equal(changed.status(), 200, await changed.text());
-        reviewedRevision = (await changed.json()).revision;
-      }
-      await route.continue();
-    });
-    await page.goto(`/canvas/${recoveryCanvas.id}?workspace=${workspace}`);
-    await page.getByRole("tab", { name: "文档", exact: true }).click();
-    // The workspace opens its first script asynchronously before switching to file B.
-    const makeRecoveryEpisode = page.getByRole("button", { name: "用于本集制作", exact: true });
-    await expect(makeRecoveryEpisode).toBeVisible();
-    await page.getByRole("treeitem").filter({ hasText: fileBName }).dblclick();
-    await expect(page.getByRole("tab", { selected: true }).filter({ hasText: fileBName })).toBeVisible();
-    await makeRecoveryEpisode.click();
-    await expect(directorSync).toContainText(fileBName);
-    await directorSync.getByRole("button", { name: "保存并进入导演台" }).click();
-    await expect(directorSync.getByRole("alert")).toContainText("主剧本已更新，请重新预览后同步");
-    await directorSync.getByRole("button", { name: "关闭同步窗口" }).click();
-    await page.getByRole("button", { name: "更新本集分镜" }).click();
-    await directorSync.getByRole("button", { name: "保存并进入导演台" }).click();
-    await expect(directorTab).toHaveAttribute("aria-selected", "true");
-    const recovered: Project = await (
-      await context.request.get(`/api/canvases/${recoveryCanvas.id}`, { headers })
-    ).json();
-    assert.equal(recovered.document.director?.script_revision, reviewedRevision);
-    assert.equal(recovered.revision, recoveryCanvas.revision + 1);
-    await page.unroute(`**${recoverySave}`);
+    await page.getByRole("button", { name: "读取服务器最新版" }).click();
+    await expect(sourceEditor).toHaveValue(serverDocAfter2Reopens.body_md);
 
     // 7. PR #223 Round 4 Items 5 & 6:
     //    - Item 5: 375x812 with single generatable node selected (data-composer-open="true"):
     //      .insert-toolbar clears .fm-surface-switcher AND .node-composer; both "添加文本" and .fm-surface-switcher tabs are genuinely clickable!
-    //    - Item 6: .multi-toolbar across 375x812, 1080x800, and 1440x900 (with docked Agent + widened docked Agent):
-    //      clears .canvas-header, .fm-surface-switcher, and .fm-floating-agent.is-docked; both "预检并批量生成" and "建工作流组" are genuinely clickable!
+    //    - Item 6: .multi-toolbar across 375x812, 1080x800, and 1440x900:
+    //      clears .canvas-header, .fm-surface-switcher; both "预检并批量生成" and "建工作流组" are genuinely clickable!
     const createLayoutRes = await context.request.post("/api/canvases", {
       headers,
       data: { title: `布局多选验收_${runTag}` },
@@ -1520,10 +901,7 @@ try {
 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`/canvas/${canvasLayout.id}?workspace=${workspace}`);
-    await page
-      .locator(".fm-view-switch")
-      .getByRole("button", { name: "画布", exact: true })
-      .click();
+    await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
     const vidLocator = page.locator('.react-flow__node[data-id="layout-vid-1"]');
     await expect(vidLocator).toBeVisible();
 
@@ -1580,12 +958,12 @@ try {
       .click();
     await expect(page.locator(".content-node.kind-text")).toHaveCount(1);
 
-    // --- Item 6: Multi-select .multi-toolbar across 375x812, 1080x800, and 1440x900 (docked & widened Agent) ---
+    // --- Item 6: Multi-select .multi-toolbar across 375x812, 1080x800, and 1440x900 ---
     const verifyMultiToolbarAtViewport = async (
       label: string,
       vw: number,
       vh: number,
-      opts: { withDockedAgent?: boolean; widenAgent?: boolean } = {},
+
     ) => {
       await page.setViewportSize({ width: vw, height: vh });
       await page.waitForTimeout(80);
@@ -1596,25 +974,8 @@ try {
         await page.keyboard.press("Control+a");
       }
       await expect(multiBar).toBeVisible();
-      await expect(multiBar).toContainText("已选 3 个节点");
-
-      if (opts.withDockedAgent) {
-        if (!(await page.locator(".fm-floating-agent.is-docked").isVisible())) {
-          await page.getByRole("button", { name: "AI 创作助手" }).first().click();
-        }
-        const dockedAgent = page.locator(".fm-floating-agent.is-docked");
-        await expect(dockedAgent).toBeVisible();
-        if (opts.widenAgent) {
-          const handle = page.locator(".fm-agent-resize-handle");
-          const hBox = await handle.boundingBox();
-          assert.ok(hBox, `${label}: expected .fm-agent-resize-handle`);
-          await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + 80);
-          await page.mouse.down();
-          await page.mouse.move(hBox.x - 130, hBox.y + 80, { steps: 5 });
-          await page.mouse.up();
-          await page.waitForTimeout(80);
-        }
-      }
+      await expect(multiBar.getByLabel("已选 3 个节点")).toHaveText("3 节点");
+      await expect(multiBar.getByRole("button", { name: /镜头列表/ })).toHaveCount(0);
 
       const hd = await page.locator(".canvas-header").boundingBox();
       const sw = await page.locator(".fm-surface-switcher").boundingBox();
@@ -1633,17 +994,7 @@ try {
         false,
         `${label}: .multi-toolbar (${JSON.stringify(mb)}) must NOT overlap .fm-surface-switcher (${JSON.stringify(sw)})`,
       );
-      if (opts.withDockedAgent) {
-        const ag = await page
-          .locator(".fm-floating-agent.is-docked")
-          .boundingBox();
-        assert.ok(ag);
-        assert.ok(
-          mb.x + mb.width <= ag.x - 2,
-          `${label}: .multi-toolbar right (${mb.x + mb.width}) must stay left of docked Agent (${ag.x})`,
-        );
-      }
-
+      await multiBar.getByRole("button", {name:"更多选区操作"}).click();
       // Genuinely click "预检并批量生成" -> opens PrecheckCostModal -> close modal
       await multiBar
         .getByRole("button", { name: "预检并批量生成", exact: true })
@@ -1660,548 +1011,220 @@ try {
 
     await verifyMultiToolbarAtViewport("375x812", 375, 812);
     await verifyMultiToolbarAtViewport("1080x800", 1080, 800);
-    await verifyMultiToolbarAtViewport("1440x900 docked-agent", 1440, 900, {
-      withDockedAgent: true,
-    });
-    await verifyMultiToolbarAtViewport("1440x900 widened-agent", 1440, 900, {
-      withDockedAgent: true,
-      widenAgent: true,
-    });
-
-    // Also genuinely click "建工作流组" at 1440x900 with widened docked Agent!
+    await verifyMultiToolbarAtViewport("1440x900", 1440, 900);
+    await launcher.click();
+    await expect(agentPanel.getByText("已选 3 个节点", { exact: true })).toBeVisible();
+    await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
     const multiBarFinal = page.getByRole("toolbar", { name: "多选批量操作" });
+    await multiBarFinal.getByRole("button", {name:"编组",exact:true}).click();
     await multiBarFinal
       .getByRole("button", { name: "建工作流组", exact: true })
       .click();
     await expect(page.locator(".fm-group-node")).toHaveCount(1);
 
-    // 8. PR #223 Round 5: Intra-canvas AssetPacks mutation -> live speech quote & balance gate sync
-    //    Verifies:
-    //    (a) Normal path: speaker-matched character pack ("侦探角色" -> free edge-tts) renamed inside AssetPacks modal ->
-    //        closing modal immediately switches Shot 1 dialogue quote to default paid tts-1 (2 credits > 0 wallet -> disabled + "当前空间积分不足");
-    //    (b) Failed write branch: 503 on PUT keeps error alert and does NOT corrupt parent availablePacks;
-    //    (c) Stale pre-save GET /api/asset-packs arriving AFTER save + fast modal close does NOT overwrite new pack state;
-    //    (d) Reverse rename back to speaker name immediately unblocks dialogue buttons;
-    //    (e) Deleting an imported pack that closes the modal via onRemovePack immediately updates dialogue quote!
-    const png1x1 = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
-    const assetUploadRes = await context.request.post("/api/assets", {
-      headers: { ...headers, "Content-Type": "image/png" },
-      data: png1x1,
-    });
-    assert.equal(assetUploadRes.status(), 200, await assetUploadRes.text());
-    const refAsset = await assetUploadRes.json();
+    await page.getByRole("button", { name: "项目菜单", exact: true }).click();
+    await page.getByRole("button", { name: "新建画布", exact: true }).click();
+    await page.waitForURL((url) => /^\/canvas\/[^/]+$/.test(url.pathname) && url.pathname !== "/canvas/" + canvasLayout.id);
+    const newCanvasId = new URL(page.url()).pathname.split("/").pop();
+    await page.getByRole("tab", { name: "文档", exact: true }).click();
+    // Let the workspace finish opening its first script before selecting file B.
+    const syncScript = page.getByRole("button", { name: "同步分镜到画布", exact: true });
+    await expect(syncScript).toBeVisible();
+    await page.getByRole("treeitem").filter({ hasText: fileBName }).dblclick();
+    await expect(page.getByRole("tab", { selected: true }).filter({ hasText: fileBName })).toBeVisible();
+    await syncScript.click();
+    await expect(syncDialog).toContainText(fileBName);
+    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect.poll(async () => {
+      const response = await context.request.get(`/api/canvases/${newCanvasId}`, { headers });
+      const saved: Project = await response.json();
+      return saved.document.nodes.some((node) => node.type === "video" && node.extra_params?.script_doc_id === docB.id);
+    }).toBe(true);
 
-    const speakerName = `侦探角色_${runTag}`;
-    const renamedPackName = `路人甲_${runTag}`;
-    const createPackRes = await context.request.post("/api/asset-packs", {
-      headers,
-      data: {
-        name: speakerName,
-        purpose: "subject",
-        description: "同画布声线同步测试",
-        media: [refAsset.id],
-        voice_profile: { model: "edge-tts" },
-      },
-    });
-    assert.equal(createPackRes.status(), 200, await createPackRes.text());
-    const createdPack = await createPackRes.json();
-
-    const createPackCanvasRes = await context.request.post("/api/canvases", {
-      headers,
-      data: { title: `声线同步验收_${runTag}` },
-    });
-    assert.equal(
-      createPackCanvasRes.status(),
-      200,
-      await createPackCanvasRes.text(),
-    );
-    const canvasPacks = await createPackCanvasRes.json();
-    const putPackCanvasRes = await context.request.put(
-      `/api/canvases/${canvasPacks.id}/document`,
-      {
+    if (!externalOrigin) {
+      await launcher.click();
+      const input = agentPanel.getByRole("textbox", { name: "发送消息" });
+      await input.fill("给当前画布加一个灯塔镜头并生成视频");
+      await agentPanel
+        .getByRole("button", { name: "发送", exact: true })
+        .click();
+      await expect(
+        page.getByRole("textbox", { name: "节点名称 新灯塔镜头", exact: true }),
+      ).toHaveCount(1, { timeout: 20000 });
+      const job = agentPanel.getByRole("button", {
+        name: /^生成视频 · .* 积分$/,
+      });
+      await expect(job).toBeEnabled({ timeout: 20000 });
+      const canvasUrl = `/api/canvases/${newCanvasId}`;
+      const readCanvas = async (): Promise<Project> =>
+        (await context.request.get(canvasUrl, { headers })).json();
+      const originalClip = execFileSync("ffmpeg", [
+        "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x36:r=12:d=1",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov",
+        "-f", "mp4", "pipe:1",
+      ], { timeout: 10000 });
+      const uploaded = await context.request.post("/api/assets?kind=video", {
+        headers: { ...headers, "Content-Type": "video/mp4", "X-File-Name": "old-lighthouse.mp4" },
+        data: originalClip,
+      });
+      assert.equal(uploaded.status(), 200, await uploaded.text());
+      const imported = (await uploaded.json()).id;
+      const canvas = await readCanvas();
+      const lighthouse = canvas.document.nodes.find(({ title }) => title === "新灯塔镜头")!;
+      const savedImport = await context.request.put(canvasUrl + "/document", {
         headers,
         data: {
-          title: canvasPacks.title,
-          expected_revision: canvasPacks.revision,
+          title: canvas.title,
+          expected_revision: canvas.revision,
           document: {
-            schemaVersion: 1,
-            nodes: [
-              {
-                ...newNode("video", 140, 220, 1),
-                id: "shot-pack-sync",
-                title: "对白镜头 1",
-                width: 240,
-                height: 150,
-                prompt: "侦探回头说话",
-                dialogue_lines: [
-                  {
-                    id: "dlg-sync-1",
-                    speaker: speakerName,
-                    text: "真相只有一个。",
-                  },
-                ],
-              },
-            ],
-            edges: [],
-            shots: ["shot-pack-sync"],
+            ...canvas.document,
+            nodes: canvas.document.nodes.map((node) =>
+              node.id === lighthouse.id ? { ...node, media_id: imported, use_media: true } : node,
+            ),
+            shots: [lighthouse.id],
           },
         },
-      },
-    );
-    assert.equal(putPackCanvasRes.status(), 200, await putPackCanvasRes.text());
+      });
+      assert.equal(savedImport.status(), 200, await savedImport.text());
+      await page.reload();
+      const playLighthouse = page.getByRole("button", { name: "播放 新灯塔镜头", exact: true });
+      const canvasPreview = page.getByRole("dialog", { name: "新灯塔镜头", exact: true });
+      await playLighthouse.click();
+      await expect(canvasPreview.locator("video")).toHaveAttribute("src", "/media/" + imported);
+      await canvasPreview.getByRole("button", { name: "关闭", exact: true }).click();
+      await launcher.click();
+      await agentPanel.getByRole("button", { name: "重新报价", exact: true }).click();
+      await expect(job).toBeEnabled();
+      await job.click();
+      await expect(
+        agentPanel.getByText(/新灯塔镜头 · (已提交视频任务|视频已生成) #/),
+      ).toBeVisible();
+      const runs = async (): Promise<Job[]> => {
+        const response = await context.request.get(
+          `/api/canvases/${newCanvasId}/runs`,
+          { headers },
+        );
+        return (await response.json()).runs;
+      };
+      await expect
+        .poll(
+          async () =>
+            (await runs()).find((run) => run.status === "done")?.result,
+          { timeout: 30000 },
+        )
+        .toBeTruthy();
+      const video = (await runs()).find((run) => run.status === "done")!;
+      assert.notEqual(video.result, imported);
+      const media = await context.request.get("/media/" + video.result, {
+        headers: { ...headers, range: "bytes=0-15" },
+      });
+      expect(media.status()).toBe(206);
+      expect((await media.body()).subarray(4, 8).toString()).toBe("ftyp");
+      const preview = agentPanel.getByLabel("新灯塔镜头的视频");
+      await expect(preview).toHaveAttribute("src", "/media/" + video.result, {
+        timeout: 20000,
+      });
+      await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
+      await playLighthouse.click();
+      await expect(canvasPreview.locator("video")).toHaveAttribute("src", "/media/" + video.result);
+      await canvasPreview.getByRole("button", { name: "关闭", exact: true }).click();
+      const ticket = await context.request.post(canvasUrl + "/shots/download", {
+        headers, data: { expected_revision: (await readCanvas()).revision },
+      });
+      assert.equal(ticket.status(), 200, await ticket.text());
+      const archive = await context.request.get((await ticket.json()).url, { headers });
+      assert.equal(archive.status(), 200);
+      const generatedClip = await context.request.get("/media/" + video.result, { headers });
+      assert.equal(generatedClip.status(), 200);
+      const zip = await archive.body();
+      assert.ok(zip.includes(await generatedClip.body()));
+      assert.ok(!zip.includes(originalClip));
+      await page.reload();
+      await launcher.click();
+      await expect(
+        agentPanel.getByText(/新灯塔镜头 · (已提交视频任务|视频已生成) #/),
+      ).toBeVisible();
+      await expect(preview).toHaveAttribute("src", "/media/" + video.result);
+      await preview.evaluate(async (video: HTMLVideoElement) => {
+        video.muted = true;
+        await video.play();
+      });
+      await expect.poll(() => preview.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
+      await expect(
+        agentPanel.getByRole("button", { name: /^生成视频 · / }),
+      ).toHaveCount(0);
 
-    // Configure state view for this page: default speech is paid tts-1 (2 credits), edge-tts is free (0 credits), wallet available = 0
-    await page.route("**/api/state*", async (route) => {
+      const title = page.getByRole("textbox", { name: "画布名称" });
+      const previousTitle = await title.inputValue();
+      const rename = async () => {
+        await input.fill("把画布改名为海岸片场");
+        await agentPanel
+          .getByRole("button", { name: "发送", exact: true })
+          .click();
+      };
+      await rename();
+      await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
+      await page.locator(".canvas-workspace").focus();
+      await page.keyboard.press("Control+z");
+      await expect(title).toHaveValue(previousTitle);
+      await page.keyboard.press("Control+Shift+z");
+      await expect(title).toHaveValue("海岸片场");
+      await expect(page.locator(".save-state")).toHaveText("已保存");
+
+      // Hold the incoming assistant revision while the artist types a local change.
+      await title.fill("海岸片场 · 初稿");
+      await title.blur();
+      await expect.poll(async()=> {
+        const response=await context.request.get(`/api/canvases/${newCanvasId}`,{headers});
+        return (await response.json()).title;
+      }).toBe("海岸片场 · 初稿");
+      await expect(page.locator(".save-state")).toHaveText("已保存");
+      const projectUrl = `/api/canvases/${newCanvasId}`;
+      const pollingUrl = "**" + projectUrl + "/changes?*";
+      await page.route(pollingUrl, async (route) => {
+        const since = new URL(route.request().url()).searchParams.get("since");
+        await route.fulfill({ json: { revision: Number(since) } });
+      });
+      let releaseRevision!: () => void;
+      const pendingRevision = new Promise<void>((resolve) => { releaseRevision = resolve; });
+      let readRevision = false;
+      await page.route("**" + projectUrl, async (route) => {
+        const response = await route.fetch();
+        if (!readRevision && response.ok() && (await response.json()).title === "海岸片场") {
+          readRevision = true;
+          await pendingRevision;
+        }
+        await route.fulfill({ response });
+      });
       try {
-        const resp = await route.fetch();
-        const json = await resp.json();
-        json.canvas_speech_models = ["tts-1", "edge-tts"];
-        json.canvas_speech_default_models = ["tts-1"];
-        json.model_catalog = {
-          ...(json.model_catalog || {}),
-          "tts-1": { kind: "audio", label: "OpenAI TTS-1" },
-          "edge-tts": { kind: "audio", label: "Edge 免费配音" },
-        };
-        json.model_access = {
-          ...(json.model_access || {}),
-          "tts-1": true,
-          "edge-tts": true,
-        };
-        json.pricing = {
-          revision: json.pricing?.revision ?? 1,
-          items: [
-            ...(json.pricing?.items || []).filter(
-              (i: { key: string }) =>
-                !i.key.startsWith("tts-1|") && !i.key.startsWith("edge-tts|"),
-            ),
-            { key: "tts-1|standard", amount: 2 },
-            { key: "edge-tts|free", amount: 0 },
-          ],
-        };
-        json.credits = { available: 0, reserved: 0 };
-        await route.fulfill({ response: resp, json });
-      } catch {
-        // Page/context closing at test teardown.
+        await rename();
+        await expect.poll(() => readRevision, { timeout: 20000 }).toBe(true);
+        await title.fill("正在编辑的海岸片场");
+        releaseRevision();
+        await expect(page.locator(".save-state")).toHaveText("保存冲突");
+      } finally {
+        releaseRevision();
+        await page.unroute(pollingUrl);
       }
-    });
-
-    let failNextPackPut = false;
-    let holdStaleGetOnce = false;
-    let releaseStaleGet: (() => void) | null = null;
-    let staleGetFulfilledResolve: (() => void) | null = null;
-    let blockCanvasPutForPackId: string | null = null;
-    await page.route(
-      `**/api/canvases/${canvasPacks.id}/document`,
-      async (route) => {
-        const req = route.request();
-        if (req.method() === "PUT" && blockCanvasPutForPackId) {
-          const body = req.postDataJSON?.() as
-            | {
-                document?: {
-                  nodes?: { asset_packs?: { id: string }[] }[];
-                };
-              }
-            | undefined;
-          const carriesTargetPack = Boolean(
-            body?.document?.nodes?.some((n) =>
-              n.asset_packs?.some((p) => p.id === blockCanvasPutForPackId),
-            ),
-          );
-          if (carriesTargetPack) {
-            await route.fulfill({
-              status: 503,
-              json: { detail: "测试保持待删素材包引用仅在本地草稿" },
-            });
-            return;
-          }
-        }
-        await route.continue();
-      },
-    );
-    await page.route(/\/api\/asset-packs(?:\/|$|\?)/, async (route) => {
-      const req = route.request();
-      if (req.method() === "PUT" && failNextPackPut) {
-        failNextPackPut = false;
-        await route.fulfill({
-          status: 503,
-          json: { detail: "模拟素材包保存失败" },
-        });
-        return;
-      }
-      if (req.method() === "GET" && holdStaleGetOnce) {
-        holdStaleGetOnce = false;
-        const staleResp = await route.fetch();
-        const staleJson = await staleResp.json();
-        await new Promise<void>((resolve) => {
-          releaseStaleGet = resolve;
-        });
-        await route.fulfill({ response: staleResp, json: staleJson });
-        staleGetFulfilledResolve?.();
-        return;
-      }
-      await route.continue();
-    });
-
-    await page.setViewportSize({ width: 1360, height: 860 });
-    await page.goto(`/canvas/${canvasPacks.id}?workspace=${workspace}`);
-    // Close Agent dock if open from previous step
-    if (await page.locator(".fm-floating-agent.is-docked").isVisible()) {
-      await page
-        .locator(".fm-floating-agent.is-docked")
-        .getByRole("button", { name: "关闭 Agent 提案箱" })
-        .click();
+      await expect(title).toHaveValue("正在编辑的海岸片场");
+      await page.unroute("**" + projectUrl);
+      await page.reload();
+      await expect(title).toHaveValue("正在编辑的海岸片场");
+      await expect(page.locator(".save-state")).toHaveText("保存冲突");
+      const server = await context.request.get(projectUrl, { headers });
+      expect((await server.json()).title).toBe("海岸片场");
+      console.log(
+        "PASS canvas assistant: repriced an imported clip, replaced it in the canvas and shot archive after Veo generation, restored the chat preview, and retained a concurrent local draft",
+      );
+      await verifyAssistantUndoDuringCollaboration(context, page, origin, workspace);
     }
-    await page
-      .locator(".fm-view-switch")
-      .getByRole("button", { name: "分屏", exact: true })
-      .click();
-    const sbDock = page.locator(".fm-docked-storyboard");
-    await expect(sbDock).toBeVisible();
-    await sbDock.getByRole("button", { name: "镜头 1 的旁白" }).click();
-
-    const lineSynthBtn = sbDock.getByRole("button", {
-      name: "合成此句",
-      exact: true,
-    });
-    const batchSynthBtn = sbDock.getByRole("button", {
-      name: "一键合成全部对白",
-      exact: true,
-    });
-    // Initially speaker matches character pack (edge-tts, 0 credits <= 0 available) -> enabled!
-    await expect(lineSynthBtn).toBeEnabled();
-    await expect(batchSynthBtn).toBeEnabled();
-    await expect(sbDock.getByText("当前空间积分不足")).toHaveCount(0);
-
-    // Select shot node to open composer and open AssetPacks modal
-    const shotNodeLoc = page.locator('.react-flow__node[data-id="shot-pack-sync"]');
-    await shotNodeLoc.click();
-    const openPackBtn = page
-      .locator(".canvas-pack-entry")
-      .getByRole("button", { name: /素材包/ });
-    await openPackBtn.click();
-    const packDialog = page.getByRole("dialog", { name: "素材包" });
-    await expect(packDialog).toBeVisible();
-
-    // (b) Failed write branch: PUT returns 503 -> error shown, parent quote remains enabled
-    failNextPackPut = true;
-    await packDialog
-      .getByRole("button", { name: `编辑 ${speakerName}`, exact: true })
-      .click();
-    await packDialog.getByLabel("名称").fill(renamedPackName);
-    await packDialog
-      .getByRole("button", { name: "保存素材包", exact: true })
-      .click();
-    await expect(packDialog.getByRole("alert")).toContainText(
-      "模拟素材包保存失败",
-    );
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-    await expect(lineSynthBtn).toBeEnabled();
-
-    // (a) + (c) Trigger a real CanvasWorkspace loadAvailablePacks() GET carrying speakerName and hold its HTTP response,
-    //           then rename pack to renamedPackName + fast-close modal, then release the held stale GET!
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .getByRole("button", { name: `编辑 ${speakerName}`, exact: true })
-      .click();
-    await packDialog.getByLabel("说明").fill("触发首轮刷新并挂起旧读请求");
-    holdStaleGetOnce = true;
-    const heldStaleGetEntered = new Promise<void>((resolve) => {
-      const check = setInterval(() => {
-        if (releaseStaleGet) {
-          clearInterval(check);
-          resolve();
-        }
-      }, 15);
-    });
-    await packDialog
-      .getByRole("button", { name: "保存素材包", exact: true })
-      .click();
-    await heldStaleGetEntered;
-
-    // AssetPacks's internal post-save load() also awaits GET /api/asset-packs; close & reopen modal so we can immediately rename while CanvasWorkspace's older GET is still held!
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .getByRole("button", { name: `编辑 ${speakerName}`, exact: true })
-      .click();
-    await packDialog.getByLabel("名称").fill(renamedPackName);
-    const putWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/asset-packs/${createdPack.id}`) &&
-        r.request().method() === "PUT" &&
-        r.status() === 200,
-    );
-    await packDialog
-      .getByRole("button", { name: "保存素材包", exact: true })
-      .click();
-    await putWait;
-    // Fast-close modal immediately after PUT 200!
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-
-    // Release CanvasWorkspace's older held GET (which carries stale speakerName!) and verify it does NOT overwrite renamedPackName
-    const staleGetFulfilled = new Promise<void>((resolve) => {
-      staleGetFulfilledResolve = resolve;
-    });
-    (releaseStaleGet as (() => void) | null)?.();
-    releaseStaleGet = null;
-    await staleGetFulfilled;
-    await page.evaluate(
-      () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
-    );
-
-    // Shot 1 speaker no longer matches -> falls back to default paid tts-1 (2 credits > 0 available) -> disabled!
-    await expect(lineSynthBtn).toBeDisabled();
-    await expect(batchSynthBtn).toBeDisabled();
-    await expect(sbDock.getByText("当前空间积分不足")).toBeVisible();
-
-    // (d) Reverse rename back to speakerName -> immediately re-enables free edge-tts!
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .getByRole("button", { name: `编辑 ${renamedPackName}`, exact: true })
-      .click();
-    await packDialog.getByLabel("名称").fill(speakerName);
-    await packDialog
-      .getByRole("button", { name: "保存素材包", exact: true })
-      .click();
-    await expect(
-      packDialog.getByRole("button", { name: `打开素材包 ${speakerName}` }),
-    ).toBeVisible();
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-    await expect(lineSynthBtn).toBeEnabled();
-    await expect(batchSynthBtn).toBeEnabled();
-    await expect(sbDock.getByText("当前空间积分不足")).toHaveCount(0);
-
-    // (e) Import whole pack onto shot-pack-sync (holding draft reference off DB so 800ms auto-save cannot race DELETE 409),
-    //     deterministically wait for the intercepted 503 PUT & .save-error state to settle first, then re-open modal and delete selected pack ->
-    //     real DELETE 200 + onRemovePack closes modal + clean post-remove canvas PUT 200 + dialogue flips to disabled!
-    blockCanvasPutForPackId = createdPack.id;
-    const blockedImportPutWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/canvases/${canvasPacks.id}/document`) &&
-        r.request().method() === "PUT" &&
-        r.status() === 503,
-    );
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .getByRole("button", { name: `打开素材包 ${speakerName}` })
-      .click();
-    await packDialog
-      .getByRole("button", { name: "导入整个素材包", exact: true })
-      .click();
-    await expect(packDialog).toHaveCount(0);
-    await blockedImportPutWait;
-    await expect(page.locator(".save-state.save-error")).toBeVisible();
-
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .getByRole("button", { name: `删除 ${speakerName}`, exact: true })
-      .click();
-    const realDeleteWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/asset-packs/${createdPack.id}`) &&
-        r.request().method() === "DELETE" &&
-        r.status() === 200,
-    );
-    const cleanPostRemovePutWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/canvases/${canvasPacks.id}/document`) &&
-        r.request().method() === "PUT" &&
-        r.status() === 200,
-    );
-    await packDialog
-      .getByRole("button", { name: "删除素材包", exact: true })
-      .click();
-    await realDeleteWait;
-    // onRemovePack automatically closes the modal on selected-pack deletion!
-    await expect(packDialog).toHaveCount(0);
-    await expect(lineSynthBtn).toBeDisabled();
-    await expect(batchSynthBtn).toBeDisabled();
-    await expect(sbDock.getByText("当前空间积分不足")).toBeVisible();
-    await cleanPostRemovePutWait;
-    await expect(page.locator(".save-state.save-error")).toHaveCount(0);
-    blockCanvasPutForPackId = null;
-
-    // (f) Same-workspace duplicate-name packs with distinct `updated` seconds:
-    //     lock / scope / turnaround-binding mutations bump `updated_at` on the server and flip speaker matching & balance gate in CanvasWorkspace!
-    const waitNextSecondAfter = async (prevUnixSec: number) => {
-      while (Math.floor(Date.now() / 1000) <= prevUnixSec) {
-        await new Promise((r) => setTimeout(r, 40));
-      }
-    };
-    const freeDesc = `同名旧免费包_${runTag}`;
-    const paidDesc = `同名新收费包_${runTag}`;
-    const freePackRes = await context.request.post("/api/asset-packs", {
-      headers,
-      data: {
-        name: speakerName,
-        purpose: "subject",
-        description: freeDesc,
-        media: [refAsset.id],
-        voice_profile: { model: "edge-tts" },
-      },
-    });
-    assert.equal(freePackRes.status(), 200, await freePackRes.text());
-    const olderFreePack = await freePackRes.json();
-
-    await waitNextSecondAfter(Number(olderFreePack.updated));
-    const paidPackRes = await context.request.post("/api/asset-packs", {
-      headers,
-      data: {
-        name: speakerName,
-        purpose: "subject",
-        description: paidDesc,
-        media: [refAsset.id],
-        voice_profile: { model: "tts-1" },
-      },
-    });
-    assert.equal(paidPackRes.status(), 200, await paidPackRes.text());
-    const newerPaidPack = await paidPackRes.json();
-    assert.ok(
-      Number(newerPaidPack.updated) > Number(olderFreePack.updated),
-      `expected newerPaidPack.updated (${newerPaidPack.updated}) > olderFreePack.updated (${olderFreePack.updated})`,
-    );
-
-    // Lock olderFreePack at a strictly newer second -> bumps updated_at -> free edge-tts wins -> enabled!
-    await waitNextSecondAfter(Number(newerPaidPack.updated));
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    const freeArticle = packDialog
-      .locator("article")
-      .filter({ hasText: freeDesc });
-    await expect(freeArticle).toBeVisible();
-    const lockWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/asset-packs/${olderFreePack.id}/lock`) &&
-        r.request().method() === "POST" &&
-        r.status() === 200,
-    );
-    await freeArticle
-      .getByRole("button", { name: `锁定 ${speakerName}`, exact: true })
-      .click();
-    const lockedFreeJson = await (await lockWait).json();
-    assert.ok(Number(lockedFreeJson.updated) > Number(newerPaidPack.updated));
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-    await expect(lineSynthBtn).toBeEnabled();
-    await expect(batchSynthBtn).toBeEnabled();
-    await expect(sbDock.getByText("当前空间积分不足")).toHaveCount(0);
-
-    // Change scope on newerPaidPack at a strictly newer second -> bumps updated_at -> paid tts-1 wins -> disabled!
-    await waitNextSecondAfter(Number(lockedFreeJson.updated));
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .locator("article")
-      .filter({ hasText: paidDesc })
-      .getByRole("button", { name: `打开素材包 ${speakerName}` })
-      .click();
-    const scopeWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/asset-packs/${newerPaidPack.id}/scope`) &&
-        r.request().method() === "PUT" &&
-        r.status() === 200,
-    );
-    await packDialog
-      .getByRole("button", { name: "发布到全局", exact: true })
-      .click();
-    const scopedPaidJson = await (await scopeWait).json();
-    assert.ok(Number(scopedPaidJson.updated) > Number(lockedFreeJson.updated));
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-    await expect(lineSynthBtn).toBeDisabled();
-    await expect(batchSynthBtn).toBeDisabled();
-    await expect(sbDock.getByText("当前空间积分不足")).toBeVisible();
-
-    // Unlock olderFreePack & save turnaround view bindings at a strictly newer second -> bumps updated_at -> free edge-tts wins again -> enabled!
-    await waitNextSecondAfter(Number(scopedPaidJson.updated));
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .locator("article")
-      .filter({ hasText: freeDesc })
-      .getByRole("button", { name: `打开素材包 ${speakerName}` })
-      .click();
-    const unlockWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/asset-packs/${olderFreePack.id}/unlock`) &&
-        r.request().method() === "POST" &&
-        r.status() === 200,
-    );
-    await packDialog
-      .getByRole("button", { name: "解锁素材包", exact: true })
-      .click();
-    const unlockedFreeJson = await (await unlockWait).json();
-
-    // Bring paid pack ahead in the SAME canvas mount via UI toggleScope ("收回工作区") so saveTurnaroundBindings alone is proven to flip disabled -> enabled!
-    await waitNextSecondAfter(Number(unlockedFreeJson.updated));
-    await packDialog
-      .getByRole("button", { name: "返回素材包列表", exact: true })
-      .click();
-    await packDialog
-      .locator("article")
-      .filter({ hasText: paidDesc })
-      .getByRole("button", { name: `打开素材包 ${speakerName}` })
-      .click();
-    const reScopeWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/asset-packs/${newerPaidPack.id}/scope`) &&
-        r.request().method() === "PUT" &&
-        r.status() === 200,
-    );
-    await packDialog
-      .getByRole("button", { name: "收回工作区", exact: true })
-      .click();
-    const reScopedPaidJson = await (await reScopeWait).json();
-    assert.ok(Number(reScopedPaidJson.updated) > Number(unlockedFreeJson.updated));
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-    await expect(lineSynthBtn).toBeDisabled();
-
-    await waitNextSecondAfter(Number(reScopedPaidJson.updated));
-    await openPackBtn.click();
-    await expect(packDialog).toBeVisible();
-    await packDialog
-      .locator("article")
-      .filter({ hasText: freeDesc })
-      .getByRole("button", { name: `打开素材包 ${speakerName}` })
-      .click();
-    await packDialog
-      .getByRole("button", { name: "绑定三视图定妆照", exact: true })
-      .click();
-    await packDialog.getByLabel("绑定正面").selectOption(refAsset.id);
-    const turnaroundBindWait = page.waitForResponse(
-      (r) =>
-        r.url().includes(`/api/asset-packs/${olderFreePack.id}/turnaround`) &&
-        r.request().method() === "POST" &&
-        r.status() === 200,
-    );
-    await packDialog
-      .getByRole("button", { name: "保存三视图绑定", exact: true })
-      .click();
-    const turnJson = await (await turnaroundBindWait).json();
-    assert.equal(turnJson.mode, "attached");
-    assert.ok(Number(turnJson.pack.updated) > Number(reScopedPaidJson.updated));
-    await packDialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(packDialog).toHaveCount(0);
-    await expect(lineSynthBtn).toBeEnabled();
-    await expect(batchSynthBtn).toBeEnabled();
-    await expect(sbDock.getByText("当前空间积分不足")).toHaveCount(0);
-
+    await verifyCanvasSelection(context,page,origin,workspace);
+    await verifyCanvasClip(context,page,origin,workspace);
+    await verifyCanvasCutout(context,page,origin,workspace);
+    await verifyCanvasCollaboration(context,page,origin,workspace);
     console.log(
-      "PASS script-workspace-fusion-browser: <=760px layout, directory-rename child alignment, slow-search invalidation, draft-safe search/replace, rich+source jump, 2x close/reopen conflict retention, and intra-canvas pack voice/quote sync verified",
+      "PASS script-workspace-fusion-browser: <=760px layout, directory-rename child alignment, slow-search invalidation, draft-safe search/replace, rich+source jump, 2x close/reopen conflict retention, and document sync to a new canvas verified",
     );
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.close();

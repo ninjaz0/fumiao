@@ -1,20 +1,21 @@
 /* Toonflow-inspired Canvas × Script Document Fusion Workspace in Fumiao's visual language */
 
 .canvas-workspace {
-  --fm-agent-width: 0px;
   --fm-subbar-offset: 0px;
 }
 
 .canvas-workspace .canvas-header {
-  right: var(--fm-agent-width, 0px);
+  right: 0;
   transition: right 0.16s ease;
 }
 
 /* Top-center pill switcher: [ 画布 | 文档 ] */
 .fm-surface-switcher {
+  width: max-content;
+  white-space: nowrap;
   position: absolute;
   top: 14px;
-  left: calc((100% - var(--fm-agent-width, 0px)) / 2);
+  left: 50%;
   transform: translateX(-50%);
   z-index: 22;
   display: inline-flex;
@@ -50,24 +51,6 @@
 .fm-surface-switcher > button.active {
   background: var(--cv-button);
   color: var(--cv-on-button);
-}
-
-/* Keep ReactFlow canvas mounted in background when viewing Document Workspace */
-.canvas-workspace[data-surface="document"] .react-flow,
-.canvas-workspace[data-surface="document"] .insert-toolbar,
-.canvas-workspace[data-surface="document"] .viewport-dock,
-.canvas-workspace[data-surface="document"] .selection-toolbar,
-.canvas-workspace[data-surface="document"] .multi-toolbar,
-.canvas-workspace[data-surface="document"] .fm-multi-bar,
-.canvas-workspace[data-surface="document"] .node-composer,
-.canvas-workspace[data-surface="document"] .canvas-empty,
-.canvas-workspace[data-surface="document"] .fm-docked-storyboard {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.canvas-workspace .fm-docked-storyboard {
-  right: var(--fm-agent-width, 0px);
 }
 
 /* Top-left Canvas Quick Switcher inside Project Menu */
@@ -135,7 +118,7 @@
   position: absolute;
   top: max(66px, var(--fm-workspace-top, 56px));
   left: 0;
-  right: var(--fm-agent-width, 0px);
+  right: 0;
   bottom: 0;
   z-index: 14;
   display: flex;
@@ -1594,99 +1577,60 @@
   color: #16a34a;
 }
 
-/* Right-Side Dockable / Floating AI Assistant (Toonflow FloatingAgent replica) */
+/* The canvas remains interactive around the assistant window. */
 .fm-floating-agent {
   position: fixed;
   z-index: 39;
-  background: var(--cv-surface);
-  border: 1px solid var(--cv-line);
   display: flex;
   flex-direction: column;
+  min-width: 0;
   overflow: hidden;
+  border: 1px solid var(--cv-line);
+  border-radius: 14px;
+  background: var(--cv-surface);
   box-shadow: var(--cv-shadow);
 }
-
-.fm-floating-agent.is-docked {
-  top: 0;
-  right: 0;
-  bottom: 0;
-  border-top: 0;
-  border-right: 0;
-  border-bottom: 0;
-  border-radius: 0;
-}
-
-.fm-floating-agent.is-floating {
-  border-radius: 14px;
-}
-
-.fm-agent-resize-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 5px;
-  cursor: ew-resize;
-  z-index: 2;
-}
-
-.fm-agent-resize-handle:hover {
-  background: var(--cv-focus);
-}
-
+.fm-floating-agent[hidden] { display: none; }
 .fm-floating-agent-head {
-  height: 46px;
-  padding: 0 8px 0 10px;
-  border-bottom: 1px solid var(--cv-line);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
   flex: none;
+  height: 42px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--cv-line);
 }
-
-.fm-floating-agent.is-floating .fm-floating-agent-head {
-  cursor: grab;
-}
-
-.fm-floating-agent-tabs {
-  display: inline-flex;
+.fm-agent-drag {
+  display: flex;
+  flex: 1;
+  height: 100%;
   align-items: center;
-  gap: 3px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--cv-bg);
-}
-
-.fm-floating-agent-tabs > button {
-  min-height: 28px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--cv-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.fm-floating-agent-tabs > button.active {
-  background: var(--cv-surface);
+  gap: 7px;
+  padding-inline: 6px;
   color: var(--cv-text);
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
-
-.fm-floating-agent-btns {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+.fm-agent-drag:active { cursor: grabbing; }
+.fm-agent-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--cv-muted);
+  touch-action: none;
+  cursor: nwse-resize;
 }
-
-.fm-floating-agent-btns .icon-button {
-  width: 28px;
-  height: 28px;
-}
-
+.fm-agent-resize-handle:hover { color: var(--cv-text); }
+.fm-floating-agent .fm-chat-composer { margin-right: 12px; }
+.fm-agent-video { display: grid; gap: 5px; margin-block: 6px; justify-items: start; }
+.fm-agent-video p { margin: 0; }
+.fm-agent-video video { display: block; width: 100%; max-height: 220px; border-radius: 8px; }
 .fm-floating-agent-chat {
   flex: 1;
   min-height: 0;
@@ -1802,19 +1746,6 @@
   position: relative;
 }
 
-.fm-floating-agent-proposals {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 12px;
-}
-
-.fm-agent-dock-embedded {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 /* Signature bottom orb trigger when AI Assistant is closed */
 .fm-agent-orb {
   position: absolute;
@@ -1854,41 +1785,24 @@
   transition: outline-color 0.25s ease;
 }
 
-@media (max-width: 1620px) {
-  .canvas-workspace:has(.fm-floating-agent.is-docked) {
-    --fm-subbar-offset: 46px;
-  }
-  .canvas-workspace:has(.fm-floating-agent.is-docked) .fm-surface-switcher {
-    top: calc(var(--fm-header-bottom, 62px) + 6px);
-    left: calc((100% - var(--fm-agent-width, 0px)) / 2);
-    transform: translateX(-50%);
-  }
-  .canvas-workspace:has(.fm-floating-agent.is-docked) :is(.fm-doc-workspace, .fm-director-desk) {
-    top: var(--fm-workspace-top, calc(var(--fm-header-bottom, 62px) + 46px));
-  }
-}
-
 @media (max-width: 1320px) {
   .canvas-workspace {
     --fm-subbar-offset: 46px;
   }
-  .fm-surface-switcher,
-  .canvas-workspace:has(.fm-floating-agent.is-docked) .fm-surface-switcher {
+  .fm-surface-switcher {
     position: absolute;
     top: calc(var(--fm-header-bottom, 62px) + 6px);
-    left: calc((100% - var(--fm-agent-width, 0px)) / 2);
+    left: 50%;
     transform: translateX(-50%);
     z-index: 22;
   }
-  .fm-doc-workspace,
-  .fm-director-desk {
+  .fm-doc-workspace {
     top: var(--fm-workspace-top, calc(var(--fm-header-bottom, 62px) + 46px));
   }
 }
 
 @media (max-width: 760px) {
   .canvas-workspace {
-    --fm-agent-width: 0px !important;
     --fm-subbar-offset: 46px;
   }
   .fm-surface-switcher > button {
@@ -1896,12 +1810,7 @@
     gap: 4px;
     font-size: 12px;
   }
-  .canvas-workspace[data-surface="canvas"][data-composer-open="true"] .fm-surface-switcher {
-    left: 12px;
-    transform: none;
-  }
-  .fm-doc-workspace,
-  .fm-director-desk {
+  .fm-doc-workspace {
     top: var(--fm-workspace-top, calc(var(--fm-header-bottom, 62px) + 46px));
     right: 0;
   }
@@ -1928,37 +1837,19 @@
   .fm-doc-split-grid.is-split {
     grid-template-columns: minmax(0, 1fr);
   }
-  .fm-floating-agent.is-docked {
-    width: min(380px, 100vw) !important;
-    top: var(--fm-workspace-top, calc(var(--fm-header-bottom, 56px) + 46px));
-  }
-  .fm-floating-agent.is-floating {
-    max-width: calc(100vw - 16px) !important;
-    right: 8px !important;
-    bottom: 8px !important;
-    max-height: calc(
-      100dvh - var(--fm-workspace-top, calc(var(--fm-header-bottom, 56px) + 46px)) - 16px
-    ) !important;
-  }
-  .fm-floating-agent-tabs > button {
-    padding: 4px 8px;
-    font-size: 11.5px;
-  }
   /* Keep bottom AI orb above mobile .viewport-dock (bottom: 12px..56px) and out of .node-composer */
   .canvas-workspace[data-surface="canvas"] .fm-agent-orb {
     bottom: 66px;
     right: 12px;
   }
   .canvas-workspace[data-surface="canvas"][data-composer-open="true"] .fm-agent-orb {
-    top: calc(var(--fm-header-bottom, 62px) + 6px);
-    bottom: auto;
+    bottom: 12px;
     right: 12px;
     height: 30px;
     padding: 0 10px 0 7px;
     font-size: 11.5px;
   }
-  .canvas-workspace[data-surface="document"] .fm-agent-orb,
-  .canvas-workspace[data-surface="director"] .fm-agent-orb {
+  .canvas-workspace[data-surface="document"] .fm-agent-orb {
     bottom: 10px;
     right: 10px;
     height: 32px;

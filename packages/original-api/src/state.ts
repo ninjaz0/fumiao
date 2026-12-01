@@ -391,6 +391,7 @@ export class OriginalState {
   /** A canvas uses the same global queue snapshot but retains the stored note
    * rather than the studio-only "waiting for model" display override. */
   async canvasJobs(sql: Sql, workspace: string, jobIds?: readonly string[]) {
+    if (jobIds && !jobIds.length) return [];
     const settings = await one(
       sql,
       "SELECT image_enabled FROM original_state_settings",

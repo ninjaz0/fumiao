@@ -15,17 +15,21 @@ import { OriginalChats } from "@fumiao/original-api/chats.js";
 import { ChatExecution } from "@fumiao/original-api/chat-execution.js";
 import { ChatRuntime } from "@fumiao/original-api/chat-runtime.js";
 import { turnTools } from "@fumiao/original-api/chat-tools.js";
+import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
+import { OriginalChatSettings } from "@fumiao/original-api/chat-settings.js";
+import type { chatHttp } from "@fumiao/plugin-sdk/chat-transport.js";
 
 const load = async (path: string) =>
   JSON.parse(await readFile("plugins/" + path, "utf8"));
 async function setup(
   t: test.TestContext,
   filename = "compatible-chat/compatible-chat.fmplugin.json",
+  officialTransport?: typeof chatHttp,
 ) {
   const f = await databaseFixture();
   t.after(f.cleanup);
   const provider = chatToolProvider();
-  f.p.registry = new PluginRegistry(undefined, [], provider.send);
+  f.p.registry = new PluginRegistry(undefined, [], officialTransport ?? provider.send);
   await f.p.registry.initializeStudio(f.db, false);
   const identity = new OriginalIdentity(f.p);
   const credentials = { name: "admin", password: randomUUID() };
@@ -44,7 +48,7 @@ async function setup(
       version: pkg.adapterVersion,
       config: {
         provider: "openai",
-        baseUrl: toolTestOrigin + "/v1",
+        baseUrl: officialTransport ? "https://api.openai.com/v1" : toolTestOrigin + "/v1",
         apiKey: "synthetic-credential",
       },
     },
@@ -99,6 +103,9 @@ async function setup(
 
 test("accepted tools retain their enabled release through removal, fragmented calls resume the model and one wallet charge settles", async (t) => {
   const f = await setup(t);
+  const config = await new OriginalChatSettings(f.p).config(f.actor);
+  assert.equal(config.default_model, undefined);
+  assert.equal(config.models["gpt-6.2-sol"], undefined);
   const other = await f.admit();
   await f.packages.install(f.actor, f.tool);
   await f.packages.change(f.actor, f.tool.id, 1, "enable");
@@ -302,4 +309,147 @@ test("invalid tool output rolls back workspace writes and audits without retaini
   assert.equal(audit.outcome, "failed");
   assert.match(JSON.stringify(audit.detail), /data.put/);
   assert.equal(JSON.stringify(audit.detail).includes("海面日出"), false);
+});
+
+test("官方 Sol high 通过 Responses 连续读取并修改画布，仅向同一回合回传加密推理项", async (t) => {
+  const model = "gpt-6.2-sol";
+  const streams: Record<string, any>[] = [];
+  const wire: typeof chatHttp = async (url, init) => {
+    const body = init.body as Record<string, any> | undefined;
+    let raw: string;
+    if (!body) {
+      assert.equal(url.href, "https://api.openai.com/v1/models");
+      raw = JSON.stringify({ data: [{ id: model }] });
+    } else {
+      assert.equal(url.href, "https://api.openai.com/v1/responses");
+      assert.equal(body.model, model);
+      assert.deepEqual(body.reasoning, { effort: "high" });
+      assert.equal(body.store, false);
+      const message = (text: string) => ({
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text }],
+      });
+      if (!body.stream) {
+        raw = JSON.stringify({
+          status: "completed",
+          output: [message("布景验收")],
+        });
+      } else {
+        streams.push(body);
+        const index = streams.length;
+        const sse = (event: object) =>
+          "data: " + JSON.stringify(event) + "\n\n";
+        const call = (name: string, args: object) => [
+          {
+            type: "reasoning",
+            id: "rs_" + index,
+            summary: [],
+            encrypted_content: "opaque-test-" + index,
+          },
+          {
+            type: "function_call",
+            call_id: "call_" + index,
+            name,
+            arguments: JSON.stringify(args),
+            status: "completed",
+          },
+        ];
+        const previous = body.input.at(-1);
+        const output =
+          index === 1
+            ? call("fm_read_canvas_graph", {})
+            : index === 2
+              ? call("fm_edit_canvas", {
+                  base_revision: JSON.parse(previous.output).graph.revision,
+                  operations_json: JSON.stringify([
+                    {
+                      op: "add_node",
+                      temp_id: "intro",
+                      type: "text",
+                      title: "片头",
+                      text: "日出",
+                      x: 20,
+                      y: 40,
+                    },
+                  ]),
+                })
+              : [message("已添加片头")];
+        raw =
+          index === 3
+            ? sse({ type: "response.output_text.delta", delta: "已添加片头" })
+            : "";
+        raw += sse({
+          type: "response.completed",
+          response: {
+            status: "completed",
+            output,
+            usage: { input_tokens: 17, output_tokens: 10, total_tokens: 27 },
+          },
+        });
+      }
+    }
+    return {
+      status: 200,
+      headers: {
+        "content-type": body?.stream ? "text/event-stream" : "application/json",
+      },
+      body: (async function* () {
+        yield Buffer.from(raw);
+      })(),
+      close() {},
+    };
+  };
+  const f = await setup(t, undefined, wire);
+  const config = await new OriginalChatSettings(f.p).config(f.actor);
+  assert.equal(config.default_model, model);
+  assert.ok(config.models[model]);
+  const canvases = new OriginalCanvases(f.p);
+  const { id } = await canvases.create(f.actor, { title: "验收" });
+  const canvas = await canvases.get(f.actor, id);
+  const context = {
+    project: id,
+    canvas_assistant: true,
+    expected_revision: canvas.revision,
+  };
+  const { conversation } = await f.chats.create(f.actor, { context });
+  assert.equal(conversation.model, model);
+  const sent = await f.chats.send(f.actor, conversation.id, {
+    uid: randomUUID(),
+    expected_revision: conversation.revision,
+    price_revision: config.pricing.revision,
+    model,
+    context,
+    text: "添加片头",
+  });
+  const turn = await one(f.db, "SELECT id FROM chat_turns WHERE public_id=$1", [
+    sent.conversation.active_turn,
+  ]);
+  await f.execute(turn.id);
+  const snapshot = await f.chats.get(f.actor, conversation.id);
+  assert.equal(
+    snapshot.messages.at(-1)?.content,
+    "已添加片头",
+    JSON.stringify(snapshot.messages.at(-1)),
+  );
+  assert.equal(snapshot.conversation.title, "布景验收");
+  assert.equal(streams.length, 3);
+  assert.equal(
+    streams[0].tools.find(
+      (tool: any) => tool.name === "fm_generate_canvas_video",
+    ).strict,
+    false,
+  );
+  assert.deepEqual(streams[0].include, ["reasoning.encrypted_content"]);
+  assert.deepEqual(
+    streams[1].input.slice(-3).map((item: any) => item.type),
+    ["reasoning", "function_call", "function_call_output"],
+  );
+  assert.equal(streams[2].input.at(-3).encrypted_content, "opaque-test-2");
+  assert.equal(JSON.parse(streams[2].input.at(-1).output).ok, true);
+  assert.equal(
+    (await canvases.get(f.actor, id)).document.nodes[0].title,
+    "片头",
+  );
+  assert.doesNotMatch(JSON.stringify(snapshot), /opaque-test/);
 });

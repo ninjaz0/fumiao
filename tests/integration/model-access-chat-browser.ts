@@ -553,6 +553,13 @@ test("真实固定价分镜编辑后保留原账单，复制到另一真实画�
     });
   const submitted: any[] = [];
   let fail = false;
+  type StoryboardSnapshot = Awaited<ReturnType<typeof f.chats.get>>;
+  let delayedRead: {
+    cid: string;
+    running: Promise<StoryboardSnapshot>;
+    capture: (snapshot: StoryboardSnapshot) => void;
+    release: Promise<void>;
+  } | null = null;
   await page.route("https://chat.test/**", async (route) => {
     const { pathname, search } = new URL(route.request().url()),
       method = route.request().method();
@@ -583,8 +590,16 @@ test("真实固定价分镜编辑后保留原账单，复制到另一真实画�
           credits: { available: 20 },
         },
       });
+    const delayed = delayedRead;
+    if (delayed?.cid && pathname === "/api/chats/" + delayed.cid && method === "GET") {
+      const snapshot = await delayed.running;
+      await delayed.release;
+      return route.fulfill({ json: snapshot });
+    }
     const body = method === "POST" ? route.request().postDataJSON() : undefined;
     const r = await f.request(method, pathname + search, body);
+    if (delayed && pathname === "/api/chats" && method === "POST" && r.status === 200)
+      delayed.cid = r.body.conversation.id;
     if (
       pathname.endsWith("/messages") &&
       method === "POST" &&
@@ -592,6 +607,8 @@ test("真实固定价分镜编辑后保留原账单，复制到另一真实画�
     ) {
       submitted.push(body);
       const turn = await f.turn(r.body.accepted_turn);
+      if (delayed && delayed.cid === r.body.conversation.id)
+        delayed.capture(await f.chats.get(f.admin, delayed.cid));
       await f.chats.finish(turn.id, {
         state: fail ? "failed" : "complete",
         text: fail ? "" : JSON.stringify([shot]),
@@ -679,8 +696,31 @@ test("真实固定价分镜编辑后保留原账单，复制到另一真实画�
   await t.test("固定价新受理带项目，成功编辑后另一会话失败并刷新", async () => {
     await page.evaluate(() => localStorage.clear());
     await page.goto(url(a.id));
-    await page.getByRole("textbox", { name: "创作需求" }).fill("拟定湖光");
-    await page.getByRole("button", { name: "拟定分镜", exact: true }).click();
+    let capture!: (snapshot: StoryboardSnapshot) => void;
+    let release!: () => void;
+    const running = new Promise<StoryboardSnapshot>((resolve) => { capture = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const race = { cid: "", running, capture, release: gate };
+    delayedRead = race;
+    const submit = page.getByRole("button", { name: "拟定分镜", exact: true });
+    try {
+      const received = page.waitForResponse((response) =>
+        response.request().method() === "GET" && new URL(response.url()).pathname === "/api/chats/" + race.cid,
+      );
+      await page.getByRole("textbox", { name: "创作需求" }).fill("拟定湖光");
+      await submit.click();
+      await expect(page.locator("summary")).toHaveText("实扣 1 积分");
+      // The initial GET may have captured a running turn before the POST completed it.
+      release();
+      assert.ok((await (await received).json()).conversation.active_turn);
+      await page.evaluate(() => new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ));
+      await expect(submit).toBeEnabled();
+    } finally {
+      delayedRead = null;
+      release();
+    }
     await expect(
       page.locator(".storyboard-proposal input").first(),
     ).toHaveValue(shot.title);
@@ -694,7 +734,7 @@ test("真实固定价分镜编辑后保留原账单，复制到另一真实画�
       .first()
       .fill("编辑后的山谷");
     fail = true;
-    await page.getByRole("button", { name: "拟定分镜", exact: true }).click();
+    await submit.click();
     await expect(page.getByRole("alert")).toContainText("本次生成失败");
     await page.reload();
     await expect(

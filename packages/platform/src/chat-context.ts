@@ -88,7 +88,7 @@ export function chatContext(
       groups.push([
         {
           role: "user",
-          content: refPrefix + canvasPrefix + row.content,
+          content: (context.canvas_assistant && context.selected_nodes?.length ? "当前选中或引用的节点 ID：" + context.selected_nodes.join(", ") + "\n" : "") + refPrefix + canvasPrefix + row.content,
         },
       ]);
     } else if (row.state === "complete" && groups.length)
@@ -108,7 +108,9 @@ export function chatContext(
     {
       role: "system",
       content: appendSkillInstructions(
-        pythonTruthy(latest.writeback) ? CANVAS_EDIT_SYSTEM : CHAT_SYSTEM,
+        latest.canvas_assistant
+          ? CHAT_SYSTEM + "\n你是当前画布的创作助手。用户要求改图时，先读取画布，再用编辑工具直接完成。用实际的节点 ID 和当前版本。用户要求生成视频时，按需要先创建或修改视频节点，再调用视频工具。用户在对话中确认积分才提交，不得声称已提交。工具失败要如实说明。"
+          : pythonTruthy(latest.writeback) ? CANVAS_EDIT_SYSTEM : CHAT_SYSTEM,
         skills,
       ),
     },

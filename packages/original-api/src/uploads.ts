@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdtemp, open, readFile, rm, statfs } from "node:fs/promises";
+import { mkdtemp, open, readFile, rm, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Request, Response } from "express";
@@ -8,13 +8,49 @@ import { one, type Sql } from "@fumiao/platform/db.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import {
   imageImporter,
+  ProviderImageError,
   type ImageImporter,
 } from "@fumiao/image-import/index.js";
+import { referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
+import { fusionLimits } from "@fumiao/web-compat/canvas-workbench.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";
 import { discardAvatar } from "./avatar-storage.js";
 import { capacity } from "@fumiao/platform/capacity.js";
 import { ensureDerivativeQueued } from "@fumiao/platform/derivatives.js";
+
+// Allow row filters, deflate overhead and PNG framing around 8-bit RGBA pixels.
+const canvasPngOverhead = 1 << 20;
+const generatedPngPixels = {
+  "canvas-png": referenceImagePixelLimit,
+  "fusion-png": fusionLimits.pixels,
+};
+type GeneratedPngKind = keyof typeof generatedPngPixels;
+const importByteLimits = { avatar: 5 << 20, reference: 16 << 20 };
+const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
+const invalidCanvasPng = "画布导出需要完整的单帧 PNG 图片";
+
+function isGeneratedPng(kind: string | null): kind is GeneratedPngKind {
+  return kind === "canvas-png" || kind === "fusion-png";
+}
+
+function staticCanvasPng(bytes: Buffer) {
+  let overhead = 8;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const length = bytes.readUInt32BE(offset);
+    const kind = bytes.toString("latin1", offset + 4, offset + 8);
+    const end = offset + length + 12;
+    overhead += 12 + (kind === "IDAT" ? 0 : length);
+    if (
+      end > bytes.length ||
+      overhead > canvasPngOverhead ||
+      kind === "acTL" || kind === "fcTL" || kind === "fdAT"
+    ) return false;
+    if (kind === "IEND") return end === bytes.length && bytes.subarray(offset).equals(pngEnd);
+    offset = end;
+  }
+  return false;
+}
 
 export async function receive(req: Request, directory: string, limit: number) {
   const length = req.headers["content-length"] || "";
@@ -51,10 +87,26 @@ export class OriginalUploads {
     this.identity = new OriginalIdentity(p);
     this.media = new OriginalMedia(p);
   }
+  private async canvasPngInfo(path: string, kind: GeneratedPngKind, signal: AbortSignal) {
+    const { width, height, mime } = await this.importer.inspectGeneratedPng(path, signal)
+      .catch((error: unknown) => {
+        if (error instanceof ProviderImageError) throw new DomainError(400, invalidCanvasPng);
+        throw error;
+      });
+    const { size } = await stat(path);
+    requireValue(
+      width * height <= generatedPngPixels[kind] &&
+        (kind !== "fusion-png" || Math.max(width, height) <= fusionLimits.maxSize),
+      400,
+      "画布导出超出图片尺寸限制",
+    );
+    requireValue(size <= width * height * 4 + canvasPngOverhead, 413, "画布导出的 PNG 文件过大");
+    return { w: width, h: height, size, mime, source_format: "PNG", converted: false, resized: false, first_frame: false };
+  }
   private async staged(
     req: Request,
     res: Response,
-    mode: "reference" | "avatar",
+    mode: keyof typeof importByteLimits | GeneratedPngKind,
     fn: (
       file: string,
       info: Awaited<ReturnType<ImageImporter["convert"]>>,
@@ -70,18 +122,13 @@ export class OriginalUploads {
     req.once("aborted", abort);
     res.once("close", abort);
     try {
-      const input = await receive(
-          req,
-          directory,
-          mode === "avatar" ? 5 << 20 : 16 << 20,
-        ),
-        output = join(directory, "converted");
-      const info = await this.importer.convert(
-        input,
-        output,
-        mode,
-        controller.signal,
-      );
+      const generatedPng = isGeneratedPng(mode);
+      const limit = generatedPng ? generatedPngPixels[mode] * 4 + canvasPngOverhead : importByteLimits[mode];
+      const input = await receive(req, directory, limit);
+      const output = generatedPng ? input : join(directory, "converted");
+      const info = generatedPng
+        ? await this.canvasPngInfo(input, mode, controller.signal)
+        : await this.importer.convert(input, output, mode, controller.signal);
       controller.signal.throwIfAborted();
       return await fn(output, info, directory);
     } finally {
@@ -109,7 +156,7 @@ export class OriginalUploads {
         workspace.id,
       );
       requireValue(
-        asset.original_kind === "video",
+        asset.original_kind === "video" || asset.original_kind === "ref_video",
         404,
         "内容不存在或无权访问",
       );
@@ -130,8 +177,14 @@ export class OriginalUploads {
     return { workspace, provenance };
   }
   async asset(user: Actor, req: Request, res: Response) {
-    return this.staged(req, res, "reference", async (file, info, directory) => {
+    const kind = new URL(req.originalUrl, "http://localhost").searchParams.get("kind");
+    const generatedPng = isGeneratedPng(kind);
+    if (generatedPng) {
       await this.selection(this.p.db, user, req);
+      requireValue(req.is("image/png"), 400, invalidCanvasPng);
+    }
+    return this.staged(req, res, generatedPng ? kind : "reference", async (file, info, directory) => {
+      if (!generatedPng) await this.selection(this.p.db, user, req);
       const id = randomUUID(),
         key = randomUUID().replaceAll("-", "");
       await capacity(this.p.db, this.p.storage, info.size);
@@ -141,8 +194,10 @@ export class OriginalUploads {
         507,
         "空间不足，请先清理素材或作品",
       );
+      const bytes = await readFile(file);
+      if (generatedPng) requireValue(staticCanvasPng(bytes), 400, invalidCanvasPng);
       try {
-        await this.p.storage.put(id, await readFile(file), info.mime);
+        await this.p.storage.put(id, bytes, info.mime);
         await this.p.db.transaction(async (sql) => {
           const { workspace, provenance } = await this.selection(
             sql,

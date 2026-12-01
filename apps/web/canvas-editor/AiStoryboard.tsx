@@ -1,8 +1,9 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ChatBill,type TurnBill} from './chat/ChatBill';
 import {ModelSelect} from './chat/ModelSelect';
 import {useChatQuote,quoteFunded} from './chat/useChatQuote';
 import {chatRequest} from './chat/ChatWorkspace';
+import {chatFreshness} from './chat/freshness';
 import type {CanvasGenerationMode} from './types';
 
 export type SuggestedShot={title:string;prompt:string;narration:string;seconds:5|10|15};
@@ -72,6 +73,7 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
  onRecharge:()=>void;onConfigureModels?:()=>void;
 }){
  const key=`fm-storyboard-${userId}-${workspace}-${project}`;
+ const acceptConversation=useMemo(chatFreshness,[key]);
  const [draft]=useState(()=>restoreStoryboard(localStorage.getItem(key+'-proposal')||'[]'));
  const [config,setConfig]=useState<any>(),[model,setModel]=useState(''),[brief,setBrief]=useState(()=>localStorage.getItem(key+'-brief')||''),[cid,setCid]=useState(()=>localStorage.getItem(key+'-chat')||''),[shots,setShots]=useState<SuggestedShot[]>(draft.shots),[running,setRunning]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[complete,setComplete]=useState(false);
  const [shotMessage,setShotMessage]=useState(draft.message);
@@ -110,12 +112,13 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
  const stopPending=useRef(false);
  const [applying,setApplying]=useState(false);
  const req=(path:string,body?:unknown)=>chatRequest(workspace,path,body);
- const updateConfig=(c:any)=>{setConfig(c);setModel(m=>m in c.models?m:Object.keys(c.models)[0]||'')};
+ const updateConfig=(c:any)=>{setConfig(c);setModel(m=>m in c.models?m:c.default_model||Object.keys(c.models)[0]||'')};
  useEffect(()=>{let active=true;const refresh=()=>req('/api/chat/config').then(c=>{if(active)updateConfig(c)}).catch(e=>{if(active)setError(e.message)});void refresh();const timer=setInterval(()=>void refresh(),10000);try{pending.current=JSON.parse(localStorage.getItem(key+'-pending')||'null')}catch{}return()=>{active=false;clearInterval(timer)}},[workspace]);
  useEffect(()=>{
   if(!cid)return;let closed=false;
   const accept=(s:any)=>{
    if(closed || s.conversation.id!==cid || (s.conversation.workspace!=null&&s.conversation.workspace!==workspace) || (s.conversation.owner!=null&&s.conversation.owner!==userId))return;
+   if(!acceptConversation(s.conversation))return;
    setRunning(!!s.conversation.active_turn);
    const m=[...s.messages].reverse().find((m:any)=>m.role==='assistant');
    if(!m)return;
@@ -138,7 +141,7 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
   void req('/api/chats/'+cid).then(accept).catch(e=>setError(e.message));
   const events=new EventSource('/api/chats/'+cid+'/events?workspace='+workspace);events.onmessage=e=>accept(JSON.parse(e.data));
   return()=>{closed=true;events.close()};
- },[cid,workspace]);
+ },[acceptConversation,cid,userId,workspace]);
  useEffect(()=>{
   if(!shots.length)return;
   // Keep the legacy shape while awaiting verification; source:null explicitly
@@ -173,6 +176,7 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
    const p=pending.current;
    setCid(p.cid);setComplete(false);
    const snapshot=await req('/api/chats/'+p.cid+'/messages',p.body);
+   if(!acceptConversation(snapshot.conversation))return;
    setRunning(!!snapshot.conversation.active_turn);
    const reply=[...snapshot.messages].reverse().find((m:any)=>m.role==='assistant'&&(!snapshot.accepted_turn||m.turn===snapshot.accepted_turn));
    if(reply&&reply.state!=='running'){
@@ -185,7 +189,10 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
   if(stopPending.current)return;
   stopPending.current=true;
   setStopping(true);
-  try{const snapshot=await req('/api/chats/'+cid+'/stop',{});setRunning(!!snapshot.conversation.active_turn)}
+  try{
+   const snapshot=await req('/api/chats/'+cid+'/stop',{});
+   if(acceptConversation(snapshot.conversation))setRunning(!!snapshot.conversation.active_turn);
+  }
   catch(e){setError((e as Error).message)}
   finally{stopPending.current=false;setStopping(false)}
  };
