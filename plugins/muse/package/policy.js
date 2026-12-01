@@ -439,7 +439,10 @@ export default {
           continue;
         const name = parsed.path.slice(prefix.length);
         if (/^[A-Za-z0-9_.-]{1,200}$/.test(name) && !name.includes(".."))
-          return { path: "/v1/media/" + name };
+          return {
+            path: "/v1/media/" + name,
+            releasePath: "/v1/media/" + name,
+          };
       }
     return { error: "Muse 返回了无效的成品地址" };
   },

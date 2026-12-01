@@ -879,3 +879,93 @@ test("Flow's installed sandbox streams split and large results, scopes service c
   }
   assert.equal(sent.length, before);
 });
+
+test("Muse 2.2.0 releases staged media via authenticated DELETE /v1/media/{name} while prior 2.0.0 and 2.1.0 packages do not", async () => {
+  const release = JSON.parse(
+    await readFile("plugins/muse/muse.fmplugin.json", "utf8"),
+  );
+  assert.equal(release.version, "2.2.0");
+  const manifest = manifestSchema.parse(release.manifest);
+  assert.deepEqual(
+    ["2.0.0", "2.1.0", "2.2.0"].every((v) =>
+      manifest.queue?.timingVersions.includes(v),
+    ),
+    true,
+  );
+  let replyStatus = 200;
+  const calls: { url: string; method: string; key?: string }[] = [];
+  const transport: typeof chatHttp = async (url, options) => {
+    assert.ok(options.lookup);
+    calls.push({ url: url.href, method: options.method, key: options.key });
+    return {
+      status: replyStatus,
+      headers: {},
+      body: (async function* () {
+        yield Buffer.from('{"status":"ok"}');
+      })(),
+      close() {},
+    };
+  };
+  const adapter = await sandboxRequest(manifest, release.studioProgram, transport);
+  assert.equal(typeof adapter.releaseArtifact, "function");
+  const config = { baseUrl: "https://1.1.1.1/muse", apiKey: "muse-secret" };
+  const signal = new AbortController().signal;
+
+  await adapter.releaseArtifact!(
+    { config, url: "https://backend.nvmes.com/muse/v1/media/clip_01.mp4" },
+    signal,
+  );
+  await adapter.releaseArtifact!(
+    { config, url: "https://backend.nvmes.com/muse/v1/media/img_01.webp" },
+    signal,
+  );
+  replyStatus = 404;
+  await adapter.releaseArtifact!(
+    { config, url: "/v1/media/already_gone.mp4" },
+    signal,
+  );
+  assert.deepEqual(calls, [
+    {
+      url: "https://1.1.1.1/muse/v1/media/clip_01.mp4",
+      method: "DELETE",
+      key: "muse-secret",
+    },
+    {
+      url: "https://1.1.1.1/muse/v1/media/img_01.webp",
+      method: "DELETE",
+      key: "muse-secret",
+    },
+    {
+      url: "https://1.1.1.1/muse/v1/media/already_gone.mp4",
+      method: "DELETE",
+      key: "muse-secret",
+    },
+  ]);
+
+  const countBeforeInvalid = calls.length;
+  await assert.rejects(
+    adapter.releaseArtifact!(
+      { config, url: "https://evil.example/v1/media/clip_01.mp4" },
+      signal,
+    ),
+  );
+  assert.equal(calls.length, countBeforeInvalid);
+
+  for (const legacyPath of [
+    "plugins/muse/package/legacy-2.0.0.fmplugin.json",
+    "plugins/muse/package/legacy-2.1.0.fmplugin.json",
+  ]) {
+    const legacy = JSON.parse(await readFile(legacyPath, "utf8"));
+    const legacyAdapter = await sandboxRequest(
+      manifestSchema.parse(legacy.manifest),
+      legacy.studioProgram,
+      transport,
+    );
+    const beforeLegacy: number = calls.length;
+    await legacyAdapter.releaseArtifact?.(
+      { config, url: "https://backend.nvmes.com/muse/v1/media/clip_01.mp4" },
+      signal,
+    );
+    assert.equal(calls.length, beforeLegacy);
+  }
+});

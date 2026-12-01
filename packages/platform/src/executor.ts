@@ -795,6 +795,7 @@ export class Executor {
       if (!saved) return;
       const result = await this.saveArtifacts(job, receipt, controller.signal);
       await this.finish(job, "completed", result);
+      await this.releaseSavedArtifacts(job, receipt, controller.signal);
     } catch (error) {
       if (error instanceof ArtifactValidationError) {
         if (error.status === 503)
@@ -1414,5 +1415,37 @@ export class Executor {
       firstAsset || undefined,
       AbortSignal.timeout(45_000),
     ).catch(() => {});
+  }
+  private async releaseSavedArtifacts(
+    job: any,
+    receipt: Extract<Receipt, { state: "completed" }>,
+    signal: AbortSignal,
+  ) {
+    try {
+      const afterFinish = await one(
+        this.platform.db,
+        "SELECT state FROM jobs WHERE id=$1",
+        [job.id],
+      );
+      if (afterFinish?.state !== "completed") return;
+      const plugin = await this.platform.registry.resolve(
+        this.platform.db,
+        job.plugin_id,
+        job.plugin_version,
+      );
+      if (!plugin.releaseArtifact) return;
+      const config = this.platform.vault.open(job.config_snapshot);
+      for (const item of receipt.artifacts) {
+        if (item.url.startsWith("data:")) continue;
+        await plugin
+          .releaseArtifact(
+            { url: item.url, config },
+            AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          )
+          .catch(() => {});
+      }
+    } catch {
+      // Best-effort upstream cleanup must never unsettle a completed COS asset.
+    }
   }
 }

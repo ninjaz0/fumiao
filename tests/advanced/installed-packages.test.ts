@@ -1148,7 +1148,7 @@ test("portable packages share a declared model across services without changing 
 test("an authenticated Git update uses the repository default branch and its committed package", async () => {
   const f = await setup(),
     file = await load("muse"),
-    next = { ...file, version: "2.2.0" };
+    next = { ...file, version: "2.3.0" };
   const repo = join(f.directory, "updates.git"),
     work = join(f.directory, "source");
   const git = (args: string[], cwd: string) =>
@@ -2540,7 +2540,10 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
   const v20 = JSON.parse(
     await readFile("plugins/muse/package/legacy-2.0.0.fmplugin.json", "utf8"),
   ) as PackageFile;
-  const v21 = await load("muse");
+  const v21 = JSON.parse(
+    await readFile("plugins/muse/package/legacy-2.1.0.fmplugin.json", "utf8"),
+  ) as PackageFile;
+  const v22 = await load("muse");
   const mp4Path = join(f.directory, "muse-upgrade.mp4");
   execFileSync("ffmpeg", [
     "-loglevel",
@@ -2558,6 +2561,8 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
   const media = await readFile(mp4Path);
   let createdTasks = 0;
   const completedTaskIds = new Set<string>();
+  const fixtureDeletes: string[] = [];
+  let deletedCount = 0;
   const fixture = createServer(async (req, res) => {
     if (req.headers.authorization !== "Bearer muse-key")
       return void res.writeHead(401).end();
@@ -2600,7 +2605,16 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
         }),
       );
     }
-    if (req.url === "/v1/media/upgrade.mp4") return void res.end(media);
+    if (req.url === "/v1/media/upgrade.mp4") {
+      if (req.method === "DELETE") {
+        fixtureDeletes.push(req.url);
+        deletedCount++;
+        return void res.end(
+          JSON.stringify({ status: "ok", deleted: deletedCount === 1 }),
+        );
+      }
+      return void res.end(media);
+    }
     res.writeHead(404).end();
   });
   fixture.listen(0, "127.0.0.1");
@@ -2822,6 +2836,37 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
       Number((await f.p.wallet(f.actor, team.id)).balance),
       80,
     );
+    assert.deepEqual(fixtureDeletes, []);
+
+    // Upgrading from 2.1.0 to 2.2.0 retains 2.0.0 + 2.1.0 timing calibration and deletes staged media after settling
+    assert.equal(v22.version, "2.2.0");
+    assert.ok(
+      ["2.0.0", "2.1.0", "2.2.0"].every((ver) =>
+        manifestSchema.parse(v22.manifest).queue?.timingVersions.includes(ver),
+      ),
+    );
+    const pkg21 = (await f.packages.list(f.actor)).find((p) => p.id === "muse")!;
+    await f.packages.install(f.actor, v22, pkg21.revision);
+    await f.db.query(
+      "UPDATE connections SET queue_refresh_until=NULL WHERE id=$1",
+      [connId],
+    );
+    await new QueueHealthPoller(f.p).refresh(connId);
+    const job22 = await submitVideo("2.2.0 落库后删盘视频");
+    assert.equal(job22.plugin_version, "2.2.0");
+    await executor.execute(job22.id);
+    const remote22 = (
+      await one(f.db, "SELECT remote_id FROM jobs WHERE id=$1", [job22.id])
+    ).remote_id;
+    completedTaskIds.add(remote22);
+    await executor.execute(job22.id);
+    const done22 = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [job22.id]);
+    assert.equal(done22.state, "completed", done22.error);
+    assert.deepEqual(fixtureDeletes, ["/v1/media/upgrade.mp4"]);
+    assert.equal(
+      Number((await f.p.wallet(f.actor, team.id)).balance),
+      75,
+    );
   } finally {
     fixture.closeAllConnections();
     await new Promise<void>((done) => fixture.close(() => done()));
@@ -2829,13 +2874,16 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
   }
 });
 
-test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-slot concurrency while preserving custom limits, and unlocks multi-account parallel generation", async () => {
+test("database migrations 066+067 upgrade installed Muse 2.0.0/2.1.0 to 2.2.0, lift legacy 2.0.0 1-slot concurrency while preserving custom limits, unlock multi-account parallel generation, and delete staged media after settlement", async () => {
   const f = await setup("065_canvas_assistant_video_retry.sql");
   const v20 = JSON.parse(
     await readFile("plugins/muse/package/legacy-2.0.0.fmplugin.json", "utf8"),
   ) as PackageFile;
-  const v21 = await load("muse");
-  const mp4Path = join(f.directory, "muse-migrate-21.mp4");
+  const v21 = JSON.parse(
+    await readFile("plugins/muse/package/legacy-2.1.0.fmplugin.json", "utf8"),
+  ) as PackageFile;
+  const v22 = await load("muse");
+  const mp4Path = join(f.directory, "muse-migrate-22.mp4");
   execFileSync("ffmpeg", [
     "-loglevel",
     "error",
@@ -2852,6 +2900,7 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
   const media = await readFile(mp4Path);
   let createdTasks = 0;
   const completedTaskIds = new Set<string>();
+  const migratedDeletes: string[] = [];
   const fixture = createServer(async (req, res) => {
     if (req.headers.authorization !== "Bearer muse-key")
       return void res.writeHead(401).end();
@@ -2896,7 +2945,13 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
         }),
       );
     }
-    if (req.url === "/v1/media/migrated.mp4") return void res.end(media);
+    if (req.url === "/v1/media/migrated.mp4") {
+      if (req.method === "DELETE") {
+        migratedDeletes.push(req.url);
+        return void res.end('{"status":"ok","deleted":true}');
+      }
+      return void res.end(media);
+    }
     res.writeHead(404).end();
   });
   fixture.listen(0, "127.0.0.1");
@@ -2912,6 +2967,7 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     });
   };
   f.p.registry = new PluginRegistry(undefined, [], sandboxSend);
+  let f21: Awaited<ReturnType<typeof setup>> | undefined;
   try {
     await f.packages.install(f.actor, v20);
     const { id: legacyDefaultConnId } = await f.p.createConnection(
@@ -3010,7 +3066,7 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
       [job20Queued.id],
     );
 
-    // Run database migration (and run twice to verify idempotency)
+    // Run database migrations 066 + 067 (and run twice to verify idempotency)
     await migrate(f.db);
     await migrate(f.db);
 
@@ -3018,8 +3074,8 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
       f.db,
       "SELECT version,previous_version,update_url,update_info,checked_at FROM studio_packages WHERE id='muse'",
     );
-    assert.equal(pkgRow.version, "2.1.0");
-    assert.equal(pkgRow.previous_version, "2.0.0");
+    assert.equal(pkgRow.version, "2.2.0");
+    assert.equal(pkgRow.previous_version, "2.1.0");
     assert.equal(pkgRow.update_url, null, "admin-disabled update_url=NULL is preserved");
     assert.equal(pkgRow.update_info, null);
     assert.equal(pkgRow.checked_at, null);
@@ -3027,12 +3083,12 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     const connsAfter = await f.p.studioConnections(f.actor);
     const defaultConn = connsAfter.find((c) => c.id === legacyDefaultConnId)!;
     const customConn = connsAfter.find((c) => c.id === customLimitConnId)!;
-    assert.equal(defaultConn.plugin_version, "2.1.0");
+    assert.equal(defaultConn.plugin_version, "2.2.0");
     assert.equal(defaultConn.concurrency, 16);
-    assert.equal(customConn.plugin_version, "2.1.0");
+    assert.equal(customConn.plugin_version, "2.2.0");
     assert.equal(customConn.concurrency, 4);
 
-    // Without manual SQL manipulation or package reinstall, refreshEnabled immediately probes SQL-migrated 2.1.0 and wakes outbox
+    // Without manual SQL manipulation or package reinstall, refreshEnabled immediately probes SQL-migrated 2.2.0 and wakes outbox
     assert.equal(await poller.refreshEnabled(), true);
     const readyIds = (await executor.queueReady()).map((r) => r.id);
     assert.ok(readyIds.includes(job20Queued.id), "outbox backoff is cleared on ready health probe");
@@ -3044,43 +3100,43 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     assert.equal(healthAfter.queue_health_revision, healthAfter.revision);
     assert.equal(healthAfter.queue_health.capacity, 3);
 
-    // Submit 2 new 2.1.0 jobs directly against SQL-migrated state while job20Running is STILL active -> all 3 accounts run concurrently!
-    const job21A = await submitVideo("升级后并发任务 A");
-    const job21B = await submitVideo("升级后并发任务 B");
-    assert.equal(job21A.plugin_version, "2.1.0");
-    assert.equal(job21B.plugin_version, "2.1.0");
+    // Submit 2 new 2.2.0 jobs directly against SQL-migrated state while job20Running is STILL active -> all 3 accounts run concurrently!
+    const job22A = await submitVideo("升级后并发删盘任务 A");
+    const job22B = await submitVideo("升级后并发删盘任务 B");
+    assert.equal(job22A.plugin_version, "2.2.0");
+    assert.equal(job22B.plugin_version, "2.2.0");
     await Promise.all([
-      executor.execute(job21A.id),
-      executor.execute(job21B.id),
+      executor.execute(job22A.id),
+      executor.execute(job22B.id),
     ]);
     assert.equal(
-      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job21A.id]))
+      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job22A.id]))
         .state,
       "running",
     );
     assert.equal(
-      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job21B.id]))
+      (await one(f.db, "SELECT state FROM jobs WHERE id=$1", [job22B.id]))
         .state,
       "running",
     );
     assert.equal(createdTasks, 3, "3 accounts execute 3 video jobs in parallel");
 
-    // Canonical equality check: re-installing v21 is a clean no-op, and rollback + re-upgrade succeeds
+    // Canonical equality check: re-installing v22 is a clean no-op, and rollback to 2.1.0 + re-upgrade to 2.2.0 succeeds
     const listedAfterMigrate = (await f.packages.list(f.actor)).find(
       (p) => p.id === "muse",
     )!;
-    assert.equal(listedAfterMigrate.version, "2.1.0");
-    assert.equal(listedAfterMigrate.previousVersion, "2.0.0");
+    assert.equal(listedAfterMigrate.version, "2.2.0");
+    assert.equal(listedAfterMigrate.previousVersion, "2.1.0");
     assert.deepEqual(
-      await f.packages.install(f.actor, v21, listedAfterMigrate.revision),
-      { id: "muse", version: "2.1.0" },
+      await f.packages.install(f.actor, v22, listedAfterMigrate.revision),
+      { id: "muse", version: "2.2.0" },
     );
-    await f.packages.install(f.actor, v20, listedAfterMigrate.revision, true);
+    await f.packages.install(f.actor, v21, listedAfterMigrate.revision, true);
     const listedAfterRollback = (await f.packages.list(f.actor)).find(
       (p) => p.id === "muse",
     )!;
-    assert.equal(listedAfterRollback.version, "2.0.0");
-    await f.packages.install(f.actor, v21, listedAfterRollback.revision);
+    assert.equal(listedAfterRollback.version, "2.1.0");
+    await f.packages.install(f.actor, v22, listedAfterRollback.revision);
     await poller.refreshEnabled();
 
     // Connection updates also clear queue_refresh_until so refreshEnabled probes immediately
@@ -3104,12 +3160,30 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     );
     assert.equal(refreshedAfterEdit.concurrency, 8);
 
-    // Drain in-flight 2.0.0 and 2.1.0 jobs cleanly with single settlement
-    for (const id of [job20Running.id, job21A.id, job21B.id]) {
+    // Drain frozen 2.0.0 running job -> zero DELETE calls
+    const r20 = await one(f.db, "SELECT remote_id FROM jobs WHERE id=$1", [
+      job20Running.id,
+    ]);
+    completedTaskIds.add(r20.remote_id);
+    await executor.execute(job20Running.id);
+    assert.deepEqual(
+      migratedDeletes,
+      [],
+      "frozen 2.0.0 jobs do not delete staged media",
+    );
+
+    // Drain SQL-migrated 2.2.0 jobs -> staged media is deleted after settlement
+    for (const id of [job22A.id, job22B.id]) {
       const r = await one(f.db, "SELECT remote_id FROM jobs WHERE id=$1", [id]);
       completedTaskIds.add(r.remote_id);
       await executor.execute(id);
     }
+    assert.deepEqual(migratedDeletes, [
+      "/v1/media/migrated.mp4",
+      "/v1/media/migrated.mp4",
+    ]);
+
+    // Now that active jobs drained below 2.0.0's 1-lane cap, drain job20Queued -> still no extra DELETE
     await executor.execute(job20Queued.id);
     const q20Remote = (
       await one(f.db, "SELECT remote_id FROM jobs WHERE id=$1", [
@@ -3118,8 +3192,9 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
     ).remote_id;
     completedTaskIds.add(q20Remote);
     await executor.execute(job20Queued.id);
+    assert.equal(migratedDeletes.length, 2);
 
-    for (const id of [job20Running.id, job20Queued.id, job21A.id, job21B.id]) {
+    for (const id of [job20Running.id, job20Queued.id, job22A.id, job22B.id]) {
       const done = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [id]);
       assert.equal(done.state, "completed", done.error);
     }
@@ -3127,9 +3202,36 @@ test("database migration upgrades installed Muse 2.0.0 to 2.1.0, lifts legacy 1-
       Number((await f.p.wallet(f.actor, team.id)).balance),
       80,
     );
+
+    // Also verify standalone 067 migration from an already-2.1.0 installation preserves explicit 1-slot concurrency
+    f21 = await setup("066_upgrade_muse_multi_account_concurrency.sql");
+    f21.p.registry = new PluginRegistry(undefined, [], sandboxSend);
+    await f21.packages.install(f21.actor, v21);
+    const { id: explicitSingleSlotId } = await f21.p.createConnection(
+      f21.actor,
+      {
+        name: "Muse 2.1 显式单并发连接",
+        pluginId: "muse",
+        version: "2.1.0",
+        concurrency: 1,
+        config: { baseUrl: "https://1.1.1.1", apiKey: "muse-key" },
+      },
+      true,
+    );
+    await migrate(f21.db);
+    const conn21After = (await f21.p.studioConnections(f21.actor)).find(
+      (c) => c.id === explicitSingleSlotId,
+    )!;
+    assert.equal(conn21After.plugin_version, "2.2.0");
+    assert.equal(
+      conn21After.concurrency,
+      1,
+      "067 preserves explicit concurrency set on 2.1.0",
+    );
   } finally {
     fixture.closeAllConnections();
     await new Promise<void>((done) => fixture.close(() => done()));
+    await f21?.cleanup();
     await f.cleanup();
   }
 });

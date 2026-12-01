@@ -299,3 +299,239 @@ test("download bounds and redirect rejection stop reads; older Muse versions ret
     await f.cleanup();
   }
 });
+
+test("Executor deletes staged Muse media only after private storage put and job settlement succeed, and tolerates cleanup failures", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ensureFastStartMp4 } = await import("@fumiao/platform/media.js");
+  const { sandboxRequest } = await import("@fumiao/platform/sandbox-request.js");
+  const { chatHttp } = await import("@fumiao/plugin-sdk/chat-transport.js");
+  const { manifestSchema } = await import("@fumiao/plugin-sdk/index.js");
+
+  const tempDir = await mkdtemp(join(tmpdir(), "muse-ephemeral-test-"));
+  const mp4Path = join(tempDir, "clip.mp4");
+  execFileSync("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=navy:s=64x36:r=10",
+    "-t",
+    "1",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    mp4Path,
+  ]);
+  const videoBytes = await readFile(mp4Path);
+  const imageBytes = await png();
+  const staged = new Map<string, Buffer>([
+    ["clip.mp4", videoBytes],
+    ["frame.png", imageBytes],
+  ]);
+  const deleteLog: string[] = [];
+  let failDeleteFor = "";
+
+  const server = createServer(async (req, res) => {
+    if (req.headers.authorization !== "Bearer muse-ephemeral-key") {
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/videos") {
+      for await (const _ of req) {
+        // drain
+      }
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          id: "task_" + "a".repeat(32),
+          status: "queued",
+          created_at: 100,
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && req.url === "/v1/videos/task_" + "a".repeat(32)) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          id: "task_" + "a".repeat(32),
+          status: "completed",
+          url: "https://backend.nvmes.com/muse/v1/media/clip.mp4",
+          created_at: 100,
+          started_at: 101,
+          generating_at: 102,
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/images/tasks") {
+      for await (const _ of req) {
+        // drain
+      }
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          id: "task_" + "b".repeat(32),
+          status: "queued",
+          created_at: 110,
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && req.url === "/v1/images/tasks/task_" + "b".repeat(32)) {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          id: "task_" + "b".repeat(32),
+          status: "completed",
+          data: [{ url: "https://backend.nvmes.com/muse/v1/media/frame.png" }],
+          created_at: 110,
+          started_at: 111,
+          generating_at: 112,
+        }),
+      );
+      return;
+    }
+    if (req.url?.startsWith("/v1/media/")) {
+      const name = req.url.slice("/v1/media/".length);
+      if (req.method === "GET") {
+        const body = staged.get(name);
+        if (!body) {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": name.endsWith(".mp4") ? "video/mp4" : "image/png",
+        });
+        res.end(body);
+        return;
+      }
+      if (req.method === "DELETE") {
+        deleteLog.push(name);
+        if (failDeleteFor === name) {
+          res.writeHead(502).end("upstream gateway error");
+          return;
+        }
+        const existed = staged.delete(name);
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ status: "ok", deleted: existed, name }));
+        return;
+      }
+    }
+    res.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const release = JSON.parse(
+    await readFile("plugins/muse/muse.fmplugin.json", "utf8"),
+  );
+  const sandboxAdapter = await sandboxRequest(
+    manifestSchema.parse(release.manifest),
+    release.studioProgram,
+    (url, options) =>
+      chatHttp(new URL(url.pathname, base), { ...options, lookup: undefined }),
+  );
+  const { museArtifacts } = await import("@fumiao/plugin-muse/artifacts.js");
+  const {
+    originalSubmission: _omitSubmission,
+    canvas: _omitCanvas,
+    canvasSubmission: _omitCanvasSub,
+    ...fixtureManifest
+  } = sandboxAdapter.manifest;
+  const plugin: ProviderPlugin = {
+    ...sandboxAdapter,
+    validateArtifact: museArtifacts.validateArtifact,
+    manifest: {
+      ...fixtureManifest,
+      artifactValidation: { version: 2 },
+      id: "download-muse-ephemeral",
+      configSchema: { type: "object" },
+      models: sandboxAdapter.manifest.models.map(({ studio, ...m }) => ({
+        ...m,
+        hidden: false,
+      })),
+    },
+    requestCapacity: () => null,
+  };
+  let f: Awaited<ReturnType<typeof timingFixture>> | undefined;
+  try {
+    f = await timingFixture(plugin);
+    await f.p.updateConnection(f.admin, f.connections["download-muse-ephemeral"], {
+      revision: 2,
+      enabled: true,
+      concurrency: 2,
+      config: { baseUrl: "https://1.1.1.1", apiKey: "muse-ephemeral-key" },
+    });
+    const executor = new Executor(f.p);
+
+    // 1. If COS storage.put fails during save, staged video MUST NOT be deleted from Muse2API disk!
+    const failedSaveJob = await f.create("muse-video");
+    await executor.execute(failedSaveJob.id); // submit -> pending
+    const origPut = f.p.storage.put.bind(f.p.storage);
+    f.p.storage.put = async () => {
+      throw new Error("simulated COS write outage");
+    };
+    await executor.execute(failedSaveJob.id);
+    f.p.storage.put = origPut;
+    assert.equal(staged.has("clip.mp4"), true, "Must NOT delete staged video when COS put fails");
+    assert.deepEqual(deleteLog, []);
+
+    // 2. Video job: transient upstream 503 during download keeps job finalizing & keeps staged video;
+    //    recovery downloads the SAME clip.mp4, validates, writes to COS, settles completed, THEN deletes clip.mp4!
+    let failGetOnce = true;
+    const origGet = staged.get.bind(staged);
+    staged.get = (name: string) => {
+      if (name === "clip.mp4" && failGetOnce) {
+        failGetOnce = false;
+        return undefined;
+      }
+      return origGet(name);
+    };
+    const videoJob = await f.create("muse-video");
+    await executor.execute(videoJob.id); // submit -> pending
+    await executor.execute(videoJob.id); // inspect -> completed -> first download 404/retry -> finalizing
+    staged.get = origGet;
+    const afterOutage = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [videoJob.id]);
+    assert.equal(afterOutage.state, "finalizing");
+    assert.equal(staged.has("clip.mp4"), true, "Must NOT delete staged video while finalizing");
+    assert.deepEqual(deleteLog, []);
+
+    await executor.execute(videoJob.id); // recovery -> download -> validate -> COS put -> settle -> DELETE!
+    const settledVideo = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [videoJob.id]);
+    assert.equal(settledVideo.state, "completed");
+    assert.equal(staged.has("clip.mp4"), false, "Staged video must be deleted after COS + DB commit");
+    assert.deepEqual(deleteLog, ["clip.mp4"]);
+    const savedVideoAsset = await one(f.db, "SELECT * FROM assets WHERE id=$1", [
+      settledVideo.result.assets[0],
+    ]);
+    assert.deepEqual(
+      await f.p.storage.read(savedVideoAsset.object_key),
+      Buffer.from(await ensureFastStartMp4(videoBytes, "video/mp4")),
+    );
+
+    // 2. Image job: even if DELETE /v1/media/frame.png returns 502, settled COS job stays completed!
+    failDeleteFor = "frame.png";
+    const imageJob = await f.create("muse-image");
+    await executor.execute(imageJob.id); // submit -> pending
+    await executor.execute(imageJob.id); // inspect -> save -> completed -> cleanup 502 ignored
+    const settledImage = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [imageJob.id]);
+    assert.equal(settledImage.state, "completed");
+    assert.deepEqual(deleteLog, ["clip.mp4", "frame.png"]);
+    const savedImageAsset = await one(f.db, "SELECT * FROM assets WHERE id=$1", [
+      settledImage.result.assets[0],
+    ]);
+    assert.deepEqual(await f.p.storage.read(savedImageAsset.object_key), imageBytes);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    await f?.cleanup();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});

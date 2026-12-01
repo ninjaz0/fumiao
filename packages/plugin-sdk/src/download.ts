@@ -12,6 +12,10 @@ export type ArtifactDownloadRequest = {
   /** A receipt persisted before this execution is a save recovery. */
   recovering: boolean;
 };
+export type ArtifactReleaseRequest = {
+  url: string;
+  config: Record<string, unknown>;
+};
 export class ArtifactDownloadError extends Error {
   constructor(
     message: string,
