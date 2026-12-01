@@ -40,7 +40,7 @@ export function H3Prompt({value,ids,assets,frames,onChange,onFocus,onBlur,onKeyD
   const el=editor.current;if(!el)return;const key=JSON.stringify([ids,frames]);if(read()===value&&signature.current===key)return;
   let cursor=0,html='';for(const match of value.matchAll(/<(Picture|Video|Audio) (\d+)>/g)){
    html+=escape(value.slice(cursor,match.index)).replace(/\n/g,'<br>');const id=h3TokenKey(match[1],Number(match[2]),ids,assets);
-   html+=id&&!frames?`<span class="cv-reference-token" contenteditable="false" data-ref="${escape(id)}">${match[1]==='Picture'?`<img src="/media/${escape(id)}" alt="">`:''}<span>${({Picture:'图片',Video:'视频',Audio:'音频'} as Record<string,string>)[match[1]]}${match[2]}</span></span>`:escape(match[0]);cursor=match.index!+match[0].length;
+   html+=id&&!frames?`<span class="cv-reference-token" contenteditable="false" data-ref="${escape(id)}">${match[1]==='Picture'?`<img src="/media/${escape(id)}?variant=thumb" alt="">`:''}<span>${({Picture:'图片',Video:'视频',Audio:'音频'} as Record<string,string>)[match[1]]}${match[2]}</span></span>`:escape(match[0]);cursor=match.index!+match[0].length;
   }
   el.innerHTML=html+escape(value.slice(cursor)).replace(/\n/g,'<br>');signature.current=key;
  },[value,ids.join(','),frames,assets]);

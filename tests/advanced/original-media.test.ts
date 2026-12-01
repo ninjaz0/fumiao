@@ -1123,13 +1123,17 @@ test("generated MP4 media serves .mp4 ASCII fallback and UTF-8 filename* for loc
       redirect: "manual",
     });
     assert.equal(s3Direct.status, 307);
+    assert.equal(s3Direct.headers.get("cache-control"), "private, no-store");
     const signedDirect = new URL(s3Direct.headers.get("location")!);
     assert.equal(
       signedDirect.searchParams.get("response-content-disposition"),
       expectedInline,
     );
-    assert.equal(signedDirect.searchParams.get("response-cache-control"), "private, no-store");
-    assert.equal(signedDirect.searchParams.get("X-Amz-Expires"), "300");
+    assert.equal(
+      signedDirect.searchParams.get("response-cache-control"),
+      "private, max-age=14400, immutable",
+    );
+    assert.equal(signedDirect.searchParams.get("X-Amz-Expires"), "14400");
 
     const s3Embedded = await fetch(`${base}/media/${key}`, {
       headers: { ...cookie, "Sec-Fetch-Dest": "video" },

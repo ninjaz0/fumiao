@@ -5,11 +5,13 @@ import {
   useState,
   type ComponentProps,
   type PointerEvent,
-  type SyntheticEvent,
 } from "react";
+import { directMediaURL, useMediaPlayback } from "../app/media-playback";
 import { reducedMotion } from "../app/motion";
 import { Icon } from "./Icon";
 import { mediaURL, type Asset } from "./state";
+
+export { useMediaPlayback };
 
 export function useCardClasses(
   saved: boolean,
@@ -92,16 +94,15 @@ export function Download({
   );
 }
 
-function directMediaURL(source: string) {
-  return source + (source.includes("?") ? "&" : "?") + "delivery=direct";
-}
-
 export function MediaImage({
   id,
   variant,
   onError,
   ...props
-}: Omit<ComponentProps<"img">, "src"> & { id: string; variant?: "poster" }) {
+}: Omit<ComponentProps<"img">, "src"> & {
+  id: string;
+  variant?: "poster" | "thumb";
+}) {
   const source = mediaURL(id) + (variant ? "?variant=" + variant : "");
   const [fallback, setFallback] = useState<string>();
   return (
@@ -114,32 +115,6 @@ export function MediaImage({
       }}
     />
   );
-}
-
-export function useMediaPlayback(source: string, fragment = "") {
-  const [fallback, setFallback] = useState<string>();
-  const resume = useRef<{ source: string; time: number; play: boolean }>(undefined);
-  const direct = fallback !== source;
-  return {
-    src: (direct ? directMediaURL(source) : source) + fragment,
-    onError: direct
-      ? ({ currentTarget: media }: SyntheticEvent<HTMLMediaElement>) => {
-          resume.current = {
-            source,
-            time: media.currentTime,
-            play: !media.paused && !media.ended,
-          };
-          setFallback(source);
-        }
-      : undefined,
-    onLoadedMetadata: ({ currentTarget: media }: SyntheticEvent<HTMLMediaElement>) => {
-      const retry = resume.current;
-      if (!retry || retry.source !== source) return;
-      resume.current = undefined;
-      if (retry.time > 0) media.currentTime = Math.min(retry.time, media.duration);
-      if (retry.play) void media.play().catch(() => {});
-    },
-  };
 }
 
 export function MediaAudio({
@@ -224,15 +199,55 @@ export function VideoCardPreview({
   );
 }
 
+export const HOVER_VIDEO_DELAY_MS = 300;
+
+export function createHoverDelayController(
+  onActivate: () => void,
+  delayMs = HOVER_VIDEO_DELAY_MS,
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return {
+    enter() {
+      cancel();
+      timer = setTimeout(() => {
+        timer = null;
+        onActivate();
+      }, delayMs);
+    },
+    leave: cancel,
+    cancel,
+  };
+}
+
 export function useHoverVideo(enabled: boolean) {
   const [hovering, setHovering] = useState(false);
+  const controllerRef = useRef<ReturnType<typeof createHoverDelayController> | null>(
+    null,
+  );
+  if (!controllerRef.current) {
+    controllerRef.current = createHoverDelayController(() => setHovering(true));
+  }
+  useEffect(() => {
+    const controller = controllerRef.current!;
+    if (!enabled) controller.cancel();
+    return () => controller.cancel();
+  }, [enabled]);
   return {
     active: enabled && hovering,
     onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
       if (enabled && event.pointerType === "mouse" && !reducedMotion())
-        setHovering(true);
+        controllerRef.current!.enter();
     },
-    onPointerLeave: () => setHovering(false),
+    onPointerLeave: () => {
+      controllerRef.current!.leave();
+      setHovering(false);
+    },
   };
 }
 
@@ -264,5 +279,12 @@ export function ReferenceMedia({
         <Icon name="voice" />
       </span>
     );
-  return <MediaImage id={id} alt="" />;
+  return (
+    <MediaImage
+      id={id}
+      variant={controls ? undefined : "thumb"}
+      loading={controls ? undefined : "lazy"}
+      alt=""
+    />
+  );
 }

@@ -1115,7 +1115,16 @@ test(
       assert.deepEqual(results[0], results[1]);
       const assets = (await f.db.query("SELECT * FROM assets")).rows;
       assert.equal(assets.length, 1);
-      assert.deepEqual(await readdir(f.directory), [assets[0].object_key]);
+      const deriv = await one(
+        f.db,
+        "SELECT object_key, state FROM asset_derivatives WHERE asset_id=$1 AND variant='thumb'",
+        [assets[0].id],
+      );
+      assert.equal(deriv?.state, "ready");
+      assert.deepEqual(
+        (await readdir(f.directory)).sort(),
+        [assets[0].object_key, deriv.object_key].sort(),
+      );
       assert.deepEqual(
         Buffer.from(await f.p.storage.read(assets[0].object_key)),
         bytes,

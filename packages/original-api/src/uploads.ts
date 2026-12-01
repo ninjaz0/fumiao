@@ -17,7 +17,10 @@ import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";
 import { discardAvatar } from "./avatar-storage.js";
 import { capacity } from "@fumiao/platform/capacity.js";
-import { ensureDerivativeQueued } from "@fumiao/platform/derivatives.js";
+import {
+  ensureDerivativeQueued,
+  materializeDerivativeFromSource,
+} from "@fumiao/platform/derivatives.js";
 
 // Allow row filters, deflate overhead and PNG framing around 8-bit RGBA pixels.
 const canvasPngOverhead = 1 << 20;
@@ -236,6 +239,9 @@ export class OriginalUploads {
           throw new DomainError(507, "空间不足，请先清理素材或作品");
         throw error;
       }
+      await materializeDerivativeFromSource(this.p, id, info.mime, {
+        bytes,
+      });
       return { id: key, ...info };
     });
   }

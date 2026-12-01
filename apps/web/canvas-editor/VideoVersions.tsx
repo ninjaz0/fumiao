@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { DirectVideo } from "../app/media-playback";
 import {videoSeconds,type Job} from "./types";
 
 function describe(job: Job) {
@@ -81,7 +82,7 @@ export function VideoVersions({ runs, adopted, disabled, onAdopt }: {
               ))}
             </select>
           </label>
-          <video key={job.id} ref={index === 0 ? leftPlayer : rightPlayer} src={"/media/" + job.result + "#t=0.05"}
+          <DirectVideo key={job.id} ref={index === 0 ? leftPlayer : rightPlayer} source={"/media/" + job.result} fragment="#t=0.05"
             controls playsInline muted={index === 1} preload="metadata" />
           <button className={job.id === adopted ? "secondary version-adopt" : "primary version-adopt"}
             disabled={disabled || job.id === adopted}
@@ -92,7 +93,7 @@ export function VideoVersions({ runs, adopted, disabled, onAdopt }: {
                 <dt>{label}</dt>
                 <dd>{Array.isArray(value) ? (value.length ? (
                   <div className="version-refs">{value.map((id, i) => (
-                    <img key={id} src={"/media/" + id} alt={`参考图 ${i + 1}`} loading="lazy" />
+                    <img key={id} src={"/media/" + id + "?variant=thumb"} alt={`参考图 ${i + 1}`} loading="lazy" />
                   ))}</div>
                 ) : "无") : value}</dd>
               </div>

@@ -12,7 +12,7 @@ import {
   type ArtifactJob,
   type ArtifactReceipt,
 } from "@fumiao/plugin-sdk/preparation.js";
-import { inspectMedia } from "./media.js";
+import { ensureFastStartMp4, inspectMedia } from "./media.js";
 import { artifactCapacity } from "./capacity.js";
 import { JobTiming } from "./timing.js";
 import {
@@ -25,6 +25,10 @@ import {
   type QueueJob,
 } from "@fumiao/plugin-sdk/queue.js";
 import { executableJob } from "./retired-jobs.js";
+import {
+  ensureDerivativeQueued,
+  materializeDerivativeFromSource,
+} from "./derivatives.js";
 class Delivered extends Error {
   constructor(readonly result: any) {
     super("Already delivered");
@@ -540,8 +544,12 @@ export class GpuGateway {
         "插件成片验收结果无效",
       );
     } else metadata = await inspectMedia(data, initial.kind);
+    const storedData =
+      initial.kind === "video"
+        ? Buffer.from(await ensureFastStartMp4(data, metadata.mime))
+        : data;
     try {
-      await artifactCapacity(this.p.db, this.p.storage, id, data.length);
+      await artifactCapacity(this.p.db, this.p.storage, id, storedData.length);
     } catch (error) {
       const job = await this.p.db.transaction(assignment);
       if (job.state === "completed") return job.result;
@@ -551,7 +559,7 @@ export class GpuGateway {
       key = id + "-gpu-" + aid;
     let result;
     try {
-      await this.p.storage.put(key, data, metadata.mime);
+      await this.p.storage.put(key, storedData, metadata.mime);
       result = await this.p.db.transaction(async (sql) => {
         const job = await assignment(sql);
         if (job.state === "completed") return job.result;
@@ -563,7 +571,7 @@ export class GpuGateway {
             job.owner_id,
             key,
             metadata.mime,
-            data.length,
+            storedData.length,
             JSON.stringify(metadata),
             metadata.mime.split("/")[0],
           ],
@@ -572,6 +580,7 @@ export class GpuGateway {
           "INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')",
           [id, aid],
         );
+        await ensureDerivativeQueued(sql, aid, metadata.mime);
         const result = { assets: [aid], ...(lease ? { lease } : {}) };
         await this.p.settle(
           sql,
@@ -597,6 +606,10 @@ export class GpuGateway {
       throw error;
     }
     if (!result.assets.includes(aid)) await this.p.storage.remove(key);
+    else
+      await materializeDerivativeFromSource(this.p, aid, metadata.mime, {
+        bytes: storedData,
+      });
     return result;
   }
 }
