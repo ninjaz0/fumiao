@@ -1,6 +1,6 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 15:32 UTC 监督记录。** 原 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，在[功能工作树][worktree] 的 `aninjaz/polish-ux-and-motion` 分支开发。当前提交为 `16a81bbc9db2f7010c098a3d7a74161603cd21cf`。桌面创作菜单、AI 分镜快速重开、画布删除期间的背景操作和手机账户菜单首帧均已通过独立浏览器复测。手机布局整组在 `d3b17592` 的生产构建通过。当前重点是媒体编辑器关闭后旧上传仍可能改动画布，以及桌面入口和剧本画布整组复测。固定验收等待最终提交和完整验证，开发使用[隔离预览][preview]。[浏览器实测][second-review]、[最近的生产套件结果][third-checks]
+**2026-12-02 15:43 UTC 监督记录。** 本机 Devin Desktop 原会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，功能分支 `aninjaz/polish-ux-and-motion` 当前为 `9ae41f47e1d94707ba4f237a534b7146c38f6add`。手机布局、剧本与画布两组已各自在干净提交整组通过。抠图和标注关闭后的旧回执均已验证不会增添节点。当前提交中，基础超清取消后仍会新增节点，同一张插件卡关闭后立即再点「设置」也未能重开。两条均已交回原会话。固定验收等待最终提交与完整验证。[功能工作树][worktree]、[隔离预览][preview]、[当前提交的两项证据][sixth-review]
 
 ## Devin 接手后的进展
 
@@ -18,13 +18,17 @@
 - AI 分镜关闭后两次间隔 34 ms 真实点击重开，均重新请求消息并恢复刚编辑的镜头标题。画布删除挂起时，Esc、右上角、遮罩和背景「已归档」都无法把操作带离确认框。常规及减少动态效果下共五组实测均只发送一次模拟删除，503 后保留错误与重试入口。[会话与删除复测][second-review]
 - `a65effb3` 修改手机菜单的初始样式，并等待宫格子菜单动画完成后测量四个预设的几何位置。375×667 深色模式下，账户菜单出现的第一帧实测宽 375 px、选项高 44 px、缩放为 1，从下方 24 px 开始移动。减少动态效果时直接落在底边。[手机原始数据][account-recovered]、[手机样式][mobile-css]
 
+在干净的 `d169447c` 上，监督线程独立通过 lint、Web 类型、含后端类型检查的生产构建。使用真实 PostgreSQL 18.7 和 Redis 8.10.3 的平台测试 865 项全过、零跳过。Studio 第一阶段 28 项全过，第二阶段进入插件发布者更新后退出。随后 `0533a325` 加入了视频封面时长样式的回归断言，聊天与侧栏两项 Chromium 测试均通过。[平台完整输出][fifth-platform]、[检查命令与提交][fifth-checks]、[Studio 套件输出][fifth-studio]、[聊天与侧栏复测][poster-motion-check]
+
 | 路径 | 独立复测与下一项核查 |
 | --- | --- |
-| 正式入口拖动（阶段 2） | 图片已经解码时，页面过渡仍在运行，起始坐标的 `pointerdown` 实际命中 HTML 根元素。等同一位置可以命中图片后，真实拖动可双向贴边平移，原图片 DOM 保留。`d3b17592` 在按下前检查图片是否可点击，整组随后走到「导演参数」还焦断言。退出中的六个控件和原触发按钮同被旧定位器匹配。`4b5ac167` 缩小到对话框外的原按钮，待复核焦点和后续用例。[指针轨迹][edge-trace]、[两图复测脚本][edge-probe]、[完整阶段 2 输出][third-desktop] |
-| 抠图与图层分离（阶段 22） | 挂起「保存透明图片」回执，关闭后立即打开「图层分离」。在 `33382733`，两次点击相隔 34 ms，新面板随旧退场关闭；`d3b17592` 的同一操作保留新面板和原有 1 个节点。另一条路径中，关闭后直接放行旧回执，常规动效从 1 个节点、版本 2 变为 2 个节点、版本 3，刷新读取的服务端值也已改变。减少动态效果下保持 1/2，正常点保存的对照得到 2/3。`4b5ac167` 已给抠图接入关闭时立即取消，需按相同时序复测。[整组首次失败][second-fusion]、[抠图原用例][cutout-reopen]、[六种时序的对照][third-cutout] |
-| 图片标注关闭后收到旧上传 | 从节点「更多工具 → 标注」画一笔并保存，截住已接受的上传，关闭编辑器后立即放行。独立生产测试重现了同类额外写入。常规动效保存了 2 个节点、版本 3；减少动态效果保持 1 个节点、版本 2；不点关闭的成功保存得到 2/3。已向原会话提供复现数据，请同步检查共享媒体会话的其他关闭入口。[实际响应与服务器版本][third-raster]、[图片编辑器][raster-editor] |
+| 正式入口拖动（阶段 2） | 图片已经解码时，页面过渡仍在运行，起始坐标的 `pointerdown` 实际命中 HTML 根元素。等同一位置可以命中图片后，真实拖动可双向贴边平移，原图片 DOM 保留。`d3b17592` 在按下前检查图片是否可点击，整组随后走到「导演参数」还焦断言。退出中的六个控件和原触发按钮同被旧定位器匹配。`4b5ac167` 缩小到对话框外的原按钮。后续独立测试通过了拖动与导演参数焦点，再往后在插件更新抽屉处退出。[指针轨迹][edge-trace]、[两图复测脚本][edge-probe]、[完整阶段 2 输出][third-desktop] |
+| 抠图与图层分离（阶段 22） | 挂起「保存透明图片」回执，关闭后立即打开「图层分离」。在 `33382733`，两次点击相隔 34 ms，新面板随旧退场关闭；`d3b17592` 的同一操作保留新面板和原有 1 个节点。另一条路径中，关闭后直接放行旧回执，常规动效从 1 个节点、版本 2 变为 2 个节点、版本 3，刷新读取的服务端值也已改变。减少动态效果下保持 1/2，正常点保存的对照得到 2/3。`4b5ac167` 给抠图接入关闭时立即取消。监督线程在 `16a81bbc` 用六种时序复核，关闭后的服务端均保留 1 个节点、版本 2。正常保存产生 2 个节点、版本 3，快速重开也保留新弹窗。[修复后对照][cutout-audit][整组首次失败][second-fusion]、[抠图原用例][cutout-reopen]、[六种时序的对照][third-cutout] |
+| 图片标注关闭后收到旧上传 | 从节点「更多工具 → 标注」画一笔并保存，截住已接受的上传，关闭编辑器后立即放行。独立生产测试重现了同类额外写入。常规动效保存了 2 个节点、版本 3；减少动态效果保持 1 个节点、版本 2；不点关闭的成功保存得到 2/3。`d169447c` 给标注、视频拉片和剪辑接入关闭时取消。独立实测标注在常规及减少动态效果下均保留 1/2，正常保存得到 2/3。[修复后对照][raster-audit][实际响应与服务器版本][third-raster]、[图片编辑器][raster-editor] |
 | 手机布局（阶段 25） | 375×667 下，素材多选工具栏刚挂载时底边 609 px，6 px 入场结束后为 603 px，正好位于标签栏上方 8 px。`d3b17592` 保留 1.5 px 的原始容差并在落稳后测量。独立运行完整手机布局阶段通过，涵盖菜单、深色、触控、键盘、素材多选及画布列表。[落稳前后测量][mobile-settled]、[整组输出][third-mobile] |
-| 助手键盘移动与调整尺寸（阶段 22） | `d3b17592` 的整组在 375×812 助手面板中发现，首次读取窗口尺寸时仍在入场动画中。`16a81bbc` 等待入场结束再测键盘操作，保留了向上移动、缩窄和缩短三项断言，需在整组中复核。[原错误][third-fusion]、[剧本与画布用例][sync-test] |
+| 助手键盘移动与调整尺寸（阶段 22） | `d3b17592` 的整组在 375×812 助手面板中发现，首次读取窗口尺寸时仍在入场动画中。`16a81bbc` 等待入场结束再测键盘操作，保留了向上移动、缩窄和缩短三项断言。同一干净提交的阶段 22 全组通过，覆盖真实音视频导出、分层图片像素与多人编辑冲突。[完整阶段记录][fusion-green][原错误][third-fusion]、[剧本与画布用例][sync-test] |
+
+**仍需复测的两条路径（`9ae41f47`）。** 在一次性测试服务中，选有图像的画布节点，打开「超清 → 基础超清」（0 积分），确认后拦住已接受的上传。按 Esc 后立刻放回回执，常规动效仍新增了一个节点，服务端版本从 2 升到 3；减少动态效果下保留版本 2，正常保存的对照得到版本 3。代码检查显示引导编辑器的取消仍在退场回调中触发。插件设置使用内置 Flow2API 和 GPU 测试卡，关闭后相隔 34 ms 再点同一卡片的「设置」，浏览器确实接到第二次点击，420 ms 后仍没有抽屉。换一张卡、同一卡等待退场及减少动态效果均能打开。复验时须在正式 Studio 入口保留正常保存及导入更新流程。[超清及抽屉的逐次记录][sixth-review]、[引导编辑器][canvas]、[插件抽屉的打开与退场][plugin-settings-source]
 
 ### 已提交版本与开发工作树的独立验证
 
@@ -73,7 +77,7 @@ Devin 另外构建了包含本地侧栏样式的生产模式测试实例，构�
 
 资产管理面板中有 300 项，1280×800 下连续拖动 60 步，最终宽度和无障碍数值均为预期的 260 px。Devin 比较四倍 CPU 降速下的两种样式，拖动帧间隔 P95 从 33.4 ms 降到 16.7 ms。另在原速和四倍降速下把助手向左移动 300 px、向上移动 120 px，再加宽 120 px、加高 80 px。位置和尺寸均符合预期，聊天滚动位置始终为 1761 px。监督线程已核对会话产生的测量数据。[拖动测量脚本][drag-probe]、[逐次测量记录][drag-data]
 
-接下来复核媒体编辑器的取消与正常保存、阶段 2 和阶段 22，再在最终提交上核对整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
+接下来用相同的回执和指针时序复核基础超清与插件抽屉，再在最终干净提交上核对整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
 
 ## 最初交接快照（`0f8998f6`）
 
@@ -192,6 +196,15 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [quote-error-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-normal.log
 [quote-error-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-reduced.log
 [precheck-verified]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-20261202-1443-worktree.json
+[sixth-review]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-9ae41f47-7o6xwdav/interaction-review.json
+[fifth-platform]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d169447c-cyf46fxc/platform-d169447c.log
+[fifth-checks]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d169447c-cyf46fxc/checks.jsonl
+[fifth-studio]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d169447c-cyf46fxc/studio.log
+[cutout-audit]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-16a81bbc-crol7ltz/cutout-audit.json
+[raster-audit]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d169447c-cyf46fxc/raster-audit.json
+[fusion-green]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-16a81bbc-crol7ltz/stage22.log
+[poster-motion-check]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/motion-0533-recheck.log
+[plugin-settings-source]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/SettingsPlugins.tsx
 [third-checks]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/targeted.jsonl
 [third-desktop]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/stage2.log
 [third-fusion]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/stage22.log
