@@ -1290,6 +1290,12 @@
   --motion-from-x: -12px;
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
+/* The toolbars beside the manager follow its width through --wb-manager-width on
+   .canvas-workspace. Nothing inside the manager reads it, so pinning it here keeps
+   a width drag from restyling every asset card on each frame. */
+.canvas-workspace .wb-manager {
+  --wb-manager-width: 0px;
+}
 .wb-manager header,
 .wb-manager-tools,
 .wb-manager footer {

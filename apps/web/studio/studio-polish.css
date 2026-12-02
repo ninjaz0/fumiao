@@ -348,14 +348,26 @@
 @media (min-width: 761px) {
   /* The rail resizes in place: expanding takes the layout beat, collapsing the
      quicker side-panel exit beat. Labels wait for room, then land with the rail;
-     leaving, they go at once. tests/integration/sidebar-motion-browser.ts. */
-  .shell {
+     leaving, they go at once. tests/integration/sidebar-motion-browser.ts.
+     Its state lives on the rail and the surfaces pinned to its edge, not on
+     .shell: a custom property that changes there restyles every card in a long
+     library on the click frame. */
+  #app .shell,
+  #app .shell.collapsed {
+    --rail: 240px;
+  }
+  #app .shell :is(.side, .floating-composer, .detail-view) {
     --rail-motion: var(--motion-layout) var(--motion-ease-move);
+  }
+  #app .shell.collapsed :is(.side, .floating-composer, .detail-view) {
+    --rail: 64px;
+    --rail-motion: var(--motion-sheet-exit) var(--motion-ease-move);
+  }
+  #app .shell .side {
     --rail-label-duration: var(--motion-enter);
     --rail-label-delay: 56ms;
   }
-  .shell.collapsed {
-    --rail-motion: var(--motion-sheet-exit) var(--motion-ease-move);
+  #app .shell.collapsed .side {
     --rail-label-duration: var(--motion-exit);
     --rail-label-delay: 0ms;
   }

@@ -281,6 +281,14 @@ export async function verifyCanvasSelection(
   await verifyCanvasGridSplit(page, () => read(), image.id);
   await page.getByRole("button", { name: "资产管理", exact: true }).click();
   const assets = page.getByRole("complementary", { name: "资产管理" });
+  // The toolbars follow the manager's width; its own cards never inherit the changing value.
+  assert.deepEqual(
+    await assets.evaluate((manager) => [
+      getComputedStyle(manager.closest(".canvas-workspace")!).getPropertyValue("--wb-manager-width").trim() !== "0px",
+      getComputedStyle(manager).getPropertyValue("--wb-manager-width").trim(),
+    ]),
+    [true, "0px"],
+  );
   // Type and colour filters only narrow the list: clearing them restores it and edits nothing.
   const cards = assets.locator(".wb-manager-items > article");
   const listed = await cards.count();

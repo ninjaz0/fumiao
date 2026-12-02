@@ -257,6 +257,22 @@ test(
         );
       });
 
+      // The rail's state lives on the rail and the surfaces pinned to its edge, not as
+      // inherited custom properties on .shell, which would restyle a whole library.
+      const scoped = await page.evaluate(() => {
+        const shell = getComputedStyle(document.querySelector(".shell")!);
+        const [side, detail, workspace] = [".side", ".detail-view", ".workspace"].map((selector) =>
+          getComputedStyle(document.querySelector(selector)!).getPropertyValue("--rail").trim(),
+        );
+        return {
+          shell: ["--rail", "--rail-motion", "--rail-label-delay"].map((name) => shell.getPropertyValue(name).trim()),
+          side,
+          detail,
+          page: workspace,
+        };
+      });
+      assert.deepEqual(scoped, { shell: ["240px", "", ""], side: "64px", detail: "64px", page: "240px" });
+
       // 3. A second click mid-flight turns the rail around from where it is.
       const rail = await reverseMidway(page, ".side", 0.5);
       assert.ok(rail.frozen.includes("width") && rail.frozen.includes("min-width"), `Rail transitions: ${rail.frozen}`);
