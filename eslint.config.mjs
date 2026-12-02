@@ -34,9 +34,6 @@ const boundary = (files, patterns, ignores = []) => ({
 // platform, original-api, then the applications. Plugins sit on plugin-sdk.
 // `debt` lists the files that still cross a layer; do not add to it.
 const debt = {
-  platform: [
-    "packages/platform/src/{plugins,studio-packages,portable-plugin}.ts",
-  ],
   originalApi: [],
 };
 
@@ -129,7 +126,7 @@ export default tseslint.config(
       group: ["@fumiao/original-api/**", "@fumiao/web-compat/**", ...otherPlugins],
       message: "platform sits below original-api and does not know individual plugins.",
     },
-  ], debt.platform),
+  ]),
   boundary(["packages/original-api/**"], [
     { group: otherPlugins, message: "Reach plugins through the registry." },
   ], debt.originalApi),

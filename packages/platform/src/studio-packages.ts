@@ -31,7 +31,7 @@ import {
   type ResolvedContributions,
 } from "@fumiao/plugin-sdk/contributions.js";
 import { PluginSettingsStore } from "./plugin-settings.js";
-import { remotePlugin } from "@fumiao/plugin-remote/index.js";
+import { remotePlugin } from "./remote-provider/adapter.js";
 import { loadProgram } from "./plugin-program.js";
 import { z } from "zod";
 import { Ajv } from "ajv";

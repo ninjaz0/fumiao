@@ -52,7 +52,6 @@
     "@fumiao/plugin-gpu": "workspace:*",
     "@fumiao/plugin-images": "workspace:*",
     "@fumiao/plugin-muse": "workspace:*",
-    "@fumiao/plugin-remote": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*",
     "@fumiao/web-compat": "workspace:*",
     "ajv": "catalog:",

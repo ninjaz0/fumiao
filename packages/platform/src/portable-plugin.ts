@@ -7,8 +7,8 @@ import {
   type Execution,
   type ProviderPlugin,
 } from "@fumiao/plugin-sdk/index.js";
-import { remoteForm } from "@fumiao/plugin-remote/form.js";
-import { originalRemoteSubmission } from "@fumiao/plugin-remote/original.js";
+import { remoteForm } from "./remote-provider/form.js";
+import { originalRemoteSubmission } from "./remote-provider/original.js";
 
 // The host owns HTTP, authentication and the immutable task identity. The
 // package maps JSON inputs and receipts without receiving the service key.

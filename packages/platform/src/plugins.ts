@@ -13,8 +13,8 @@ import { packageContributions } from "@fumiao/plugin-sdk/contributions.js";
 import type { PairedAgentProtocol } from "@fumiao/plugin-sdk/paired-agent.js";
 import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { registerStudioModels } from "./catalog.js";
-import { remotePlugin } from "@fumiao/plugin-remote/index.js";
-import { validOriginalRemoteModels } from "@fumiao/plugin-remote/original.js";
+import { remotePlugin } from "./remote-provider/adapter.js";
+import { validOriginalRemoteModels } from "./remote-provider/original.js";
 import {
   manifestSchema,
   ProviderError,
@@ -687,28 +687,20 @@ export class PluginRegistry {
       !row.endpoint &&
       !Object.hasOwn(row.manifest, "fmworkerResources")
     ) {
-      if (row.manifest.chat?.sandbox && row.manifest.originalSubmission?.version === 5) {
-        const release = await one(
-          db,
-          "SELECT package->>'studioProgram' AS source FROM studio_package_releases WHERE id=$1 AND package->>'adapterVersion'=$2 AND package ? 'studioProgram' LIMIT 1",
-          [id, version],
-        );
-        requireValue(release, 503, "缺少冻结的工作台程序");
-        return this.unifiedAdapter(
-          manifestSchema.parse(row.manifest),
-          release.source,
-        );
-      }
-      if (row.manifest.chat?.sandbox)
+      const abi = row.manifest.originalSubmission?.version;
+      const chat = row.manifest.chat?.sandbox;
+      if (chat && abi !== 5)
         return this.chatAdapter(manifestSchema.parse(row.manifest));
-      if ([4, 5].includes(row.manifest.originalSubmission?.version)) {
+      if (abi === 4 || abi === 5) {
         const release = await one(
           db,
           "SELECT package->>'studioProgram' AS source FROM studio_package_releases WHERE id=$1 AND package->>'adapterVersion'=$2 AND package ? 'studioProgram' LIMIT 1",
           [id, version],
         );
         requireValue(release, 503, "缺少冻结的工作台程序");
-        return row.manifest.originalSubmission.version === 5
+        if (chat)
+          return this.unifiedAdapter(manifestSchema.parse(row.manifest), release.source);
+        return abi === 5
           ? this.requestAdapter(row.manifest, release.source)
           : nodeStudioPlugin(row.manifest, release.source);
       }
