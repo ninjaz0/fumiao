@@ -1,3 +1,4 @@
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Entries are workspace package names without @fumiao/, or one specific export.
@@ -19,9 +20,8 @@ const historicalAdapters = [
   ),
   "plugin-gpu/paired-agent.js",
 ];
-const registryFile = fileURLToPath(
-  new URL("../packages/platform/src/plugins.ts", import.meta.url),
-);
+const root = fileURLToPath(new URL("../", import.meta.url));
+const registryFile = resolve(root, "packages/platform/src/plugins.ts");
 const namespace = "@fumiao/";
 const packageName = (entry) => entry.split("/")[0];
 
@@ -30,7 +30,7 @@ export function workspacePolicy(path, manifest, libraries) {
     layers[path] ??
     (path.startsWith("plugins/")
       ? media
-      : (path === "." || path.startsWith("apps/"))
+      : path === "." || path.startsWith("apps/")
         ? libraries
         : undefined);
   if (!allowed)
@@ -38,7 +38,9 @@ export function workspacePolicy(path, manifest, libraries) {
       `Declare the layer for ${path} in scripts/workspace-boundaries.mjs`,
     );
   const historical = path === "packages/platform" ? historicalAdapters : [];
-  const targets = new Set([...allowed, ...historical].map(packageName));
+  const entries = [...allowed, ...historical];
+  const targets = new Set(entries.map(packageName));
+  const declared = new Set();
   for (const group of [
     "dependencies",
     "devDependencies",
@@ -51,37 +53,75 @@ export function workspacePolicy(path, manifest, libraries) {
         throw new Error(
           `${path}/package.json must declare ${name} as ${expected} in ${group}`,
         );
-      if (
-        name.startsWith(namespace) &&
-        !targets.has(name.slice(namespace.length))
-      )
+      if (!name.startsWith(namespace)) continue;
+      const target = name.slice(namespace.length);
+      declared.add(target);
+      if (!targets.has(target))
         throw new Error(
           `${path}/package.json cannot depend on ${name} across its layer`,
         );
     }
   }
-  return allowed;
+  return {
+    directory: path,
+    imports: entries.filter((entry) => declared.has(packageName(entry))),
+  };
 }
 
 export const workspaceImportRule = {
   meta: {
-    schema: [{ type: "array", items: { type: "string" } }],
+    schema: [
+      {
+        type: "object",
+        properties: {
+          directory: { type: "string" },
+          imports: { type: "array", items: { type: "string" } },
+        },
+        required: ["directory", "imports"],
+        additionalProperties: false,
+      },
+    ],
     messages: {
-      forbidden: "{{source}} crosses this workspace's dependency boundary.",
+      forbidden:
+        "{{source}} is outside this workspace's declared dependency boundary.",
+      relative:
+        "Import {{source}} by its package name. Relative paths must stay inside this workspace.",
     },
   },
   create(context) {
-    const allowed = new Set(context.options[0]);
+    const { directory, imports } = context.options[0];
+    const allowed = new Set(imports);
+    const owner = resolve(root, directory);
+    const importer = dirname(context.physicalFilename);
     const inRegistry = context.physicalFilename === registryFile;
     function check(source, lazy = false) {
       const value =
         source?.type === "TemplateLiteral" && source.expressions.length === 0
           ? source.quasis[0].value.cooked
           : source?.value;
-      if (typeof value !== "string" || !value.startsWith(namespace)) return;
+      if (typeof value !== "string") return;
+      if (/^\.\.?(?:\/|$)/.test(value)) {
+        const path = relative(owner, resolve(importer, value));
+        if (
+          path === ".." ||
+          path.startsWith(".." + sep) ||
+          path.split(sep).includes("node_modules")
+        )
+          context.report({
+            node: source,
+            messageId: "relative",
+            data: { source: value },
+          });
+        return;
+      }
+      if (!value.startsWith(namespace)) return;
       const entry = value.slice(namespace.length);
-      if (allowed.has(packageName(entry)) || allowed.has(entry)) return;
-      if (lazy && inRegistry && historicalAdapters.includes(entry)) return;
+      if (allowed.has(packageName(entry))) return;
+      if (
+        allowed.has(entry) &&
+        (!historicalAdapters.includes(entry) || (lazy && inRegistry))
+      )
+        return;
       context.report({
         node: source,
         messageId: "forbidden",

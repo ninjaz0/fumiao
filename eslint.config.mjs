@@ -88,7 +88,6 @@ export default tseslint.config(
     rules: {
       "import-x/no-extraneous-dependencies": ["error", { packageDir: [join(root, path)] }],
       "workspace/imports": ["error", workspacePolicy(path, manifest, libraries)],
-      "import-x/no-relative-packages": "error",
       "import-x/no-cycle": ["error", { ignoreExternal: true }],
     },
   })),
