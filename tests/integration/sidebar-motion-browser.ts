@@ -4,10 +4,110 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
-import { chromium, type Browser } from "@playwright/test";
+import { chromium, type Browser, type Page } from "@playwright/test";
+
+type Tokens = Record<
+  "layout" | "enter" | "exit" | "sheet" | "sheetExit",
+  number
+> & { easeMove: string };
+
+/** Computed transition lists read "0.2s, 0.2s"; compare them in seconds. */
+const seconds = (list: string) => list.split(",").map((value) => parseFloat(value));
+const near = (actual: number, expected: number) => Math.abs(actual - expected) < 1e-6;
+function allNear(list: string, expected: number, message: string) {
+  assert.ok(
+    seconds(list).every((value) => near(value, expected)),
+    `${message}: expected every value to be ${expected}s, got ${list}`,
+  );
+}
+
+// Callbacks passed to the page stay free of named inner functions: tsx compiles
+// those with a name helper that only exists in Node.
+function readTokens(page: Page): Promise<Tokens> {
+  return page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const [layout, enter, exit, sheet, sheetExit] = [
+      "--motion-layout",
+      "--motion-enter",
+      "--motion-exit",
+      "--motion-sheet",
+      "--motion-sheet-exit",
+    ].map((name) => {
+      const value = root.getPropertyValue(name).trim();
+      return value.endsWith("ms") ? parseFloat(value) / 1000 : parseFloat(value);
+    });
+    const easeMove = root.getPropertyValue("--motion-ease-move").trim();
+    return { layout, enter, exit, sheet, sheetExit, easeMove };
+  });
+}
+
+function readRail(page: Page) {
+  return page.evaluate(() => {
+    const [side, floating, detail, nav, brand] = [
+      ".side",
+      ".floating-composer",
+      ".detail-view",
+      ".side nav .nav-label",
+      ".side-head .brand > span",
+    ].map((selector) => getComputedStyle(document.querySelector(selector)!));
+    const [navLabel, brandLabel] = [nav, brand].map((css) => ({
+      property: css.transitionProperty,
+      duration: Math.max(...css.transitionDuration.split(",").map((value) => parseFloat(value))),
+      delay: Math.max(...css.transitionDelay.split(",").map((value) => parseFloat(value))),
+    }));
+    return {
+      side: side.transitionDuration,
+      sideEase: side.transitionTimingFunction,
+      floating: floating.transitionDuration,
+      detail: detail.transitionDuration,
+      nav: navLabel,
+      brand: brandLabel,
+    };
+  });
+}
+
+type Box = { x: number; width: number };
+
+/**
+ * Flips the shell's `collapsed` class, freezes the transitions that starts at
+ * `at` of their duration, flips it back, and reports the element's box at each
+ * step. Transitions retarget from where they were; keyframes would restart.
+ */
+function reverseMidway(page: Page, selector: string, at: number) {
+  return page.evaluate(
+    ({ selector, at }) => {
+      const element = document.querySelector<HTMLElement>(selector)!;
+      const shell = document.querySelector(".shell")!;
+      shell.classList.toggle("collapsed");
+      const first = element
+        .getAnimations()
+        .filter((animation): animation is CSSTransition => animation instanceof CSSTransition);
+      for (const animation of first) {
+        animation.pause();
+        animation.currentTime = Number(animation.effect!.getComputedTiming().duration) * at;
+      }
+      const midway: Box = element.getBoundingClientRect().toJSON();
+      shell.classList.toggle("collapsed");
+      const start: Box = element.getBoundingClientRect().toJSON();
+      const reversed = element
+        .getAnimations()
+        .filter((animation): animation is CSSTransition => animation instanceof CSSTransition);
+      const properties = reversed.map((animation) => animation.transitionProperty).sort();
+      for (const animation of reversed) animation.finish();
+      return {
+        frozen: first.map((animation) => animation.transitionProperty).sort(),
+        reversed: properties,
+        midway,
+        start,
+        end: element.getBoundingClientRect().toJSON() as Box,
+      };
+    },
+    { selector, at },
+  );
+}
 
 test(
-  "Studio sidebar rail and phone drawer preserve motion choreography, specificity over studio.css, popover tracking, and reduced-motion",
+  "Studio rail and phone drawer: token timing over studio.css, label choreography, popover tracking, interruption, drawer hit areas and reduced motion",
   { timeout: 60_000 },
   async () => {
     const root = process.cwd();
@@ -91,80 +191,54 @@ test(
       });
       const page = await context.newPage();
       await page.goto(`http://127.0.0.1:${port}/`);
-
-      // 1. Desktop expanded choreography & brand specificity over /static/studio.css
-      const desktopExpanded = await page.evaluate(() => {
-        const side = getComputedStyle(document.querySelector(".side")!);
-        const floating = getComputedStyle(
-          document.querySelector(".floating-composer")!,
-        );
-        const detail = getComputedStyle(document.querySelector(".detail-view")!);
-        const navLabel = getComputedStyle(
-          document.querySelector(".nav-label")!,
-        );
-        const brandSpan = getComputedStyle(
-          document.querySelector(".side-head .brand > span")!,
-        );
-        return {
-          sideDuration: side.transitionDuration,
-          floatingDuration: floating.transitionDuration,
-          detailDuration: detail.transitionDuration,
-          navProperty: navLabel.transitionProperty,
-          navDelay: navLabel.transitionDelay,
-          brandProperty: brandSpan.transitionProperty,
-          brandDelay: brandSpan.transitionDelay,
-        };
-      });
-      assert.match(desktopExpanded.sideDuration, /^0\.24s/);
-      assert.equal(desktopExpanded.floatingDuration, "0.24s");
-      assert.equal(desktopExpanded.detailDuration, "0.24s");
-      assert.match(desktopExpanded.navProperty, /translate/);
-      assert.match(desktopExpanded.navDelay, /0\.056s/);
-      assert.match(
-        desktopExpanded.brandProperty,
-        /translate/,
-        "Brand label must retain translate transition over baseline studio.css",
-      );
-      assert.match(
-        desktopExpanded.brandProperty,
-        /visibility/,
-        "Brand label must retain visibility transition over baseline studio.css",
-      );
-      assert.match(
-        desktopExpanded.brandDelay,
-        /0\.056s/,
-        "Brand label must retain 56ms stagger delay on expand",
+      const tokens = await readTokens(page);
+      assert.ok(
+        tokens.sheetExit < tokens.layout && tokens.exit < tokens.enter,
+        "Collapsing and label exits must be quicker than their entrances",
       );
 
-      // 2. Desktop collapse choreography + ResizeObserver menu tracking
+      // 1. Desktop expand: the rail and the fixed surfaces pinned to its edge move
+      // as one on the layout beat, overriding the 0.52s baseline studio.css rule.
+      const expanded = await readRail(page);
+      allNear(expanded.side, tokens.layout, "Expanding rail");
+      allNear(expanded.floating, tokens.layout, "Floating composer follows the rail");
+      allNear(expanded.detail, tokens.layout, "Detail view follows the rail");
+      assert.ok(
+        expanded.sideEase.split(/,\s*(?=cubic|ease|linear)/).every((ease) => ease === tokens.easeMove),
+        `Rail must use --motion-ease-move, got ${expanded.sideEase}`,
+      );
+      // Labels (including the brand, which studio.css gives a plain 150ms fade)
+      // wait for room, slide in, and land together with the rail.
+      for (const [name, label] of Object.entries({ nav: expanded.nav, brand: expanded.brand })) {
+        assert.match(label.property, /\btranslate\b/, `${name} label slides over studio.css`);
+        assert.match(label.property, /\bvisibility\b/, `${name} label hides over studio.css`);
+        assert.ok(near(label.duration, tokens.enter), `${name} label enters on --motion-enter`);
+        assert.ok(label.delay > 0, `${name} label waits for the rail to open`);
+        assert.ok(
+          label.delay + label.duration <= tokens.layout + 1e-6,
+          `${name} label lands no later than the rail (${label.delay}+${label.duration}s > ${tokens.layout}s)`,
+        );
+      }
+
+      // 2. Desktop collapse: quicker than expanding; labels leave at once and are
+      // gone before the rail narrows past them. An open menu tracks its anchor.
       await page.evaluate(() => {
         (window as unknown as { __openMenu: () => void }).__openMenu();
         document.querySelector(".shell")!.classList.add("collapsed");
       });
-      const desktopCollapsed = await page.evaluate(() => {
-        const side = getComputedStyle(document.querySelector(".side")!);
-        const brandSpan = getComputedStyle(
-          document.querySelector(".side-head .brand > span")!,
-        );
-        return {
-          sideDuration: side.transitionDuration,
-          brandDuration: brandSpan.transitionDuration,
-          brandTranslate: brandSpan.translate,
-        };
-      });
-      assert.match(desktopCollapsed.sideDuration, /^0\.19s/);
-      assert.match(desktopCollapsed.brandDuration, /0\.09s/);
-
+      const collapsed = await readRail(page);
+      allNear(collapsed.side, tokens.sheetExit, "Collapsing rail");
+      allNear(collapsed.floating, tokens.sheetExit, "Floating composer follows the collapsing rail");
+      for (const [name, label] of Object.entries({ nav: collapsed.nav, brand: collapsed.brand })) {
+        assert.ok(near(label.duration, tokens.exit), `${name} label exits on --motion-exit`);
+        assert.equal(label.delay, 0, `${name} label leaves without waiting`);
+      }
       await page.waitForFunction(() => {
-        const sideRight = document
-          .querySelector(".side")!
-          .getBoundingClientRect().right;
+        const sideRight = document.querySelector(".side")!.getBoundingClientRect().right;
         const triggerRight = document
           .querySelector('[data-menu="workspaces"]')!
           .getBoundingClientRect().right;
-        const popLeft = document
-          .getElementById("popover")!
-          .getBoundingClientRect().left;
+        const popLeft = document.getElementById("popover")!.getBoundingClientRect().left;
         const brandTranslate = getComputedStyle(
           document.querySelector(".side-head .brand > span")!,
         ).translate;
@@ -175,67 +249,117 @@ test(
         );
       });
 
-      // 3. Phone (375x667): no -4px label shift leak, and backdrop left tracks drawer width
+      // 3. A second click mid-flight turns the rail around from where it is.
+      const rail = await reverseMidway(page, ".side", 0.5);
+      assert.ok(rail.frozen.includes("width") && rail.frozen.includes("min-width"), `Rail transitions: ${rail.frozen}`);
+      assert.ok(rail.midway.width > 64 + 20 && rail.midway.width < 240 - 20, `Rail froze midway, got ${rail.midway.width}px`);
+      assert.ok(rail.reversed.includes("width"), "Collapsing again starts a new width transition");
+      assert.ok(
+        Math.abs(rail.start.width - rail.midway.width) <= 1,
+        `Reversed rail starts at ${rail.start.width}px instead of where it stopped (${rail.midway.width}px)`,
+      );
+      assert.equal(rail.end.width, 64);
+
+      // 4. Phone (375x667): labels ride the drawer without the rail's -4px shift; the
+      // dimmed page only fades, never relayouts, and stays out of the way when closed.
+      // Toggling the sidebar closes menus in Studio, so the fixture does too.
+      await page.evaluate(() => document.getElementById("popover")!.classList.remove("open"));
       await page.setViewportSize({ width: 375, height: 667 });
-      const mobileCollapsed = await page.evaluate(() => {
-        const navLabel = getComputedStyle(
-          document.querySelector(".collapsed .side .nav-label")!,
-        );
-        const brandSpan = getComputedStyle(
-          document.querySelector(".collapsed .side .brand > span")!,
-        );
-        const backdrop = getComputedStyle(
-          document.querySelector(".shell > .rail-backdrop")!,
-        );
+      await page.waitForFunction(
+        () => document.querySelector(".side")!.getBoundingClientRect().right <= 0,
+      );
+      const phoneClosed = await page.evaluate(() => {
+        const label = getComputedStyle(document.querySelector(".collapsed .side .nav-label")!);
+        const brand = getComputedStyle(document.querySelector(".collapsed .side .brand > span")!);
+        const backdrop = getComputedStyle(document.querySelector(".shell > .rail-backdrop")!);
+        const side = getComputedStyle(document.querySelector(".side")!);
         return {
-          navTranslate: navLabel.translate,
-          brandTranslate: brandSpan.translate,
-          backdropLeft: backdrop.left,
-          backdropTransition: backdrop.transitionProperty,
+          navTranslate: label.translate,
+          brandTranslate: brand.translate,
+          backdropProperty: backdrop.transitionProperty,
+          backdropDisplay: backdrop.display,
+          drawerProperty: side.transitionProperty,
+          drawerDuration: side.transitionDuration,
+          drawerDelay: side.transitionDelay,
+          hit: document.elementFromPoint(187, 333)?.closest(".side, .rail-backdrop") ?? null,
         };
       });
-      assert.equal(
-        mobileCollapsed.navTranslate,
-        "none",
-        "Phone drawer labels must not shift -4px while sliding closed",
+      assert.equal(phoneClosed.navTranslate, "none", "Drawer labels must not shift -4px while sliding closed");
+      assert.equal(phoneClosed.brandTranslate, "none", "Drawer brand must not shift -4px while sliding closed");
+      assert.match(phoneClosed.backdropProperty, /\bopacity\b/);
+      assert.doesNotMatch(
+        phoneClosed.backdropProperty,
+        /\b(left|right|top|bottom|inset|width|height)\b/,
+        "The dimmed page must fade, not animate layout",
       );
-      assert.equal(
-        mobileCollapsed.brandTranslate,
-        "none",
-        "Phone drawer brand must not shift -4px while sliding closed",
+      assert.equal(phoneClosed.backdropDisplay, "none", "A closed drawer leaves no backdrop to tap");
+      assert.equal(phoneClosed.hit, null, "The page is reachable while the drawer is closed");
+      // Closing slides out on the sheet exit beat and stays visible until it is off screen.
+      assert.deepEqual(phoneClosed.drawerProperty.split(", "), ["transform", "visibility"]);
+      assert.ok(
+        near(seconds(phoneClosed.drawerDuration)[0], tokens.sheetExit),
+        `Drawer closes on --motion-sheet-exit, got ${phoneClosed.drawerDuration}`,
       );
-      assert.equal(
-        mobileCollapsed.backdropLeft,
-        "0px",
-        "Collapsed phone backdrop edge starts at 0px to follow drawer",
-      );
-      assert.match(
-        mobileCollapsed.backdropTransition,
-        /\bleft\b/,
-        "Phone backdrop must transition left alongside drawer transform",
+      assert.ok(
+        near(seconds(phoneClosed.drawerDelay)[1], tokens.sheetExit),
+        `Drawer stays visible until it has slid away, got delays ${phoneClosed.drawerDelay}`,
       );
 
-      await page.evaluate(() => {
-        document.querySelector(".shell")!.classList.remove("collapsed");
-      });
+      // 5. Phone open: drawer and dimmed page arrive together; the drawer sits above
+      // the full-screen backdrop, so taps inside it reach its controls and taps on
+      // the dimmed strip reach the close button.
+      await page.evaluate(() => document.querySelector(".shell")!.classList.remove("collapsed"));
+      const opening = await page.evaluate(() => ({
+        drawer: getComputedStyle(document.querySelector(".side")!).transitionDuration,
+        backdrop: getComputedStyle(document.querySelector(".shell > .rail-backdrop")!).transitionDuration,
+      }));
+      assert.ok(near(seconds(opening.drawer)[0], tokens.sheet), `Drawer opens on --motion-sheet, got ${opening.drawer}`);
+      assert.ok(near(seconds(opening.backdrop)[0], tokens.sheet), `Backdrop fades in with the drawer, got ${opening.backdrop}`);
       await page.waitForFunction(() => {
-        const sideWidth = document
-          .querySelector(".side")!
-          .getBoundingClientRect().width;
-        const backdropLeft = parseFloat(
-          getComputedStyle(document.querySelector(".shell > .rail-backdrop")!)
-            .left,
-        );
-        return sideWidth > 200 && Math.abs(backdropLeft - sideWidth) <= 1;
+        const box = document.querySelector(".side")!.getBoundingClientRect();
+        const backdrop = getComputedStyle(document.querySelector(".shell > .rail-backdrop")!);
+        return box.left === 0 && box.width > 200 && backdrop.opacity === "1";
       });
+      const phoneOpen = await page.evaluate(() => {
+        const box = document.querySelector(".side")!.getBoundingClientRect();
+        const inside = document.elementFromPoint(box.width / 2, 120);
+        const strip = document.elementFromPoint((box.right + innerWidth) / 2, 333);
+        return {
+          drawerRight: box.right,
+          inside: Boolean(inside?.closest(".side")),
+          strip: strip?.getAttribute("aria-label"),
+        };
+      });
+      assert.ok(phoneOpen.drawerRight < 375, "The drawer leaves a strip of dimmed page to tap");
+      assert.ok(phoneOpen.inside, "Taps inside the open drawer reach the drawer");
+      assert.equal(phoneOpen.strip, "关闭导航", "Taps on the dimmed strip reach the close button");
 
-      // 4. prefers-reduced-motion disables rail transitions immediately
-      await page.setViewportSize({ width: 1080, height: 680 });
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      const reduced = await page.evaluate(
-        () => getComputedStyle(document.querySelector(".side")!).transitionDuration,
+      // 6. Tapping out mid-slide sends the drawer back from where it is.
+      await page.evaluate(() => {
+        document.querySelector(".shell")!.classList.add("collapsed");
+        for (const animation of document.querySelector(".side")!.getAnimations()) animation.finish();
+      });
+      const drawer = await reverseMidway(page, ".side", 0.2);
+      assert.ok(drawer.frozen.includes("transform"), `Drawer transitions: ${drawer.frozen}`);
+      assert.ok(drawer.midway.x < -5 && drawer.midway.x > -drawer.midway.width + 5, `Drawer froze midway, got ${drawer.midway.x}px`);
+      assert.ok(drawer.reversed.includes("transform"), "Closing again starts a new transform transition");
+      assert.ok(
+        Math.abs(drawer.start.x - drawer.midway.x) <= 1,
+        `Reversed drawer starts at ${drawer.start.x}px instead of where it stopped (${drawer.midway.x}px)`,
       );
-      assert.match(reduced, /^0s(, 0s)*$/);
+      assert.ok(drawer.end.x + drawer.end.width <= 0, "The drawer ends off screen");
+
+      // 7. Reduced motion: the rail, the drawer and the dimmed page change at once.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const reducedPhone = await page.evaluate(() => [
+        getComputedStyle(document.querySelector(".side")!).transitionDuration,
+        getComputedStyle(document.querySelector(".shell > .rail-backdrop")!).transitionDuration,
+      ]);
+      for (const duration of reducedPhone) assert.match(duration, /^0s(, 0s)*$/);
+      await page.setViewportSize({ width: 1080, height: 680 });
+      const reduced = await readRail(page);
+      assert.match(reduced.side, /^0s(, 0s)*$/);
+      assert.equal(reduced.nav.duration + reduced.nav.delay, 0);
     } finally {
       await browser?.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));

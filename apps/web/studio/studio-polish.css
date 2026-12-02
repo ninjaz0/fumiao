@@ -346,8 +346,9 @@
 }
 
 @media (min-width: 761px) {
-  /* The rail resizes in place: expanding takes the full layout beat, collapsing a
-     little less, and labels fade in once there is room for them. */
+  /* The rail resizes in place: expanding takes the layout beat, collapsing the
+     quicker side-panel exit beat. Labels wait for room, then land with the rail;
+     leaving, they go at once. tests/integration/sidebar-motion-browser.ts. */
   .shell {
     --rail-motion: var(--motion-layout) var(--motion-ease-move);
     --rail-label-duration: var(--motion-enter);

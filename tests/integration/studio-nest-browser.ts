@@ -290,7 +290,9 @@ async function checkMobileSidebar(page: Page) {
   await expect(backdrop).toBeHidden();
 
   await expand.click();
-  await backdrop.click();
+  // The open drawer covers the left of the full-screen backdrop; tap the dimmed strip.
+  const phone = page.viewportSize()!;
+  await backdrop.click({ position: { x: phone.width - 16, y: phone.height / 2 } });
   await expect(expand).toBeFocused();
   await expect(workspace).toHaveJSProperty("inert", false);
   await page.setViewportSize(viewport);
