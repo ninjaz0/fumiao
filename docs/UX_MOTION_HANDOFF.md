@@ -1,6 +1,6 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 14:58 UTC 监督记录。** 原 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，在[功能工作树][worktree] 的 `aninjaz/polish-ux-and-motion` 分支开发。最新提交 `93de7afd433dd4ea44ed1dcffcc64ea9b590fd80` 已包含导演台录制中止及保存、设置确认和退款重试、批量预检、聊天菜单及视频封面修复。监督线程在该提交的干净 checkout 完成生产构建，并跑过 Studio 第一阶段，28 项全部通过。已复现并交给同一会话的后续问题包括画布删除中的点击穿透，以及下表里的创作菜单和 AI 分镜。功能分支尚在全套验证，负责人固定验收待更新。开发复测使用[隔离预览][preview]。
+**2026-12-02 15:08 UTC 监督记录。** 原 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，在[功能工作树][worktree] 的 `aninjaz/polish-ux-and-motion` 分支开发。最新提交 `93de7afd433dd4ea44ed1dcffcc64ea9b590fd80` 已包含导演台录制、设置确认及退款重试、批量预检、聊天和视频封面修复。监督线程在该提交的干净 checkout 独立通过 lint、Web 类型、生产构建和全部 865 项平台测试。Studio 第一阶段 28 项全过；原先失败的另外五个阶段在该提交各自复跑后仍失败。画布删除期间的点击穿透也已复现并交给 Devin。负责人固定验收待更新，开发复测使用[隔离预览][preview]。[当前提交的验收记录][new-checkpoint]
 
 ## Devin 接手后的进展
 
@@ -18,6 +18,8 @@
 - 独立走查使用页面上的外观切换按钮。在 1280×800（减少动态效果）及 375×667（常规动效）下，匿名首页刷新、登录后的 Studio、画布列表、打开的画布及文档均保留深色，React Flow 的配色也已切换。记录中有实际主题与色值，截图保存在同目录。[外观复测脚本][theme-probe]、[实际主题记录][theme-result]
 
 ### Studio 后续阶段和复测入口
+
+在 `93de7afd` 的生产构建中，监督线程按原命令分别重跑了第 2、8、17、22、25 阶段。下表的四条路径均再次复现，桌面创作菜单和手机底部菜单涉及两个阶段。375×667 的手机上，常规与减少动态效果实测都只有 367.5 px 宽，选项实际高度约 43.12 px。相同提交的平台测试使用独立 PostgreSQL 18.7 和 Redis 8.10.3，865 项通过，零跳过。[五阶段结果][new-studio-stages]、[平台结果][new-platform]、[手机复测脚本][mobile-sheet-probe]
 
 | 失败阶段 | 独立复测及修复验收 |
 | --- | --- |
@@ -174,6 +176,10 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [quote-error-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-normal.log
 [quote-error-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-reduced.log
 [precheck-verified]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-20261202-1443-worktree.json
+[new-checkpoint]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/checkpoint.json
+[new-studio-stages]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/previously-failing-stages/results.jsonl
+[new-platform]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/platform-93de7afd.log
+[mobile-sheet-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/creation-mobile-anchor.mjs
 [new-production-build]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/production-build.log
 [new-first-stage]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/studio-stage1.log
 [new-first-stage-info]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/results.json
