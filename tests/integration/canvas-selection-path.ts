@@ -281,6 +281,26 @@ export async function verifyCanvasSelection(
   await verifyCanvasGridSplit(page, () => read(), image.id);
   await page.getByRole("button", { name: "资产管理", exact: true }).click();
   const assets = page.getByRole("complementary", { name: "资产管理" });
+  // Type and colour filters only narrow the list: clearing them restores it and edits nothing.
+  const cards = assets.locator(".wb-manager-items > article");
+  const listed = await cards.count();
+  const nodeCount = (await read()).document.nodes.length;
+  await assets.getByRole("button", { name: "筛选资产", exact: true }).click();
+  const filters = assets.locator(".wb-manager-pop");
+  await expect(filters.getByRole("button", { name: "清除筛选" })).toBeDisabled();
+  await filters.getByRole("button", { name: "橙色" }).click();
+  const filtered = assets.getByRole("button", { name: "筛选资产（已启用）" });
+  await expect(filtered).toHaveAttribute("data-filtered", "true");
+  await expect(cards).toHaveCount(0);
+  await filtered.click();
+  await assets.locator(".wb-manager-empty").getByRole("button", { name: "清除筛选" }).click();
+  await expect(cards).toHaveCount(listed);
+  const filter = assets.getByRole("button", { name: "筛选资产", exact: true });
+  await filter.click();
+  await expect(filters.getByRole("button", { name: "清除筛选" })).toBeDisabled();
+  await filter.click();
+  await expect(filters).toHaveCount(0);
+  assert.equal((await read()).document.nodes.length, nodeCount);
   await assets.getByRole("button", { name: image.title, exact: true }).click();
   await assets.getByRole("button", { name: "关闭资产管理" }).click();
   await page.getByRole("button", { name: "全景", exact: true }).click();

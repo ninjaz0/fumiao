@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { chromium, type Browser, type Page } from "@playwright/test";
 
 type Tokens = Record<
-  "layout" | "enter" | "exit" | "sheet" | "sheetExit",
+  "feedback" | "layout" | "enter" | "exit" | "sheet" | "sheetExit",
   number
 > & { easeMove: string };
 
@@ -26,7 +26,8 @@ function allNear(list: string, expected: number, message: string) {
 function readTokens(page: Page): Promise<Tokens> {
   return page.evaluate(() => {
     const root = getComputedStyle(document.documentElement);
-    const [layout, enter, exit, sheet, sheetExit] = [
+    const [feedback, layout, enter, exit, sheet, sheetExit] = [
+      "--motion-feedback",
       "--motion-layout",
       "--motion-enter",
       "--motion-exit",
@@ -37,7 +38,7 @@ function readTokens(page: Page): Promise<Tokens> {
       return value.endsWith("ms") ? parseFloat(value) / 1000 : parseFloat(value);
     });
     const easeMove = root.getPropertyValue("--motion-ease-move").trim();
-    return { layout, enter, exit, sheet, sheetExit, easeMove };
+    return { feedback, layout, enter, exit, sheet, sheetExit, easeMove };
   });
 }
 
@@ -107,7 +108,7 @@ function reverseMidway(page: Page, selector: string, at: number) {
 }
 
 test(
-  "Studio rail and phone drawer: token timing over studio.css, label choreography, popover tracking, interruption, drawer hit areas and reduced motion",
+  "Studio rail and phone drawer: token timing over studio.css, label choreography, popover tracking, interruption, drawer hit areas, workspace arrow and reduced motion",
   { timeout: 60_000 },
   async () => {
     const root = process.cwd();
@@ -149,7 +150,14 @@ test(
         </nav>
       </aside>
       <button class="rail-backdrop" type="button" aria-label="关闭导航"></button>
-      <main class="workspace"></main>
+      <main class="workspace">
+        <header class="mobile-topbar">
+          <button class="mobile-workspace-switch" type="button" aria-expanded="false">
+            <span class="space-button-name">默认工作区</span>
+            <svg class="chevron" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 4.5 3.5 3 3.5-3" /></svg>
+          </button>
+        </header>
+      </main>
       <div class="floating-composer"></div>
       <div class="detail-view"></div>
     </div>
@@ -305,6 +313,27 @@ test(
         `Drawer stays visible until it has slid away, got delays ${phoneClosed.drawerDelay}`,
       );
 
+      // The phone workspace arrow follows aria-expanded and turns on the feedback beat.
+      const arrow = await page.evaluate(() => {
+        const button = document.querySelector(".mobile-workspace-switch")!;
+        const chevron = button.querySelector<SVGElement>(".chevron")!;
+        const closed = getComputedStyle(chevron).rotate;
+        button.setAttribute("aria-expanded", "true");
+        const turning = chevron
+          .getAnimations()
+          .filter((animation): animation is CSSTransition => animation instanceof CSSTransition)
+          .map((animation) => [animation.transitionProperty, Number(animation.effect!.getComputedTiming().duration)]);
+        for (const animation of chevron.getAnimations()) animation.finish();
+        const open = getComputedStyle(chevron).rotate;
+        button.setAttribute("aria-expanded", "false");
+        for (const animation of chevron.getAnimations()) animation.finish();
+        return { closed, turning, open, reclosed: getComputedStyle(chevron).rotate };
+      });
+      assert.equal(arrow.closed, "none");
+      assert.deepEqual(arrow.turning, [["rotate", tokens.feedback * 1000]], "The arrow turns on --motion-feedback");
+      assert.equal(arrow.open, "180deg");
+      assert.equal(arrow.reclosed, "none");
+
       // 5. Phone open: drawer and dimmed page arrive together; the drawer sits above
       // the full-screen backdrop, so taps inside it reach its controls and taps on
       // the dimmed strip reach the close button.
@@ -356,6 +385,13 @@ test(
         getComputedStyle(document.querySelector(".shell > .rail-backdrop")!).transitionDuration,
       ]);
       for (const duration of reducedPhone) assert.match(duration, /^0s(, 0s)*$/);
+      const reducedArrow = await page.evaluate(() => {
+        const button = document.querySelector(".mobile-workspace-switch")!;
+        button.setAttribute("aria-expanded", "true");
+        const chevron = button.querySelector(".chevron")!;
+        return { rotate: getComputedStyle(chevron).rotate, running: chevron.getAnimations().length };
+      });
+      assert.deepEqual(reducedArrow, { rotate: "180deg", running: 0 });
       await page.setViewportSize({ width: 1080, height: 680 });
       const reduced = await readRail(page);
       assert.match(reduced.side, /^0s(, 0s)*$/);

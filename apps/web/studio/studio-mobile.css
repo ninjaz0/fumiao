@@ -169,6 +169,10 @@
   .mobile-workspace-switch .chevron {
     color: var(--secondary);
   }
+  /* The arrow follows the menu it opens (app/motion.css turns it). */
+  .mobile-workspace-switch[aria-expanded="true"] .chevron {
+    rotate: 180deg;
+  }
 
   /* Bottom tab bar. */
   .mobile-tabbar {

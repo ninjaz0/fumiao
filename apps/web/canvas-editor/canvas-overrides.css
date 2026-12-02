@@ -950,6 +950,31 @@ button.fm-cine-replay:hover {
   font-weight: 500;
   white-space: nowrap;
 }
+/* The canvas assistant marks which models can edit the canvas before one is picked. */
+.fm-chat-model-menu > button > .fm-chat-model-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fm-chat-model-option > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fm-chat-model-capability {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--chat-hover);
+  color: var(--chat-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+.fm-chat-model-capability[data-chat-only] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--chat-line);
+}
 .fm-agent-chat-host .fm-chat-empty-actions {
   display: flex;
   justify-content: center;

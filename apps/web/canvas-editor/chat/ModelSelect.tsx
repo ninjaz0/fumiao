@@ -1,10 +1,16 @@
 import {useEffect,useId,useRef,useState} from 'react';
 import {Box,Check,ChevronDown} from 'lucide-react';
 
-export function ModelSelect({models,value,onChange,disabled}:{models:Record<string,{label:string}>;value:string;onChange:(value:string)=>void;disabled:boolean}){
+type Model={label:string;canvas_tools?:boolean};
+/** Models without tool calling can only talk; the canvas assistant needs tools to edit. */
+export const canEditCanvas=(model?:{canvas_tools?:boolean})=>model?.canvas_tools!==false;
+
+export function ModelSelect({models,value,onChange,disabled,canvas=false}:{models:Record<string,Model>;value:string;onChange:(value:string)=>void;disabled:boolean;canvas?:boolean}){
  const [open,setOpen]=useState(false),root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),id=useId();
  const keyboardOpen=useRef(false);
  const keys=Object.keys(models),unavailable=disabled||!keys.length;
+ // Mark what each model can do only when the list mixes both kinds.
+ const capability=canvas&&keys.some(key=>!canEditCanvas(models[key]));
  const close=(restore=false)=>{setOpen(false);if(restore)trigger.current?.focus()};
  useEffect(()=>{if(unavailable)setOpen(false)},[unavailable]);
  useEffect(()=>{
@@ -24,6 +30,9 @@ export function ModelSelect({models,value,onChange,disabled}:{models:Record<stri
    const options=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]')),index=options.indexOf(document.activeElement as HTMLButtonElement);
    const next=e.key==='ArrowDown'?(index+1)%options.length:e.key==='ArrowUp'?((index<0?0:index)-1+options.length)%options.length:e.key==='Home'?0:e.key==='End'?options.length-1:-1;
    if(next>=0){e.preventDefault();options[next]?.focus()}
-  }}>{keys.map(key=><button key={key} type="button" role="option" aria-selected={key===value} tabIndex={key===value?0:-1} onClick={()=>{onChange(key);close(true)}}><span>{models[key].label}</span>{key===value&&<Check size={17} aria-hidden="true"/>}</button>)}</div>}
+  }}>{keys.map(key=>{
+   const ability=capability?(canEditCanvas(models[key])?'可编辑画布':'仅对话'):'';
+   return <button key={key} type="button" role="option" aria-selected={key===value} aria-label={ability?models[key].label+'，'+ability:undefined} tabIndex={key===value?0:-1} onClick={()=>{onChange(key);close(true)}}>{ability?<span className="fm-chat-model-option"><span>{models[key].label}</span><small className="fm-chat-model-capability" data-chat-only={!canEditCanvas(models[key])||undefined}>{ability}</small></span>:<span>{models[key].label}</span>}{key===value&&<Check size={17} aria-hidden="true"/>}</button>;
+  })}</div>}
  </div>;
 }

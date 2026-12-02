@@ -195,8 +195,16 @@ html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner) {
 html .save-banner {
   --motion-from-y: -6px;
 }
-/* Owners keep these mounted while they leave (app/presence.ts). */
-html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner)[data-leaving] {
+/* Owners keep these mounted while they leave (app/presence.ts). Unless the
+   owner keys a returning message to arrive again, coming back before the exit
+   ends turns the fade around instead of snapping. */
+html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner, .fm-chat-notice, .fm-chat-error) {
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    opacity var(--motion-enter) var(--motion-ease),
+    translate var(--motion-enter) var(--motion-ease);
+}
+html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner, .fm-chat-notice, .fm-chat-error)[data-leaving] {
   opacity: 0;
   translate: 0 var(--motion-from-y, 6px);
   pointer-events: none;
@@ -281,16 +289,30 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
   }
 }
 
-/* The history overlay remains mounted. CSS can reverse a mid-flight close. */
+/* The history overlay and its backdrop stay mounted, so a close can reverse
+   mid-flight and both finish on the same beat. */
 .fm-chat button.fm-chat-history-backdrop {
   position: absolute;
   inset: 0;
   z-index: 4;
   border-radius: 0;
   background: rgb(0 0 0 / 10%);
-  animation: fm-fade var(--motion-enter) var(--motion-ease);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-sheet-exit) var(--motion-ease-sheet),
+    visibility 0s linear var(--motion-sheet-exit);
 }
-.fm-chat button.fm-chat-history-backdrop:not(:disabled):is(:hover, :active) {
+.fm-chat.fm-chat-history-open > button.fm-chat-history-backdrop {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--motion-sheet) var(--motion-ease-sheet),
+    visibility 0s;
+}
+.fm-chat.fm-chat-history-open > button.fm-chat-history-backdrop:not(:disabled):is(:hover, :active) {
   background: rgb(0 0 0 / 10%);
   opacity: 1;
 }

@@ -1453,9 +1453,36 @@
   border-top: 1px solid var(--cv-line);
   justify-content: space-between;
 }
+/* With nothing to list, the message sits under the tools instead of the bottom edge. */
+.wb-manager-items:empty {
+  display: none;
+}
 .wb-manager-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
   margin: 8px auto auto;
   color: var(--cv-muted);
+}
+.wb-manager-empty button {
+  color: var(--cv-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* An active type or colour filter keeps a dot on its button. */
+.wb-manager-tools button[data-filtered] {
+  position: relative;
+}
+.wb-manager-tools button[data-filtered]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cv-accent, #4386aa);
+  box-shadow: 0 0 0 2px var(--cv-surface);
 }
 .wb-manager-split {
   position: absolute;
