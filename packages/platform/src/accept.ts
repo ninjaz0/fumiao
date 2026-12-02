@@ -1,3 +1,5 @@
+import { isReferenceSize, sourceImageSize } from "./media.js";
+import { officialImagePlugin, officialNativeRoute, officialSpeechPlugin } from "./official-openai.js";
 import type { CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import type { FrozenModelRoute } from "./model-access/publication.js";
 import { hasStudioPackages } from "./studio-plugin-profile.js";
@@ -101,6 +103,26 @@ export async function acceptTask(
       : typeof input.projectId === "string"
         ? input.projectId
         : null);
+  const tool = meta?.projectId ? await one(sql,
+    "SELECT body->'creativeTool'->>'id' AS name FROM documents WHERE id=$1 AND kind='canvas' AND body ? 'creativeTool'",
+    [meta.projectId]) : null;
+  let translationSize: CanvasImageSize | undefined;
+  if (tool) {
+    const allowed = nativeRoute
+      ? nativeRoute.purpose === "image" && await officialNativeRoute(sql,p,nativeRoute)
+      : model.kind === "audio" && tool.name === "avatar" && meta?.nodeId === "tool-speaker"
+        ? officialSpeechPlugin(model.plugin_id,model.catalog_id,p.vault.open(model.config))
+        : model.kind === "image" && officialImagePlugin(model.plugin_id,p.vault.open(model.config));
+    requireValue(allowed,409,model.kind === "audio" ? "此工具需要已启用的 OpenAI 官方配音线路" : "此工具需要已启用的 OpenAI 官方图片线路，请检查模型设置");
+    if (tool.name === "translate" && meta?.nodeId === "tool-output") {
+      const asset = await one(sql,"SELECT metadata,object_key FROM assets WHERE id=$1 AND workspace_id=$2 AND state='ready' AND mime LIKE 'image/%'",
+        [input.references[0] ?? null,wid]);
+      requireValue(asset,409,"图片翻译需要原图");
+      const size = isReferenceSize(asset.metadata) ? asset.metadata : await sourceImageSize(await p.storage.read(asset.object_key));
+      requireValue(isReferenceSize(size),409,"无法读取原图画幅");
+      translationSize = {width:size.width,height:size.height};
+    }
+  }
   const nodeId = meta?.nodeId ?? null;
   const executionKey = meta?.executionKey ?? input.key;
   // F031: Authoritative in-transaction Agent execution policy check BEFORE holding wallet funds.
@@ -148,7 +170,7 @@ export async function acceptTask(
       model.config,
       model.provider_model,
       model.kind,
-      JSON.stringify({ ...input, canvasImageSize: meta?.canvasImageSize }),
+      JSON.stringify({ ...input, canvasImageSize: translationSize ?? meta?.canvasImageSize, canvasSourceLayout: translationSize ? true : undefined }),
       input.key,
       fingerprint,
       quote.amount,

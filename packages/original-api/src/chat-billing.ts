@@ -46,6 +46,12 @@ export async function retryTarget(sql: Sql, chatId: string, retry: number) {
   );
   return last;
 }
+// A retry uses the original authorized user turn, including its workspace-bound image.
+export async function retryChatContext(sql: Sql, chatId: string, retry: number) {
+  const target = await retryTarget(sql, chatId, retry);
+  const source = await one(sql, "SELECT context FROM chat_messages WHERE id=$1 AND conversation_id=$2 AND role='user'", [target.reply_to, chatId]);
+  return JSON.parse(source?.context || "{}") as Record<string, unknown>;
+}
 export async function prepareNativeChat(
   p: Platform,
   sql: Sql,
@@ -64,6 +70,8 @@ export async function prepareNativeChat(
     "当前线路不支持对话",
   );
   await requirePublishedRouteAccess(sql, route, workspace);
+  requireValue(!context.visual_asset || !route.capabilities.input_modalities?.length || route.capabilities.input_modalities.includes("image"),
+    409, "当前模型不接受图片输入，请选择支持视觉的官方模型");
   const client = await resolveConnectionRevision(
     sql,
     p,
@@ -125,7 +133,7 @@ export async function prepareNativeChat(
     retryActions.filter((action) => action.project === project),
   );
   const tools =
-    (route.capabilities.tools ?? route.capabilities.names?.includes("tools"))
+    !context.visual_asset && (route.capabilities.tools ?? route.capabilities.names?.includes("tools"))
       ? await availableChatTools(
           sql,
           actor.role,
@@ -140,6 +148,7 @@ export async function prepareNativeChat(
     messages,
     definitions,
     creditUnits(String(wallet.balance)) - creditUnits(String(wallet.held)),
+    undefined, Boolean(context.visual_asset),
   );
   requireValue(
     limits.max_output_tokens > 0,

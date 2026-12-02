@@ -29,7 +29,8 @@ export class ChatExecution {
       );
       turn = await one(
         sql,
-        `SELECT t.*, m.context AS assistant_context FROM chat_turns t
+        `SELECT t.*, m.context AS assistant_context, u.context AS user_context, c.workspace_id FROM chat_turns t
+         JOIN chat_messages u ON u.id=t.user_message JOIN chat_conversations c ON c.id=t.conversation_id
          JOIN chat_messages m ON m.id=t.assistant_message WHERE t.id=$1 FOR UPDATE OF t`,
         [id],
       );

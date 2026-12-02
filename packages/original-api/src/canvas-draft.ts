@@ -1,3 +1,4 @@
+import { creativeTools } from "@fumiao/web-compat/creative-tools.js";
 import { canvasNodeLimit, canvasEdgeLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
 import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
@@ -226,6 +227,29 @@ export const canvasSaveFields: Fields = {
   title: { ...text(80), min: 1 },
   document: object(canvasDocumentFields),
 };
+export function isCreativeLaunch(value: unknown): boolean {
+  return !!value && typeof value === "object" && Object.hasOwn(value, "tool");
+}
+export const creativeCanvasFields: Fields = {
+      uid: { kind: "uuid" },
+      tool: { kind: "literal", values: Object.keys(creativeTools) },
+      document: canvasSaveFields.document,
+      film: {
+        kind: "object",
+        optional: true,
+        fields: {
+          seconds: { kind: "float", min: 1, max: 60, finite: true },
+          start: { kind: "float", min: 0, max: 600, finite: true },
+          end: { kind: "float", min: 0, max: 600, finite: true },
+          ratio: {
+            kind: "literal",
+            values: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+          },
+          x: { kind: "float", min: 0, max: 1, finite: true },
+          y: { kind: "float", min: 0, max: 1, finite: true },
+        },
+      },
+    };
 export const canvasRevisionFields: Fields = {
   expected_revision: { ...integer(), min: 1 },
 };

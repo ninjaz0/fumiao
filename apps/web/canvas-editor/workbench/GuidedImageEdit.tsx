@@ -21,7 +21,7 @@ import {
 } from "./image-guidance";
 
 export type GuidedTool =
-  "智能改图" | "消除笔" | "扩图";
+  "智能改图" | "局部重绘" | "消除笔" | "扩图";
 const markTools = [
   ["标记", MapPin],
   ["画笔", Brush],
@@ -78,7 +78,7 @@ export function GuidedImageEdit({
     [anchor, setAnchor] = useState({ x: 0.5, y: 0.5 });
   const [strokes, setStrokes] = useState<GuideMark[]>([]),
     [redo, setRedo] = useState<GuideMark[]>([]),
-    [mode, setMode] = useState<GuideMode>(tool === "消除笔" ? "画笔" : "标记"),
+    [mode, setMode] = useState<GuideMode>(tool === "消除笔" || tool === "局部重绘" ? "画笔" : "标记"),
     [annotation, setAnnotation] = useState(""),
     [weight, setWeight] = useState(0.06),
     [prompt, setPrompt] = useState("");
@@ -95,7 +95,7 @@ export function GuidedImageEdit({
     h: number;
     box: DOMRect;
   } | null>(null);
-  const brush = tool === "智能改图" || tool === "消除笔",
+  const brush = tool !== "扩图",
     expand = tool === "扩图";
   useEffect(() => {
     let active = true;
@@ -257,11 +257,12 @@ export function GuidedImageEdit({
           .getImageData(0, 0, mask.width, mask.height)
           .data.some((v, i) => i % 4 === 3 && v > 0);
       if (tool === "消除笔" && !paint) throw new Error("请先涂抹要消除的部分");
+      if (tool === "局部重绘" && !paint) throw new Error("请先涂出要重绘的区域");
       const command = expand
         ? "自然扩展图像中的透明区域，保持原图内容和空间构图。"
         : tool === "消除笔"
           ? "移除透明选区内的物体并用周围环境无痕补全。"
-          : tool === "智能改图"
+          : tool === "智能改图" || tool === "局部重绘"
             ? paint
               ? "依据修改要求重绘透明选区，保留其他区域的原始细节。"
               : "按照修改要求调整整张参考图。"
@@ -513,12 +514,12 @@ export function GuidedImageEdit({
           <textarea
             rows={1}
             aria-label={
-              tool === "智能改图"
+              tool !== "消除笔" && !expand
                 ? "描述你想如何调整图片"
                 : "描述希望如何修改选中区域"
             }
             placeholder={
-              tool === "智能改图"
+              tool !== "消除笔" && !expand
                 ? "描述你想如何调整图片"
                 : "描述希望如何修改选中区域"
             }
@@ -557,9 +558,9 @@ export function GuidedImageEdit({
             busy ||
             expandOverLimit ||
             (submittingPaid && !authorization) ||
-            (tool === "消除笔" &&
+            ((tool === "消除笔" || tool === "局部重绘") &&
               !strokes.some((mark) => mark.mode !== "橡皮擦")) ||
-            (tool === "智能改图" && !prompt.trim())
+            ((tool === "智能改图" || tool === "局部重绘") && !prompt.trim())
           }
           aria-label={submitLabel}
           title={submitLabel}

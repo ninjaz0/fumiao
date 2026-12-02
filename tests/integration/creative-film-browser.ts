@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { chromium } from "@playwright/test";
+import { build } from "esbuild";
+import sharp from "sharp";
+
+test("局部重拍保留原片前后画面、时长与音轨，关键帧可以导出", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "creative-film-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const video = join(dir, "source.mp4");
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=red:s=160x90:r=24:d=2",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=2",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-shortest",
+    video,
+  ]);
+  const input = await readFile(video);
+  const grid = await sharp({
+    create: { width: 320, height: 180, channels: 3, background: "blue" },
+  })
+    .png()
+    .toBuffer();
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: "ts",
+      contents: `
+    import {renderToolFilm} from "./apps/web/studio/creative/film-render";
+    document.querySelector("button").onclick = () => {
+      window.recording = renderToolFilm("reshoot",{seconds:2,start:0.5,end:1.5,ratio:"16:9",x:.5,y:.5},"grid",{video:"source"},new AbortController().signal,()=>{})
+        .then(async f=>Array.from(new Uint8Array(await f.arrayBuffer())));
+    };`,
+    },
+    bundle: true,
+    write: false,
+    jsx: "automatic",
+    loader: { ".css": "empty" },
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("http://localhost/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/media/grid")
+      return route.fulfill({ contentType: "image/png", body: grid });
+    if (path === "/media/source")
+      return route.fulfill({ contentType: "video/mp4", body: input });
+    return route.fulfill({
+      contentType: "text/html",
+      body: "<button>录制</button>",
+    });
+  });
+  await page.goto("http://localhost/");
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.getByRole("button").click();
+  const bytes = await page.evaluate(
+    () => (window as unknown as { recording: Promise<number[]> }).recording,
+  );
+  const output = join(dir, "output");
+  await writeFile(output, Buffer.from(bytes));
+  const probe = JSON.parse(
+    execFileSync(
+      "ffprobe",
+      ["-v", "error", "-show_streams", "-show_format", "-of", "json", output],
+      { encoding: "utf8" },
+    ),
+  );
+  assert.ok(
+    probe.streams.some((s: { codec_type: string }) => s.codec_type === "audio"),
+  );
+  const duration = Number(probe.format.duration || probe.streams[0].duration);
+  if (Number.isFinite(duration))
+    assert.ok(Math.abs(duration - 2) < 0.35, `duration ${duration}`);
+  function pixel(seconds: number) {
+    return execFileSync("ffmpeg", [
+      "-v",
+      "error",
+      "-i",
+      output,
+      "-ss",
+      String(seconds),
+      "-frames:v",
+      "1",
+      "-vf",
+      "scale=1:1",
+      "-pix_fmt",
+      "rgb24",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ]);
+  }
+  for (const [time, color] of [
+    [0.2, 0],
+    [1, 2],
+    [1.75, 0],
+  ] as const) {
+    const rgb = pixel(time);
+    assert.ok(
+      rgb[color] > 160 && rgb[color === 0 ? 2 : 0] < 80,
+      `frame ${time}: ${rgb.toJSON().data}`,
+    );
+  }
+});
+
+test("相邻关键帧的内容位移能被补间，并在原时间点还原关键帧", async (t) => {
+  const browser = await chromium.launch({
+    args: ["--enable-unsafe-swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent("<canvas></canvas>");
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: "ts",
+      contents: `
+    import { prepareFilmMotion } from './apps/web/studio/creative/film-motion';
+    window.measureMotion = async () => {
+      const w=160,h=96,source=document.createElement('canvas');source.width=w*2;source.height=h*2;
+      const context=source.getContext('2d');
+      const value=(x,y)=>Math.round(128+72*Math.sin(x*.28)+42*Math.sin(.11*x+.15*y));
+      for(let i=0;i<4;i++){
+        const pixels=context.createImageData(w,h);
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+          const j=(y*w+x)*4;pixels.data.fill(value(x-i*10,y),j,j+3);pixels.data[j+3]=255;
+        }
+        context.putImageData(pixels,(i%2)*w,Math.floor(i/2)*h);
+      }
+      const image=new Image();image.src=source.toDataURL();await image.decode();
+      const out=document.querySelector('canvas');out.width=w;out.height=h;
+      const draw=prepareFilmMotion(image,w,h);if(!draw)throw Error('WebGL motion pipeline unavailable');
+      const ctx=out.getContext('2d',{willReadFrequently:true});const errors=[];
+      for(const p of [0,.5,1,3]){
+        if(!draw.draw(ctx,p,false))throw Error('Unexpected WebGL context loss');
+        const bytes=ctx.getImageData(0,0,w,h).data;let motion=0,dissolve=0,samples=0;
+        for(let y=10;y<h-10;y++)for(let x=20;x<w-20;x++){
+          const expected=value(x-10*p,y);motion+=Math.abs(expected-bytes[(y*w+x)*4]);
+          dissolve+=Math.abs(expected-(value(x,y)+value(x-10,y))/2);samples++;
+        }
+        errors.push([motion/samples,dissolve/samples]);
+      }
+      draw.release();return errors;
+    };`,
+    },
+    bundle: true,
+    write: false,
+  });
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const errors = await page.evaluate(() =>
+    (
+      window as unknown as { measureMotion(): Promise<number[][]> }
+    ).measureMotion(),
+  );
+  for (const i of [0, 2, 3])
+    assert.ok(errors[i][0] < 3, JSON.stringify(errors));
+  assert.ok(errors[1][0] < errors[1][1] * 0.5, JSON.stringify(errors));
+});

@@ -96,12 +96,24 @@ export async function chatCanvasContext(
       expected_revision: row.revision,
       selected_nodes: document.nodes.map((node: {id: string}) => node.id).filter((id: string) => selected.has(id)),
     }),
+    ...(row.body?.creativeTool && { official_openai: true }),
     project: row.public_id,
     node: resolvedNode ? resolvedNode.id : "",
     title: resolvedNode ? resolvedNode.title : String(row.title ?? ""),
     text: resolvedNode ? resolvedNode.text : "",
     writeback: input.writeback,
   };
+
+  if (["describe","pose"].includes(row.body?.creativeTool?.id) && input.canvas_assistant &&
+      (selected.has("source-1-1") || selected.has("tool-frames"))) {
+    const frames = document.nodes.find((n: {id:string}) => n.id === "tool-frames");
+    const source = frames ?? document.nodes.find((n: {id:string}) => n.id === "source-1-1");
+    requireValue(source?.type === "image" && source.media_id, 409, "请重新选择参考图或采样原视频");
+    const asset = await one(sql, "SELECT * FROM assets WHERE public_id=$1 AND workspace_id=$2 AND state='ready' AND mime LIKE 'image/%' FOR SHARE", [source.media_id,workspace]);
+    requireValue(asset, 404, "参考画面不存在或无权访问");
+    await new OriginalLibrary(p).access(sql,actor,{kind:"asset",row:asset},workspace);
+    baseResult.visual_asset = asset.public_id;
+  }
 
   if (hasRefs) {
     const TOTAL_REF_BUDGET = 12000;

@@ -228,7 +228,7 @@ export async function executeNativeImages(
         throw error;
       }
       if (job.input.canvasImageSize) {
-        ({ bytes, metadata } = await fitCanvasImage(bytes, metadata, job.input.canvasImageSize));
+        ({ bytes, metadata } = await fitCanvasImage(bytes, metadata, job.input.canvasImageSize, job.input.canvasSourceLayout === true));
       }
       await stage(p, job, index, bytes, metadata);
     }

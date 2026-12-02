@@ -169,8 +169,10 @@ export function chatLimit(
   tools: ModelTool[],
   available: bigint,
   outputLimit?: number,
+  hasImage = false,
 ) {
-  const input = Buffer.byteLength(
+  // Reserve room for a single low-detail image. Actual usage settles at provider rates.
+  const input = (hasImage ? 4096 : 0) + Buffer.byteLength(
     JSON.stringify({ messages, ...(tools.length ? { tools } : {}) }),
   );
   const unit = rates(price);

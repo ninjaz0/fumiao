@@ -153,6 +153,8 @@ export type Doc = {
 };
 export type Draft = { title: string; document: Doc };
 export type Project = Draft & {
+  creative_tool?: import("@fumiao/web-compat/creative-tools").CreativeSession;
+  tool_models?: { image: string[]; chat: string[]; speech?:string[] };
   workspace: number;
   id: string;
   revision: number;
@@ -169,7 +171,7 @@ export type Job = {
   audio_settings?: import("@fumiao/web-compat/director.js").DirectorVoiceSettings;
   model_label?: string;
   batch?:{uid:string;index:number;count:number}|null;
-  inputs?: {director_basis?:string;instruction?:string;model?:string;voice_id?:string|null;pack_id?:string|null;prompt?:string;refs?:string[];params?:Params;asset_packs?:{id:string;revision:number}[]};
+  inputs?: {director_basis?:string;text?:string;instruction?:string;model?:string;voice_id?:string|null;pack_id?:string|null;prompt?:string;refs?:string[];params?:Params;asset_packs?:{id:string;revision:number}[]};
   actual?: {width:number;height:number;duration?:number;flow_media_id?:string;flow_source_job?:number};
   id: number;
   canvas_node?: string;

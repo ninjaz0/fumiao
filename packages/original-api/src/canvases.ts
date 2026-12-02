@@ -1,5 +1,8 @@
 import { canvasNodeMedia, selectNodeJob } from "./job-output.js";
 import { validateCanvasDefinitions } from "@fumiao/platform/canvas-node-plugins.js";
+import { configureCreativeOutput, creativeModelIds, parseCreativeCanvas } from "./creative-tools.js";
+import type { CreativeSession } from "@fumiao/web-compat/creative-tools.js";
+import { hash } from "@fumiao/platform/security.js";
 import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
@@ -24,6 +27,7 @@ import {
   canvasGridCropFields,
   canvasGridSplitFields,
   canvasNewFields,
+  isCreativeLaunch,
   canvasExactRevisionFields,
   parseCanvasDocument,
   parseCanvasSave,
@@ -142,13 +146,18 @@ export class OriginalCanvases {
       last_editor: Number(row.editor_number),
       workspace: Number(row.workspace_number),
       document: canvasDocumentJson(row.document),
+      ...(row.body?.creativeTool ? { creative_tool: row.body.creativeTool as CreativeSession } : {}),
       can_delete: canManageCanvas(row.owner_id, user),
     };
   }
   async get(user: Actor, key: string) {
     return this.p.db.transaction(async (sql) => {
       await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-      return this.publicProject(await this.project(sql, user, key), user);
+      const row = await this.project(sql, user, key);
+      const project = this.publicProject(row, user);
+      return row.body?.creativeTool
+        ? { ...project, tool_models: await creativeModelIds(this.p, sql, row.workspace_id, row.body.creativeTool.id === "avatar") }
+        : project;
     });
   }
   async changes(user: Actor, key: string, since: string | null) {
@@ -185,16 +194,17 @@ export class OriginalCanvases {
     wid: string,
     title: string,
     document: CanvasDocument,
+    creative?: { session: CreativeSession; key?: string; fingerprint?: string },
   ) {
     const id = randomUUID(),
-      key = randomUUID().replaceAll("-", ""),
+      key = creative?.key ?? randomUUID().replaceAll("-", ""),
       created = Math.floor(this.clock()),
       updated = Math.floor(this.clock());
     // The prototype gets only a marker; it cannot read or overwrite the raw authority.
     await sql.query(
       `INSERT INTO documents(id,public_id,workspace_id,owner_id,kind,title,body,updated_at)
-      VALUES($1,$2,$3,$4,'canvas','','{"originalCanvas":1}',to_timestamp($5))`,
-      [id, key, wid, user.id, updated],
+      VALUES($1,$2,$3,$4,'canvas','',$6,to_timestamp($5))`,
+      [id, key, wid, user.id, updated, JSON.stringify({ originalCanvas: 1, creativeTool: creative?.session, launchHash: creative?.fingerprint })],
     );
     await sql.query(
       "INSERT INTO canvas_documents(project_id,title,document,created,updated,last_editor) VALUES($1,$2,$3,$4,$5,$6)",
@@ -218,6 +228,26 @@ export class OriginalCanvases {
       );
   }
   async create(user: Actor, value: unknown, selected?: string) {
+    if (isCreativeLaunch(value)) {
+      const { session, uid, document, title } = parseCreativeCanvas(value);
+      return this.p.db.transaction(async sql => {
+        const workspace = await this.workspace(sql, user, selected);
+        const key = hash(JSON.stringify([user.id,workspace.id,uid])).slice(0,32);
+        const fingerprint = hash(JSON.stringify([session,document]));
+        await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["tool-launch:" + key]);
+        const prior = await one(sql, selectProject + " WHERE d.public_id=$1 AND d.kind='canvas'", [key]);
+        if (prior) {
+          requireValue(!prior.deleted && prior.body?.launchHash === fingerprint,409,"工具草稿已变更，请重新创建");
+          return this.publicProject(prior,user);
+        }
+        await this.limit(sql,workspace.id);
+        await configureCreativeOutput(this.p, sql, workspace.id, document);
+        const row = await this.insert(sql,user,workspace.id,title,document,{session,key,fingerprint});
+        await this.references(sql,user,row,document,null);
+        await this.nodes(sql,row.id,document);
+        return this.publicProject(row,user);
+      });
+    }
     const body = parseBody(value, canvasNewFields, true),
       template = body.template ? canvasTemplates[body.template] : undefined;
     const title =
@@ -830,6 +860,7 @@ export class OriginalCanvases {
         [...canvasText(original.original_title)].slice(0, 75).join("") +
           " 副本",
         document,
+        original.body?.creativeTool ? { session: original.body.creativeTool } : undefined,
       );
       for (const node of document.nodes)
         for (const take of [
