@@ -2178,6 +2178,9 @@ export function CanvasWorkspace({
     setSelectedEdges([]);
     setMenu(null);
     setContext(null);
+    // Say what happened and how to take it back.
+    if (nodeIds.length)
+      notify(`已删除 ${nodeIds.length} 个节点，按 ${keyHint("⌘Z", "Ctrl+Z")} 撤销`);
   };
   const openSharedReference = (id: string) => {
     setReferenceError("");
@@ -5200,6 +5203,8 @@ export function CanvasWorkspace({
         <div className="selection-toolbar" ref={measureToolbar} role="toolbar" aria-label="节点操作" data-finished={finishedKind||undefined} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
           {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu} splitGrid={(rows,cols)=>{void splitImageGrid(rows,cols)}}
             unavailable={unavailableFinished} act={label=>{void finishedAction(label).catch(e=>notify((e as Error).message))}}/>}
+          {/* Finished media keeps the same delete as every other node (undo brings it back). */}
+          {finishedKind&&<IconButton icon={Trash2} label="删除节点" onClick={removeSelected} />}
           {!finishedKind&&<>
           <IconButton
             icon={Copy}
@@ -5337,7 +5342,7 @@ export function CanvasWorkspace({
           </div>}
         </div>
       </SelectionOverlay>}
-      {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor" data-speed={audioEdit.tool === "变速" || undefined}><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} onRate={setAudioPreviewRate} publish={publishAudioEdit}/></div>}
+      {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor" data-speed={audioEdit.tool === "变速" || undefined}><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} onRate={setAudioPreviewRate} publish={publishAudioEdit} onCancel={closeAudioEdit}/></div>}
       {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linkedText={incoming.flatMap(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && output.value ? [output.value] : []})} run={current?.latest} edit={p=>edit(single.id,p)} editVersion={doc.editVersion} revision={doc.revision} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
       {single?.extension && (
         <section className="node-composer plugin-node-form" style={COMPOSER_POSITION_STYLE} aria-label={single.title + "参数"}>
@@ -6172,7 +6177,7 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
+      {clipEdit && <Modal title={clipEdit.tool==="片段重拍"?"局部重拍":["视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
         <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={async(file,size,reshoot)=>{
           if (reshoot) return createReshoot(clipEdit, file, reshoot);
           const session = activeClipEdit.current;
@@ -6870,6 +6875,8 @@ export function CanvasWorkspace({
               );
             }}
             onClose={() => setPrecheckTarget(null)}
+            onRecharge={openCredits}
+            onSync={() => doc.flush()}
           />
         </Modal>
       )}

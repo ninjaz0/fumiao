@@ -1056,3 +1056,15 @@ button.fm-cine-replay:hover {
   font-size: 13px;
   text-align: center;
 }
+
+/* Precheck problems carry their own way out (top up, re-sync). */
+.fm-precheck-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.fm-precheck-action > button {
+  flex: none;
+}

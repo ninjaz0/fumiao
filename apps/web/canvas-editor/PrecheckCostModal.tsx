@@ -19,6 +19,8 @@ export function PrecheckCostModal({
   initialStages = ["image", "video"],
   onSubmitted,
   onClose,
+  onRecharge,
+  onSync,
 }: {
   workspace: number;
   projectId: string;
@@ -34,6 +36,10 @@ export function PrecheckCostModal({
     revision?: number;
   }, expectedRevision: number) => void | Promise<void>;
   onClose: () => void;
+  /** Opens credits so a short balance can be topped up without hunting. */
+  onRecharge?: () => void;
+  /** Saves the canvas; the precheck re-runs on the new revision by itself. */
+  onSync?: () => Promise<unknown>;
 }) {
   const [stages, setStages] = useState<PrecheckStage[]>(initialStages);
   const [data, setData] = useState<PrecheckResponse | null>(null);
@@ -155,6 +161,20 @@ export function PrecheckCostModal({
     }
   };
 
+  const [syncing, setSyncing] = useState(false);
+  const sync = async () => {
+    if (!onSync || syncing) return;
+    setSyncing(true);
+    setError("");
+    try {
+      await onSync();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const canSubmit =
     !!data &&
     !loading &&
@@ -186,7 +206,11 @@ export function PrecheckCostModal({
         </p>
       )}
 
-      {loading ? (
+      {!stages.length ? (
+        <p className="fm-precheck-empty" role="status">
+          至少勾选一个环节，才能计算需要冻结的积分。
+        </p>
+      ) : loading ? (
         <p className="fm-precheck-loading">正在检查节点状态与积分预算…</p>
       ) : data ? (
         <>
@@ -209,9 +233,16 @@ export function PrecheckCostModal({
           </div>
 
           {!data.summary.sufficient && (
-            <p className="error" role="alert">
-              当前工作区可用积分不足（需 {(data.summary.exact_total_credits ?? data.summary.total_credits)}，当前{" "}
-              {(data.summary.exact_available_credits ?? data.summary.available_credits)}），请先充值或减少选中镜头。
+            <p className="error fm-precheck-action" role="alert">
+              <span>
+                当前工作区可用积分不足（需 {(data.summary.exact_total_credits ?? data.summary.total_credits)}，当前{" "}
+                {(data.summary.exact_available_credits ?? data.summary.available_credits)}），请先充值或减少选中镜头。
+              </span>
+              {onRecharge && (
+                <button type="button" className="secondary" onClick={onRecharge}>
+                  去充值
+                </button>
+              )}
             </p>
           )}
           {data.summary.budget_blocked &&
@@ -227,8 +258,19 @@ export function PrecheckCostModal({
               </p>
             ))}
           {data.stale_revision && (
-            <p className="error" role="alert">
-              画布版本已过期，请先关闭弹窗同步保存后再执行预检。
+            <p className="error fm-precheck-action" role="alert">
+              <span>画布刚有新的修改，预检需要基于最新版本。</span>
+              {onSync && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={syncing}
+                  aria-busy={syncing}
+                  onClick={() => void sync()}
+                >
+                  {syncing ? "正在同步…" : "同步并重新检查"}
+                </button>
+              )}
             </p>
           )}
 
@@ -275,7 +317,12 @@ export function PrecheckCostModal({
       ) : null}
 
       <div className="dialog-actions">
-        <button type="button" className="secondary" onClick={onClose}>
+        <button
+          type="button"
+          className="secondary"
+          disabled={submitting}
+          onClick={onClose}
+        >
           取消
         </button>
         <button

@@ -80,6 +80,26 @@ export function AudioComposer({
     ))
   );
 
+  // A fresh audio node starts on the first available voice model instead of an
+  // empty choice; a model that was picked before (even if disabled) is kept.
+  const firstModel = models[0]?.[0];
+  useEffect(() => {
+    if (!node.params.model && firstModel)
+      edit({ params: { ...node.params, model: firstModel }, extra_params: null });
+    // Only for the node as it opens.
+  }, [node.id, firstModel]);
+  const blockedReason = busy
+    ? "正在提交"
+    : !available
+      ? "先选择音频模型"
+      : promptSize === 0
+        ? "先输入台词"
+        : promptTooLong
+          ? "台词超出字数限制"
+          : !quote.allowed
+            ? quote.label || "当前积分不足"
+            : undefined;
+
   const remember = useCallback((request: PendingAudioRun | null) => {
     setPending(request);
     try {
@@ -200,6 +220,7 @@ export function AudioComposer({
             ? "重新加载音频任务"
             : pending ? "重试上次音频提交" : "生成音频"}
           disabled={!canSubmit}
+          title={!canSubmit ? blockedReason : undefined}
           onClick={() => void submit()}
         >
           {acceptedJob !== undefined ? <RefreshCw /> : <ArrowUp />}

@@ -87,7 +87,6 @@ type Mode = "static" | "dynamic";
 export default function DirectorEditor({ workbench, save, ...shared }: Props) {
   const mode = workbench.mode ?? "static";
   const [switching, setSwitching] = useState(false);
-  const [confirmed, confirm] = useState(false);
   const scene =
     mode === "static"
       ? workbench.scene!
@@ -116,7 +115,6 @@ export default function DirectorEditor({ workbench, save, ...shared }: Props) {
         }
       : (previous ?? emptyStage());
     setSwitching(false);
-    confirm(false);
     save({ ...workbench, mode: "dynamic", rehearsal: dynamic });
   }
   return (
@@ -134,34 +132,23 @@ export default function DirectorEditor({ workbench, save, ...shared }: Props) {
       onTab={(next) => {
         if (next === mode) return;
         if (next === "static") save({ ...workbench, mode: next });
-        else {
-          confirm(false);
-          setSwitching(true);
-        }
+        // Nothing to overwrite yet: bring the static layout along without asking.
+        else if (!workbench.rehearsal) switchMode(true);
+        else setSwitching(true);
       }}
       cancelSwitch={() => setSwitching(false)}
       switching={
         switching && (
           <div className="wb-veil">
             <section role="alertdialog" aria-label="同步预演场景">
-              <h2>将静态预演场景应用于动态预演？</h2>
-              <p>同步角色、道具和机位。已有角色的动态姿势和时间轴会保留。</p>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(e) => confirm(e.target.checked)}
-                />
-                确认覆盖动态预演场景
-              </label>
+              <h2>把静态预演的布置带到动态预演？</h2>
+              <p>同步角色、道具和机位的位置。已有角色的动态姿势和时间轴会保留。</p>
               <div className="wb-actions">
                 <button onClick={() => setSwitching(false)}>取消</button>
                 <button onClick={() => switchMode(false)}>
-                  不同步，直接切换
+                  保留动态场景
                 </button>
-                <button disabled={!confirmed} onClick={() => switchMode(true)}>
-                  覆盖并切换
-                </button>
+                <button onClick={() => switchMode(true)}>同步并切换</button>
               </div>
             </section>
           </div>
@@ -585,6 +572,7 @@ function DirectorScene({
       }
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
+      else if (view.current) setError("已停止录制，画布没有变化");
     } finally {
       operation.current = false;
       setBusy(false);
@@ -1865,15 +1853,29 @@ function DirectorScene({
             disabled={busy}
             onClick={() => void output(captureMode === "video")}
           >
-            {captureMode === "video" ? "录制到画布" : "拍照到画布"}
+            {busy && captureMode === "video"
+              ? `正在录制 ${Math.min(100, Math.round((time / Math.max(duration, 0.001)) * 100))}%`
+              : captureMode === "video"
+                ? "录制到画布"
+                : "拍照到画布"}
           </button>
-          <button
-            aria-label="关闭拍摄设置"
-            disabled={busy}
-            onClick={() => setCaptureMode(null)}
-          >
-            <X />
-          </button>
+          {busy && captureMode === "video" ? (
+            // A long take can be stopped instead of waited out.
+            <button
+              className="wb-capture-stop"
+              onClick={() => abort.current?.abort()}
+            >
+              停止录制
+            </button>
+          ) : (
+            <button
+              aria-label="关闭拍摄设置"
+              disabled={busy}
+              onClick={() => setCaptureMode(null)}
+            >
+              <X />
+            </button>
+          )}
         </div>
       )}
       {switching}

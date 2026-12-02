@@ -277,9 +277,9 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await page.locator(".react-flow__node.selected").getByRole("button", { name: "进入导演台" }).click();
   await director.getByRole("button", { name: "知道了" }).click();
   await director.getByRole("button", { name: "男性 · 标准", exact: true }).click();
+  // The first switch has nothing to overwrite, so it brings the layout along at once.
   await director.getByRole("tab", { name: "动态预演" }).click();
-  await director.getByLabel("确认覆盖动态预演场景").check();
-  await director.getByRole("button", { name: "覆盖并切换" }).click();
+  await expect(director.getByRole("alertdialog", { name: "同步预演场景" })).toHaveCount(0);
   await director.getByLabel("总时长", { exact: true }).fill("4");
   await director.getByLabel("帧率", { exact: true }).selectOption("24");
   await director.getByRole("button", { name: "记录机位" }).click();

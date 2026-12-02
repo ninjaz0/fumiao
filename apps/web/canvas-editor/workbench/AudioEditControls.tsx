@@ -9,7 +9,7 @@ import "./video-trim.css";
 import "./audio-edit-controls.css";
 
 type AudioTool = "音频修剪" | "变速";
-type Props = { media: string; title: string; tool: AudioTool; onRate?(rate: number): void; publish(file: File, rate?: number): Promise<void> };
+type Props = { media: string; title: string; tool: AudioTool; onRate?(rate: number): void; publish(file: File, rate?: number): Promise<void>; onCancel?(): void };
 type Part = "start" | "end" | "head";
 const labels: Record<Part, string> = { start: "修剪起点", end: "修剪终点", head: "播放头" };
 const minimumSpan = .08;
@@ -18,8 +18,8 @@ const speedAnchors = [.1, .5, 1, 2, 3, 4, 10];
 const speedSegments = speedAnchors.length - 1;
 const boundedRate = (rate: number) => clamp(Math.round(rate * 100) / 100, .1, 10);
 
-function SpeedSettings({ speed, duration, change, canSave, busy, confirm }: {
-  speed: number; duration: number; change(rate: number): void; canSave: boolean; busy: boolean; confirm(): void;
+function SpeedSettings({ speed, duration, change, canSave, busy, confirm, cancel }: {
+  speed: number; duration: number; change(rate: number): void; canSave: boolean; busy: boolean; confirm(): void; cancel?(): void;
 }) {
   type Field = "rate" | "duration";
   const [draft, setDraft] = useState<{ field: Field; text: string } | null>(null);
@@ -77,7 +77,7 @@ function SpeedSettings({ speed, duration, change, canSave, busy, confirm }: {
       }}/><span aria-hidden="true">{isRate ? "x" : "s"}</span></label>;
   }
   return <>
-    <header className="wb-audio-speed-header"><h3>倍速</h3><button type="button" aria-label="重置" disabled={busy}
+    <header className="wb-audio-speed-header"><h3>变速</h3><button type="button" aria-label="重置" disabled={busy}
       onClick={() => apply(1)}>重置<RotateCcw size={14}/></button></header>
     <div className="wb-audio-speed-field"><span>倍数</span><div className="wb-audio-speed-row">
       <div role="slider" tabIndex={disabled ? -1 : 0} aria-label="调节倍速" aria-disabled={disabled}
@@ -99,8 +99,12 @@ function SpeedSettings({ speed, duration, change, canSave, busy, confirm }: {
     <div className="wb-audio-speed-field"><span>时长</span><div className="wb-audio-speed-row">
       <div className="wb-audio-speed-duration"><output aria-label="原始时长">{duration.toFixed(1)} s</output><ArrowRight aria-hidden="true" size={17}/></div>{numeric("duration")}
     </div></div>
-    <button type="button" className="wb-audio-speed-confirm" aria-label="确认" disabled={!canSave || speed === 1 || busy}
-      onClick={confirm}>{busy ? "处理中…" : "确认"}</button>
+    <div className="wb-audio-speed-actions">
+      {cancel && <button type="button" className="wb-audio-edit-cancel" disabled={busy} onClick={cancel}>取消</button>}
+      <button type="button" className="wb-audio-speed-confirm" aria-label="确认" disabled={!canSave || speed === 1 || busy}
+        title={speed === 1 ? "先调整速度，再确认" : undefined}
+        onClick={confirm}>{busy ? "处理中…" : "确认"}</button>
+    </div>
   </>;
 }
 
@@ -124,7 +128,7 @@ function Waveform({ media, fail }: { media: string; fail(message: string): void 
     width={924} height={80} />;
 }
 
-function AudioSession({ media, title, tool, onRate, publish }: Props) {
+function AudioSession({ media, title, tool, onRate, publish, onCancel }: Props) {
   const trimming = tool === "音频修剪";
   const url = workspaceURL("/media/" + encodeURIComponent(media));
   const source = useRef<HTMLAudioElement>(null), track = useRef<HTMLDivElement>(null);
@@ -281,9 +285,10 @@ function AudioSession({ media, title, tool, onRate, publish }: Props) {
       <button className="wb-trim-play" type="button" aria-label={playing ? "暂停" : "播放"} disabled={!duration || busy}
         onClick={() => { void play(); }}>{playing ? <Pause size={16}/> : <Play size={16}/>}</button>
       <span className="wb-trim-time">{videoClock(head)} <span>/ {videoClock(duration)}</span></span>
+      {onCancel && <button className="wb-audio-edit-cancel" type="button" disabled={busy} onClick={onCancel}>取消</button>}
       <button className="wb-trim-confirm" type="button" aria-label="确认" disabled={!canSave || busy}
         onClick={() => { void confirm(); }}>{busy ? "处理中…" : "确认"}</button>
-    </div></> : <SpeedSettings speed={speed} duration={duration} change={setSpeed} canSave={canSave} busy={busy} confirm={() => { void confirm(); }}/>}
+    </div></> : <SpeedSettings speed={speed} duration={duration} change={setSpeed} canSave={canSave} busy={busy} confirm={() => { void confirm(); }} cancel={onCancel}/>}
     {warning && <p role="alert" className="wb-audio-edit-warning">{warning}</p>}
   </section>;
 }
