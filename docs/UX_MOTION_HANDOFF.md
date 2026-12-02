@@ -1,6 +1,6 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 15:43 UTC 监督记录。** 本机 Devin Desktop 原会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，功能分支 `aninjaz/polish-ux-and-motion` 当前为 `9ae41f47e1d94707ba4f237a534b7146c38f6add`。手机布局、剧本与画布两组已各自在干净提交整组通过。抠图和标注关闭后的旧回执均已验证不会增添节点。当前提交中，基础超清取消后仍会新增节点，同一张插件卡关闭后立即再点「设置」也未能重开。两条均已交回原会话。固定验收等待最终提交与完整验证。[功能工作树][worktree]、[隔离预览][preview]、[当前提交的两项证据][sixth-review]
+**2026-12-02 15:48 UTC 监督记录。** 本机 Devin Desktop 原会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max。功能分支 `aninjaz/polish-ux-and-motion` 当前提交为 `f98eef1499cbcbf5b6f2e898d679c7f5536eec22`。此前失败的五个 Studio 阶段已在修复后的提交上分别通过。基础超清取消与插件抽屉重开已按实际用户操作复测通过。Devin 正在把关闭时放回旧回执的情形固化为回归用例，监督线程在独立干净 checkout 运行完整套件。固定验收等待最终提交和完整结果。[功能工作树][worktree]、[隔离预览][preview]、[当前提交的交互结果][seventh-review]
 
 ## Devin 接手后的进展
 
@@ -28,7 +28,9 @@
 | 手机布局（阶段 25） | 375×667 下，素材多选工具栏刚挂载时底边 609 px，6 px 入场结束后为 603 px，正好位于标签栏上方 8 px。`d3b17592` 保留 1.5 px 的原始容差并在落稳后测量。独立运行完整手机布局阶段通过，涵盖菜单、深色、触控、键盘、素材多选及画布列表。[落稳前后测量][mobile-settled]、[整组输出][third-mobile] |
 | 助手键盘移动与调整尺寸（阶段 22） | `d3b17592` 的整组在 375×812 助手面板中发现，首次读取窗口尺寸时仍在入场动画中。`16a81bbc` 等待入场结束再测键盘操作，保留了向上移动、缩窄和缩短三项断言。同一干净提交的阶段 22 全组通过，覆盖真实音视频导出、分层图片像素与多人编辑冲突。[完整阶段记录][fusion-green][原错误][third-fusion]、[剧本与画布用例][sync-test] |
 
-**仍需复测的两条路径（`9ae41f47`）。** 在一次性测试服务中，选有图像的画布节点，打开「超清 → 基础超清」（0 积分），确认后拦住已接受的上传。按 Esc 后立刻放回回执，常规动效仍新增了一个节点，服务端版本从 2 升到 3；减少动态效果下保留版本 2，正常保存的对照得到版本 3。代码检查显示引导编辑器的取消仍在退场回调中触发。插件设置使用内置 Flow2API 和 GPU 测试卡，关闭后相隔 34 ms 再点同一卡片的「设置」，浏览器确实接到第二次点击，420 ms 后仍没有抽屉。换一张卡、同一卡等待退场及减少动态效果均能打开。复验时须在正式 Studio 入口保留正常保存及导入更新流程。[超清及抽屉的逐次记录][sixth-review]、[引导编辑器][canvas]、[插件抽屉的打开与退场][plugin-settings-source]
+**基础超清与插件抽屉的修复前记录（`9ae41f47`）。** 在一次性测试服务中，选有图像的画布节点，打开「超清 → 基础超清」（0 积分），确认后拦住已接受的上传。按 Esc 后立刻放回回执，常规动效仍新增了一个节点，服务端版本从 2 升到 3；减少动态效果下保留版本 2，正常保存的对照得到版本 3。代码检查显示引导编辑器的取消仍在退场回调中触发。插件设置使用内置 Flow2API 和 GPU 测试卡，关闭后相隔 34 ms 再点同一卡片的「设置」，浏览器确实接到第二次点击，420 ms 后仍没有抽屉。换一张卡、同一卡等待退场及减少动态效果均能打开。复验时须在正式 Studio 入口保留正常保存及导入更新流程。[超清及抽屉的逐次记录][sixth-review]、[引导编辑器][canvas]、[插件抽屉的打开与退场][plugin-settings-source]
+
+`f98eef14` 已修复以上两项。独立生产测试中，基础超清按 Esc 后立即放回回执，常规和减少动态效果均保留 1 个节点、服务端版本 2；正常保存得到 2 个节点、版本 3。Esc 会取消节点选择，重新点中原图后可再次打开超清面板。插件同卡立即重开、换卡、等退场后重开，以及减少动态效果下的同卡重开，共四组均保留了正确抽屉。阶段 2 的原始生产套件也已在 `9ae41f47` 全程通过，包含插件更新、浏览器会话和服务重启后的状态恢复。[十组交互复测][seventh-review]、[阶段 2 通过记录][full-desktop-green]
 
 ### 已提交版本与开发工作树的独立验证
 
@@ -77,7 +79,7 @@ Devin 另外构建了包含本地侧栏样式的生产模式测试实例，构�
 
 资产管理面板中有 300 项，1280×800 下连续拖动 60 步，最终宽度和无障碍数值均为预期的 260 px。Devin 比较四倍 CPU 降速下的两种样式，拖动帧间隔 P95 从 33.4 ms 降到 16.7 ms。另在原速和四倍降速下把助手向左移动 300 px、向上移动 120 px，再加宽 120 px、加高 80 px。位置和尺寸均符合预期，聊天滚动位置始终为 1761 px。监督线程已核对会话产生的测量数据。[拖动测量脚本][drag-probe]、[逐次测量记录][drag-data]
 
-接下来用相同的回执和指针时序复核基础超清与插件抽屉，再在最终干净提交上核对整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
+接下来核对仓库内的关闭回执回归用例及最终提交上的全套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
 
 ## 最初交接快照（`0f8998f6`）
 
@@ -196,6 +198,8 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [quote-error-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-normal.log
 [quote-error-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-reduced.log
 [precheck-verified]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-20261202-1443-worktree.json
+[seventh-review]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-f98eef14-0f_g8gvi/interaction-audit.json
+[full-desktop-green]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-9ae41f47-7o6xwdav/stage2.log
 [sixth-review]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-9ae41f47-7o6xwdav/interaction-review.json
 [fifth-platform]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d169447c-cyf46fxc/platform-d169447c.log
 [fifth-checks]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d169447c-cyf46fxc/checks.jsonl
