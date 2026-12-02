@@ -71,12 +71,12 @@ const vertexSource = `attribute vec2 position;
 const fragmentSource = `precision highp float;
   uniform sampler2D sheet, motion;
   uniform vec2 crop, inverseSample, inset;
-  uniform float cell, time, zoom;
+  uniform float cell, time, zoom, gridSide;
   varying vec2 uv;
   vec4 frame(float i, vec2 p) {
-    vec2 box = vec2(mod(i,2.),floor(i*.5));
+    vec2 box = vec2(mod(i,gridSide),floor(i/gridSide));
     vec2 local = clamp((p-.5)*crop+.5, inset, 1.-inset);
-    return texture2D(sheet, (box+local)*.5);
+    return texture2D(sheet, (box+local)/gridSide);
   }
   vec4 shift(vec2 p) { return (texture2D(motion,clamp(p,0.,1.))*255.-128.)*inverseSample.xyxy; }
   void main() {
@@ -91,6 +91,7 @@ export function prepareFilmMotion(
   image: HTMLImageElement,
   width: number,
   height: number,
+  gridSide: 2 | 4 = 2,
 ) {
   const surface = document.createElement("canvas");
   surface.width = width;
@@ -147,6 +148,7 @@ export function prepareFilmMotion(
     const location = (id: string) => gl.getUniformLocation(program, id);
     gl.uniform1i(location("sheet"), 0);
     gl.uniform1i(location("motion"), 1);
+    gl.uniform1f(location("gridSide"), gridSide);
     gl.activeTexture(gl.TEXTURE0);
     texture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
@@ -154,8 +156,9 @@ export function prepareFilmMotion(
       release();
       return;
     }
-    const cw = image.naturalWidth / 2,
-      ch = image.naturalHeight / 2,
+    const count = gridSide * gridSide;
+    const cw = image.naturalWidth / gridSide,
+      ch = image.naturalHeight / gridSide,
       scale = Math.max(width / cw, height / ch);
     const sw = width / scale,
       sh = height / scale;
@@ -166,11 +169,11 @@ export function prepareFilmMotion(
     const w = (sample.width = Math.max(8, Math.round(width * k))),
       h = (sample.height = Math.max(8, Math.round(height * k)));
     const ctx = sample.getContext("2d", { willReadFrequently: true })!;
-    const frames = Array.from({ length: 4 }, (_, i) => {
+    const frames = Array.from({ length: count }, (_, i) => {
       ctx.drawImage(
         image,
-        (i % 2) * cw + (cw - sw) / 2,
-        Math.floor(i / 2) * ch + (ch - sh) / 2,
+        (i % gridSide) * cw + (cw - sw) / 2,
+        Math.floor(i / gridSide) * ch + (ch - sh) / 2,
         sw,
         sh,
         0,
@@ -211,14 +214,14 @@ export function prepareFilmMotion(
     return {
       draw(ctx: CanvasRenderingContext2D, progress: number, pan: boolean) {
         if (gl.isContextLost()) return false;
-        const i = Math.min(2, Math.floor(progress)),
+        const i = Math.min(count - 2, Math.floor(progress)),
           t = progress - i;
         gl.bindTexture(gl.TEXTURE_2D, maps[i]);
         gl.uniform1f(cell, i);
         gl.uniform1f(time, t);
         gl.uniform1f(
           zoom,
-          pan ? 1 + 0.025 * Math.sin((Math.PI * progress) / 3) : 1,
+          pan ? 1 + 0.025 * Math.sin((Math.PI * progress) / (count - 1)) : 1,
         );
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         ctx.drawImage(surface, 0, 0);

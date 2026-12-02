@@ -1,4 +1,6 @@
 import { imageCapabilities, imageFormats } from "./image-formats.js";
+import { supportsOpenAIAnimation } from "./creative-animation.js";
+import { officialOpenAIBase } from "../official-openai.js";
 import { completionModels } from "@fumiao/plugin-sdk/chat.js";
 import { videoCapabilities } from "./video-parameters.js";
 import { randomUUID } from "node:crypto";
@@ -878,6 +880,16 @@ function draftSelection(
   if (declared.unconfirmed_parameters?.length && declared.names) {
     const unconfirmed = new Set(declared.unconfirmed_parameters);
     parameters.names = declared.names.filter((name) => !unconfirmed.has(name));
+  }
+  if (kind === "image" && officialOpenAIBase(config.base_url, true) &&
+      supportsOpenAIAnimation(input.upstream_id)) {
+    // OpenAI's /models directory lists IDs but does not describe Image API controls.
+    parameters.names = [...new Set([...(parameters.names ?? []), "n", "quality"])];
+    parameters.definitions = {
+      n: { type: "range", min: 1, max: 10 },
+      quality: { type: "enum", values: ["auto", "low", "medium", "high"] },
+      ...parameters.definitions,
+    };
   }
   const effective: typeof parameters =
     kind === "video" && protocol

@@ -736,7 +736,7 @@ export default function ToolLauncher({
           <p className="creative-note">
             {id === "avatar"
               ? "OpenAI 绘制四种口型，再根据配音音量与频谱合成口型动画。"
-              : "使用 OpenAI 图片 API 生成四格关键帧，再在浏览器中合成为视频。"}
+              : "由 OpenAI 生成连续动画或关键帧，再在画布中合成视频。"}
             {timed ? " 成片最长 5 分钟。" : ""}
           </p>
         )}
@@ -758,6 +758,9 @@ export default function ToolLauncher({
             使用 OpenAI
             视觉模型分析九个采样时刻，回复可转换为导演台中的关节关键帧。支持两分钟以内的视频。
           </p>
+        )}
+        {id === "image-generate" && (
+          <p className="creative-note">进入画布后可按模型设置出图张数和画质，并查看总报价。</p>
         )}
         {error && <p role="alert">{error}</p>}
         <button className="creative-primary" disabled={!valid || !!status}>

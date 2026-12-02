@@ -1,5 +1,6 @@
 import { isReferenceSize, sourceImageSize } from "./media.js";
 import { officialImagePlugin, officialNativeRoute, officialSpeechPlugin } from "./official-openai.js";
+import { animationSettings, supportsOpenAIAnimation } from "./model-access/creative-animation.js";
 import type { CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import type { FrozenModelRoute } from "./model-access/publication.js";
 import { hasStudioPackages } from "./studio-plugin-profile.js";
@@ -104,9 +105,10 @@ export async function acceptTask(
         ? input.projectId
         : null);
   const tool = meta?.projectId ? await one(sql,
-    "SELECT body->'creativeTool'->>'id' AS name FROM documents WHERE id=$1 AND kind='canvas' AND body ? 'creativeTool'",
+    "SELECT body->'creativeTool'->>'id' AS name, body->'creativeTool'->'film' AS film FROM documents WHERE id=$1 AND kind='canvas' AND body ? 'creativeTool'",
     [meta.projectId]) : null;
   let translationSize: CanvasImageSize | undefined;
+  let animation: ReturnType<typeof animationSettings> | undefined;
   if (tool) {
     const allowed = nativeRoute
       ? nativeRoute.purpose === "image" && await officialNativeRoute(sql,p,nativeRoute)
@@ -114,6 +116,9 @@ export async function acceptTask(
         ? officialSpeechPlugin(model.plugin_id,model.catalog_id,p.vault.open(model.config))
         : model.kind === "image" && officialImagePlugin(model.plugin_id,p.vault.open(model.config));
     requireValue(allowed,409,model.kind === "audio" ? "此工具需要已启用的 OpenAI 官方配音线路" : "此工具需要已启用的 OpenAI 官方图片线路，请检查模型设置");
+    if (meta?.nodeId === "tool-output" && nativeRoute && tool.film && tool.name !== "avatar" &&
+        supportsOpenAIAnimation(nativeRoute.upstreamId) && Number(input.params.n ?? 1) === 1)
+      animation = animationSettings(tool.film, tool.name === "reshoot");
     if (tool.name === "translate" && meta?.nodeId === "tool-output") {
       const asset = await one(sql,"SELECT metadata,object_key FROM assets WHERE id=$1 AND workspace_id=$2 AND state='ready' AND mime LIKE 'image/%'",
         [input.references[0] ?? null,wid]);
@@ -170,7 +175,7 @@ export async function acceptTask(
       model.config,
       model.provider_model,
       model.kind,
-      JSON.stringify({ ...input, canvasImageSize: translationSize ?? meta?.canvasImageSize, canvasSourceLayout: translationSize ? true : undefined }),
+      JSON.stringify({ ...input, canvasAnimation: animation, canvasImageSize: translationSize ?? meta?.canvasImageSize, canvasSourceLayout: translationSize ? true : undefined }),
       input.key,
       fingerprint,
       quote.amount,

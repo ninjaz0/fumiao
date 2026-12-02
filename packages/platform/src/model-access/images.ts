@@ -3,6 +3,7 @@ import { DefiniteSubmissionFailure, uncertainSubmissionStatus } from "./submissi
 import { ArtifactValidationError } from "@fumiao/plugin-sdk/preparation.js";
 import { one } from "../db.js";
 import { fitCanvasImage } from "../media.js";
+import { animationSheet } from "./creative-animation.js";
 import type { Platform } from "../platform.js";
 import { generationTransport } from "../plugin-host.js";
 import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
@@ -62,6 +63,17 @@ async function submitImages(
     model: route.upstreamId,
     prompt: job.input.prompt,
   };
+  const animation = job.input.canvasAnimation;
+  if (animation) {
+    const description = String(fields.prompt).split("\n");
+    if (description[0].startsWith("制作四个连续镜头的关键帧图集，")) description.shift();
+    fields.prompt = "生成一段连续播放的动画，每一帧占满画面。参考图中的分格表示时间顺序。\n" + description.join("\n");
+    fields.output_format = "gif";
+    fields.frame_count = animation.frames;
+    fields.frame_duration_ms = animation.durationMs;
+    fields.size = animation.size;
+    delete fields.output_compression;
+  }
   let body: string | Uint8Array;
   let contentType = "application/json";
   const router = route.protocol === "openrouter-images";
@@ -213,6 +225,10 @@ export async function executeNativeImages(
         continue;
       }
       if (!bytes) continue;
+      if (job.input.canvasAnimation) {
+        bytes = await animationSheet(bytes);
+        if (!bytes) continue;
+      }
       let metadata;
       try {
         metadata = await inspectProviderOutput(

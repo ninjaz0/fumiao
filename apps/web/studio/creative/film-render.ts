@@ -31,17 +31,18 @@ function tile(
   sheet: HTMLImageElement,
   index: number,
   zoom = 1,
+  gridSide: 2 | 4 = 2,
 ) {
   const { width, height } = ctx.canvas;
-  const cellW = sheet.naturalWidth / 2,
-    cellH = sheet.naturalHeight / 2;
+  const cellW = sheet.naturalWidth / gridSide,
+    cellH = sheet.naturalHeight / gridSide;
   const scale = Math.max(width / cellW, height / cellH) * zoom;
   const w = width / scale,
     h = height / scale;
   ctx.drawImage(
     sheet,
-    (index % 2) * cellW + (cellW - w) / 2,
-    Math.floor(index / 2) * cellH + (cellH - h) / 2,
+    (index % gridSide) * cellW + (cellW - w) / 2,
+    Math.floor(index / gridSide) * cellH + (cellH - h) / 2,
     w,
     h,
     0,
@@ -56,17 +57,19 @@ function sequence(
   t: number,
   total: number,
   pan: boolean,
+  gridSide: 2 | 4,
   motion?: ReturnType<typeof prepareFilmMotion>,
 ) {
-  const progress = Math.max(0, Math.min(3, (t / Math.max(0.01, total)) * 3)),
+  const last = gridSide * gridSide - 1;
+  const progress = Math.max(0, Math.min(last, (t / Math.max(0.01, total)) * last)),
     i = Math.floor(progress),
     f = progress - i;
   if (motion?.draw(ctx, progress, pan)) return;
-  tile(ctx, sheet, i, pan ? 1 + 0.035 * f : 1);
-  if (i < 3 && f > 0) {
+  tile(ctx, sheet, i, pan ? 1 + 0.035 * f : 1, gridSide);
+  if (i < last && f > 0) {
     ctx.save();
     ctx.globalAlpha = f * f * (3 - 2 * f);
-    tile(ctx, sheet, i + 1, pan ? 1 + 0.035 * (1 - f) : 1);
+    tile(ctx, sheet, i + 1, pan ? 1 + 0.035 * (1 - f) : 1, gridSide);
     ctx.restore();
   }
 }
@@ -102,6 +105,7 @@ export async function renderToolFilm(
   signal: AbortSignal,
   progress: (v: number) => void,
   resolution: 480 | 720 | 1080 = 720,
+  gridSide: 2 | 4 = 2,
 ) {
   if (!recordingFormat() || !HTMLCanvasElement.prototype.captureStream)
     throw new Error(
@@ -197,7 +201,7 @@ export async function renderToolFilm(
     const end = id === "reshoot" ? Math.min(film.end, original) : seconds;
     if (id === "reshoot" && start >= end)
       throw new Error("重拍区间与当前原片不匹配");
-    if (id !== "avatar") motion = prepareFilmMotion(sheet, width, height);
+    if (id !== "avatar") motion = prepareFilmMotion(sheet, width, height, gridSide);
     let posted = -1;
     signal.throwIfAborted();
     const blob = await recordCanvas(
@@ -233,7 +237,7 @@ export async function renderToolFilm(
           ctx.drawImage(layer, 0, 0);
         } else if (raw && (id === "video-edit" || id === "smart-edit")) {
           ctx.drawImage(raw, 0, 0, width, height);
-          sequence(fx, sheet, t, seconds, false, motion);
+          sequence(fx, sheet, t, seconds, false, gridSide, motion);
           feather(
             fx,
             width * film.x,
@@ -248,7 +252,8 @@ export async function renderToolFilm(
             sheet,
             id === "extend" ? t - original : t - start,
             id === "extend" ? film.seconds : end - start,
-            id !== "reframe",
+            id !== "reframe" && gridSide === 2,
+            gridSide,
             motion,
           );
           if (raw && id === "reframe")
