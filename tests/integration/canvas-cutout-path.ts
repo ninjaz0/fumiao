@@ -90,6 +90,8 @@ export async function verifyCanvasCutout(
     .click({ position: { x: 25, y: 25 } });
   const read = async (): Promise<Project> =>
     (await request.get("/api/canvases/" + p.id, { headers })).json();
+  // Closed without reopening first, then closed and reopened as 图层分离.
+  await closePendingCutout(page, read, false);
   await closePendingCutout(page, read);
   const edit = page.getByRole("dialog", { name: "图层分离" }),
     mask = edit.getByLabel("主体选区"),
@@ -148,7 +150,7 @@ export async function verifyCanvasCutout(
   await verifyBasicUpscalePixelLimit(page, origin, workspace);
 }
 
-async function closePendingCutout(page: Page, read: () => Promise<Project>) {
+async function closePendingCutout(page: Page, read: () => Promise<Project>, reopen = true) {
   await page.getByRole("button", { name: "抠图", exact: true }).click();
   const cutout = page.getByRole("dialog", { name: "抠图", exact: true });
   await cutout.getByRole("button", { name: "补选", exact: true }).click();
@@ -165,13 +167,33 @@ async function closePendingCutout(page: Page, read: () => Promise<Project>) {
     assert.equal(response.status(), 200);
     accepted = true;
     await hold;
-    await route.fulfill({ response });
+    // A closed editor may already have aborted the request.
+    await route.fulfill({ response }).catch(() => {});
     delivered = true;
   });
   try {
     await cutout.getByRole("button", { name: "保存透明图片" }).click();
     await expect.poll(() => accepted, { timeout: 15000 }).toBe(true);
+    const before = reopen ? null : await read();
     await cutout.getByRole("button", { name: "关闭", exact: true }).click();
+    if (before) {
+      // Closed and not reopened: the accepted upload's receipt lands while the dialog
+      // is still fading out, and must leave the canvas as it was.
+      release();
+      await expect.poll(() => delivered).toBe(true);
+      await expect(cutout).toHaveCount(0);
+      await page.evaluate(() => new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }));
+      // A late write shows on the canvas first, then reaches the server once the save settles.
+      await expect(page.locator(".react-flow__node")).toHaveCount(before.document.nodes.length);
+      await expect(page.locator(".canvas-header")).toContainText("已保存");
+      const after = await read();
+      assert.equal(after.document.nodes.length, before.document.nodes.length);
+      assert.equal(after.revision, before.revision);
+      console.log("PASS a cutout closed during its upload writes nothing when the receipt lands");
+      return;
+    }
     await page.getByRole("button", { name: "图层分离", exact: true }).click();
     release();
     await expect.poll(() => delivered).toBe(true);
