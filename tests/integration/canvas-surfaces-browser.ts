@@ -157,6 +157,9 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     ["list", 1440, 900],
   ] as const) {
     await page.evaluate((value) => localStorage.setItem("fm-canvas-view-mode", value), mode);
+    if (width === 320) await page.evaluate(id => {
+      localStorage.setItem("fm-canvas-view-" + id, JSON.stringify({ x: -8000, y: -5000, zoom: 1 }));
+    }, created.id);
     await page.setViewportSize({ width, height });
     await page.reload();
     await expect(nav.getByRole("tab")).toHaveText(["画布", "文档"]);
@@ -167,6 +170,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     }), `搜索按钮被其他工具遮挡 · ${width}px`);
     await expect(page.locator(".fm-view-switch, .fm-docked-storyboard, .fm-director-desk")).toHaveCount(0);
+    await expect(shot).toBeInViewport({ ratio: 0.1 });
     await shot.click();
     await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
     await expect(page.getByRole("button", { name: /镜头列表|在导演台查看/ })).toHaveCount(0);

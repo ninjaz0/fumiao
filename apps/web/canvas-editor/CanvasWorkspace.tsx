@@ -185,7 +185,7 @@ import {
   scriptSourceJump,
   storyboardChildTitle,
 } from "./script-fusion";
-import { boundsOf, cloneSelection, collapsedStackOwners, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
+import { boundsOf, cloneSelection, collapsedStackOwners, keepCanvasInView, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { NodeSearch } from "./NodeSearch";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { DirectAudio, DirectVideo } from "../app/media-playback";
@@ -1593,19 +1593,23 @@ export function CanvasWorkspace({
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
+  const previousScreenWidth = useRef(windowSize.w);
   useEffect(() => {
-    if (innerWidth <= 760) {
-      const n = doc.ref.current.document.nodes.find(
-        (n) => n.id === selected[0],
-      );
-      if (n) {
-        const z = Math.max(0.25, Math.min(1, (innerWidth - 112) / n.width));
-        void flow.setViewport({
-          zoom: z,
-          x: innerWidth * 0.55 - (n.x + n.width / 2) * z,
-          y: innerHeight * 0.3 - (n.y + n.height / 2) * z,
-        });
-      }
+    const resized = previousScreenWidth.current !== windowSize.w;
+    previousScreenWidth.current = windowSize.w;
+    const nodes = doc.ref.current.document.nodes;
+    const node = innerWidth <= 760 && nodes.find(item => item.id === selected[0]);
+    if (node) {
+      const zoom = Math.max(0.25, Math.min(1, (innerWidth - 112) / node.width));
+      void flow.setViewport({
+        zoom,
+        x: innerWidth * 0.55 - (node.x + node.width / 2) * zoom,
+        y: innerHeight * 0.3 - (node.y + node.height / 2) * zoom,
+      });
+    } else if (resized) {
+      const current = flow.getViewport();
+      const next = keepCanvasInView(nodes, current, innerWidth, innerHeight);
+      if (next !== current) void flow.setViewport(next);
     }
   }, [windowSize.w]);
   const edit = useCallback(
@@ -4558,16 +4562,18 @@ export function CanvasWorkspace({
   );
   const panelHeight = single?.type === "text" ? textPanelHeight : mediaPanelHeight;
   const defaultViewport = useMemo(() => {
+    let view = { x: 200, y: 140, zoom: 1 };
     try {
-      return (
-        JSON.parse(
-          localStorage.getItem("fm-canvas-view-" + project.id) || "null",
-        ) || { x: 200, y: 140, zoom: 1 }
-      );
-    } catch {
-      return { x: 200, y: 140, zoom: 1 };
-    }
-  }, [project.id]);
+      const saved = JSON.parse(localStorage.getItem("fm-canvas-view-" + project.id) || "null");
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) &&
+          Number.isFinite(saved.zoom) && saved.zoom >= 0.15 && saved.zoom <= 2.5) {
+        view = { x: saved.x, y: saved.y, zoom: saved.zoom };
+        // The user may have panned to open space to continue working there.
+        if (saved.screenWidth === innerWidth && saved.screenHeight === innerHeight) return view;
+      }
+    } catch {}
+    return keepCanvasInView(doc.ref.current.document.nodes, view, innerWidth, innerHeight);
+  }, [project.id, doc.ref]);
   const isValidConnection = useCallback(
     (c: FlowEdge | Connection) =>
       !connectionError(
@@ -4591,7 +4597,7 @@ export function CanvasWorkspace({
       try {
         localStorage.setItem(
           "fm-canvas-view-" + project.id,
-          JSON.stringify(vp),
+          JSON.stringify({ ...vp, screenWidth: innerWidth, screenHeight: innerHeight }),
         );
       } catch {}
       if (moveResumeTimerRef.current !== null) {
