@@ -163,6 +163,15 @@ test(
     </div>
   </div>
   <div id="popover" class="popover" style="width:200px;height:120px"></div>
+  <div id="posters">${["loading", "loaded", "failed"].map((state) => `
+    <article class="asset-card"><button class="asset-preview" data-state="${state}">
+      <span class="asset-video-cover" data-poster="${state}">
+        <span class="placeholder-media" aria-hidden="true"></span>
+        ${state === "failed" ? "" : '<img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" />'}
+      </span>
+      <span class="asset-duration">00:04</span>
+    </button></article>`).join("")}
+  </div>
   <script>
     const shell = document.querySelector(".shell");
     const side = document.querySelector(".side");
@@ -200,6 +209,26 @@ test(
       const page = await context.newPage();
       await page.goto(`http://127.0.0.1:${port}/`);
       const tokens = await readTokens(page);
+
+      // Video cards keep their placeholder mounted under the poster. Only a loaded
+      // poster puts the duration back in its white, shadowed overlay style; while
+      // loading or after a failure, studio.css keeps it muted and flat.
+      const posters = await page.evaluate(() =>
+        Object.fromEntries(
+          [...document.querySelectorAll<HTMLElement>("#posters .asset-preview")].map((card) => {
+            for (const animation of card.getAnimations({ subtree: true })) animation.finish();
+            const duration = getComputedStyle(card.querySelector(".asset-duration")!);
+            const icon = getComputedStyle(card.querySelector(".placeholder-media")!);
+            return [card.dataset.state, { color: duration.color, shadow: duration.textShadow !== "none", icon: icon.opacity }];
+          }),
+        ),
+      );
+      assert.deepEqual(posters.loaded, { color: "rgb(255, 255, 255)", shadow: true, icon: "0" });
+      for (const state of ["loading", "failed"]) {
+        assert.notEqual(posters[state].color, "rgb(255, 255, 255)", `${state} poster keeps the muted duration`);
+        assert.equal(posters[state].shadow, false);
+        assert.equal(posters[state].icon, "1");
+      }
       assert.ok(
         tokens.sheetExit < tokens.layout && tokens.exit < tokens.enter,
         "Collapsing and label exits must be quicker than their entrances",
