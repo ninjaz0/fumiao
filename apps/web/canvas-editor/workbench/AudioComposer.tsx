@@ -4,7 +4,8 @@ import { normalizeForm, type Value } from "@fumiao/plugin-sdk/model-form";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { promptLimit, quoteLegacyModel } from "../../studio/state";
 import type { CanvasNode, Job, Studio } from "../types";
-import { api, ApiError } from "../api";
+import { ApiError } from "../../workspace-api";
+import { api } from "../api";
 
 type AudioRun = {
   uid: string;

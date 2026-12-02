@@ -1,3 +1,5 @@
+import { ApiError } from "../../workspace-api";
+import { chatRequest } from "./api";
 import {createPortal} from "react-dom";
 import {canvasActions} from "@fumiao/web-compat/canvas-assistant.js";
 import {CanvasVideoAction} from "./CanvasVideoAction";
@@ -21,11 +23,6 @@ type Config={default_model?:string;models:Record<string,{label:string;provider:s
 export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
 export type ApplyOptions={automatic?:boolean;expectedRevision?:number;expectedText?:string;targetNode?:string;targetProject?:string;uid?:string};
 type Props={draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;stage?:boolean;stageHeader?:HTMLElement|null;composerLeading?:React.ReactNode;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(firstRevision:number,lastRevision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:()=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
-class ApiError extends Error {constructor(public status:number,message:string){super(message)}}
-export async function chatRequest<T=any>(workspace:number,path:string,body?:unknown,method?:string):Promise<T>{
- const r=await fetch(path,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',headers:{'Content-Type':'application/json','X-Workspace-Id':String(workspace)},body:body===undefined?undefined:JSON.stringify(body)});
- const data=await r.json();if(!r.ok)throw new ApiError(r.status,typeof data.detail==='string'?data.detail:'操作未完成，请重试');return data;
-}
 function Markdown({text}:{text:string}){
  const html=useMemo(()=>DOMPurify.sanitize(marked.parse(text,{async:false,gfm:true,breaks:true}) as string,{ALLOWED_TAGS:['p','br','strong','em','del','ul','ol','li','blockquote','pre','code','h1','h2','h3','h4','hr','a','table','thead','tbody','tr','th','td'],ALLOWED_ATTR:['href','title'],ALLOW_DATA_ATTR:false,ALLOWED_URI_REGEXP:/^(?:https?:|mailto:)/i}),[text]);
  return <div className="fm-chat-prose" dangerouslySetInnerHTML={{__html:html}} onClick={e=>{const a=(e.target as HTMLElement).closest('a');if(a){e.preventDefault();if(/^https?:|^mailto:/i.test(a.href))window.open(a.href,'_blank','noopener,noreferrer')}}}/>;

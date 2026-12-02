@@ -1,4 +1,4 @@
-import { workspaceURL as canvasURL } from "../canvas/api";
+import { canvasRequest, workspaceURL as canvasURL } from "../workspace-api";
 
 let workspaceId: string | null = null;
 export function initializeWorkspace() {
@@ -37,32 +37,8 @@ export function canvasBatchUid(key: string) {
   } catch {}
   return uid;
 }
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-  ) {
-    super(message);
-  }
-}
-export async function api<T = any>(
-  path: string,
-  body?: unknown,
-  method = body === undefined ? "GET" : "POST",
-): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(workspaceId ? {"X-Workspace-Id": workspaceId} : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const value = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new ApiError(
-      typeof value.detail === "string" ? value.detail : "请求未完成，请重试",
-      response.status,
-    );
-  return value;
+export function api<T = any>(path: string, body?: unknown, method?: string) {
+  return canvasRequest<T>(workspaceId, path, body, method);
 }
 export function upload(
   file: File,

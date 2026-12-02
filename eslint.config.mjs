@@ -94,6 +94,7 @@ export default tseslint.config(
   ...workspaces.map((path) => ({
     files: [`${path}/**/*.{ts,tsx,mjs}`],
     settings: {
+      "import-x/extensions": [".ts", ".tsx", ".js", ".mjs"],
       "import-x/resolver-next": [createNodeResolver({
         extensions: [".ts", ".tsx", ".js", ".mjs", ".json"],
         extensionAlias: { ".js": [".js", ".ts", ".tsx"] },
@@ -102,6 +103,7 @@ export default tseslint.config(
     rules: {
       "import-x/no-extraneous-dependencies": ["error", { packageDir: [join(root, path)] }],
       "import-x/no-relative-packages": "error",
+      "import-x/no-cycle": ["error", { ignoreExternal: true }],
     },
   })),
   // Tests reach into applications, which export nothing. Their mock HTTP

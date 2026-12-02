@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { canvasLoginPath } from "../auth/return-path";
-import { api, ApiError, type Studio } from "./api";
-import ProjectList from "./ProjectList";
+import { canvasRequest as api, ApiError } from "../workspace-api";
+import ProjectList, { type Studio } from "./ProjectList";
 import "./dialog.css";
 import "./project-list.css";
 

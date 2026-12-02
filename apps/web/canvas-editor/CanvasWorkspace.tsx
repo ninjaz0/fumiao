@@ -110,7 +110,8 @@ import {
   BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { api, upload, uploadH3, downloadJSON, ApiError, workspaceURL, type CanvasExportFormat } from "./api";
+import { ApiError } from "../workspace-api";
+import { api, upload, uploadH3, downloadJSON, workspaceURL, type CanvasExportFormat } from "./api";
 import {
   directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio,
 } from "./canvas-audio";
@@ -150,7 +151,8 @@ import {
   type Params,
   type PrecheckStage,
 } from "./types";
-import {ChatWorkspace, chatRequest} from "./chat/ChatWorkspace";
+import { chatRequest } from "./chat/api";
+import {ChatWorkspace} from "./chat/ChatWorkspace";
 import { chatSettingsPath } from "./chat/guidance";
 import { VideoVersions } from "./VideoVersions";
 import { cameraMotion } from "../app/motion";

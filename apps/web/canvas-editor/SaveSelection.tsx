@@ -1,6 +1,7 @@
 import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "./api";
+import { ApiError } from "../workspace-api";
+import { api } from "./api";
 import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
 import { boundsOf, type cloneSelection } from "./selection";
 import type { Project } from "./types";

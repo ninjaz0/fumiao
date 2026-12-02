@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
-import { api, ApiError } from "./api";
+import { ApiError } from "../workspace-api";
+import { api } from "./api";
 import { draftEquals } from "./performance";
 import { canvasResolution, type Doc, type Draft, type Project } from "./types";
 const clone = <T>(v: T): T => structuredClone(v);
