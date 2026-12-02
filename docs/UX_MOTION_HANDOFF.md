@@ -1,0 +1,145 @@
+# 弗淼 Studio 体验与动效优化交接
+
+2026-12-02（UTC）核对。**接手代码请从本机分支 `aninjaz/polish-ux-and-motion` 的 `0f8998f6` 开始。** 4 个功能提交都在本机，功能工作区干净。当前停在浏览器验收前，首个已复现的问题是桌面侧栏收起时长与集成测试不符。
+
+## 接手入口
+
+| 项目 | 位置或状态 |
+| --- | --- |
+| 功能代码 | [原功能 worktree][worktree]，完整 HEAD 为 `0f8998f69bdfc8874f028b550479868b24ebf936` |
+| 本文 | [交接文档目录][handoff-dir]，分支 `aninjaz/document-project-handoff`。同一仓库的其他 worktree 可执行 `git show aninjaz/document-project-handoff:docs/UX_MOTION_HANDOFF.md` 读取 |
+| 分支关系 | 共同基点为 `7dff1af13b1ab8fa50c8ed0a10c519079ec7210d`（#238）。远端 `main` 为 `b59172ab674cd0785ec968dfb5bfde6bfd007470`。以共同基点计，主干独有 26 个提交，功能分支独有 4 个。原线程停工摘要写了 5 个，已用 Git 日志和 reflog 校正 |
+| 发布进度 | 远端尚无同名功能分支。GPT 审查、固定实例验收、PR、合并和生产发布均待完成 |
+| 本机隔离预览 | [打开本任务的 Studio][preview]。项目名 `fumiao-wt-b05801cfaf40`。交接时 Web、API、PostgreSQL、Redis 均为 healthy，Worker 为 Up |
+| 登录与素材 | 合成管理员 `admin`，口令文件位于 `/Users/oliverwu/.local/state/fumiao/fumiao-wt-b05801cfaf40/admin-password`。可上传的[测试素材目录][fixtures]有 4 张不同尺寸的 PNG、`sample-clip.mp4` 和 `sample-tone.mp3` |
+
+在原功能 worktree 执行下面这组命令即可重现交接时的第一处失败。隔离实例若已关闭，在同一目录执行 `python3 scripts/worktree.py up`，使用脚本重新打印的地址。新分配的 worktree 如果从 `main` 起步，先从上述本地分支接续 4 个提交。Docker 脚本会为新路径分配另一套环境。
+
+```sh
+cd /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69
+export PATH="$HOME/.local/share/fumiao-tools/node-v24.22.3-darwin-arm64/bin:$PATH"
+git status --short --branch
+git log --reverse --oneline 7dff1af1..HEAD
+python3 scripts/worktree.py status
+pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
+```
+
+## 已完成的实现
+
+原任务要求系统替用户完成能判断的步骤，只呈现当下有用的信息。同一操作在各处应一致，按下有反馈、可撤回，危险操作有保护，后台更新也不能打断正在做的事。动效按出现、消失、位移、尺寸、内容替换、按压、加载和出错等状态检查，要求可打断、拖拽跟手，并在长列表、窄屏、宽屏、深浅色及减少动态效果设置下亲测。Gemini 已完成两份只读顾问报告，分别列出 28 项 UX 发现和 38 项动效发现。原 agent 估计已处理约 25 个 UX 问题，逐项验收仍待完成。完整需求和两份报告见 [项目体验与动效全面优化](t3-thread://v2/e4bc23d8-69a4-4323-8daa-25a1012e5a2d/6b0ba932-d7a2-4fcb-81e3-127364477a2f)、[Gemini UX 顾问：复杂留给系统](t3-thread://v2/e4bc23d8-69a4-4323-8daa-25a1012e5a2d/thread:delegated-task:command%3Amcp%3A27842aad-3c0a-44e0-941a-06d47ed5833a%3Adelegate-task%3Ab55b9116-eba1-4ffe-95aa-8e6d5e50e649)、[Gemini 动效顾问：按状态变化审查](t3-thread://v2/e4bc23d8-69a4-4323-8daa-25a1012e5a2d/thread:delegated-task:command%3Amcp%3A27842aad-3c0a-44e0-941a-06d47ed5833a%3Adelegate-task%3A0e72941b-48a8-48ff-ac2b-8d14918b342f)。
+
+相对共同基点，4 个提交合计改动 58 个文件，49 个在 `apps/web`，9 个在 `tests/integration`。用 `git diff --name-status 7dff1af1..0f8998f6` 可列出完整文件清单。
+
+| 提交 | 已落入代码的行为 | 主要文件 |
+| --- | --- | --- |
+| `895e7df7` | 为跨文档导航和媒体加载加入淡入效果，统一弹窗、抽屉与提示的进退场节奏。确认框左侧「取消」、右侧写明操作，危险操作的初始焦点留在「取消」。画布端口、堆叠按钮和裁剪手柄用独立的 `translate` 定位，按下时保留位置。首次加载失败后的后台重试保留错误界面。 | [motion.css][motion]、[motion.ts][motion-ts]、[dialog-motion.ts][dialog]、[presence.ts][presence]、[AssetMedia.tsx][media]、[Studio.tsx][studio] |
+| `368a4175` | 剧本同步允许已出片视频保留为独立节点。吊销 API 令牌、停用兑换码、人工退款增加确认。编辑预算时回填已有策略。整理队列文案、空状态、画布菜单与保存失败后的重试入口。 | [ScriptSyncModal.tsx][sync]、[ScriptWorkspace.tsx][script]、[AssetDialog.tsx][asset-dialog]、[SettingsApiTokens.tsx][tokens]、[SettingsRedeem.tsx][redeem]、[SettingsBudgets.tsx][budgets]、[SettingsObservability.tsx][observability] |
+| `51154edd` | 批量预检可处理未勾选阶段、积分不足、画布版本变化和提交中关闭。音频节点默认选择可用配音模型，裁剪与变速有取消入口。导演台首次切动态预演自动同步。录制及时间线导出显示进度并可停止。 | [PrecheckCostModal.tsx][precheck]、[AudioComposer.tsx][audio]、[AudioEditControls.tsx][audio-controls]、[DirectorEditor.tsx][director]、[CompositionEditor.tsx][composition] |
+| `0f8998f6` | 画布与文档切换加入滑动选中态和淡入，补齐选区工具栏、编辑器菜单、素材多选及批量操作栏的状态过渡。面板宽度更新按帧合并并处理指针取消。音频和图片详情清理了无效的规格文案。 | [CanvasWorkspace.tsx][canvas]、[script-workspace.css][script-css]、[canvas-overrides.css][canvas-css]、[PanelWidthHandle.tsx][resize]、[studio-polish.css][polish] |
+
+### 实现约束与已做的取舍
+
+- 功能分支实际采用反馈 120ms、进入 180ms、退出 110ms、布局 240ms、抽屉进入 280ms、抽屉退出 200ms。减少动态效果时将这些时长归零，加载图标仍慢速转动。跨文档淡变仍有显式 200ms，画布相机步进和滑行分别为 160ms 和 240ms。继续统一时以源码值为准。[CSS 动效定义][motion]、[相机动效][motion-ts]
+- 生产基线样式有字节及哈希契约，且可能晚于应用样式加载。调整侧栏、手机遮罩及菜单时，在应用样式中覆盖，并用浏览器计算样式检查最终生效的规则。[基线清单][manifest]、[样式加载入口][layout]、[桌面样式][polish]、[手机样式][mobile-css]
+- 画布助手外窗已处理打开焦点、退场、拖动和缩放。拖动中直接更新外窗位置，结束时再写入 React 状态。聊天内容区仍有单独的待办，见下表。[FloatingCanvasAgent.tsx][floating]
+- 顾问关于导演台 WASD 抢占工具快捷键的意见已核对。界面说明使用 WASD 走位、Q/E 升降、0–3 切工具，上轮保留了这套映射。[导演视角帮助][director-help]
+
+## 验证到哪一步
+
+| 项目 | 结果与证据 |
+| --- | --- |
+| 当前 HEAD 的类型与局部 lint | 本次在 `0f8998f6` 复跑 `pnpm typecheck:web`，通过。对 `7dff1af1..HEAD` 改动的全部 45 个 TS/TSX 文件执行 `pnpm exec eslint`，通过。 |
+| 侧栏回归 | 本次连续两次执行入口中的单测均失败。第 155 行期望桌面收起时长以 `0.19s` 开头，实测为 `0.2s, 0.2s, 0.2s, 0.2s`。当前 CSS 使用 200ms 的 `--motion-sheet-exit`。优先确认收起手感和预期时长，再同步实现与断言。[失败断言][sidebar-fail]、[侧栏规则][rail-css] |
+| 同一用例的后续断言 | 执行在第 155 行停止。对照后续断言，旧测试还要求标签退出 90ms、手机遮罩的 `left` 随抽屉移动。当前实现采用 110ms 标签退出和全屏遮罩淡变。修复时保留弹层跟随锚点、抽屉内能点击、点击遮罩能关闭、减少动态效果立即生效等行为检查。[测试用例][sidebar-test]、[手机遮罩实现][backdrop] |
+| 已有浏览器证据 | 上一位 agent 在 1280×800 的本机 Studio 登录、进入画布并抽查过计算样式。曾观测到桌面侧栏展开 240ms，工作区菜单进入约 180ms、退出约 110ms，随后隐藏。最后一版的完整用户路径、手机和主题矩阵、长列表帧耗时仍待实测。 |
+| 完整验证 | `pnpm lint`、`pnpm test`、`pnpm build`、完整 `pnpm test:studio` 均待执行。提交中调整过「AI 工具」「同步并查看画布」「立即重试」「局部重拍」等文案，相关定位断言需在最终版本运行。[启动重试][retry-test]、[手机布局][mobile-test]、[剧本与画布同步][sync-test]、[画布工具][canvas-test] |
+
+本地 `main` 已包含 #239 的架构整理。以交接时的两个提交运行 `git merge-tree --write-tree --name-only --messages main HEAD` 成功，9 个双方均改过的文件可自动合并。实际集成时先刷新 `origin/main`，重点复测 `CanvasWorkspace.tsx` 的任务状态、`ScriptWorkspace.tsx` 的草稿恢复与版本冲突，以及助手和音频请求。主干已把相关状态分别移入 [canvas-runs.ts][runs-main] 和 [script-drafts.ts][drafts-main]。
+
+## 剩余开发与验收
+
+| 待办 | 入口与验收动作 |
+| --- | --- |
+| 聊天面板内部动效 | 连续开合窄屏对话历史，检查侧栏和遮罩同时收尾。再触发「查看最新回复」、提示、错误与重连，检查提示消失及再次出现时的反馈和焦点。[ChatWorkspace.tsx][chat]、[现有动效规则][motion] |
+| 手机工作区箭头 | 顶栏按钮已有 `aria-expanded`，可据此同步箭头方向。快速开关、点击菜单外关闭、开启减少动态效果时，箭头都应与菜单状态一致。[MobileChrome.tsx][mobile-top]、[studio-mobile.css][mobile-css] |
+| 对话模型能力标识 | 在画布助手的模型列表中让人能在选择前区分「可编辑画布」和「仅对话」。已有 `canvas_tools` 能力信息和选中后的提示，应复用同一判断并保留键盘选择。[ModelSelect.tsx][model]、[ChatWorkspace.tsx][chat] |
+| 资产管理器筛选文案 | 「清空全部」只重置类型与颜色，可改为「清除筛选」。实测清除前后节点和素材数量，避免让人误以为会删除内容。[AssetManager.tsx][manager] |
+| 长素材列表性能 | 桌面侧栏仍动画修改 `width/min-width`，关联面板使用 `left`。用同一批合成素材重复展开、收起和中途反向，记录素材数、视口、刷新率、帧耗时和 Layout，保留 Performance 录制。再拖动画布面板与助手，检查指针释放后位置和聊天滚动状态。是否更换实现由实测决定。[桌面侧栏][rail-css]、[面板拖动][resize]、[助手拖动][floating] |
+| 上轮暂缓的两项 | 文档查找目前仅显示匹配数。命中高亮与前后跳转、时间线编辑器的撤销，是上轮留待确定范围的两项较大改动。[文档查找][find]、[时间线编辑器][composition] |
+
+顾问原始逐项笔记在 [本机临时记录][notes]。勾选状态停留在审查初期，实际进度以提交和复测结果为准。安装及启动记录见 [依赖安装日志][install-log]、[隔离环境启动日志][up-log]。`/tmp` 下的文件可能被系统清理。
+
+### 建议的实走顺序
+
+1. 从匿名首页走一次登录，再从隔离实例的 `/studio` 走创作 → 素材库 → 筛选／多选 → 素材详情。覆盖空库和有素材两种状态，反复开合侧栏和工作区菜单。至少走一次手机宽度（如 375×667）、一次宽屏（如 1280×800），切换深浅色和系统的减少动态效果。
+2. 从 Studio 进入画布，按住连线端口、堆叠按钮、视频裁剪手柄，观察定位。切换「画布／文档」，编辑后用「同步并查看画布」。用已有成片的镜头验证留空绑定后原视频仍保留。批量预检分别走零阶段、余额不足、版本过期与提交中重复点击。
+3. 用合成账号和素材验证危险操作的取消、焦点返回及忙碌保护。打开助手直接输入，再拖动、缩放。在导演台录制和时间线导出中途点击停止，检查画布内容和进度反馈。需要模型时使用模拟提供方。
+4. 在最终候选提交执行下列检查。本机 Node 为 24.22.3、pnpm 为 10.32.1，FFmpeg 已在 PATH 中。新 worktree 先执行 `pnpm install --frozen-lockfile`。Studio 套件会自建临时 PG/Redis。
+
+   ```sh
+   export PG_BINDIR="$HOME/.local/share/fumiao-tools/postgres-18.7/bin"
+   export REDIS_SERVER="$HOME/.local/share/fumiao-tools/redis-8.10.3/bin/redis-server"
+   pnpm lint
+   pnpm typecheck:web
+   pnpm test
+   pnpm build
+   pnpm exec playwright install chromium
+   pnpm test:studio
+   ```
+
+5. 将最终 diff、实走路径、性能录制和检查结果交 GPT 审查，修复后复测。按项目流程用干净的候选 SHA 更新 [固定验收实例][acceptance]，负责人验收后提 PR，等 GitHub Actions 的 `verify` 通过再合并。原目标包含上线，生产发布由负责人单独批准。上轮提到仅更新 Web 的历史先例，实际发布范围按最终差异确定。[开发与验收约定][agents]、[运维手册][ops]
+6. 隔离环境由上一轮保留，供接手继续验证。验证结束后在原功能 worktree 执行 `python3 scripts/worktree.py down`，再用 `python3 scripts/worktree.py status` 确认该项目容器列表为空。固定验收实例按负责人验收节奏保留。
+
+[worktree]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69
+[motion]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/motion.css
+[motion-ts]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/motion.ts
+[dialog]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/dialog-motion.ts
+[presence]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/presence.ts
+[media]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/AssetMedia.tsx
+[studio]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/Studio.tsx
+[sync]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/ScriptSyncModal.tsx
+[script]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/ScriptWorkspace.tsx
+[asset-dialog]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/AssetDialog.tsx
+[tokens]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/SettingsApiTokens.tsx
+[redeem]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/SettingsRedeem.tsx
+[budgets]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/SettingsBudgets.tsx
+[observability]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/SettingsObservability.tsx
+[precheck]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/PrecheckCostModal.tsx
+[audio]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/AudioComposer.tsx
+[audio-controls]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/AudioEditControls.tsx
+[director]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/DirectorEditor.tsx
+[composition]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/CompositionEditor.tsx
+[canvas]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/CanvasWorkspace.tsx
+[script-css]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/script-workspace.css
+[canvas-css]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/canvas-overrides.css
+[resize]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/PanelWidthHandle.tsx
+[polish]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/studio-polish.css
+[manifest]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/baseline/production/manifest.json
+[layout]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/layout.tsx
+[mobile-css]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/studio-mobile.css
+[floating]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/FloatingCanvasAgent.tsx
+[director-help]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/DirectorEditor.tsx:1888
+[sidebar-fail]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/tests/integration/sidebar-motion-browser.ts:155
+[rail-css]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/studio-polish.css:352
+[sidebar-test]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/tests/integration/sidebar-motion-browser.ts
+[backdrop]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/studio-mobile.css:71
+[retry-test]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/tests/integration/studio-bootstrap-retry.test.ts
+[mobile-test]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/tests/integration/mobile-layout-browser.ts
+[sync-test]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/tests/integration/script-workspace-fusion-browser.ts
+[canvas-test]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/tests/integration/canvas-surfaces-browser.ts
+[chat]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/chat/ChatWorkspace.tsx
+[mobile-top]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/studio/MobileChrome.tsx
+[model]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/chat/ModelSelect.tsx
+[manager]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/AssetManager.tsx
+[find]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/ScriptWorkspace.tsx:3537
+[handoff-dir]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-845f4282-443e1badf5fe6e99/docs
+[preview]: http://fumiao-wt-b05801cfaf40.localhost:53963/studio
+[acceptance]: http://localhost:3000/studio
+[fixtures]: /tmp/fumiao-polish-media
+[notes]: /tmp/fumiao-polish/notes.md
+[install-log]: /tmp/fumiao-polish-install.log
+[up-log]: /tmp/fumiao-polish-up.log
+[runs-main]: /Users/oliverwu/.t3/projects/fumiao/apps/web/canvas-editor/canvas-runs.ts
+[drafts-main]: /Users/oliverwu/.t3/projects/fumiao/apps/web/canvas-editor/script-drafts.ts
+[agents]: /Users/oliverwu/.t3/projects/fumiao/AGENTS.md
+[ops]: /Users/oliverwu/.t3/projects/fumiao/docs/OPERATIONS.md
