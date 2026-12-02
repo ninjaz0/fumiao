@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
 import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { normalizeMediaMime } from "@fumiao/plugin-sdk/media-filename.js";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -108,19 +109,38 @@ export async function ensureFastStartMp4<T extends Uint8Array>(
   }
 }
 
+export function isReferenceSize(size: Partial<CanvasImageSize> | null | undefined): size is CanvasImageSize {
+  return typeof size?.width === "number" && typeof size.height === "number" &&
+    Number.isInteger(size.width) && Number.isInteger(size.height) &&
+    size.width > 0 && size.height > 0 && size.width * size.height <= referenceImagePixelLimit;
+}
+
+export async function sourceImageSize(bytes: Uint8Array) {
+  const {autoOrient} = await sharp(bytes,{limitInputPixels:referenceImagePixelLimit}).metadata();
+  return autoOrient;
+}
+
 /** Size an accepted canvas rendition after provider validation, before private storage and settlement. */
 export async function fitCanvasImage(
   bytes: Buffer,
   metadata: Record<string, any> & { mime: string },
   size: CanvasImageSize,
+  sourceLayout = false,
 ) {
-  requireValue(validCanvasImageSize(size), 422, "图片输出尺寸无效");
+  requireValue(sourceLayout ? isReferenceSize(size) : validCanvasImageSize(size), 422, "图片输出尺寸无效");
   const output = await sharp(bytes, { limitInputPixels: 64_000_000 })
     .autoOrient()
-    .resize(size.width, size.height, { fit: "cover", position: sharp.strategy.attention })
+    .resize(size.width, size.height, { fit: sourceLayout ? "fill" : "cover", position: sharp.strategy.attention })
     .png()
     .toBuffer();
   return { bytes: output, metadata: { ...metadata, ...size, mime: "image/png" } };
+}
+
+export async function chatImagePreview(bytes: Buffer) {
+  const preview = await sharp(bytes, { limitInputPixels: 64_000_000 }).autoOrient()
+    .resize({width:768,height:768,fit:"inside",withoutEnlargement:true})
+    .flatten({background:"#fff"}).jpeg({quality:78}).toBuffer();
+  return "data:image/jpeg;base64," + preview.toString("base64");
 }
 
 export async function inspectMedia(

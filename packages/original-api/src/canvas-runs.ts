@@ -790,6 +790,7 @@ export class OriginalCanvasRuns {
           continue;
         }
         bindings ??= await CanvasSubmissionModels.read(sql, {
+          ...(p.body?.creativeTool?.id === "avatar" && nid === "tool-speaker" && {strict:false}),
           workspaceId: String(p.workspace_id),
           vault: this.p.vault,
           registry: this.p.registry,

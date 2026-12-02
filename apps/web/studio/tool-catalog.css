@@ -104,3 +104,313 @@
     padding: 28px var(--mobile-gutter) 36px;
   }
 }
+
+.creative-groups,
+.creative-pick,
+.creative-row,
+.creative-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.creative-groups {
+  margin: 0 0 32px;
+}
+.creative-groups button,
+.creative-back,
+.creative-pick button,
+.creative-library button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+.creative-groups button[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--surface);
+  border-color: var(--text);
+}
+.creative-group + .creative-group {
+  margin-top: 32px;
+}
+.creative-group h2 {
+  font-size: 19px;
+  margin: 0 0 14px;
+}
+.creative-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr));
+  gap: 14px;
+}
+.creative-grid .tool-card {
+  max-width: none;
+  cursor: pointer;
+}
+.creative-grid .tool-card-info {
+  width: 100%;
+  box-sizing: border-box;
+}
+.creative-grid .tool-card-info > svg {
+  flex-shrink: 0;
+  color: var(--secondary);
+}
+.creative-grid .tool-card-cover {
+  aspect-ratio: 2.8;
+  object-fit: cover;
+}
+.cover-upscale {
+  object-position: 75% 40%;
+  object-fit: cover;
+  filter: contrast(1.14);
+}
+.creative-launch {
+  max-width: 880px;
+}
+.creative-back,
+.creative-primary,
+.creative-pick button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.creative-back {
+  margin-bottom: 20px;
+}
+.creative-launch h1 {
+  margin-bottom: 8px;
+}
+.creative-summary,
+.creative-note,
+.creative-slot small,
+.creative-stage small {
+  color: var(--secondary);
+  line-height: 1.55;
+}
+.creative-launch form {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: clamp(16px, 3vw, 32px);
+  margin-top: 26px;
+}
+.creative-fields {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+  display: grid;
+  gap: 18px;
+}
+.creative-slot {
+  min-width: 0;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  margin: 0;
+}
+.creative-slot legend,
+.creative-fields label {
+  font-size: 14px;
+  font-weight: 550;
+}
+.creative-slot legend {
+  padding-inline: 5px;
+}
+.creative-fields label {
+  display: grid;
+  gap: 6px;
+}
+.creative-fields textarea,
+.creative-fields input:not([type="file"]),
+.creative-fields select {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+}
+.creative-fields textarea {
+  resize: vertical;
+}
+.creative-row > label {
+  flex: 1;
+  min-width: 120px;
+}
+.creative-library {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  gap: 8px;
+  max-height: 260px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.creative-library button {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  text-align: left;
+  min-width: 0;
+  padding: 5px;
+  font-size: 12px;
+}
+.creative-library img {
+  width: 100%;
+  height: 66px;
+  object-fit: cover;
+}
+.creative-library span,
+.creative-sources span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.creative-sources > div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+  background: var(--hover);
+  border-radius: 8px;
+  padding: 4px 8px 4px 4px;
+  margin-bottom: 6px;
+}
+.creative-sources img {
+  object-fit: cover;
+  width: 48px;
+  height: 44px;
+  border-radius: 5px;
+}
+.creative-sources span {
+  max-width: 190px;
+}
+.creative-sources button {
+  display: grid;
+  place-items: center;
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 7px;
+}
+.creative-primary {
+  margin-top: 20px;
+  background: var(--text);
+  color: var(--surface);
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  padding: 11px 18px;
+  cursor: pointer;
+}
+.creative-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.creative-stage {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.creative-frame {
+  display: inline-grid;
+  position: relative;
+  max-width: 100%;
+}
+.creative-frame > img,
+.creative-frame > video {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: 9px;
+}
+.creative-frame i {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #0a6fbd;
+  box-shadow: 0 0 0 1px #163949;
+  pointer-events: none;
+}
+.creative-launch [role="alert"] {
+  color: var(--danger, #af3030);
+}
+@media (max-width: 760px) {
+  .creative-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .creative-grid .tool-card-info {
+    padding: 10px;
+    gap: 6px;
+  }
+  .creative-grid .tool-card-icon,
+  .creative-grid .tool-card-info > svg {
+    display: none;
+  }
+  .creative-grid .tool-card-copy > span {
+    font-size: 12px;
+  }
+  .creative-groups {
+    margin-bottom: 20px;
+    gap: 6px;
+  }
+  .creative-groups button {
+    padding: 7px 11px;
+  }
+  .creative-launch .creative-row {
+    width: 100%;
+  }
+}
+.creative-integrations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.creative-integrations details {
+  border: 1px solid var(--line, #ddd);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.creative-integrations summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.creative-integrations summary::after {
+  content: "＋";
+  margin-left: auto;
+}
+.creative-integrations details[open] summary::after {
+  content: "−";
+}
+.creative-integrations p {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 12px 0;
+}
+.creative-integrations a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: underline;
+}
+.creative-integrations pre {
+  font-size: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+}

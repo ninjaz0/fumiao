@@ -7,6 +7,7 @@ import {
   ChatProbeError,
   ChatReplyError,
   configuredChatModels,
+  withChatImage,
 } from "@fumiao/plugin-sdk/chat.js";
 import { decodePythonJson } from "@fumiao/plugin-sdk/json.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
@@ -144,6 +145,7 @@ export async function sandboxChat(
     config: Config,
     signal: AbortSignal,
     input: Config = {},
+    image?: string,
   ) {
     signal.throwIfAborted();
     const p = connection(config, input.model as string | undefined);
@@ -196,11 +198,18 @@ export async function sandboxChat(
       );
       extraHeaders[hName] = hValue;
     }
+    let body = plan.body;
+    if (image) {
+      requireValue(kind === "stream" && p.id === "openai" && body?.model === input.model &&
+        ["https://api.openai.com/v1/responses","https://api.openai.com/v1/chat/completions"].includes(destination.href),
+        409, "视觉输入需要 OpenAI 官方对话线路");
+      body = withChatImage(body!, image, destination.pathname === "/v1/responses");
+    }
     return send(destination, {
       method: kind === "probe" ? "GET" : "POST",
       key: credential(config),
       ...(Object.keys(extraHeaders).length ? { extraHeaders } : {}),
-      body: plan.body,
+      body,
       signal,
       lookup: guardedLookup,
       connectMs: kind === "title" ? 5000 : 15000,
@@ -264,12 +273,12 @@ export async function sandboxChat(
     async submit() {
       return { state: "failed", error: "对话需要通过会话接口发送" };
     },
-    async *chatStream({ config, model, messages, tools, signal }) {
+    async *chatStream({ config, model, messages, tools, signal, image }) {
       const response = await open("stream", config, signal, {
         model,
         messages,
         ...(sandbox.tools && tools?.length ? { tools } : {}),
-      });
+      }, image);
       try {
         if (response.status !== 200)
           throw new ChatReplyError(
