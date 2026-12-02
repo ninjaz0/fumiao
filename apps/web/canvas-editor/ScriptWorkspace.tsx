@@ -54,16 +54,10 @@ import {
   X,
 } from "lucide-react";
 import { upload } from "./api";
-import {
-  scriptApi,
-  type ScriptDocKind,
-  type ScriptDocumentDetail,
-  type ScriptDocumentSummary,
-  type WorkspaceCanvasSummary,
-} from "./script-api";
+import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
+import { computeScriptDescendantsSignature, type ScriptDocKind, type ScriptDocumentDetail, type ScriptDocumentSummary } from "@fumiao/web-compat/script-documents.js";
 import {
   buildPersistedScriptDraftForSession,
-  computeScriptDescendantsSignature,
   extractScriptAnchorsMap,
   parseScriptBreakdown,
   reconcileLoadedScriptDraft,

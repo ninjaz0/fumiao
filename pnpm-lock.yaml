@@ -27,6 +27,9 @@ catalogs:
     '@nestjs/platform-express':
       specifier: ^11.1.0
       version: 11.2.10
+    '@noble/hashes':
+      specifier: 1.8.0
+      version: 1.8.0
     '@phenomen/libavif-wasm':
       specifier: 1.4.203
       version: 1.4.203
@@ -475,7 +478,11 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
-  packages/web-compat: {}
+  packages/web-compat:
+    dependencies:
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 1.8.0
 
   plugins/chat:
     dependencies:
@@ -501,7 +508,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
       '@noble/hashes':
-        specifier: 1.8.0
+        specifier: 'catalog:'
         version: 1.8.0
 
   plugins/images:

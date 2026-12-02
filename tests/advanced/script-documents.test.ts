@@ -1,13 +1,20 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chatCanvasContext } from "@fumiao/original-api/chat-canvas.js";
 import {
   OriginalScriptDocuments,
-  computeScriptDescendantsSignature as serverDescendantsSig,
 } from "@fumiao/original-api/script-documents.js";
 import { chatContext } from "@fumiao/platform/chat-context.js";
-import { computeScriptDescendantsSignature as clientDescendantsSig } from "../../apps/web/canvas-editor/script-fusion.js";
+import { computeScriptDescendantsSignature } from "@fumiao/web-compat/script-documents.js";
 import { canvasesFixture } from "../helpers/canvases.js";
+
+test("directory signatures retain sorted UTF-8 bytes and duplicate entries", () => {
+  const items = [{ id: "目录", revision: 18 }, { id: "B".repeat(80), revision: 2 }];
+  const input = "B".repeat(80) + ":2,目录:18,目录:18";
+  assert.equal(computeScriptDescendantsSignature([...items, items[0]]), createHash("sha256").update(input).digest("hex"));
+  assert.equal(computeScriptDescendantsSignature([]), createHash("sha256").digest("hex"));
+});
 
 test("Workspace script documents support CRUD, folder tree relocation, and suite templates", async () => {
   const f = await canvasesFixture();
@@ -619,13 +626,13 @@ test("Unicode case-insensitive search, cross-canvas node search/replace, and ser
       },
       ws,
     );
-    const sigWhenDialogOpened = clientDescendantsSig([
+    const sigWhenDialogOpened = computeScriptDescendantsSignature([
       { id: childA.id, revision: childA.revision },
     ]);
     assert.equal(
       sigWhenDialogOpened,
-      serverDescendantsSig([{ id: childA.id, revision: childA.revision }]),
-      "client and server descendant signatures must match bit-for-bit",
+      createHash("sha256").update(`${childA.id}:${childA.revision}`).digest("hex"),
+      "the stored signature must match the original SHA-256 wire format",
     );
 
     // Another tab deletes a(r1) and creates b(r1) inside the same directory (count=1, revisionSum=1 unchanged!)
@@ -657,7 +664,7 @@ test("Unicode case-insensitive search, cross-canvas node search/replace, and ser
     assert.equal(childBIntact.body_md, "确认期间新建的子剧本 B(r1)");
 
     // Refreshing confirmation signature with childB now deletes cleanly
-    const refreshedSig = clientDescendantsSig([
+    const refreshedSig = computeScriptDescendantsSignature([
       { id: childB.id, revision: childB.revision },
     ]);
     const deletedSwapDir = await scripts.remove(f.member, swapDir.id, true, ws, {

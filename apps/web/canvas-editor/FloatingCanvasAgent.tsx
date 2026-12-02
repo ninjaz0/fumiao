@@ -6,7 +6,8 @@ import {
   type ApplyOptions,
   type Message,
 } from "./chat/ChatWorkspace";
-import { scriptApi, type ScriptDocumentSummary } from "./script-api";
+import { scriptApi } from "./script-api";
+import type { ScriptDocumentSummary } from "@fumiao/web-compat/script-documents.js";
 import type { CanvasNode, Job } from "./types";
 
 type WindowRect = { left: number; top: number; width: number; height: number };

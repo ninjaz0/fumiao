@@ -28,7 +28,7 @@ export type Field = {
     | "dictionary"
     | "object"
     | "list";
-  values?: (string | number)[];
+  values?: readonly (string | number)[];
   fields?: Fields;
   item?: Field;
   extra?: boolean;

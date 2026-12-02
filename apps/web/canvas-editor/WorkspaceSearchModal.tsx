@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FileText, Layers, Replace, Search, X } from "lucide-react";
-import {
-  scriptApi,
-  type ScriptSearchCanvasResult,
-  type ScriptSearchFileResult,
-} from "./script-api";
+import { scriptApi } from "./script-api";
+import { MAX_SCRIPT_BYTES, type ScriptSearchCanvasResult, type ScriptSearchFileResult } from "@fumiao/web-compat/script-documents.js";
 import {
   MAX_CANVAS_NODE_TEXT_CHARS,
   applyMatchSpansReplacement,
@@ -29,7 +26,6 @@ type SearchSnapshot = {
 
 const MAX_BATCH_ITEMS = 25;
 const MAX_BATCH_BYTES = 1_200_000;
-const MAX_SCRIPT_BODY_BYTES = 512 * 1024;
 
 export function WorkspaceSearchModal({
   canvasId,
@@ -226,7 +222,7 @@ export function WorkspaceSearchModal({
             f.matches,
             replacement,
           );
-          if (encoder.encode(nextText).length > MAX_SCRIPT_BODY_BYTES) {
+          if (encoder.encode(nextText).length > MAX_SCRIPT_BYTES) {
             failures.push(`「${f.path}」替换后超出单文件体积上限，已保留原文`);
             continue;
           }

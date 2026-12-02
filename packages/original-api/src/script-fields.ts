@@ -1,13 +1,5 @@
+import { MAX_SCRIPT_BYTES, SCRIPT_DOC_KINDS } from "@fumiao/web-compat/script-documents.js";
 import type { Fields } from "./validation.js";
-
-export const MAX_SCRIPT_BYTES = 512 * 1024;
-export const SCRIPT_DOC_KINDS = [
-  "outline",
-  "script",
-  "assets",
-  "shotlist",
-  "notes",
-];
 
 export const scriptCreateFields: Fields = {
   path: { kind: "string", min: 1, max: 240 },

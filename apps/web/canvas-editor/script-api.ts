@@ -1,69 +1,8 @@
+import type {
+  ScriptDocKind, ScriptDocumentDetail, ScriptDocumentSummary, ScriptEntryType,
+  ScriptSearchCanvasResult, ScriptSearchFileResult,
+} from "@fumiao/web-compat/script-documents.js";
 import { api } from "./api";
-
-export type ScriptDocKind =
-  | "outline"
-  | "script"
-  | "assets"
-  | "shotlist"
-  | "notes";
-
-export type ScriptEntryType = "file" | "directory";
-
-export type ScriptDocumentSummary = {
-  id: string;
-  path: string;
-  name: string;
-  parent_path: string;
-  entry_type: ScriptEntryType;
-  doc_kind: ScriptDocKind;
-  canvas_id: string | null;
-  series_id: string | null;
-  revision: number;
-  char_count: number;
-  line_count: number;
-  preview: string;
-  updated: number;
-  can_delete: boolean;
-};
-
-export type ScriptDocumentDetail = ScriptDocumentSummary & {
-  body_md: string;
-};
-
-export type ScriptSearchMatch = {
-  start: number;
-  end: number;
-  line: number;
-  column: number;
-  before: string;
-  text: string;
-  after: string;
-};
-
-export type ScriptSearchFileResult = {
-  id: string;
-  path: string;
-  doc_kind: string;
-  revision: number;
-  body_md: string;
-  matches: ScriptSearchMatch[];
-  truncated: boolean;
-};
-
-export type ScriptSearchCanvasResult = {
-  canvas_id: string;
-  canvas_title: string;
-  revision: number;
-  nodes: {
-    node_id: string;
-    node_title: string;
-    node_type: string;
-    field: "text" | "prompt";
-    current_text: string;
-    matches: ScriptSearchMatch[];
-    truncated: boolean;
-  }[];
-};
 
 export type WorkspaceCanvasSummary = {
   id: string;
