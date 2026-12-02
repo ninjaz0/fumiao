@@ -322,6 +322,8 @@ try {
     await expect(page.locator(".global-tools").getByRole("button", {name:/创作助手|提案箱/})).toHaveCount(0);
     await launcher.click();
     const agentPanel = page.locator(".fm-floating-agent");
+    // The assistant settles in when it opens; measure its resting box.
+    await agentPanel.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
     const initial = await agentPanel.boundingBox();
     assert.ok(initial && initial.x >= 0 && initial.x + initial.width <= 375 && initial.y + initial.height <= 812);
     await expect(agentPanel.getByRole("tab")).toHaveCount(0);
