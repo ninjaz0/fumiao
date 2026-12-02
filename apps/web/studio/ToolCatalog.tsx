@@ -99,7 +99,7 @@ export function ToolCatalog({
 }) {
   const [group, setGroup] = useState<"全部" | ToolGroup>("全部"),
     [tool, setTool] = useState<CreativeToolId>();
-  const trigger = useRef<HTMLButtonElement | null>(null);
+  const lastTool = useRef<CreativeToolId | undefined>(undefined);
   useEffect(() => {
     const read = () => {
       const query = new URLSearchParams(location.search).get("tool");
@@ -109,6 +109,14 @@ export function ToolCatalog({
     window.addEventListener("popstate", read);
     return () => window.removeEventListener("popstate", read);
   }, []);
+  useEffect(() => {
+    if (tool) {
+      lastTool.current = tool;
+    } else if (lastTool.current) {
+      document.getElementById("card-" + lastTool.current)?.focus({ preventScroll: true });
+      lastTool.current = undefined;
+    }
+  }, [tool]);
   function choose(id?: CreativeToolId) {
     const url = new URL(location.href);
     url.searchParams.set("page", "tools");
@@ -124,12 +132,6 @@ export function ToolCatalog({
     }
     setTool(id);
     window.scrollTo(0, 0);
-    if (!id)
-      requestAnimationFrame(() =>
-        document
-          .getElementById("card-" + trigger.current?.dataset.tool)
-          ?.focus({ preventScroll: true }),
-      );
   }
   if (tool)
     return (
@@ -198,10 +200,7 @@ export function ToolCatalog({
                       type="button"
                       aria-label={t.title}
                       aria-describedby={"copy-" + id}
-                      onClick={(e) => {
-                        trigger.current = e.currentTarget;
-                        choose(id);
-                      }}
+                      onClick={() => choose(id)}
                     >
                       {featuredCovers[id] && (
                         <img
