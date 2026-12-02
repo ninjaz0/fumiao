@@ -1,13 +1,14 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 13:37 UTC 监督记录。** 开发已交给本机 Devin Desktop 会话 `opaque-newspaper`，模型为 Claude Opus 5.5 Max。继续使用[原功能 worktree][worktree] 的 `aninjaz/polish-ux-and-motion` 分支。本次核对的功能提交为 `f4a95067458a81ee9e73c8886d4fe94a56579c19`。会话仍在运行，接手前用 `git status --short --branch` 和 `git log -3 --oneline` 核对最新改动。
+**2026-12-02 13:50 UTC 监督记录。** 开发已交给本机 Devin Desktop 会话 `opaque-newspaper`，模型为 Claude Opus 5.5 Max。继续使用[原功能 worktree][worktree] 的 `aninjaz/polish-ux-and-motion` 分支。已提交到 `f4a95067458a81ee9e73c8886d4fe94a56579c19`，侧栏样式另有本地改动。接手时用 `git status --short --branch` 和 `git log -3 --oneline` 确认进展。
 
 ## Devin 接手后的进展
 
 - `5673d95c` 修正桌面侧栏和手机抽屉的回归测试，覆盖中途反向、弹层锚点和遮罩点击。`63736735` 将当时的 `origin/main` 整合到功能分支。
 - `f4a95067` 提交了聊天提示与历史遮罩动效、模型能力标识、手机工作区箭头和「清除筛选」。监督线程在该提交独立串行运行 `pnpm exec tsx --test --test-concurrency=1 tests/integration/chat-motion-browser.ts tests/integration/sidebar-motion-browser.ts`，两项均通过。完整 Studio 套件仍待核对。
 - 实际浏览器验证覆盖了 375×667 手机工作区菜单的快速开合、点外部关闭及减少动态效果，以及画布模型选择器的键盘选择。资产筛选测试使用 300 个节点、366 个素材，清除筛选后搜索词、素材 ID、节点 ID 和画布版本均按预期保留。[筛选复测脚本][filter-probe]
-- 两个问题已进原 Devin 会话的修复队列。隔离 Studio 的聊天页中，对话 A 断线重连时删除对话 B，关闭删除提示并恢复连接后，页面仍有三个「对话已删除」。聊天提示使用的 React key 会重复。另一个问题在素材库视频卡片，封面加载后仍保留占位元素，导致时长文字继续使用占位态的灰色且无阴影。前者用两个合成对话复测，后者需覆盖封面加载成功、失败及慢加载。[聊天复测脚本][chat-overlap-probe]、[视频封面组件][media]
+- 聊天和视频封面的两项回归已交给 Devin。隔离 Studio 的聊天页中，对话 A 断线重连时删除对话 B，关闭删除提示并恢复连接后，页面仍有三个「对话已删除」。聊天提示使用的 React key 会重复。素材库的视频封面加载后仍保留占位元素，时长文字继续使用占位态的灰色且无阴影。聊天问题已用两个合成对话复现，封面修复后需覆盖成功、失败及慢加载。[聊天复测脚本][chat-overlap-probe]、[视频封面组件][media]
+- 画布批量预检又复现两项，已排入同一会话。从 Studio 进入画布，选中两个节点，打开「更多选区操作」里的「预检并批量生成」。草稿已保存、远端从版本 3 升到 4 时，点击「同步并重新检查」没有立即读取远端或重新预检，两次分别等了 2464 ms 和 2471 ms 才由定时轮询恢复。另一次操作中，提交尚在等回执，底部「取消」已禁用，但 Esc 和右上角「关闭」均可把弹窗关掉。修复后需验证主动同步、脏草稿保护、提交期间的三种关闭入口，以及成功和失败的反馈。在功能 worktree 里用 Node 24 运行 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs`，加 `--header` 可复测右上角。脚本只模拟预检与提交回执，两轮都没有真实任务或扣费。[预检复测脚本][precheck-probe]、[预检组件][precheck]、[画布弹窗与同步入口][canvas]、[文档状态与轮询][document-state]
 
 ### 已保存的长列表测量
 
@@ -19,9 +20,11 @@
 | 364 张图片，第 2 轮 | 83.3、66.7、66.8、66.6 ms | 33.4 ms | 147 次，共 223.63 ms |
 | 同工作区 1 张视频卡片 | 16.7、16.7、16.7、16.6 ms | 16.7 ms | 152 次，共 65.03 ms |
 
-长图片列表在两轮都复现收起首帧延迟。Devin 正在做自己的性能测量。生产构建就绪后，用同一批素材复测，再结合主线程记录判断是否需要改侧栏实现。面板拖动、助手拖动及聊天滚动保持仍待验证。Chrome DevTools 的 Performance 面板可导入下面的录制，脚本和原始数据放在本机临时目录。[测量脚本][rail-probe]、[图片第 1 轮][rail-trace-one]、[图片第 2 轮][rail-trace-two]、[短列表对照][rail-trace-control]
+开发版两轮都复现收起首帧延迟。Chrome DevTools 的 Performance 面板可导入以下录制。[测量脚本][rail-probe]、[图片第 1 轮][rail-trace-one]、[图片第 2 轮][rail-trace-two]、[短列表对照][rail-trace-control]
 
-接下来继续跟进两个回归、剩余浏览器路径、性能和整套检查，再在最终干净 SHA 上做独立代码审查、更新固定验收实例并交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
+Devin 另外构建了包含本地侧栏样式的生产模式测试实例，构建退出码为 0。监督线程核对了 365 张图片下的四份测量。1280×800 和 1920×1080 各做 12 次操作，原速下两种视口首帧中位数均为 16.7 ms，最慢 16.8 ms。模拟四倍 CPU 降速时，两种视口的后续帧间隔 P95 均为 33.4 ms，首帧最慢分别为 50.0 ms 和 33.4 ms。四份原始 JSON 已另存，便于最终提交使用相同条件复测。[生产模式测量记录][rail-prod]
+
+接下来优先复核上述四项修复，再核对面板和助手拖动、聊天滚动保持、其余浏览器路径及整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
 
 ## 最初交接快照（`0f8998f6`）
 
@@ -59,7 +62,7 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 | --- | --- | --- |
 | `895e7df7` | 为跨文档导航和媒体加载加入淡入效果，统一弹窗、抽屉与提示的进退场节奏。确认框左侧「取消」、右侧写明操作，危险操作的初始焦点留在「取消」。画布端口、堆叠按钮和裁剪手柄用独立的 `translate` 定位，按下时保留位置。首次加载失败后的后台重试保留错误界面。 | [motion.css][motion]、[motion.ts][motion-ts]、[dialog-motion.ts][dialog]、[presence.ts][presence]、[AssetMedia.tsx][media]、[Studio.tsx][studio] |
 | `368a4175` | 剧本同步允许已出片视频保留为独立节点。吊销 API 令牌、停用兑换码、人工退款增加确认。编辑预算时回填已有策略。整理队列文案、空状态、画布菜单与保存失败后的重试入口。 | [ScriptSyncModal.tsx][sync]、[ScriptWorkspace.tsx][script]、[AssetDialog.tsx][asset-dialog]、[SettingsApiTokens.tsx][tokens]、[SettingsRedeem.tsx][redeem]、[SettingsBudgets.tsx][budgets]、[SettingsObservability.tsx][observability] |
-| `51154edd` | 批量预检可处理未勾选阶段、积分不足、画布版本变化和提交中关闭。音频节点默认选择可用配音模型，裁剪与变速有取消入口。导演台首次切动态预演自动同步。录制及时间线导出显示进度并可停止。 | [PrecheckCostModal.tsx][precheck]、[AudioComposer.tsx][audio]、[AudioEditControls.tsx][audio-controls]、[DirectorEditor.tsx][director]、[CompositionEditor.tsx][composition] |
+| `51154edd` | 批量预检查出未勾选阶段、积分不足、画布版本变化，提交期间会禁用底部按钮。手动同步与弹窗其他关闭入口的实测结果见上方。音频节点默认选择可用配音模型，裁剪与变速有取消入口。导演台首次切动态预演自动同步。录制及时间线导出显示进度并可停止。 | [PrecheckCostModal.tsx][precheck]、[AudioComposer.tsx][audio]、[AudioEditControls.tsx][audio-controls]、[DirectorEditor.tsx][director]、[CompositionEditor.tsx][composition] |
 | `0f8998f6` | 画布与文档切换加入滑动选中态和淡入，补齐选区工具栏、编辑器菜单、素材多选及批量操作栏的状态过渡。面板宽度更新按帧合并并处理指针取消。音频和图片详情清理了无效的规格文案。 | [CanvasWorkspace.tsx][canvas]、[script-workspace.css][script-css]、[canvas-overrides.css][canvas-css]、[PanelWidthHandle.tsx][resize]、[studio-polish.css][polish] |
 
 ### 实现约束与已做的取舍
@@ -118,6 +121,9 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [worktree]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69
 [filter-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/asset-filter.sh
 [chat-overlap-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/chat-notice-overlap.sh
+[precheck-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs
+[document-state]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/useDocument.ts
+[rail-prod]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/production-rail-kkvnciau
 [rail-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/rail-profile.mjs
 [rail-trace-one]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/rail-1CZe1l/performance.json
 [rail-trace-two]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/rail-ygyhrh/performance.json
