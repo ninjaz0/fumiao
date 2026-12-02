@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import {
   Aperture,
   AudioLines,
@@ -175,6 +175,7 @@ export function FinishedMediaTools({
   unavailable: (label: string) => string | undefined;
   splitGrid: (rows: number, cols: number) => void;
 }) {
+  const menuId = useId();
   const popup = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const panel = popup.current;
@@ -244,7 +245,6 @@ export function FinishedMediaTools({
                   {name === "更多工具" && (
                     <small>编辑</small>
                   )}
-                  {name === "营销" && <small>营销</small>}
                   {items.map((item) => {
                     if (item === "宫格切分")
                       return (
@@ -259,16 +259,23 @@ export function FinishedMediaTools({
                       );
                     const Icon = menuIcons[item];
                     const detail = name === "营销" ? marketingDetails[item] : undefined;
+                    const descriptionId = detail ? `${menuId}-${item}` : undefined;
                     return (
                       <button
                         key={item}
                         aria-label={item}
+                        aria-describedby={descriptionId}
                         disabled={!!unavailable(item)}
                         title={unavailable(item)}
                         onClick={() => choose(item)}
                       >
                         {Icon && <Icon size={15} />}
-                        {detail ? <span className="wb-marketing-item"><span>{item}<i aria-hidden="true">✦</i></span><small>{detail}</small></span> : item}
+                        {detail ? (
+                          <span className="wb-marketing-item">
+                            <span>{item}</span>
+                            <small id={descriptionId}>{detail}</small>
+                          </span>
+                        ) : item}
                         {(item === "提取人声" || item === "提取背景音") && <i className="wb-stem-star" aria-hidden="true">✦</i>}
                       </button>
                     );
