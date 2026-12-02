@@ -12,7 +12,7 @@ import {
   ProviderImageError,
   type ImageImporter,
 } from "@fumiao/image-import/index.js";
-import { referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
+import { referenceImageByteLimit, referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
 import { fusionLimits } from "@fumiao/web-compat/canvas-workbench.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";
@@ -30,7 +30,7 @@ const generatedPngPixels = {
   "fusion-png": fusionLimits.pixels,
 };
 type GeneratedPngKind = keyof typeof generatedPngPixels;
-const importByteLimits = { avatar: 5 << 20, reference: 16 << 20 };
+const importByteLimits = { avatar: 5 << 20, reference: referenceImageByteLimit };
 const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
 const invalidCanvasPng = "画布导出需要完整的单帧 PNG 图片";
 

@@ -110,6 +110,7 @@ import {
   BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { referenceImageByteLimit } from "@fumiao/original-api/asset-limits";
 import { ApiError } from "../workspace-api";
 import { renderClip, api, upload, uploadH3, downloadJSON, workspaceURL, type CanvasExportFormat } from "./api";
 import {
@@ -214,9 +215,8 @@ import {
 } from "./performance";
 
 type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪" | "裁剪与旋转" | "裁剪" | "截取帧";
-const referenceImageBytes = 16 * 1024 * 1024;
 function largeCanvasPng(file: File) {
-  return file.type === "image/png" && file.size > referenceImageBytes ? "canvas-png" : undefined;
+  return file.type === "image/png" && file.size > referenceImageByteLimit ? "canvas-png" : undefined;
 }
 function assetNodeTitle(name: string) {
   return [...name].slice(0, 80).join("");
@@ -4002,8 +4002,8 @@ export function CanvasWorkspace({
           notify("不支持该图片格式");
           continue;
         }
-        if (file.size > referenceImageBytes) {
-          notify("每张图片不能超过 16 MB");
+        if (file.size > referenceImageByteLimit) {
+          notify(`每张图片不能超过 ${referenceImageByteLimit / (1 << 20)} MB`);
           continue;
         }
         if (!target && doc.ref.current.document.nodes.length >= canvasNodeLimit)

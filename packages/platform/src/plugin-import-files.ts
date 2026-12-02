@@ -8,6 +8,7 @@ import {
   ReferenceImportBusyError,
 } from "@fumiao/plugin-sdk/references.js";
 import { imageImporter, ImageImportError } from "@fumiao/image-import/index.js";
+import { referenceImageByteLimit } from "@fumiao/image-import/limits.js";
 import { referenceImporter } from "@fumiao/media-runtime/references.js";
 import { capacity } from "./capacity.js";
 import type { Sql } from "./db.js";
@@ -54,7 +55,7 @@ export async function prepareImportFiles<T>(
       const input = join(dir, object + ".input");
       const limit = Math.min(
         maxBytes - rawBytes,
-        asset.kind === "image" ? 16 << 20 : maxBytes,
+        asset.kind === "image" ? referenceImageByteLimit : maxBytes,
       );
       const body = importBody(asset.url, origins, limit, signal, http);
       await writeFile(input, body, { flag: "wx", mode: 0o600, signal });
