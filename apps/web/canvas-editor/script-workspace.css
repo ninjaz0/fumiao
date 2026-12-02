@@ -1657,7 +1657,11 @@
 
 .fm-agent-prompt { position: relative; min-width: 0; }
 .fm-agent-prompt-field { display: flex; align-items: flex-start; gap: 4px; }
-.fm-agent-prompt-field textarea { min-width: 0; flex: 1; }
+.fm-floating-agent .fm-agent-prompt-field textarea {
+  min-width: 0;
+  flex: 1;
+  max-height: clamp(56px, calc(var(--agent-height) * .5 - 84px), 180px);
+}
 .fm-agent-prompt-field .fm-agent-at { color: var(--cv-muted); }
 .fm-agent-prompt-field .fm-agent-at:is(:hover, [aria-expanded=true]) { background: var(--cv-hover); color: var(--cv-text); }
 .fm-agent-draft-context {
@@ -1684,7 +1688,7 @@
   left: 0;
   right: 0;
   z-index: 6;
-  max-height: min(230px, calc(var(--agent-height) * .40));
+  max-height: clamp(60px, calc(var(--agent-height) * .5 - 80px), 230px);
   padding: 4px;
   overflow: auto;
   overscroll-behavior: contain;
