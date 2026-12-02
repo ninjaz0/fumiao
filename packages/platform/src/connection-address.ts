@@ -2,7 +2,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { Manifest } from "@fumiao/plugin-sdk/index.js";
 import { publicAddress } from "./plugin-host.js";
-import { validator } from "./schema.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 
 export type AddressPause = "non-public" | "unresolved";
 export const usesPublicConnection = (manifest: Manifest) =>

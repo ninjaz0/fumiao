@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { imagesState } from "./state.js";
-import { museJson as pythonJson } from "@fumiao/plugin-muse/json.js";
+import { pythonJson } from "@fumiao/plugin-sdk/json.js";
 import {
   imageImporter,
   ProviderImageError,

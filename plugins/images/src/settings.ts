@@ -6,7 +6,7 @@ import {
   imageSafeError,
   ConnectionFailure,
 } from "./lifecycle.js";
-import { museJson } from "@fumiao/plugin-muse/json.js";
+import { pythonJson } from "@fumiao/plugin-sdk/json.js";
 import {
   OriginalProviderCheckError,
   type ProviderPlugin,
@@ -66,7 +66,7 @@ export const imagesSettings: ProviderPlugin = {
       if (bytes.length > 64 * 1024 ** 2)
         throw new OriginalProviderCheckError("生成结果过大，未保存");
       // The original probe accepts any successfully decoded JSON, regardless of fields.
-      museJson(bytes);
+      pythonJson(bytes);
     } catch (error) {
       if (error instanceof OriginalProviderCheckError) throw error;
       if (

@@ -36,8 +36,6 @@ const boundary = (files, patterns, ignores = []) => ({
 const debt = {
   plugins: [
     "plugins/flow/src/artifacts.ts",
-    "plugins/images/src/{settings,lifecycle}.ts",
-    "plugins/remote/src/original.ts",
     "plugins/muse/src/artifacts.ts",
   ],
   imageImport: ["packages/image-import/src/index.ts"],

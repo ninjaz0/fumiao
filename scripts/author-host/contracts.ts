@@ -24,7 +24,7 @@ import { toolArguments } from "@fumiao/plugin-sdk/chat-tools.js";
 import { manifestSchema, receiptSchema } from "@fumiao/plugin-sdk/index.js";
 import { loadProgram, runProgram } from "@fumiao/platform/plugin-program.js";
 import { planComposition } from "@fumiao/platform/composition/exporters.js";
-import { validator } from "@fumiao/platform/schema.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import {
   fixtureHost,
   mediaAsset,

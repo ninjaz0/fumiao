@@ -13,7 +13,7 @@ import {
   imageProcessingFailure,
 } from "@fumiao/plugin-images/lifecycle.js";
 import { imagesState } from "@fumiao/plugin-images/state.js";
-import { museJson } from "@fumiao/plugin-muse/json.js";
+import { pythonJson } from "@fumiao/plugin-sdk/json.js";
 const row = (
   f: Awaited<ReturnType<typeof imagesLifecycleFixture>>,
   id: string,
@@ -384,7 +384,7 @@ test("Python-compatible JSON and strict base64 decoding handle large images and 
     raw = Buffer.from(
       '{"data":[{"b64_json":' + JSON.stringify(b64) + '}],"usage":NaN}',
     );
-  const parsed = museJson(raw);
+  const parsed = pythonJson(raw);
   assert.ok(Number.isNaN(parsed.usage));
   assert.equal(parsed.data[0].b64_json, b64);
   const bytes = await imagesLifecycle.downloadArtifact!(

@@ -16,7 +16,7 @@ import {
   resolvePublishedRoute,
   type PublishedPrice,
 } from "./model-access/published-routes.js";
-import { matcher } from "./schema.js";
+import { matcher } from "@fumiao/plugin-sdk/json-schema.js";
 
 /** Registers public UI and billing data only from immutable, versioned plugin manifests. */
 export async function registerStudioModels(

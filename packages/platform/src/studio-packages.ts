@@ -40,7 +40,6 @@ import { one, type Sql } from "./db.js";
 import {
   canonical,
   connectionModels,
-  validator,
   type PluginRegistry,
 } from "./plugins.js";
 import type { Platform, Actor } from "./platform.js";

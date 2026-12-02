@@ -11,8 +11,7 @@ import {
 } from "./distribution/legacy-releases.js";
 import { packageContributions } from "@fumiao/plugin-sdk/contributions.js";
 import type { PairedAgentProtocol } from "@fumiao/plugin-sdk/paired-agent.js";
-import { validator } from "./schema.js";
-export { validator } from "./schema.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { registerStudioModels } from "./catalog.js";
 import { remotePlugin } from "@fumiao/plugin-remote/index.js";
 import { validOriginalRemoteModels } from "@fumiao/plugin-remote/original.js";
