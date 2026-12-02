@@ -191,10 +191,24 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await textTool.hover();
   await expect(textCaption).toHaveCSS("opacity", "1");
   await expect(directorCaption).toHaveCSS("opacity", "1");
+  await expect(textCaption).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const captionPoint = await textCaption.evaluate((label) => {
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const { left, top, height } = range.getBoundingClientRect();
+    return { x: left, y: top + height / 2 };
+  });
+  const railBounds = await rail.boundingBox();
+  assert.ok(railBounds && captionPoint.x >= railBounds.x + railBounds.width + 12, "工具名与图标栏之间留有间距");
+  await page.mouse.move(captionPoint.x + 2, captionPoint.y, { steps: 12 });
+  await expect(textCaption).toHaveCSS("opacity", "1");
   await expect(textCaption).toHaveCSS("transition-property", /opacity/);
   assert.deepEqual(await textTool.boundingBox(), beforeHover, "悬停时图标的点击位置保持稳定");
+  const activeColor = await textCaption.evaluate((label) => getComputedStyle(label).color);
   await directorCaption.hover();
   await expect(directorCaption).toHaveCSS("opacity", "1");
+  await expect(directorCaption).toHaveCSS("color", activeColor);
+  await expect(textCaption).not.toHaveCSS("color", activeColor);
   await page.mouse.move(850, 110);
   await expect(textCaption).toHaveCSS("opacity", "0");
   await expect(textCaption).toHaveCSS("pointer-events", "none");
