@@ -15,7 +15,7 @@ import {
 } from "@fumiao/platform/studio-plugin-profile.js";
 import { importersFor } from "./plugin-importers.js";
 import { resourceMenus } from "@fumiao/platform/plugin-extensions.js";
-import { PluginPages } from "@fumiao/platform/plugin-pages.js";
+import { PluginPages } from "./plugin-pages.js";
 import { installedSettingsPages } from "@fumiao/platform/studio-packages.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { QueueForecasts } from "@fumiao/platform/queue-snapshot.js";

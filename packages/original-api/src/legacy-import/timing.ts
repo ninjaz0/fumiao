@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { Sql } from "./db.js";
-import { requireValue, hash } from "./security.js";
+import type { Sql } from "@fumiao/platform/db.js";
+import { requireValue, hash } from "@fumiao/platform/security.js";
 import {
   timingFeaturesSchema,
   timingPolicySchema,

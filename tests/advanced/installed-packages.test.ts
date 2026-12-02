@@ -1913,7 +1913,7 @@ test("GPU 2.0 dispatches H3 and Breeze through its sandbox, validates media and 
 });
 
 test("sandbox media tools process private workspace assets and remove rolled-back outputs", async (t) => {
-  const { PluginPages } = await import("@fumiao/platform/plugin-pages.js");
+  const { PluginPages } = await import("@fumiao/original-api/plugin-pages.js");
   const f = await setup();
   t.after(() => f.cleanup());
   const file = await nodePoolFixture();

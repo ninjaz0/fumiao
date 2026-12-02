@@ -15,7 +15,7 @@ import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import { resourceAction } from "@fumiao/platform/plugin-extensions.js";
 import { PluginMedia } from "@fumiao/platform/plugin-media.js";
-import { PluginPages } from "@fumiao/platform/plugin-pages.js";
+import { PluginPages } from "@fumiao/original-api/plugin-pages.js";
 import { originalSessionToken } from "./original-request.js";
 
 // Read action bodies after authentication so malformed requests also reach the audit log.

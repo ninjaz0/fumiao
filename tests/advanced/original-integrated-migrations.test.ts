@@ -14,7 +14,7 @@ import {
   importLegacy,
   legacyId,
   type LegacyExport,
-} from "@fumiao/platform/importer.js";
+} from "@fumiao/original-api/legacy-import/importer.js";
 import { databaseFixture, financialRows } from "../helpers/database.js";
 
 const nodes = "027_original_node_management.sql";

@@ -405,6 +405,9 @@ importers:
       rxjs:
         specifier: 'catalog:'
         version: 7.8.2
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
   packages/platform:
     dependencies:
@@ -420,9 +423,6 @@ importers:
       '@fumiao/media-runtime':
         specifier: workspace:*
         version: link:../media-runtime
-      '@fumiao/original-api':
-        specifier: workspace:*
-        version: link:../original-api
       '@fumiao/plugin-chat':
         specifier: workspace:*
         version: link:../../plugins/chat

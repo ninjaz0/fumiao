@@ -98,7 +98,7 @@ export async function chatImportTables(sql: Sql) {
 }
 
 /** Synthetic but fully related sparse history for offline validation/rollback tests. */
-export function chatImportDraft(): import("@fumiao/platform/importer.js").LegacyExport {
+export function chatImportDraft(): import("@fumiao/original-api/legacy-import/importer.js").LegacyExport {
   const c1 = "a".repeat(32),
     c2 = "b".repeat(32),
     project = "c".repeat(32),

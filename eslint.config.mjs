@@ -39,7 +39,6 @@ const debt = {
   ],
   platform: [
     "packages/platform/src/{plugins,studio-packages,portable-plugin}.ts",
-    "packages/platform/src/{import-canvases,plugin-pages}.ts",
   ],
   originalApi: [],
 };

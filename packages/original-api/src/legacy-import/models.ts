@@ -1,6 +1,6 @@
-import type { Sql } from "./db.js";
-import { one } from "./db.js";
-import { requireValue } from "./security.js";
+import type { Sql } from "@fumiao/platform/db.js";
+import { one } from "@fumiao/platform/db.js";
+import { requireValue } from "@fumiao/platform/security.js";
 /** Restore only non-secret original settings, atomically with identity and financial data. */
 export async function importModelSettings(
   sql: Sql,

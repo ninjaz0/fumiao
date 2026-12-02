@@ -12,7 +12,6 @@
     "@aws-sdk/s3-request-presigner": "catalog:",
     "@fumiao/image-import": "workspace:*",
     "@fumiao/media-runtime": "workspace:*",
-    "@fumiao/original-api": "workspace:*",
     "@fumiao/plugin-chat": "workspace:*",
     "@fumiao/plugin-flow": "workspace:*",
     "@fumiao/plugin-gpu": "workspace:*",
