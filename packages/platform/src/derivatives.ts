@@ -1,3 +1,4 @@
+import { buffer } from "node:stream/consumers";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createWriteStream } from "node:fs";
@@ -102,16 +103,6 @@ export async function collectDerivativeObjectKeys(
     [assetIds],
   );
   return rows.map((r) => r.object_key);
-}
-
-async function readStreamToBuffer(
-  stream: NodeJS.ReadableStream,
-): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks);
 }
 
 async function extractVideoPosterPng(
@@ -349,7 +340,7 @@ export async function generateDerivative(
         throw new Error("Thumbnail derivative requires an image asset");
       }
       const stream = await p.storage.stream(asset.object_key);
-      const raw = await readStreamToBuffer(stream);
+      const raw = await buffer(stream);
       encoded = await encodeImageThumb(raw);
     } else {
       if (!mimeType.startsWith("video/")) {
