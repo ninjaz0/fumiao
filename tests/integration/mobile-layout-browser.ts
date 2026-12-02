@@ -24,6 +24,14 @@ async function checkTabBar(page: Page) {
   await tools.tap();
   const catalog = page.getByRole("region", { name: "AI工具" });
   await expect(catalog.locator(".tool-card")).toHaveCount(32);
+  const translate = catalog.getByRole("button", { name: "图片翻译", exact: true });
+  await translate.tap();
+  await expect(page.locator(".creative-launch")).toBeVisible();
+  await page.goBack();
+  await expect(translate).toBeFocused();
+  await page.goForward();
+  await page.locator(".creative-back").tap();
+  await expect(translate).toBeFocused();
   await catalog.getByRole("button", { name: "AI 对话", exact: true }).tap();
   await expect(page.locator("#chat-root")).toBeVisible();
   await expect(tools).toHaveAttribute("aria-current", "page");
