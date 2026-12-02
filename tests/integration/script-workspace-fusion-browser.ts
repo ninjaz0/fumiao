@@ -589,11 +589,12 @@ try {
     await syncMainScript.click();
     await expect(syncDialog).toContainText(fileAName);
     await syncDialog.getByLabel("生成链路").selectOption("omni_ref");
-    // Click submit WHILE initial /runs request is STILL held in flight (and setBusy(true) state update is pending)!
+    // Click submit WHILE initial /runs request is STILL held in flight, and release it only
+    // once the submission is really waiting on it (the button reads 正在同步… and is disabled).
     const clickSubmitPromise = syncDialog
       .getByRole("button", { name: "同步并查看画布" })
       .click();
-    await page.waitForTimeout(80);
+    await expect(syncDialog.getByRole("button", { name: "正在同步…" })).toBeDisabled();
     runsInterceptMode = "passthrough";
     releaseHeldRuns!();
     await clickSubmitPromise;

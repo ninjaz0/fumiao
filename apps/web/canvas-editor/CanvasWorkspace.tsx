@@ -1118,7 +1118,9 @@ export function CanvasWorkspace({
       .then((res) => setProjectCanvases(res.projects))
       .catch(() => {});
   }, [menu]);
-  const [aiStoryboard, setAiStoryboard] = useState(false);
+  // Counts openings: a click while the dialog is still fading out opens a fresh one
+  // instead of being swallowed by the pending close.
+  const [aiStoryboard, setAiStoryboard] = useState(0);
   const [candidateCount, setCandidateCount] = useState<1 | 2>(1);
   const [confirmCandidates, setConfirmCandidates] = useState(false);
   const [compareNode, setCompareNode] = useState<string | null>(null);
@@ -5010,7 +5012,7 @@ export function CanvasWorkspace({
               </section>;
             })()}
           </span>
-          <IconButton icon={FileText} label="AI 分镜" onClick={() => setAiStoryboard(true)} />
+          <IconButton icon={FileText} label="AI 分镜" onClick={() => setAiStoryboard((n) => n + 1)} />
           {graphVisible && <span className="wb-account-group">
             <button type="button" className="wb-balance" aria-label={"可用积分 " + availableCredits} title="查看积分" onClick={openCredits}><span aria-hidden="true">✦</span>{availableCredits}</button>
             <button type="button" className="wb-account" aria-label="账号设置" title={studio.me.nickname || studio.me.name} onClick={()=>void closeAndLeave("/studio?settings=profile")}>
@@ -6635,7 +6637,7 @@ export function CanvasWorkspace({
           </div>
         </Modal>
       )}
-      {aiStoryboard && <Modal title="AI 分镜" wide onClose={() => setAiStoryboard(false)}>
+      {aiStoryboard > 0 && <Modal key={aiStoryboard} title="AI 分镜" wide onClose={() => setAiStoryboard(0)}>
         <AiStoryboard key={`${studio.me.id}-${project.workspace}-${project.id}`} workspace={project.workspace} userId={studio.me.id} project={project.id}
           onRecharge={openCredits}
           onConfigureModels={studio.me.role === "admin" ? () => void closeAndLeave(chatSettingsPath(studio)) : undefined}
@@ -6683,7 +6685,7 @@ export function CanvasWorkspace({
               shots:[...(d.document.shots||[]),...created.map(n=>n.video.id)],
             },
           }));
-          setAiStoryboard(false);
+          setAiStoryboard(0);
           const firstFocus=created[0].gridImage?created[0].gridImage.id:created[0].video.id;
           setSelected([firstFocus]);
           requestAnimationFrame(()=>focusNodes(created.map(n=>n.gridImage?n.gridImage.id:n.video.id)));

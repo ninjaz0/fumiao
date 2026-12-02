@@ -235,10 +235,13 @@ function Modal({
   title,
   children,
   onClose,
+  locked = false,
 }: {
   title: string;
   children: React.ReactNode;
   onClose: () => void;
+  /** While its request is pending, Escape, ✕ and the backdrop leave it open. */
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const dismiss = useDialogExit(ref, onClose);
@@ -252,10 +255,10 @@ function Modal({
       className="cv-dialog "
       onCancel={(e) => {
         e.preventDefault();
-        dismiss();
+        if (!locked) dismiss();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) {
+        if (e.target === ref.current && !locked) {
           const r = ref.current!.getBoundingClientRect();
           if (
             e.clientX < r.left ||
@@ -270,7 +273,7 @@ function Modal({
     >
       <div className="dialog-head">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={dismiss} />
+        <IconButton icon={X} label="关闭" onClick={dismiss} disabled={locked} />
       </div>
       {children}
     </dialog>
@@ -734,7 +737,7 @@ export default function ProjectList({
         </div>
       )}
       {deleting && (
-        <Modal title={"删除“" + deleting.title + "”？"} onClose={closeDelete}>
+        <Modal title={"删除“" + deleting.title + "”？"} onClose={closeDelete} locked={deleteBusy}>
           <p>素材和已经提交的任务会保留。</p>
           {deleteError && (
             <p className="error" role="alert">

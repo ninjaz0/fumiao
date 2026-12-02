@@ -434,9 +434,14 @@
   outline: none;
 }
 
+/* studio.css scales the popover with `transform`; ours uses `scale`. The two stay
+   in separate rules: the CSS build folds `transform` and `scale` declared together
+   into one transform, which .open's `scale: 1` would then leave at 0.98. */
+html #popover.popover {
+  transform: none;
+}
 #popover.popover {
   opacity: 0;
-  transform: none;
   scale: 0.98;
   translate: var(--motion-popover-x, 0) var(--motion-popover-y, -4px);
   transform-origin: var(--motion-popover-origin, top center);
