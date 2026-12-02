@@ -8,6 +8,7 @@ import { one, type Sql } from "@fumiao/platform/db.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import {
   imageImporter,
+  ImageImportError,
   ProviderImageError,
   type ImageImporter,
 } from "@fumiao/image-import/index.js";
@@ -134,6 +135,10 @@ export class OriginalUploads {
         : await this.importer.convert(input, output, mode, controller.signal);
       controller.signal.throwIfAborted();
       return await fn(output, info, directory);
+    } catch (error) {
+      if (error instanceof ImageImportError)
+        throw new DomainError(error.status, error.message);
+      throw error;
     } finally {
       req.off("aborted", abort);
       res.off("close", abort);

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   imageImporter,
+  ImageImportError,
   ProviderImageError,
 } from "@fumiao/image-import/index.js";
 import { mediaCommand } from "@fumiao/media-runtime/references.js";
@@ -11,7 +12,6 @@ import {
   ArtifactValidationError,
   type ProviderMediaPolicy,
 } from "@fumiao/plugin-sdk/preparation.js";
-import { DomainError } from "./security.js";
 
 // This validator runs before persistence and settlement. The package selects
 // user-facing errors; input paths, accepted containers and commands stay local.
@@ -40,7 +40,7 @@ export async function inspectProviderOutput(
         return await imageImporter.inspect(path, signal);
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof DomainError && error.status === 503)
+        if (error instanceof ImageImportError && error.status === 503)
           throw new ArtifactValidationError("媒体校验暂不可用", 503);
         throw failure(
           error instanceof ProviderImageError && error.kind === "format"

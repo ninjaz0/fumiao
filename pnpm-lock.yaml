@@ -354,9 +354,6 @@ importers:
 
   packages/image-import:
     dependencies:
-      '@fumiao/platform':
-        specifier: workspace:*
-        version: link:../platform
       '@phenomen/libavif-wasm':
         specifier: 'catalog:'
         version: 1.4.203
@@ -521,9 +518,6 @@ importers:
       '@fumiao/image-import':
         specifier: workspace:*
         version: link:../../packages/image-import
-      '@fumiao/platform':
-        specifier: workspace:*
-        version: link:../../packages/platform
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk

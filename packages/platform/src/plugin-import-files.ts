@@ -7,7 +7,7 @@ import {
   ReferenceImportError,
   ReferenceImportBusyError,
 } from "@fumiao/plugin-sdk/references.js";
-import { imageImporter } from "@fumiao/image-import/index.js";
+import { imageImporter, ImageImportError } from "@fumiao/image-import/index.js";
 import { referenceImporter } from "@fumiao/media-runtime/references.js";
 import { capacity } from "./capacity.js";
 import type { Sql } from "./db.js";
@@ -100,6 +100,8 @@ export async function prepareImportFiles<T>(
     signal.throwIfAborted();
     return await commit(prepared);
   } catch (error) {
+    if (error instanceof ImageImportError)
+      throw new DomainError(error.status, error.message);
     if (error instanceof ReferenceImportBusyError)
       throw new DomainError(503, "参考素材转换繁忙");
     if (error instanceof ReferenceImportError)

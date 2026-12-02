@@ -36,9 +36,7 @@ const boundary = (files, patterns, ignores = []) => ({
 const debt = {
   plugins: [
     "plugins/flow/src/artifacts.ts",
-    "plugins/muse/src/artifacts.ts",
   ],
-  imageImport: ["packages/image-import/src/index.ts"],
   platform: [
     "packages/platform/src/{plugins,studio-packages,portable-plugin}.ts",
     "packages/platform/src/{import-canvases,plugin-pages}.ts",
@@ -121,7 +119,7 @@ export default tseslint.config(
   ]),
   boundary(["packages/image-import/**"], [
     { group: ["@fumiao/**"], message: "image-import is a leaf library." },
-  ], debt.imageImport),
+  ]),
   boundary(["plugins/*/src/**"], [
     {
       group: ["@fumiao/platform/**", "@fumiao/original-api/**", "@fumiao/web-compat/**", ...otherPlugins],

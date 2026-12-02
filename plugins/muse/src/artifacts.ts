@@ -5,10 +5,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   imageImporter,
+  ImageImportError,
   ProviderImageError,
 } from "@fumiao/image-import/index.js";
 import { roundDecimal } from "@fumiao/plugin-sdk/decimal.js";
-import { DomainError } from "@fumiao/platform/security.js";
 import {
   ArtifactValidationError,
   type ProviderPlugin,
@@ -33,7 +33,7 @@ export async function inspectProviderMedia(
       try {
         return await imageImporter.inspect(path, signal);
       } catch (error) {
-        if (error instanceof DomainError && error.status === 503)
+        if (error instanceof ImageImportError && error.status === 503)
           throw new ArtifactValidationError("媒体校验暂不可用", 503);
         throw new ProviderMediaError(
           error instanceof ProviderImageError && error.kind === "format"
