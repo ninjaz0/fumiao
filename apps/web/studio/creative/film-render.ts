@@ -200,7 +200,6 @@ export async function renderToolFilm(
     if (id !== "avatar") motion = prepareFilmMotion(sheet, width, height);
     let posted = -1;
     signal.throwIfAborted();
-    if (player) await player.play();
     const blob = await recordCanvas(
       cv,
       seconds,
@@ -267,6 +266,7 @@ export async function renderToolFilm(
       signal,
       track,
       24,
+      player ? () => player.play() : undefined,
     );
     if (!blob.size) throw new Error("视频录制为空，请重试");
     return new File(
