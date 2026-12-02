@@ -482,7 +482,11 @@ export function PluginSettings({
   }, [error, opened]);
   const call = <T,>(path: string, body?: object, method?: string) =>
     api<T>(String(workspace), "/api/admin/" + path, body, method);
+  // Counts openings: reopening while the drawer fades out mounts a fresh one that the
+  // old exit cannot close.
+  const [drawerSession, setDrawerSession] = useState(0);
   function openDrawer(id: string) {
+    setDrawerSession((n) => n + 1);
     setOpened(id);
     setEditing("");
     setRenamingModel("");
@@ -704,6 +708,7 @@ export function PluginSettings({
                       revision: existing?.revision,
                       supplements,
                     });
+                  setDrawerSession((n) => n + 1);
                   setOpened(pending.preview.id);
                   setEditing("");
                   setRenamingModel("");
@@ -924,7 +929,7 @@ export function PluginSettings({
                     services !== undefined &&
                     pluginServices.length === 0;
                   return (
-                    <PluginDrawer plugin={p} close={closeDrawer}>
+                    <PluginDrawer key={drawerSession} plugin={p} close={closeDrawer}>
                       {error && (
                         <p
                           ref={drawerAlert}

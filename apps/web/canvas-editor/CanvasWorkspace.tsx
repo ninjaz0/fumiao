@@ -2393,10 +2393,13 @@ export function CanvasWorkspace({
     setGradePicker(null);
   }
   const activeGuide=useRef(guided);
-  activeGuide.current=guided;
+  // A guide the user has closed stays void even while its state is still on its way out.
+  const closedGuide=useRef<typeof guided>(null);
+  activeGuide.current=guided && guided === closedGuide.current ? null : guided;
   function dismissGuided() {
     if (guided && guided.tool !== "多角度" && guided.tool !== "全景")
       void flow.setViewport(guided.viewport, cameraMotion());
+    closedGuide.current = guided;
     activeGuide.current = null;
     setGuided(null);
   }
