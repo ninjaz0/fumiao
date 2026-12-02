@@ -1,14 +1,16 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import importX, { createNodeResolver } from "eslint-plugin-import-x";
 import tseslint from "typescript-eslint";
+import { workspaceImportRule, workspacePolicy } from "./scripts/workspace-boundaries.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const workspaces = ["apps", "packages", "plugins"].flatMap((group) =>
   readdirSync(join(root, group))
     .map((name) => `${group}/${name}`)
-    .filter((path) => existsSync(join(root, path, "package.json"))),
+    .filter((path) => existsSync(join(root, path, "package.json")))
+    .map((path) => ({ path, manifest: JSON.parse(readFileSync(join(root, path, "package.json"), "utf8")) })),
 );
 
 // Workspace packages are imported by name. A relative path into another
@@ -17,25 +19,8 @@ const relative = {
   regex: "^(\\.\\./)+(apps|packages|plugins)/",
   message: "Import workspace packages by name, e.g. @fumiao/platform/db.js.",
 };
-const apps = {
-  group: ["@fumiao/api", "@fumiao/api/**", "@fumiao/web", "@fumiao/web/**", "@fumiao/worker", "@fumiao/worker/**"],
-  message: "Applications are not libraries.",
-};
-const otherPlugins = ["@fumiao/plugin-*/**", "!@fumiao/plugin-sdk/**"];
-const boundary = (files, patterns, ignores = []) => ({
-  files,
-  ignores,
-  rules: {
-    "no-restricted-imports": ["error", { patterns: [relative, apps, ...patterns] }],
-  },
-});
-
-// The layers, lowest first: plugin-sdk and web-compat, image-import,
-// platform, original-api, then the applications. Plugins sit on plugin-sdk.
-// `debt` lists the files that still cross a layer; do not add to it.
-const debt = {
-  originalApi: [],
-};
+const libraries = workspaces.filter(({ path }) => !path.startsWith("apps/"))
+  .map(({ manifest }) => manifest.name.slice("@fumiao/".length));
 
 export default tseslint.config(
   {
@@ -52,7 +37,7 @@ export default tseslint.config(
   {
     files: ["**/*.{ts,tsx,mjs}"],
     languageOptions: { parser: tseslint.parser },
-    plugins: { "import-x": importX, "@typescript-eslint": tseslint.plugin },
+    plugins: { workspace: { rules: { imports: workspaceImportRule } }, "import-x": importX, "@typescript-eslint": tseslint.plugin },
     linterOptions: { reportUnusedDisableDirectives: "error" },
     rules: {
       "no-restricted-imports": ["error", { patterns: [relative] }],
@@ -85,7 +70,7 @@ export default tseslint.config(
     },
   })),
   // Every workspace declares what it imports.
-  ...workspaces.map((path) => ({
+  ...workspaces.map(({ path, manifest }) => ({
     files: [`${path}/**/*.{ts,tsx,mjs}`],
     settings: {
       "import-x/extensions": [".ts", ".tsx", ".js", ".mjs"],
@@ -96,6 +81,7 @@ export default tseslint.config(
     },
     rules: {
       "import-x/no-extraneous-dependencies": ["error", { packageDir: [join(root, path)] }],
+      "workspace/imports": ["error", workspacePolicy(path, manifest, libraries)],
       "import-x/no-relative-packages": "error",
       "import-x/no-cycle": ["error", { ignoreExternal: true }],
     },
@@ -109,31 +95,4 @@ export default tseslint.config(
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
     },
   },
-  boundary(["packages/plugin-sdk/**", "packages/web-compat/**"], [
-    { group: ["@fumiao/**"], message: "This package is the bottom layer." },
-  ]),
-  boundary(["packages/image-import/**"], [
-    { group: ["@fumiao/**"], message: "image-import is a leaf library." },
-  ]),
-  boundary(["plugins/*/src/**"], [
-    {
-      group: ["@fumiao/platform/**", "@fumiao/original-api/**", "@fumiao/web-compat/**", ...otherPlugins],
-      message: "Plugins build on @fumiao/plugin-sdk only.",
-    },
-  ]),
-  boundary(["packages/platform/**"], [
-    {
-      group: ["@fumiao/original-api/**", "@fumiao/web-compat/**", ...otherPlugins],
-      message: "platform sits below original-api and does not know individual plugins.",
-    },
-  ]),
-  boundary(["packages/original-api/**"], [
-    { group: otherPlugins, message: "Reach plugins through the registry." },
-  ], debt.originalApi),
-  boundary(["apps/web/**"], [
-    {
-      group: ["@fumiao/platform/**", "@fumiao/image-import/**", ...otherPlugins, "@fumiao/original-api/**", "!@fumiao/original-api/asset-limits"],
-      message: "The browser bundle only shares contracts: plugin-sdk, web-compat and asset limits.",
-    },
-  ]),
 );
