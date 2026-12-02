@@ -1,3 +1,4 @@
+import { canvasNodeMedia } from "./job-output.js";
 import { stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -329,7 +330,6 @@ export class OriginalMedia {
       [id],
     );
     if (fallbacks.rows.length) {
-      const { canvasNodeMedia } = await import("./canvases.js");
       for (const fb of fallbacks.rows) {
         const doc = parseCanvasDocument(canvasDocumentJson(fb.document));
         const canvasNode = doc.nodes.find((item) => item.id === fb.node);

@@ -54,14 +54,11 @@ try {
       require(name + "/package.json").version,
     ]),
   );
-  for (const dependency of ["quickjs-emscripten", "ajv"]) {
-    const platformRequire = createRequire(
-      join(repository, "packages/platform/package.json"),
-    );
-    dependencyVersions[dependency] = platformRequire(
-      dependency + "/package.json",
-    ).version;
-  }
+  const platformRequire = createRequire(
+    join(repository, "packages/platform/package.json"),
+  );
+  dependencyVersions["quickjs-emscripten"] =
+    platformRequire("quickjs-emscripten/package.json").version;
   const entry = (name) => ({
     types: "./lib/" + name + ".d.ts",
     import: "./lib/" + name + ".js",

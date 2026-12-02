@@ -9,6 +9,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
+    "ajv": "catalog:",
     "zod": "catalog:"
   }
 }

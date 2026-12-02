@@ -1,4 +1,4 @@
-import { ApiError } from "../canvas/api";
+import { ApiError } from "../workspace-api";
 
 type ValidationIssue = {
   type?: unknown;

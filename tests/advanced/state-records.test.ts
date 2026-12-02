@@ -10,13 +10,13 @@ import {
   importLegacy,
   legacyId,
   type LegacyExport,
-} from "@fumiao/platform/importer.js";
+} from "@fumiao/original-api/legacy-import/importer.js";
 import { OriginalStateRecords } from "@fumiao/original-api/state-records.js";
 import {
   OriginalIdentity,
   type OriginalActor,
 } from "@fumiao/original-api/identity.js";
-import { validateStateImport } from "@fumiao/platform/import-state.js";
+import { validateStateImport } from "@fumiao/original-api/legacy-import/state.js";
 import { GpuGateway } from "@fumiao/platform/gpu.js";
 import { Executor } from "@fumiao/platform/executor.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";

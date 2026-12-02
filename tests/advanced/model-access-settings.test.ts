@@ -787,7 +787,7 @@ test("旧 ID 接管和备用关联丢失成功响应后，重新打开仍重试�
     const [restored] = recoverablePublications(storage, 17);
     assert.deepEqual(restored, operation);
     assert.deepEqual(recoverablePublications(storage, 18), []);
-    const { ApiError } = await import("../../apps/web/canvas/api.js");
+    const { ApiError } = await import("../../apps/web/workspace-api.js");
     await assert.rejects(
       sendPublication(storage, 17, restored, async () => {
         throw new ApiError("登录已过期", 401);
@@ -858,7 +858,7 @@ test("旧 ID 接管和备用关联丢失成功响应后，重新打开仍重试�
 test("复用对话凭据发布图片被拒后可返回草稿并修改，失效会话仍能恢复原请求", async (t) => {
   const { chatSettingsFixture } = await import("../helpers/chat-settings.js");
   const { api } = await import("../../apps/web/studio/api.js");
-  const { ApiError } = await import("../../apps/web/canvas/api.js");
+  const { ApiError } = await import("../../apps/web/workspace-api.js");
   const { recoverablePublications, sendPublication } =
     await import("../../apps/web/studio/model-access-publication-recovery.js");
   const f = await chatSettingsFixture();

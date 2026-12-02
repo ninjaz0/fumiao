@@ -7,7 +7,8 @@ import {
   ReferenceImportError,
   ReferenceImportBusyError,
 } from "@fumiao/plugin-sdk/references.js";
-import { imageImporter } from "@fumiao/image-import/index.js";
+import { imageImporter, ImageImportError } from "@fumiao/image-import/index.js";
+import { referenceImageByteLimit } from "@fumiao/image-import/limits.js";
 import { referenceImporter } from "@fumiao/media-runtime/references.js";
 import { capacity } from "./capacity.js";
 import type { Sql } from "./db.js";
@@ -54,7 +55,7 @@ export async function prepareImportFiles<T>(
       const input = join(dir, object + ".input");
       const limit = Math.min(
         maxBytes - rawBytes,
-        asset.kind === "image" ? 16 << 20 : maxBytes,
+        asset.kind === "image" ? referenceImageByteLimit : maxBytes,
       );
       const body = importBody(asset.url, origins, limit, signal, http);
       await writeFile(input, body, { flag: "wx", mode: 0o600, signal });
@@ -100,6 +101,8 @@ export async function prepareImportFiles<T>(
     signal.throwIfAborted();
     return await commit(prepared);
   } catch (error) {
+    if (error instanceof ImageImportError)
+      throw new DomainError(error.status, error.message);
     if (error instanceof ReferenceImportBusyError)
       throw new DomainError(503, "参考素材转换繁忙");
     if (error instanceof ReferenceImportError)

@@ -5,8 +5,8 @@ import { chatImportDraft, chatImportTables } from "../helpers/chat-import.js";
 import {
   importLegacy,
   legacyId,
-} from "@fumiao/platform/importer.js";
-import { validateChatImport } from "@fumiao/platform/import-chats.js";
+} from "@fumiao/original-api/legacy-import/importer.js";
+import { validateChatImport } from "@fumiao/original-api/legacy-import/chats.js";
 import { OriginalChats } from "@fumiao/original-api/chats.js";
 import { ChatExecution } from "@fumiao/original-api/chat-execution.js";
 import {

@@ -14,7 +14,7 @@ import type { Response } from "express";
 import { one } from "@fumiao/platform/db.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import { creditUnits, formatCredits } from "@fumiao/plugin-sdk/credit-amount.js";
-import { nativeOutputIndex } from "@fumiao/original-api/library.js";
+import { nativeOutputIndex } from "@fumiao/original-api/job-output.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import { OriginalCanvasRuns } from "@fumiao/original-api/canvas-runs.js";
@@ -35,7 +35,7 @@ import {
   originalSessionToken,
   originalWorkspace,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 

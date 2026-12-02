@@ -3,7 +3,7 @@ import { access, stat } from "node:fs/promises";
 import { Queue } from "bullmq";
 import { one } from "./db.js";
 import type { Platform } from "./platform.js";
-import { redisConnection } from "./redis.js";
+import { generationQueueName, redisConnection } from "./redis.js";
 
 export function studioConfiguration(env: NodeJS.ProcessEnv) {
   const missing = ["DATABASE_URL", "REDIS_URL", "ENCRYPTION_KEY"].filter(
@@ -94,7 +94,7 @@ export async function checkStudio(p: Platform, env: NodeJS.ProcessEnv) {
       "The database has no original Studio workspace. Check DATABASE_URL and use a Pure import or an original-protocol installation; Advanced prototype data requires a separate migration",
     );
 
-  const queue = new Queue("fumiao-jobs", {
+  const queue = new Queue(generationQueueName, {
     skipMetasUpdate: true,
     connection: {
       ...connection,

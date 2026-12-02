@@ -21,7 +21,7 @@ import type {
   ViewField,
   ViewLeaf,
 } from "@fumiao/plugin-sdk/contributions";
-import { ApiError } from "../canvas/api";
+import { ApiError } from "../workspace-api";
 import { api } from "./api";
 import { openDialogFor } from "./AssetDialog";
 import { Icon } from "./Icon";

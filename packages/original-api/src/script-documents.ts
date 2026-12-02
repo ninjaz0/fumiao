@@ -1,4 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
+import {
+  computeScriptDescendantsSignature, MAX_SCRIPT_BYTES, SCRIPT_DOC_KINDS as docKinds,
+  type ScriptDocKind, type ScriptDocumentDetail, type ScriptDocumentSummary, type ScriptEntryType,
+  type ScriptSearchCanvasResult, type ScriptSearchFileResult, type ScriptSearchMatch,
+} from "@fumiao/web-compat/script-documents.js";
+import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
@@ -8,8 +14,6 @@ import { OriginalCanvases } from "./canvases.js";
 import { parseCanvasSave } from "./canvas-draft.js";
 import { parseBody } from "./validation.js";
 import {
-  MAX_SCRIPT_BYTES,
-  SCRIPT_DOC_KINDS as docKinds,
   scriptCreateFields,
   scriptReplaceFields,
   scriptSearchFields,
@@ -19,64 +23,6 @@ import {
 
 const MAX_DOCS_PER_WORKSPACE = 500;
 const MAX_SEARCH_MATCHES = 500;
-
-export function computeScriptDescendantsSignature(
-  entries: ReadonlyArray<{ id: string; revision: number }>,
-): string {
-  const canonical = entries
-    .map((e) => `${e.id}:${Number(e.revision)}`)
-    .sort()
-    .join(",");
-  return createHash("sha256").update(canonical, "utf8").digest("hex");
-}
-
-export type ScriptDocKind =
-  | "outline"
-  | "script"
-  | "assets"
-  | "shotlist"
-  | "notes";
-
-export type ScriptEntryType = "file" | "directory";
-
-export type ScriptDocumentSummary = {
-  id: string;
-  path: string;
-  name: string;
-  parent_path: string;
-  entry_type: ScriptEntryType;
-  doc_kind: ScriptDocKind;
-  canvas_id: string | null;
-  series_id: string | null;
-  revision: number;
-  char_count: number;
-  line_count: number;
-  preview: string;
-  updated: number;
-  can_delete: boolean;
-};
-
-export type ScriptDocumentDetail = ScriptDocumentSummary & {
-  body_md: string;
-};
-
-export type ScriptSearchMatch = {
-  start: number;
-  end: number;
-  line: number;
-  column: number;
-  before: string;
-  text: string;
-  after: string;
-};
-
-export {
-  scriptCreateFields,
-  scriptReplaceFields,
-  scriptSearchFields,
-  scriptSuiteFields,
-  scriptUpdateFields,
-};
 
 export function normalizeScriptPath(
   raw: string,
@@ -1075,15 +1021,7 @@ export class OriginalScriptDocuments {
       let totalMatches = 0;
       let scannedFiles = 0;
       let scriptTruncated = false;
-      const files: {
-        id: string;
-        path: string;
-        doc_kind: string;
-        revision: number;
-        body_md: string;
-        matches: ScriptSearchMatch[];
-        truncated: boolean;
-      }[] = [];
+      const files: ScriptSearchFileResult[] = [];
 
       for (const row of sorted) {
         scannedFiles++;
@@ -1131,20 +1069,7 @@ export class OriginalScriptDocuments {
     let canvasMatchCount = 0;
     let scannedCanvases = 0;
     let canvasTruncated = canvasList.projects.length > 200;
-    const canvases: {
-      canvas_id: string;
-      canvas_title: string;
-      revision: number;
-      nodes: {
-        node_id: string;
-        node_title: string;
-        node_type: string;
-        field: "text" | "prompt";
-        current_text: string;
-        matches: ScriptSearchMatch[];
-        truncated: boolean;
-      }[];
-    }[] = [];
+    const canvases: ScriptSearchCanvasResult[] = [];
 
     for (const proj of canvasList.projects.slice(0, 200)) {
       if (remainingNodeBudget <= 0) {
@@ -1346,10 +1271,10 @@ export class OriginalScriptDocuments {
                 `节点「${node.title || node.id}」文字已变化，保留原文`,
               );
             }
-            if ([...patch.next_text].length > 12000) {
+            if ([...patch.next_text].length > canvasNodeTextLimit) {
               throw new DomainError(
                 422,
-                `节点「${node.title || node.id}」替换后超出 12000 字上限，已保留原文`,
+                `节点「${node.title || node.id}」替换后超出 ${canvasNodeTextLimit} 字上限，已保留原文`,
               );
             }
             return { ...node, [field]: patch.next_text };

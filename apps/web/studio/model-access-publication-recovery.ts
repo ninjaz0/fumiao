@@ -1,5 +1,5 @@
 import type { PublicationItem } from "@fumiao/web-compat/model-access.js";
-import { ApiError } from "../canvas/api";
+import { ApiError } from "../workspace-api";
 import type { AdminRequest } from "./settings-admin";
 
 export type PublicationOperation = { uid: string; items: PublicationItem[] };

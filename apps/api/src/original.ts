@@ -105,8 +105,10 @@ import {
   originalBearerToken,
   originalSessionToken as token,
   originalWorkspace,
+  requestedWorkspace,
+  requestQuery,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 type AuthRequest = OriginalAuthRequest & { draft: OriginalDraft };
 function failure(error: any, res: Response) {
   if (res.headersSent || res.destroyed) {
@@ -175,11 +177,10 @@ function failure(error: any, res: Response) {
 @Controller()
 class OriginalApi {
   @Get("api/canvases") listCanvases(@Req() req: AuthRequest) {
-    const view = new URL(req.originalUrl, "http://localhost")
-      .searchParams.getAll("view").at(-1);
+    const view = requestQuery(req).getAll("view").at(-1);
     return this.canvases.list(
       req.actor,
-      this.selected(req, req.headersDistinct["x-workspace-id"]?.[0]),
+      originalWorkspace(req, req.headersDistinct["x-workspace-id"]?.[0]),
       view === "archived",
     );
   }
@@ -189,7 +190,7 @@ class OriginalApi {
     return this.canvases.create(
       req.actor,
       body,
-      this.selected(req, req.headersDistinct["x-workspace-id"]?.[0]),
+      originalWorkspace(req, req.headersDistinct["x-workspace-id"]?.[0]),
     );
   }
   @Get("api/canvases/:key")
@@ -198,7 +199,7 @@ class OriginalApi {
   }
   @Get("api/canvases/:key/changes")
   canvasChanges(@Req() req: AuthRequest, @Param("key") key: string) {
-    const since = new URL(req.originalUrl, "http://localhost").searchParams.get("since");
+    const since = requestQuery(req).get("since");
     return this.canvases.changes(req.actor, key, since);
   }
   @Put("api/canvases/:key/archive")
@@ -210,8 +211,7 @@ class OriginalApi {
     return this.setCanvasArchived(req, key, false);
   }
   private setCanvasArchived(req: AuthRequest, key: string, archived: boolean) {
-    const expectedChange = new URL(req.originalUrl, "http://localhost")
-      .searchParams.getAll("expected_archive_change").at(-1);
+    const expectedChange = requestQuery(req).getAll("expected_archive_change").at(-1);
     return this.canvases.setArchived(req.actor, key, archived, expectedChange);
   }
   @Put("api/canvases/:key/document")
@@ -254,7 +254,7 @@ class OriginalApi {
     @Param("key") key: string,
     @Res() res: Response,
   ) {
-    const query = new URL(req.originalUrl, "http://localhost").searchParams;
+    const query = requestQuery(req);
     const format = query.getAll("format").at(-1) === "vtt" ? "vtt" : "srt";
     const subtitles = await this.storyboardExports.subtitles(
       req.actor,
@@ -403,7 +403,7 @@ class OriginalApi {
   @Get("api/chat/config") chatConfig(@Req() req: AuthRequest) {
     return new OriginalChatSettings(this.identity.p).config(
       req.actor,
-      this.selected(req),
+      originalWorkspace(req),
     );
   }
   @Get("api/admin/chat") chatSettings(@Req() req: AuthRequest) {
@@ -444,7 +444,7 @@ class OriginalApi {
   state(@Req() req: AuthRequest) {
     return new OriginalState(this.identity.p).read(
       req.actor,
-      this.selected(req),
+      originalWorkspace(req),
     );
   }
   @Post("api/estimate")
@@ -453,13 +453,13 @@ class OriginalApi {
     return new OriginalEstimates(this.identity.p).read(
       req.actor,
       body,
-      this.selected(req),
+      originalWorkspace(req),
     );
   }
   @Post("api/quotes/batch")
   @HttpCode(200)
   batchQuotes(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.batchPrecheck.quoteBatch(req.actor, body, this.selected(req));
+    return this.batchPrecheck.quoteBatch(req.actor, body, originalWorkspace(req));
   }
   @Post(["api/jobs", "api/image-jobs", "api/audio-jobs"])
   @HttpCode(200)
@@ -467,7 +467,7 @@ class OriginalApi {
     return new OriginalGeneration(this.identity.p).submit(
       req.actor,
       req.draft,
-      this.selected(req),
+      originalWorkspace(req),
     );
   }
   @Delete("api/jobs/:id")
@@ -475,7 +475,7 @@ class OriginalApi {
     return new OriginalJobs(this.identity.p).remove(
       req.actor,
       pathId(id, "i"),
-      this.selected(req),
+      originalWorkspace(req),
     );
   }
   @Post("api/jobs/:id/cancel")
@@ -484,7 +484,7 @@ class OriginalApi {
     return new OriginalJobs(this.identity.p).cancel(
       req.actor,
       pathId(id, "i"),
-      this.selected(req),
+      originalWorkspace(req),
     );
   }
   @Post("api/h3/references")
@@ -497,7 +497,7 @@ class OriginalApi {
       req.actor,
       req,
       res,
-      new URL(req.originalUrl, "http://localhost").searchParams
+      requestQuery(req)
         .getAll("kind")
         .at(-1) as ReferenceKind,
     );
@@ -547,31 +547,31 @@ class OriginalApi {
   }
   @Get("api/tokens")
   listTokens(@Req() req: AuthRequest) {
-    return this.apiTokens.list(req.actor, this.selected(req));
+    return this.apiTokens.list(req.actor, originalWorkspace(req));
   }
   @Post("api/tokens")
   @HttpCode(200)
   createToken(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.apiTokens.create(req.actor, body, this.selected(req));
+    return this.apiTokens.create(req.actor, body, originalWorkspace(req));
   }
   @Delete("api/tokens/:id")
   revokeToken(@Req() req: AuthRequest, @Param("id") id: string) {
-    return this.apiTokens.revoke(req.actor, id, this.selected(req));
+    return this.apiTokens.revoke(req.actor, id, originalWorkspace(req));
   }
   @Get("api/skills")
   listSkills(@Req() req: AuthRequest) {
-    return this.skills.list(req.actor, this.selected(req));
+    return this.skills.list(req.actor, originalWorkspace(req));
   }
   @Post("api/skills")
   @HttpCode(200)
   createSkill(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.skills.create(req.actor, body, this.selected(req));
+    return this.skills.create(req.actor, body, originalWorkspace(req));
   }
   @Post("api/skills/import-zip")
   @HttpCode(200)
   importSkillZip(@Req() req: AuthRequest, @Body() body: unknown) {
     const bytes = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
-    return this.skills.importZip(req.actor, bytes, this.selected(req));
+    return this.skills.importZip(req.actor, bytes, originalWorkspace(req));
   }
   @Put("api/skills/:key")
   updateSkill(
@@ -587,20 +587,20 @@ class OriginalApi {
   }
   @Get("api/workspace/agent-policy")
   getAgentPolicy(@Req() req: AuthRequest) {
-    return this.agentPolicies.get(req.actor, this.selected(req));
+    return this.agentPolicies.get(req.actor, originalWorkspace(req));
   }
   @Put("api/workspace/agent-policy")
   setAgentPolicy(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.agentPolicies.set(req.actor, body, this.selected(req));
+    return this.agentPolicies.set(req.actor, body, originalWorkspace(req));
   }
   @Post("api/assets/:key/clip")
   editClip(@Req() req: AuthRequest, @Param("key") key:string, @Body() body:unknown, @Res() res:Response) {
-    return this.media.editClip(req.actor,key,this.selected(req),body,req,res);
+    return this.media.editClip(req.actor,key,originalWorkspace(req),body,req,res);
   }
   @Post("api/assets")
   @HttpCode(200)
   upload(@Req() req: AuthRequest, @Res({ passthrough: true }) res: Response) {
-    const kind=new URL(req.originalUrl,"http://localhost").searchParams.get("kind");
+    const kind=requestQuery(req).get("kind");
     if (kind === "edited-audio" || kind === "edited-video")
       return new OriginalReferences(this.identity.p).upload(req.actor, req, res, kind === "edited-audio" ? "audio" : "video", "canvas-edit");
     if (kind==="audio" || kind==="video") return new OriginalReferences(this.identity.p).upload(req.actor,req,res,kind,"canvas");
@@ -613,11 +613,8 @@ class OriginalApi {
   ) {
     return this.uploads.avatar(req.actor, req, res);
   }
-  private selected(req: Request, header = req.headers["x-workspace-id"]) {
-    return originalWorkspace(req, header);
-  }
   @Get("api/asset-packs") listPacks(@Req() req: AuthRequest) {
-    return this.packs.list(req.actor, this.selected(req));
+    return this.packs.list(req.actor, originalWorkspace(req));
   }
   @Post(["api/asset-packs", "api/asset-packs/:key/lock", "api/asset-packs/:key/unlock", "api/asset-packs/:key/turnaround"])
   retiredPackAction(): never {
@@ -633,31 +630,31 @@ class OriginalApi {
   }
   @Get("api/workspace/scripts")
   listWorkspaceScripts(@Req() req: AuthRequest) {
-    return this.scriptDocs.list(req.actor, this.selected(req));
+    return this.scriptDocs.list(req.actor, originalWorkspace(req));
   }
   @Post("api/workspace/scripts")
   @HttpCode(200)
   createWorkspaceScript(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.scriptDocs.create(req.actor, body, this.selected(req));
+    return this.scriptDocs.create(req.actor, body, originalWorkspace(req));
   }
   @Post("api/workspace/scripts/suite")
   @HttpCode(200)
   createWorkspaceScriptSuite(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.scriptDocs.createSuite(req.actor, body, this.selected(req));
+    return this.scriptDocs.createSuite(req.actor, body, originalWorkspace(req));
   }
   @Post("api/workspace/scripts/search")
   @HttpCode(200)
   searchWorkspaceScripts(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.scriptDocs.search(req.actor, body, this.selected(req));
+    return this.scriptDocs.search(req.actor, body, originalWorkspace(req));
   }
   @Post("api/workspace/scripts/replace")
   @HttpCode(200)
   replaceWorkspaceScripts(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.scriptDocs.replace(req.actor, body, this.selected(req));
+    return this.scriptDocs.replace(req.actor, body, originalWorkspace(req));
   }
   @Get("api/workspace/scripts/:key")
   getWorkspaceScript(@Req() req: AuthRequest, @Param("key") key: string) {
-    return this.scriptDocs.get(req.actor, key, this.selected(req));
+    return this.scriptDocs.get(req.actor, key, originalWorkspace(req));
   }
   @Put("api/workspace/scripts/:key")
   updateWorkspaceScript(
@@ -665,11 +662,11 @@ class OriginalApi {
     @Param("key") key: string,
     @Body() body: unknown,
   ) {
-    return this.scriptDocs.update(req.actor, key, body, this.selected(req));
+    return this.scriptDocs.update(req.actor, key, body, originalWorkspace(req));
   }
   @Delete("api/workspace/scripts/:key")
   removeWorkspaceScript(@Req() req: AuthRequest, @Param("key") key: string) {
-    const sp = new URL(req.originalUrl, "http://localhost").searchParams;
+    const sp = requestQuery(req);
     const recursive = sp.get("recursive") === "true";
     const parseOptInt = (name: string): number | undefined => {
       const raw = sp.get(name);
@@ -678,7 +675,7 @@ class OriginalApi {
       return Number.isInteger(n) && n >= 0 ? n : undefined;
     };
     const sigRaw = sp.get("expected_descendant_sig")?.trim();
-    return this.scriptDocs.remove(req.actor, key, recursive, this.selected(req), {
+    return this.scriptDocs.remove(req.actor, key, recursive, originalWorkspace(req), {
       expectedRevision: parseOptInt("expected_revision"),
       expectedDescendants: parseOptInt("expected_descendants"),
       expectedRevisionSum: parseOptInt("expected_revision_sum"),
@@ -689,17 +686,17 @@ class OriginalApi {
     @Req() req: AuthRequest,
     @Body() body: unknown,
   ) {
-    return this.library.changeFavorites(req.actor, body, this.selected(req));
+    return this.library.changeFavorites(req.actor, body, originalWorkspace(req));
   }
   @Post("api/assets/batch-delete")
   @HttpCode(200)
   batchDelete(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.library.remove(req.actor, body, this.selected(req));
+    return this.library.remove(req.actor, body, originalWorkspace(req));
   }
   @Post("api/assets/batch-download")
   @HttpCode(200)
   batchDownload(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.library.prepareDownload(req.actor, body, this.selected(req));
+    return this.library.prepareDownload(req.actor, body, originalWorkspace(req));
   }
   @Get("api/downloads/:secret") download(
     @Req() req: AuthRequest,
@@ -713,7 +710,7 @@ class OriginalApi {
     @Param("key") key: string,
     @Res() res: Response,
   ) {
-    const query = new URL(req.originalUrl, "http://localhost").searchParams;
+    const query = requestQuery(req);
     const rawVariant = query.getAll("variant").at(-1);
     const variant =
       rawVariant === "thumb" || rawVariant === "poster"
@@ -746,13 +743,10 @@ class OriginalApi {
     @Req() req: AuthRequest,
     @Param("key") key: string,
   ) {
-    const query = new URL(req.originalUrl, "http://localhost").searchParams;
     return this.media.remove(
       req.actor,
       key,
-      req.headers["x-workspace-id"]
-        ? String(req.headers["x-workspace-id"])
-        : query.getAll("workspace").at(-1),
+      requestedWorkspace(req),
     );
   }
   @Patch("api/settings/models") modelPolicy(
@@ -797,17 +791,15 @@ class OriginalApi {
     }
   }
   @Get("api/credits") creditHistory(@Req() req: AuthRequest) {
-    const query = new URL(req.originalUrl, "http://localhost").searchParams;
+    const query = requestQuery(req);
     return this.credits.list(
       req.actor,
-      req.headers["x-workspace-id"]
-        ? String(req.headers["x-workspace-id"])
-        : query.getAll("workspace").at(-1),
+      requestedWorkspace(req),
       queryId(query.getAll("before").at(-1), "before"),
     );
   }
   @Get("api/admin/credits") creditAccounts(@Req() req: AuthRequest) {
-    const query = new URL(req.originalUrl, "http://localhost").searchParams;
+    const query = requestQuery(req);
     return this.credits.accounts(
       req.actor,
       queryId(query.getAll("workspace").at(-1), "workspace"),
@@ -821,7 +813,7 @@ class OriginalApi {
   }
   @Get("api/admin/observability/summary")
   observabilitySummary(@Req() req: AuthRequest) {
-    const query = new URL(req.originalUrl, "http://localhost").searchParams;
+    const query = requestQuery(req);
     const days = queryId(query.getAll("days").at(-1), "days");
     return this.observability.summary(req.actor, days);
   }
@@ -840,15 +832,15 @@ class OriginalApi {
   }
   @Get("api/budgets")
   listBudgets(@Req() req: AuthRequest) {
-    return this.budgets.list(req.actor, this.selected(req));
+    return this.budgets.list(req.actor, originalWorkspace(req));
   }
   @Put("api/budgets")
   upsertBudget(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.budgets.upsertPolicy(req.actor, body, this.selected(req));
+    return this.budgets.upsertPolicy(req.actor, body, originalWorkspace(req));
   }
   @Put("api/budgets/moderation")
   updateModeration(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.budgets.updateModeration(req.actor, body, this.selected(req));
+    return this.budgets.updateModeration(req.actor, body, originalWorkspace(req));
   }
   @Get("api/admin/redeem-codes")
   listRedeemCodes(@Req() req: AuthRequest) {
@@ -867,7 +859,7 @@ class OriginalApi {
   @Post("api/redeem")
   @HttpCode(200)
   applyRedeemCode(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.billingExtras.redeem(req.actor, body, this.selected(req));
+    return this.billingExtras.redeem(req.actor, body, originalWorkspace(req));
   }
   @Get("api/invites/rewards")
   listInviteRewards(@Req() req: AuthRequest) {
@@ -876,11 +868,11 @@ class OriginalApi {
   @Post("api/invites/rewards/claim")
   @HttpCode(200)
   claimInviteRewards(@Req() req: AuthRequest) {
-    return this.billingExtras.claimInviteRewards(req.actor, this.selected(req));
+    return this.billingExtras.claimInviteRewards(req.actor, originalWorkspace(req));
   }
   @Get("api/subscriptions/plans")
   listSubscriptionPlans(@Req() req: AuthRequest) {
-    return this.billingExtras.listPlans(req.actor, this.selected(req));
+    return this.billingExtras.listPlans(req.actor, originalWorkspace(req));
   }
   @Post("api/admin/subscriptions/plans")
   @HttpCode(200)
@@ -890,18 +882,18 @@ class OriginalApi {
   @Post("api/subscriptions/subscribe")
   @HttpCode(200)
   subscribePlan(@Req() req: AuthRequest, @Body() body: unknown) {
-    return this.billingExtras.subscribe(req.actor, body, this.selected(req));
+    return this.billingExtras.subscribe(req.actor, body, originalWorkspace(req));
   }
   @Get("api/credits/statement")
   async creditStatement(@Req() req: AuthRequest, @Res() res: Response) {
-    const query = new URL(req.originalUrl, "http://localhost").searchParams;
+    const query = requestQuery(req);
     const format = query.getAll("format").at(-1) === "pdf" ? "pdf" : "csv";
     const from = query.getAll("from").at(-1)?.trim() || undefined;
     const to = query.getAll("to").at(-1)?.trim() || undefined;
     const result = await this.billingExtras.exportStatement(
       req.actor,
       format,
-      this.selected(req),
+      originalWorkspace(req),
       { from, to },
     );
     res.setHeader("Content-Type", result.mime);
@@ -1122,11 +1114,7 @@ export async function createOriginalApp(
     if (bearer) {
       let auth = req.tokenAuth;
       if (!auth) {
-        const requestedWs = req.headers["x-workspace-id"]
-          ? String(req.headers["x-workspace-id"])
-          : new URL(req.originalUrl, "http://localhost").searchParams
-              .getAll("workspace")
-              .at(-1);
+        const requestedWs = requestedWorkspace(req);
         auth = await apiTokens.authenticateBearer(bearer, requestedWs);
         req.tokenAuth = auth;
       }
@@ -1163,11 +1151,7 @@ export async function createOriginalApp(
     // before specialized sub-routers run, while letting valid /api/mcp and allowlisted routes proceed.
     if (originalBearerToken(req) && path !== "/api/mcp") {
       try {
-        const requestedWs = req.headers["x-workspace-id"]
-          ? String(req.headers["x-workspace-id"])
-          : new URL(req.originalUrl, "http://localhost").searchParams
-              .getAll("workspace")
-              .at(-1);
+        const requestedWs = requestedWorkspace(req);
         const auth = await apiTokens.authenticateBearer(
           originalBearerToken(req),
           requestedWs,
@@ -1232,7 +1216,7 @@ export async function createOriginalApp(
           contract,
           path,
           req.body,
-          new URL(req.originalUrl, "http://localhost").searchParams,
+          requestQuery(req),
         );
         req.actor = await authenticate(req, path);
         // Match the decoded FastAPI path, preserving escaped project IDs for Express.
@@ -1300,7 +1284,7 @@ export async function createOriginalApp(
           contract,
           req.path,
           req.body,
-          new URL(req.originalUrl, "http://localhost").searchParams,
+          requestQuery(req),
         );
         if (contract.generation)
           req.draft = await new OriginalGeneration(identity.p).parse(

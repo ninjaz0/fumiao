@@ -25,10 +25,10 @@ import {
 } from "./security.js";
 import {
   PluginRegistry,
-  validator,
   canonical,
   connectionModels,
 } from "./plugins.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { StudioCatalog } from "./catalog.js";
 import { ensureFastStartMp4, inspectMedia } from "./media.js";
 import type { Storage } from "./storage.js";

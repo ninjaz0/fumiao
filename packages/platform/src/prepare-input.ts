@@ -6,7 +6,7 @@ import type { Platform } from "./platform.js";
 import type { Sql } from "./db.js";
 import { one } from "./db.js";
 import { DomainError, requireValue } from "./security.js";
-import { validator } from "./plugins.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import {
   InputPreparationError,
   preparedInputSchema,

@@ -1,4 +1,5 @@
-import { workspaceURL as canvasURL } from "../canvas/api";
+import type { CanvasClipRequest } from "@fumiao/plugin-sdk/canvas-clip.js";
+import { canvasRequest, workspaceURL as canvasURL } from "../workspace-api";
 
 let workspaceId: string | null = null;
 export function initializeWorkspace() {
@@ -37,32 +38,8 @@ export function canvasBatchUid(key: string) {
   } catch {}
   return uid;
 }
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-  ) {
-    super(message);
-  }
-}
-export async function api<T = any>(
-  path: string,
-  body?: unknown,
-  method = body === undefined ? "GET" : "POST",
-): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(workspaceId ? {"X-Workspace-Id": workspaceId} : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const value = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new ApiError(
-      typeof value.detail === "string" ? value.detail : "请求未完成，请重试",
-      response.status,
-    );
-  return value;
+export function api<T = any>(path: string, body?: unknown, method?: string) {
+  return canvasRequest<T>(workspaceId, path, body, method);
 }
 export function upload(
   file: File,
@@ -129,4 +106,24 @@ export async function uploadH3(file: File, canvasMedia = false, format?: CanvasE
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "上传失败，请重试");
   return result;
+}
+
+export async function renderClip(
+  media: string,
+  edit: CanvasClipRequest,
+  signal: AbortSignal,
+  failureMessage: string,
+): Promise<Blob> {
+  const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
+    method: "POST",
+    credentials: "same-origin",
+    signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(edit),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error?.detail || failureMessage);
+  }
+  return response.blob();
 }

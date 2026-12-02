@@ -28,7 +28,7 @@ import {
   DomainError,
   requireValue,
 } from "@fumiao/platform/security.js";
-import { originalSessionToken } from "./original-request.js";
+import { originalSessionToken } from "@fumiao/original-api/request.js";
 
 const publisherConfirmation = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const install = z.object({

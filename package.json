@@ -44,6 +44,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "catalog:",
     "@fumiao/image-import": "workspace:*",
+    "@fumiao/media-runtime": "workspace:*",
     "@fumiao/original-api": "workspace:*",
     "@fumiao/platform": "workspace:*",
     "@fumiao/plugin-chat": "workspace:*",
@@ -51,7 +52,6 @@
     "@fumiao/plugin-gpu": "workspace:*",
     "@fumiao/plugin-images": "workspace:*",
     "@fumiao/plugin-muse": "workspace:*",
-    "@fumiao/plugin-remote": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*",
     "@fumiao/web-compat": "workspace:*",
     "ajv": "catalog:",

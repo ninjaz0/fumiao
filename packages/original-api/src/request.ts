@@ -1,6 +1,6 @@
 import type { Request } from "express";
-import type { OriginalActor } from "@fumiao/original-api/identity.js";
-import type { TokenAuthContext } from "@fumiao/original-api/tokens.js";
+import type { OriginalActor } from "./identity.js";
+import type { TokenAuthContext } from "./tokens.js";
 
 export type OriginalAuthRequest = Request & {
   actor: OriginalActor;
@@ -29,11 +29,18 @@ export function requestQuery(req: Request) {
   return new URL(req.originalUrl, "http://localhost").searchParams;
 }
 
-export function originalWorkspace(
+/** The requested workspace is checked before a bearer token is bound to a request. */
+export function requestedWorkspace(
   req: Request,
   header = req.headers["x-workspace-id"],
 ) {
-  const authReq = req as OriginalAuthRequest;
-  if (authReq.tokenAuth) return String(authReq.tokenAuth.workspacePublicId);
   return header ? String(header) : requestQuery(req).getAll("workspace").at(-1);
+}
+
+export function originalWorkspace(
+  req: Request & { tokenAuth?: TokenAuthContext },
+  header?: string | string[],
+) {
+  if (req.tokenAuth) return String(req.tokenAuth.workspacePublicId);
+  return requestedWorkspace(req, header);
 }

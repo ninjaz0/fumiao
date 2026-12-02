@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import React, {
   forwardRef,
   useCallback,
@@ -56,29 +57,28 @@ import {
   X,
 } from "lucide-react";
 import { upload } from "./api";
+import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
+import { computeScriptDescendantsSignature, type ScriptDocKind, type ScriptDocumentDetail, type ScriptDocumentSummary } from "@fumiao/web-compat/script-documents.js";
 import {
-  scriptApi,
-  type ScriptDocKind,
-  type ScriptDocumentDetail,
-  type ScriptDocumentSummary,
-  type WorkspaceCanvasSummary,
-} from "./script-api";
-import {
-  buildPersistedScriptDraftForSession,
-  computeScriptDescendantsSignature,
   extractScriptAnchorsMap,
   parseScriptBreakdown,
-  reconcileLoadedScriptDraft,
-  reconcileRenamedOpenScriptSession,
   resolvePreferredShotIdLines,
   scriptSourceJump,
   stampScriptShotIds,
   stripShotCommentMarkers,
   syncScriptBreakdownToCanvas,
   type ExportedUnsavedScript,
-  type PersistedScriptDraftRecord,
   type ScriptSyncOptions,
 } from "./script-fusion";
+import {
+  buildPersistedScriptDraftForSession,
+  loadScriptDraft,
+  readScriptDraft,
+  reconcileRenamedOpenScriptSession,
+  scriptDraftEditStatus,
+  storeScriptDraft,
+  type ScriptDraftSession,
+} from "./script-drafts";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
 import type { ScriptSyncSource } from "./useDocument";
@@ -123,101 +123,8 @@ export type OpenDocTab =
       preview?: boolean;
     };
 
-type PersistedScriptDraft = PersistedScriptDraftRecord;
-
-function getOrCreateEditorSessionId(): string {
-  try {
-    const existing = sessionStorage.getItem("fm-canvas-editor");
-    if (existing) return existing;
-    const created = crypto.randomUUID();
-    sessionStorage.setItem("fm-canvas-editor", created);
-    return created;
-  } catch {
-    return "default";
-  }
-}
-
-function scriptDraftStorageKey(
-  userId: number,
-  workspace: number,
-  docId: string,
-  editorId = getOrCreateEditorSessionId(),
-): string {
-  return `fm-script-draft:${userId}:${workspace}:${docId}:${editorId}`;
-}
-
-function readPersistedScriptDraft(
-  userId: number,
-  workspace: number,
-  docId: string,
-  editorId = getOrCreateEditorSessionId(),
-): PersistedScriptDraft | null {
-  try {
-    const raw = localStorage.getItem(
-      scriptDraftStorageKey(userId, workspace, docId, editorId),
-    );
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedScriptDraft>;
-    if (
-      typeof parsed.draftBody === "string" &&
-      typeof parsed.savedBody === "string" &&
-      typeof parsed.baseRevision === "number"
-    ) {
-      return {
-        draftBody: parsed.draftBody,
-        savedBody: parsed.savedBody,
-        baseRevision: parsed.baseRevision,
-        conflicted: Boolean(parsed.conflicted),
-        updatedAt: Number(parsed.updatedAt) || Date.now(),
-      };
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return null;
-}
-
-function writePersistedScriptDraft(
-  userId: number,
-  workspace: number,
-  docId: string,
-  draft: PersistedScriptDraft,
-  editorId = getOrCreateEditorSessionId(),
-): boolean {
-  try {
-    localStorage.setItem(
-      scriptDraftStorageKey(userId, workspace, docId, editorId),
-      JSON.stringify(draft),
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function clearPersistedScriptDraft(
-  userId: number,
-  workspace: number,
-  docId: string,
-  editorId = getOrCreateEditorSessionId(),
-): void {
-  try {
-    localStorage.removeItem(
-      scriptDraftStorageKey(userId, workspace, docId, editorId),
-    );
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-type LoadedScriptState = {
+type LoadedScriptState = ScriptDraftSession & {
   detail: ScriptDocumentDetail;
-  draftBody: string;
-  savedBody: string;
-  baseRevision: number;
-  revision: number;
-  status: "saved" | "dirty" | "saving" | "conflict" | "error";
-  error: string;
   undoStack: string[];
   redoStack: string[];
 };
@@ -601,14 +508,7 @@ export const ScriptWorkspace = forwardRef<
       return commitSessions((prev) => {
         const current = prev[docId];
         if (current && (!freshDetail || detail.revision <= current.revision)) return prev;
-        const persisted = current
-          ? buildPersistedScriptDraftForSession(current)
-          : readPersistedScriptDraft(userId, workspace, docId);
-        const { storageAction, nextPersisted, ...reconciled } = reconcileLoadedScriptDraft(detail, persisted);
-        if (storageAction === "clear") clearPersistedScriptDraft(userId, workspace, docId);
-        else if (storageAction === "persist_conflict" && nextPersisted) {
-          writePersistedScriptDraft(userId, workspace, docId, nextPersisted);
-        }
+        const reconciled = loadScriptDraft(userId, workspace, docId, detail, current);
         return { ...prev, [docId]: {
           ...reconciled,
           detail,
@@ -646,7 +546,7 @@ export const ScriptWorkspace = forwardRef<
         if (
           item.entry_type === "file" &&
           !sessionsRef.current[item.id] &&
-          readPersistedScriptDraft(userId, workspace, item.id) !== null
+          readScriptDraft(userId, workspace, item.id) !== null
         ) {
           void ensureScriptLoaded(item.id).catch(() => {});
         }
@@ -846,7 +746,7 @@ export const ScriptWorkspace = forwardRef<
             return;
           }
           if (current.draftBody === current.savedBody) {
-            clearPersistedScriptDraft(userId, workspace, docId);
+            storeScriptDraft(userId, workspace, docId, null);
             if (current.status !== "saved") {
               commitSessions((prev) => {
                 const cur = prev[docId];
@@ -882,14 +782,14 @@ export const ScriptWorkspace = forwardRef<
               if (!latest) return prev;
               hasMoreEdits = latest.draftBody !== bodySnapshot;
               if (hasMoreEdits) {
-                writePersistedScriptDraft(userId, workspace, docId, {
+                storeScriptDraft(userId, workspace, docId, {
                   draftBody: latest.draftBody,
                   savedBody: bodySnapshot,
                   baseRevision: updated.revision,
                   updatedAt: Date.now(),
                 });
               } else {
-                clearPersistedScriptDraft(userId, workspace, docId);
+                storeScriptDraft(userId, workspace, docId, null);
               }
                 return {
                   ...prev,
@@ -943,7 +843,7 @@ export const ScriptWorkspace = forwardRef<
                   status: nextStatus,
                 });
                 if (nextPersisted) {
-                  writePersistedScriptDraft(
+                  storeScriptDraft(
                     userId,
                     workspace,
                     docId,
@@ -1008,26 +908,9 @@ export const ScriptWorkspace = forwardRef<
         const undoStack = recordUndo
           ? [...cur.undoStack.slice(-50), cur.draftBody]
           : cur.undoStack;
-        const nextStatus: LoadedScriptState["status"] =
-          cur.status === "conflict"
-            ? "conflict"
-            : cur.status === "saving"
-              ? "saving"
-              : nextBody === cur.savedBody
-                ? "saved"
-                : "dirty";
-        const nextPersisted = buildPersistedScriptDraftForSession({
-          draftBody: nextBody,
-          savedBody: cur.savedBody,
-          baseRevision: cur.baseRevision,
-          revision: cur.revision,
-          status: nextStatus,
-        });
-        if (nextPersisted) {
-          writePersistedScriptDraft(userId, workspace, docId, nextPersisted);
-        } else {
-          clearPersistedScriptDraft(userId, workspace, docId);
-        }
+        const nextStatus = scriptDraftEditStatus(cur, nextBody);
+        const record = buildPersistedScriptDraftForSession({ ...cur, draftBody: nextBody, status: nextStatus });
+        storeScriptDraft(userId, workspace, docId, record);
         return {
           ...prev,
           [docId]: {
@@ -1071,26 +954,9 @@ export const ScriptWorkspace = forwardRef<
         const nextRedo = redo
           ? cur.redoStack.slice(0, -1)
           : [...cur.redoStack, cur.draftBody];
-        const nextStatus: LoadedScriptState["status"] =
-          cur.status === "conflict"
-            ? "conflict"
-            : cur.status === "saving"
-              ? "saving"
-              : targetBody === cur.savedBody
-                ? "saved"
-                : "dirty";
-        const nextPersisted = buildPersistedScriptDraftForSession({
-          draftBody: targetBody,
-          savedBody: cur.savedBody,
-          baseRevision: cur.baseRevision,
-          revision: cur.revision,
-          status: nextStatus,
-        });
-        if (nextPersisted) {
-          writePersistedScriptDraft(userId, workspace, docId, nextPersisted);
-        } else {
-          clearPersistedScriptDraft(userId, workspace, docId);
-        }
+        const nextStatus = scriptDraftEditStatus(cur, targetBody);
+        const record = buildPersistedScriptDraftForSession({ ...cur, draftBody: targetBody, status: nextStatus });
+        storeScriptDraft(userId, workspace, docId, record);
         return {
           ...prev,
           [docId]: {
@@ -1109,24 +975,8 @@ export const ScriptWorkspace = forwardRef<
   const rememberAllScripts = useCallback((): boolean => {
     let allSavedToStorage = true;
     for (const [docId, s] of Object.entries(sessionsRef.current)) {
-      const nextPersisted = buildPersistedScriptDraftForSession({
-        draftBody: s.draftBody,
-        savedBody: s.savedBody,
-        baseRevision: s.baseRevision,
-        revision: s.revision,
-        status: s.status,
-      });
-      if (!nextPersisted) {
-        clearPersistedScriptDraft(userId, workspace, docId);
-      } else {
-        const ok = writePersistedScriptDraft(
-          userId,
-          workspace,
-          docId,
-          nextPersisted,
-        );
-        if (!ok) allSavedToStorage = false;
-      }
+      const record = buildPersistedScriptDraftForSession(s);
+      if (!storeScriptDraft(userId, workspace, docId, record)) allSavedToStorage = false;
     }
     return allSavedToStorage;
   }, [userId, workspace]);
@@ -1387,12 +1237,7 @@ export const ScriptWorkspace = forwardRef<
               status: reconciled.status,
               error: reconciled.error,
             };
-            const persisted = buildPersistedScriptDraftForSession(updatedSess);
-            if (persisted) {
-              writePersistedScriptDraft(userId, workspace, docId, persisted);
-            } else {
-              clearPersistedScriptDraft(userId, workspace, docId);
-            }
+            storeScriptDraft(userId, workspace, docId, buildPersistedScriptDraftForSession(updatedSess));
             next[docId] = updatedSess;
             continue;
           }
@@ -1413,12 +1258,7 @@ export const ScriptWorkspace = forwardRef<
               baseRevision: summary.revision,
               revision: summary.revision,
             };
-            const persisted = buildPersistedScriptDraftForSession(updatedSess);
-            if (persisted) {
-              writePersistedScriptDraft(userId, workspace, docId, persisted);
-            } else {
-              clearPersistedScriptDraft(userId, workspace, docId);
-            }
+            storeScriptDraft(userId, workspace, docId, buildPersistedScriptDraftForSession(updatedSess));
             next[docId] = updatedSess;
             continue;
           }
@@ -1480,18 +1320,7 @@ export const ScriptWorkspace = forwardRef<
                   error: reconciled.error,
                   undoStack: nextUndo,
                 };
-                const persisted =
-                  buildPersistedScriptDraftForSession(updatedSess);
-                if (persisted) {
-                  writePersistedScriptDraft(
-                    userId,
-                    workspace,
-                    docId,
-                    persisted,
-                  );
-                } else {
-                  clearPersistedScriptDraft(userId, workspace, docId);
-                }
+                storeScriptDraft(userId, workspace, docId, buildPersistedScriptDraftForSession(updatedSess));
                 return { ...prev, [docId]: updatedSess };
               });
             } catch {
@@ -1535,14 +1364,14 @@ export const ScriptWorkspace = forwardRef<
           if (!latest) return prev;
           const hasMore = latest.draftBody !== draftSnapshot;
           if (hasMore) {
-            writePersistedScriptDraft(userId, workspace, docId, {
+            storeScriptDraft(userId, workspace, docId, {
               draftBody: latest.draftBody,
               savedBody: draftSnapshot,
               baseRevision: updated.revision,
               updatedAt: Date.now(),
             });
           } else {
-            clearPersistedScriptDraft(userId, workspace, docId);
+            storeScriptDraft(userId, workspace, docId, null);
           }
           return {
             ...prev,
@@ -1636,7 +1465,7 @@ export const ScriptWorkspace = forwardRef<
         }
       }
       for (const docId of deletedDocIds) {
-        clearPersistedScriptDraft(userId, workspace, docId);
+        storeScriptDraft(userId, workspace, docId, null);
       }
       if (deletedDocIds.length > 0) {
         commitSessions((prev) => {
@@ -2383,7 +2212,7 @@ export const ScriptWorkspace = forwardRef<
                 onFlushScript={flushScript}
                 onReloadScript={async (docId) => {
                   const fresh = await scriptApi.get(docId);
-                  clearPersistedScriptDraft(userId, workspace, docId);
+                  storeScriptDraft(userId, workspace, docId, null);
                   commitSessions((prev) => ({
                     ...prev,
                     [docId]: {
@@ -2488,7 +2317,7 @@ export const ScriptWorkspace = forwardRef<
                   onFlushScript={flushScript}
                   onReloadScript={async (docId) => {
                     const fresh = await scriptApi.get(docId);
-                    clearPersistedScriptDraft(userId, workspace, docId);
+                    storeScriptDraft(userId, workspace, docId, null);
                     commitSessions((prev) => ({
                       ...prev,
                       [docId]: {
@@ -2613,9 +2442,9 @@ export const ScriptWorkspace = forwardRef<
                 if (editedLocallyDuringReplace) {
                   const isNowEqual = cur.draftBody === fresh.body_md;
                   if (isNowEqual) {
-                    clearPersistedScriptDraft(userId, workspace, docId);
+                    storeScriptDraft(userId, workspace, docId, null);
                   } else {
-                    writePersistedScriptDraft(userId, workspace, docId, {
+                    storeScriptDraft(userId, workspace, docId, {
                       draftBody: cur.draftBody,
                       savedBody: cur.savedBody,
                       baseRevision: cur.baseRevision,
@@ -2641,7 +2470,7 @@ export const ScriptWorkspace = forwardRef<
                   };
                 }
 
-                clearPersistedScriptDraft(userId, workspace, docId);
+                storeScriptDraft(userId, workspace, docId, null);
                 const nextUndo =
                   cur.savedBody !== fresh.body_md
                     ? [...cur.undoStack.slice(-50), cur.savedBody]
@@ -3895,7 +3724,7 @@ function CanvasNodeDocumentEditor({
           <h4>{isTextKind ? "节点文本内容（与画布实时双向同步）" : "生成提示词 Prompt"}</h4>
           <textarea
             rows={7}
-            maxLength={12000}
+            maxLength={canvasNodeTextLimit}
             value={isTextKind ? node.text : node.prompt}
             placeholder={
               isTextKind

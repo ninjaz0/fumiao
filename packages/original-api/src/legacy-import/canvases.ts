@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { requireValue } from "./security.js";
-import type { Sql } from "./db.js";
-import { uuid5 } from "./uuid.js";
-import { canvasBytes } from "@fumiao/original-api/canvas-values.js";
+import { requireValue } from "@fumiao/platform/security.js";
+import type { Sql } from "@fumiao/platform/db.js";
+import { uuid5 } from "@fumiao/platform/uuid.js";
+import { canvasBytes } from "../canvas-values.js";
 import {
   parseCanvasDocument,
   type CanvasDocument,
-} from "@fumiao/original-api/canvas-draft.js";
+} from "../canvas-draft.js";
 const number = z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   time = z.number().int().safe();
 const hex = z.string().regex(/^[a-f0-9]{32}$/),

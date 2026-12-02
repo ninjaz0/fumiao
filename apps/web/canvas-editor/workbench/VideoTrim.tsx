@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { Pause, Play } from "lucide-react";
-import { workspaceURL } from "../api";
+import { renderClip, workspaceURL } from "../api";
 import { videoClock, VideoFilmstrip, videoTimeKey } from "./VideoFilmstrip";
 import "./video-trim.css";
 
@@ -155,12 +155,12 @@ export function VideoTrim({ media, title, publish }: Props) {
     setError("");
     const size = { width: video.videoWidth, height: video.videoHeight };
     try {
-      const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
-        method: "POST", credentials: "same-origin", signal: controller.signal,
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ output: "video", start, end, preserveResolution: true }),
-      });
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "视频修剪失败，请重试");
-      const blob = await response.blob();
+      const blob = await renderClip(
+        media,
+        { output: "video", start, end, preserveResolution: true },
+        controller.signal,
+        "视频修剪失败，请重试",
+      );
       controller.signal.throwIfAborted();
       await publish(new File([blob], title + " · 修剪.mp4", { type: "video/mp4" }), size);
     } catch (cause) {

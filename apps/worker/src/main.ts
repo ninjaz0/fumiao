@@ -11,7 +11,7 @@ import { OriginalChats } from "@fumiao/original-api/chats.js";
 import { ChatExecution } from "@fumiao/original-api/chat-execution.js";
 import { ChatRuntime } from "@fumiao/original-api/chat-runtime.js";
 import { ChatQueue } from "@fumiao/original-api/chat-queue.js";
-import { redisConnection } from "@fumiao/platform/redis.js";
+import { generationQueueName, redisConnection } from "@fumiao/platform/redis.js";
 import { DerivativeQueue } from "@fumiao/platform/derivative-queue.js";
 import { grantDueSubscriptions } from "@fumiao/platform/subscriptions.js";
 import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
@@ -21,7 +21,7 @@ const executor = new Executor(p);
 const connection = redisConnection(
   process.env.REDIS_URL || "redis://127.0.0.1:6379",
 );
-const queue = new Queue("fumiao-jobs", { connection });
+const queue = new Queue(generationQueueName, { connection });
 const chatQueue = new ChatQueue(
   new ChatRuntime(new ChatExecution(new OriginalChats(p))),
   connection,
@@ -39,7 +39,7 @@ await storyboardQueue.start();
 const derivativeQueue = new DerivativeQueue(p, connection);
 await derivativeQueue.start();
 const worker = new Worker(
-  "fumiao-jobs",
+  generationQueueName,
   async (job) => executor.execute(job.data.id),
   { connection, concurrency: Number(process.env.WORKER_CONCURRENCY || 8) },
 );

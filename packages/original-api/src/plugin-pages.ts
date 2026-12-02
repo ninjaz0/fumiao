@@ -1,10 +1,10 @@
 import { viewLeaves } from "@fumiao/plugin-sdk/view-blocks.js";
-import { PluginMedia } from "./plugin-media.js";
+import { PluginMedia } from "@fumiao/platform/plugin-media.js";
 import { z } from "zod";
 import {
   OriginalIdentity,
   type OriginalActor,
-} from "@fumiao/original-api/identity.js";
+} from "./identity.js";
 import {
   actionRequestSchema,
   contributedPages,
@@ -26,13 +26,13 @@ import {
   type SettingsValue,
   type ViewButton,
 } from "@fumiao/plugin-sdk/contributions.js";
-import { one, type Sql } from "./db.js";
-import { OriginalNodes } from "./node-management.js";
-import { Platform } from "./platform.js";
-import { PluginHost, type HttpTransport } from "./plugin-host.js";
-import { loadProgram, runProgram } from "./plugin-program.js";
-import { PluginSettingsStore } from "./plugin-settings.js";
-import { DomainError, requireValue } from "./security.js";
+import { one, type Sql } from "@fumiao/platform/db.js";
+import { OriginalNodes } from "@fumiao/platform/node-management.js";
+import { Platform } from "@fumiao/platform/platform.js";
+import { PluginHost, type HttpTransport } from "@fumiao/platform/plugin-host.js";
+import { loadProgram, runProgram } from "@fumiao/platform/plugin-program.js";
+import { PluginSettingsStore } from "@fumiao/platform/plugin-settings.js";
+import { DomainError, requireValue } from "@fumiao/platform/security.js";
 
 // Project just the contribution fields. A release can also contain large native modules and installers.
 const releaseQuery = `SELECT p.id,p.version,p.enabled,p.removing,r.package->>'label' AS label,

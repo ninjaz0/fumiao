@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, ApiError } from "./api";
+import { ApiError } from "../workspace-api";
+import { api } from "./api";
 import type { MediaQuote } from "../studio/state";
 
 type Quote = {

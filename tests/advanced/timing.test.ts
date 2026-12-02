@@ -12,7 +12,7 @@ import { databaseFixture } from "../helpers/database.js";
 import {
   importLegacy,
   legacyId,
-} from "@fumiao/platform/importer.js";
+} from "@fumiao/original-api/legacy-import/importer.js";
 import { gpuTiming } from "@fumiao/plugin-gpu/timing.js";
 import { museTiming } from "@fumiao/plugin-muse/timing.js";
 import {

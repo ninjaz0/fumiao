@@ -5,7 +5,7 @@ import { one } from "../db.js";
 import { fitCanvasImage } from "../media.js";
 import type { Platform } from "../platform.js";
 import { generationTransport } from "../plugin-host.js";
-import { inspectProviderOutput } from "../provider-output.js";
+import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
 import { DomainError, requireValue } from "../security.js";
 import { routeScopeAllows, type FrozenModelRoute } from "./publication.js";
 import {

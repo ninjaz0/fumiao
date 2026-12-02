@@ -1,3 +1,4 @@
+import { canvasNodeMedia } from "./job-output.js";
 import {
   canvasResultSchema,
   validCanvasResult,
@@ -100,7 +101,7 @@ export async function runCanvasPlugin(
           ? source.extension.result?.[edge!.sourcePort!]
           : source.type === "text"
             ? source.text
-            : await canvases.mediaForNode(sql, row.id, source);
+            : await canvasNodeMedia(sql, row.id, source);
         requireValue(
           typeof input === "string" && input.trim(),
           409,

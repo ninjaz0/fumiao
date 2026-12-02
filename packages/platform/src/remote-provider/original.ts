@@ -8,7 +8,7 @@ import {
   type OriginalSubmission,
 } from "@fumiao/plugin-sdk/index.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-text.js";
-import { validator } from "@fumiao/platform/schema.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 
 const ratios = z.enum(["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]);
 const image = z.object({

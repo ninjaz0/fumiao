@@ -1,11 +1,3 @@
-// Original canvas wire contract. Workspace selection comes from /api/state and
-// is carried explicitly so the list shares the editor's session and URLs.
-export type Studio = {
-  workspace_id: number;
-  workspaces?: { id: number; name: string }[];
-  me: { nickname?: string; name: string };
-};
-
 export function workspaceURL(path: string, workspace: string | null) {
   const url = new URL(path, location.origin);
   if (workspace) url.searchParams.set("workspace", workspace);
@@ -24,7 +16,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(
+export async function canvasRequest<T>(
   workspace: string | null,
   path: string,
   body?: unknown,

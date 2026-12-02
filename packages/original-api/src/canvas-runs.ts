@@ -1,3 +1,4 @@
+import { canvasNodeMedia } from "./job-output.js";
 import { creditUnits, formatCredits } from "@fumiao/platform/credit-amount.js";
 import { randomUUID } from "node:crypto";
 import { directorBatchUnclaimed, directorTargetKey, keepsDirectorMedia, type DirectorBatchSelection, type DirectorTarget } from "@fumiao/web-compat/director.js";
@@ -354,7 +355,7 @@ export class OriginalCanvasRuns {
       await new StudioCatalog(this.p.db).catalog(sql),
     );
     const fallbackMedia = retainBatchMedia && !node.use_media && !node.active_job && !keepsDirectorMedia(doc, node)
-      ? await this.canvases.mediaForNode(sql, p.id, node)
+      ? await canvasNodeMedia(sql, p.id, node)
       : null;
     const result = await this.generation.submitOn(
       sql,

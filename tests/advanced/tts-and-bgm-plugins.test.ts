@@ -10,8 +10,9 @@ import type { chatHttp } from "@fumiao/plugin-sdk/chat-transport.js";
 import { evaluateFormConstraints } from "@fumiao/plugin-sdk/model-form.js";
 import { manifestSchema, ProviderError } from "@fumiao/plugin-sdk/index.js";
 import { Executor } from "@fumiao/platform/executor.js";
-import { PluginRegistry, validator } from "@fumiao/platform/plugins.js";
-import { inspectProviderOutput } from "@fumiao/platform/provider-output.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
+import { PluginRegistry } from "@fumiao/platform/plugins.js";
+import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
 import { sandboxRequest } from "@fumiao/platform/sandbox-request.js";
 import { StudioPackages, parsePackageFile } from "@fumiao/platform/studio-packages.js";
 import {

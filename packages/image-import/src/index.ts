@@ -1,11 +1,16 @@
 import { Worker } from "node:worker_threads";
-import { DomainError } from "@fumiao/platform/security.js";
 import type { ImportResult } from "./convert.js";
 import {
   ProviderImageError,
   type ProviderImageResult,
 } from "./provider-types.js";
 export { ProviderImageError } from "./provider-types.js";
+export class ImageImportError extends Error {
+  constructor(readonly status: 400 | 500 | 503, message: string) {
+    super(message);
+  }
+}
+
 type ImageResult = ImportResult | ProviderImageResult;
 type Job = {
   input: string;
@@ -65,7 +70,7 @@ export class ImageImporter {
   ) {
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.active >= this.concurrency && this.queue.length >= this.maxQueued)
-      return Promise.reject(new DomainError(503, "请求处理失败"));
+      return Promise.reject(new ImageImportError(503, "请求处理失败"));
     return new Promise<ImageResult>((resolve, reject) => {
       const job: Job = {
         input,
@@ -120,7 +125,7 @@ export class ImageImporter {
             : reject(
                 message.provider
                   ? new ProviderImageError(message.provider)
-                  : new DomainError(
+                  : new ImageImportError(
                       message.domain ? 400 : 500,
                       message.message,
                     ),
@@ -131,7 +136,7 @@ export class ImageImporter {
           reject(new Error("Image worker exited before replying")),
         );
         timer = setTimeout(
-          () => reject(new DomainError(503, "请求处理失败")),
+          () => reject(new ImageImportError(503, "请求处理失败")),
           this.timeoutMs,
         );
         abort = () => reject(job.signal!.reason);

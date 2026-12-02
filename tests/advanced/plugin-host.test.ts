@@ -10,7 +10,7 @@ import {
   publicAddress,
   type HttpTransport,
 } from "@fumiao/platform/plugin-host.js";
-import { PluginPages } from "@fumiao/platform/plugin-pages.js";
+import { PluginPages } from "@fumiao/original-api/plugin-pages.js";
 import {
   loadProgram,
   programLimits,

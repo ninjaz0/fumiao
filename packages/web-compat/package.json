@@ -7,5 +7,7 @@
     "./*.js": "./src/*.ts",
     "./*": "./src/*.ts"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@noble/hashes": "catalog:"
+  }
 }

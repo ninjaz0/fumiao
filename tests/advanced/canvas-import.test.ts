@@ -11,8 +11,8 @@ import {
 import {
   importLegacy,
   legacyId,
-} from "@fumiao/platform/importer.js";
-import { validateCanvasImport } from "@fumiao/platform/import-canvases.js";
+} from "@fumiao/original-api/legacy-import/importer.js";
+import { validateCanvasImport } from "@fumiao/original-api/legacy-import/canvases.js";
 import { canonical } from "@fumiao/platform/plugins.js";
 import { one } from "@fumiao/platform/db.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";

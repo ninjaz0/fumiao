@@ -28,7 +28,7 @@ import { Payments } from "@fumiao/platform/payments.js";
 import {
   importLegacy,
   legacyId,
-} from "@fumiao/platform/importer.js";
+} from "@fumiao/original-api/legacy-import/importer.js";
 import { sign } from "@fumiao/platform/payment/wire.js";
 import { originalFen as fen } from "@fumiao/platform/payment/values.js";
 import { paymentMethods, paymentProvider } from "@fumiao/platform/payment/methods.js";

@@ -1,3 +1,5 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
+import type { ScriptSearchMatch } from "@fumiao/web-compat/script-documents.js";
 import { canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports";
 import {
   defaults,
@@ -168,15 +170,7 @@ export type CanvasNodeSearchMatch = {
   field: "text" | "prompt";
   currentText: string;
   truncated: boolean;
-  matches: {
-    start: number;
-    end: number;
-    line: number;
-    column: number;
-    before: string;
-    text: string;
-    after: string;
-  }[];
+  matches: ScriptSearchMatch[];
 };
 
 const SHOT_COMMENT_RE = /<!--\s*fm-shot:([a-zA-Z0-9_-]{3,64})\s*-->/g;
@@ -532,7 +526,7 @@ export function parseScriptBreakdown(
     ]
       .filter(Boolean)
       .join(" ")
-      .slice(0, 12000);
+      .slice(0, canvasNodeTextLimit);
 
     const shortAction = (actionText || dialogueSummary || scene.heading)
       .replace(/^[△▲]\s*/, "")
@@ -952,7 +946,7 @@ export function syncScriptBreakdownToCanvas(
         );
         created.id = `asset_${sanitizeIdPart(asset.code)}_${crypto.randomUUID().slice(0, 8)}`;
         created.title = expectedTitle;
-        created.prompt = asset.prompt.slice(0, 12000);
+        created.prompt = asset.prompt.slice(0, canvasNodeTextLimit);
         created.color =
           asset.category === "character"
             ? "mint"
@@ -1957,8 +1951,6 @@ export function searchCanvasTextNodes(
   return results;
 }
 
-export const MAX_CANVAS_NODE_TEXT_CHARS = 12000;
-
 export function replaceCanvasNodeText(
   doc: Doc,
   nodeId: string,
@@ -1975,9 +1967,9 @@ export function replaceCanvasNodeText(
   if (current !== expectedText) {
     throw new Error(`节点「${target.title}」内容已变化，请重新搜索后再替换`);
   }
-  if ([...nextText].length > MAX_CANVAS_NODE_TEXT_CHARS) {
+  if ([...nextText].length > canvasNodeTextLimit) {
     throw new Error(
-      `节点「${target.title || target.id}」替换后超出 ${MAX_CANVAS_NODE_TEXT_CHARS} 字上限，已保留原文`,
+      `节点「${target.title || target.id}」替换后超出 ${canvasNodeTextLimit} 字上限，已保留原文`,
     );
   }
   return {
@@ -1985,114 +1977,6 @@ export function replaceCanvasNodeText(
     nodes: doc.nodes.map((n) =>
       n.id === nodeId ? { ...n, [field]: nextText } : n,
     ),
-  };
-}
-
-export type PersistedScriptDraftRecord = {
-  draftBody: string;
-  savedBody: string;
-  baseRevision: number;
-  conflicted?: boolean;
-  updatedAt: number;
-};
-
-export function reconcileLoadedScriptDraft(
-  server: { body_md: string; revision: number },
-  persisted: PersistedScriptDraftRecord | null,
-): {
-  draftBody: string;
-  savedBody: string;
-  baseRevision: number;
-  revision: number;
-  status: "saved" | "dirty" | "conflict";
-  error: string;
-  storageAction: "none" | "clear" | "keep" | "persist_conflict";
-  nextPersisted: PersistedScriptDraftRecord | null;
-} {
-  if (!persisted) {
-    return {
-      draftBody: server.body_md,
-      savedBody: server.body_md,
-      baseRevision: server.revision,
-      revision: server.revision,
-      status: "saved",
-      error: "",
-      storageAction: "none",
-      nextPersisted: null,
-    };
-  }
-  if (!persisted.conflicted && persisted.draftBody === server.body_md) {
-    return {
-      draftBody: server.body_md,
-      savedBody: server.body_md,
-      baseRevision: server.revision,
-      revision: server.revision,
-      status: "saved",
-      error: "",
-      storageAction: "clear",
-      nextPersisted: null,
-    };
-  }
-  if (!persisted.conflicted && server.revision === persisted.baseRevision) {
-    return {
-      draftBody: persisted.draftBody,
-      savedBody: server.body_md,
-      baseRevision: persisted.baseRevision,
-      revision: server.revision,
-      status: "dirty",
-      error: "",
-      storageAction: "keep",
-      nextPersisted: persisted,
-    };
-  }
-  const conflictRecord: PersistedScriptDraftRecord = {
-    draftBody: persisted.draftBody,
-    savedBody: persisted.savedBody,
-    baseRevision: persisted.baseRevision,
-    conflicted: true,
-    updatedAt: persisted.updatedAt,
-  };
-  return {
-    draftBody: persisted.draftBody,
-    savedBody: persisted.savedBody,
-    baseRevision: persisted.baseRevision,
-    revision: server.revision,
-    status: "conflict",
-    error:
-      "检测到未同步的本地剧本草稿与服务器新版本冲突，本地草稿已为你保留。",
-    storageAction: "persist_conflict",
-    nextPersisted: conflictRecord,
-  };
-}
-
-export function buildPersistedScriptDraftForSession(
-  session: {
-    draftBody: string;
-    savedBody: string;
-    baseRevision: number;
-    revision: number;
-    status: "saved" | "dirty" | "saving" | "conflict" | "error";
-  },
-  now = Date.now(),
-): PersistedScriptDraftRecord | null {
-  if (session.status === "conflict") {
-    return {
-      draftBody: session.draftBody,
-      savedBody: session.savedBody,
-      baseRevision: session.baseRevision,
-      conflicted: true,
-      updatedAt: now,
-    };
-  }
-  if (session.draftBody === session.savedBody) {
-    return null;
-  }
-  return {
-    draftBody: session.draftBody,
-    savedBody: session.savedBody,
-    baseRevision: session.revision,
-    conflicted: false,
-    updatedAt: now,
   };
 }
 
@@ -2153,374 +2037,5 @@ export function buildCanvasLocalBackup<T extends Record<string, unknown>>(
   return {
     ...canvasDraft,
     unsaved_scripts: unsavedScripts,
-  };
-}
-
-export type ReconcilableOpenScriptSession = {
-  draftBody: string;
-  savedBody: string;
-  baseRevision: number;
-  revision: number;
-  status: "saved" | "dirty" | "saving" | "conflict" | "error";
-  error: string;
-};
-
-export function reconcileRenamedOpenScriptSession(
-  session: ReconcilableOpenScriptSession,
-  remote: { revision: number; body_md: string },
-): ReconcilableOpenScriptSession {
-  const hasLocalDraft =
-    session.status === "conflict" || session.draftBody !== session.savedBody;
-  if (!hasLocalDraft) {
-    return {
-      draftBody: remote.body_md,
-      savedBody: remote.body_md,
-      baseRevision: remote.revision,
-      revision: remote.revision,
-      status: "saved",
-      error: "",
-    };
-  }
-  if (remote.body_md === session.draftBody) {
-    return {
-      draftBody: remote.body_md,
-      savedBody: remote.body_md,
-      baseRevision: remote.revision,
-      revision: remote.revision,
-      status: "saved",
-      error: "",
-    };
-  }
-  if (session.status !== "conflict" && remote.body_md === session.savedBody) {
-    return {
-      draftBody: session.draftBody,
-      savedBody: remote.body_md,
-      baseRevision: remote.revision,
-      revision: remote.revision,
-      status: session.status,
-      error: session.error,
-    };
-  }
-  return {
-    draftBody: session.draftBody,
-    savedBody: remote.body_md,
-    baseRevision: session.baseRevision,
-    revision: remote.revision,
-    status: "conflict",
-    error:
-      session.error ||
-      "目录重命名期间该文档已被其他协作者修改，本地草稿已保留，请选择保留哪一版",
-  };
-}
-
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-  0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-  0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-  0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-  0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]);
-
-function sha256HexUtf8(input: string): string {
-  const bytes = new TextEncoder().encode(input);
-  const bitLen = bytes.length * 8;
-  const padLen = ((bytes.length + 9 + 63) & ~63);
-  const buf = new Uint8Array(padLen);
-  buf.set(bytes);
-  buf[bytes.length] = 0x80;
-  const view = new DataView(buf.buffer);
-  view.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
-  view.setUint32(padLen - 4, bitLen >>> 0, false);
-
-  let h0 = 0x6a09e667,
-    h1 = 0xbb67ae85,
-    h2 = 0x3c6ef372,
-    h3 = 0xa54ff53a,
-    h4 = 0x510e527f,
-    h5 = 0x9b05688c,
-    h6 = 0x1f83d9ab,
-    h7 = 0x5be0cd19;
-  const w = new Uint32Array(64);
-  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
-
-  for (let offset = 0; offset < padLen; offset += 64) {
-    for (let i = 0; i < 16; i++) {
-      w[i] = view.getUint32(offset + i * 4, false);
-    }
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-    let a = h0,
-      b = h1,
-      c = h2,
-      d = h3,
-      e = h4,
-      f = h5,
-      g = h6,
-      h = h7;
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
-  }
-
-  return [h0, h1, h2, h3, h4, h5, h6, h7]
-    .map((x) => x.toString(16).padStart(8, "0"))
-    .join("");
-}
-
-export function computeScriptDescendantsSignature(
-  entries: ReadonlyArray<{ id: string; revision: number }>,
-): string {
-  const canonical = entries
-    .map((e) => `${e.id}:${Number(e.revision)}`)
-    .sort()
-    .join(",");
-  return sha256HexUtf8(canonical);
-}
-
-export type CanvasRunsSnapshot<J> = {
-  runs: J[];
-  runsKnown: boolean;
-};
-
-export function createCanvasRunsTracker<J>(options: {
-  reconcile: (prev: J[], incoming: J[]) => J[];
-  isAlive?: () => boolean;
-}) {
-  let generation = 0;
-  let seq = 0;
-  let lastSuccessSeq = 0;
-  let currentRuns: J[] = [];
-  // Only the latest issued request in the current generation counts as "in flight".
-  // Obsolete superseded requests neither block polling nor satisfy ensureFresh!
-  let latestWait: Promise<void> | null = null;
-  let wakeLatestWait: (() => void) | null = null;
-  const stateChangeWaiters = new Set<() => void>();
-
-  const notifyStateChange = () => {
-    if (stateChangeWaiters.size === 0) return;
-    const waiters = Array.from(stateChangeWaiters);
-    stateChangeWaiters.clear();
-    for (const wake of waiters) {
-      wake();
-    }
-  };
-
-  const waitNextChange = (): Promise<void> =>
-    new Promise<void>((resolve) => {
-      stateChangeWaiters.add(resolve);
-    });
-
-  const checkAlive = (override?: () => boolean): boolean => {
-    if (override && !override()) return false;
-    if (options.isAlive && !options.isAlive()) return false;
-    return true;
-  };
-
-  const reset = (initialRuns: J[] = []) => {
-    generation++;
-    seq = 0;
-    lastSuccessSeq = 0;
-    currentRuns = initialRuns;
-    const wake = wakeLatestWait;
-    latestWait = null;
-    wakeLatestWait = null;
-    wake?.();
-    notifyStateChange();
-  };
-
-  const getCurrentRuns = () => currentRuns;
-
-  const runFetch = async <Extra>(
-    fetcher: () => Promise<{ runs: J[]; extra: Extra }>,
-    hooks?: {
-      silent?: boolean;
-      isAlive?: () => boolean;
-      onStart?: () => void;
-      onCommit?: (nextRuns: J[], extra: Extra) => void;
-      onError?: (err: unknown) => void;
-      onFinally?: () => void;
-    },
-  ): Promise<J[]> => {
-    const myGen = generation;
-    const mySeq = ++seq;
-    // Immediately wake any waiter that was waiting on a now-superseded request
-    const prevWake = wakeLatestWait;
-    let resolveMyWait!: () => void;
-    const myWait = new Promise<void>((resolve) => {
-      resolveMyWait = resolve;
-    });
-    latestWait = myWait;
-    wakeLatestWait = resolveMyWait;
-    prevWake?.();
-    notifyStateChange();
-
-    let fetchError: unknown;
-    let fetchOk = false;
-    let rawIncoming: J[] = [];
-
-    const task = (async (): Promise<void> => {
-      try {
-        hooks?.onStart?.();
-        const { runs: incoming, extra } = await fetcher();
-        rawIncoming = incoming;
-        fetchOk = true;
-        const active =
-          myGen === generation &&
-          mySeq === seq &&
-          checkAlive(hooks?.isAlive);
-        if (active) {
-          const nextRuns = options.reconcile(currentRuns, incoming);
-          // Synchronously update readable snapshot & success watermark BEFORE resolving the Promise or scheduling React state updates
-          currentRuns = nextRuns;
-          lastSuccessSeq = mySeq;
-          hooks?.onCommit?.(nextRuns, extra);
-        }
-      } catch (err) {
-        fetchError = err;
-        const active =
-          myGen === generation &&
-          mySeq === seq &&
-          checkAlive(hooks?.isAlive);
-        if (active) {
-          hooks?.onError?.(err);
-        }
-      } finally {
-        if (myGen === generation && mySeq === seq) {
-          latestWait = null;
-          wakeLatestWait = null;
-          hooks?.onFinally?.();
-        }
-        resolveMyWait();
-        notifyStateChange();
-      }
-    })();
-
-    await task;
-
-    if (!fetchOk) {
-      if (hooks?.silent) return [];
-      throw fetchError;
-    }
-    if (myGen === generation && lastSuccessSeq >= mySeq) {
-      return currentRuns;
-    }
-    return rawIncoming;
-  };
-
-  const ensureFresh = async (
-    freshFetch: () => Promise<J[]>,
-  ): Promise<CanvasRunsSnapshot<J>> => {
-    const startGen = generation;
-    const entrySeq = seq;
-    const latestWasInFlightAtEntry = latestWait !== null;
-
-    while (generation === startGen && checkAlive() && latestWait !== null) {
-      await latestWait;
-    }
-    if (generation !== startGen || !checkAlive()) {
-      return { runs: currentRuns, runsKnown: false };
-    }
-    if (
-      latestWasInFlightAtEntry &&
-      entrySeq > 0 &&
-      lastSuccessSeq === seq &&
-      seq >= entrySeq
-    ) {
-      return { runs: currentRuns, runsKnown: true };
-    }
-
-    const beforeFreshSeq = seq;
-    let standaloneDone = false;
-    let standaloneOk = false;
-    let standaloneRuns: J[] = [];
-
-    let rawPromise: Promise<J[]> | null = null;
-    try {
-      rawPromise = freshFetch();
-    } catch {
-      standaloneDone = true;
-      standaloneOk = false;
-    }
-
-    // Attach rejection handling immediately so superseded/reset in-flight requests never cause unhandled rejections,
-    // while waiting on wakeable latestWait instead of awaiting rawPromise directly.
-    if (rawPromise !== null) {
-      void rawPromise.then(
-        (res) => {
-          standaloneDone = true;
-          standaloneOk = true;
-          standaloneRuns = res;
-          notifyStateChange();
-        },
-        () => {
-          standaloneDone = true;
-          standaloneOk = false;
-          notifyStateChange();
-        },
-      );
-    }
-
-    while (generation === startGen && checkAlive()) {
-      if (seq > beforeFreshSeq) {
-        if (latestWait === null) break;
-        await latestWait;
-        continue;
-      }
-      if (standaloneDone) break;
-      await waitNextChange();
-    }
-
-    if (generation !== startGen || !checkAlive()) {
-      return { runs: currentRuns, runsKnown: false };
-    }
-    if (seq > beforeFreshSeq) {
-      return { runs: currentRuns, runsKnown: lastSuccessSeq === seq };
-    }
-    if (standaloneOk) {
-      const nextSeq = ++seq;
-      const nextRuns = options.reconcile(currentRuns, standaloneRuns);
-      currentRuns = nextRuns;
-      lastSuccessSeq = nextSeq;
-      return { runs: currentRuns, runsKnown: true };
-    }
-    return { runs: currentRuns, runsKnown: false };
-  };
-
-  return {
-    reset,
-    getCurrentRuns,
-    hasInFlight: () => latestWait !== null,
-    runFetch,
-    ensureFresh,
   };
 }

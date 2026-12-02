@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { FlipHorizontal2, FlipVertical2, Pause, Play, RotateCcw, RotateCw } from "lucide-react";
-import { workspaceURL } from "../api";
+import { renderClip, workspaceURL } from "../api";
 import { waitMedia } from "./FrameStudy";
 import { png, type CropRect } from "./raster-edit";
 import {
@@ -26,12 +26,12 @@ const transforms = [
 const timeLabel = (s: number) => Math.floor(s / 60) + ":" + String(Math.floor(s) % 60).padStart(2, "0");
 
 async function videoCrop(media: string, crop: CropRect, signal: AbortSignal) {
-  const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
-    method: "POST", credentials: "same-origin", signal, headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ output: "video", crop, preserveResolution: true }),
-  });
-  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "视频裁剪失败，请重试");
-  const blob = await response.blob();
+  const blob = await renderClip(
+    media,
+    { output: "video", crop, preserveResolution: true },
+    signal,
+    "视频裁剪失败，请重试",
+  );
   signal.throwIfAborted();
   const video = document.createElement("video");
   const url = URL.createObjectURL(blob);

@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "./canvas-limits.js";
 import { z } from "zod";
 
 const key = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
@@ -47,8 +48,8 @@ const node = z
     x: z.number().min(-100000).max(100000),
     y: z.number().min(-100000).max(100000),
     title: z.string().max(80).optional(),
-    text: z.string().max(12000).optional(),
-    prompt: z.string().max(12000).optional(),
+    text: z.string().max(canvasNodeTextLimit).optional(),
+    prompt: z.string().max(canvasNodeTextLimit).optional(),
     narration_text: z.string().max(300).optional(),
     narration_instruction: z.string().max(300).optional(),
     width: z.number().min(160).max(1600).optional(),

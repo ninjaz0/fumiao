@@ -1,3 +1,4 @@
+import { buffer } from "node:stream/consumers";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
@@ -32,14 +33,6 @@ export type GridCropResult = {
   cols: number;
 };
 
-async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks);
-}
-
 type GridSource = Omit<GridCropInput, "row" | "col">;
 
 async function cropCells(
@@ -68,9 +61,7 @@ async function cropCells(
     "仅支持对图片素材执行宫格裁切",
   );
 
-  const source = await streamToBuffer(
-    await p.storage.stream(input.sourceObjectKey),
-  );
+  const source = await buffer(await p.storage.stream(input.sourceObjectKey));
   // Decode and orient the source once. Every cell uses the same displayed pixel coordinates.
   const { data, info } = await sharp(source)
     .rotate()

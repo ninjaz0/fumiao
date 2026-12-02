@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import Auth from "../auth/Auth";
-import { ApiError, workspaceURL } from "../canvas/api";
+import { ApiError, workspaceURL } from "../workspace-api";
 import { ChatWorkspace } from "../canvas-editor/chat/ChatWorkspace";
 import { positionStudioPopover } from "../canvas-editor/choice-menu-position";
 import {

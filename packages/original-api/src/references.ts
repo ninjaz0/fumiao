@@ -17,6 +17,7 @@ import {
   referenceResultSchema,
   type ReferenceKind,
 } from "@fumiao/plugin-sdk/references.js";
+import { requestedWorkspace } from "./request.js";
 import { OriginalIdentity } from "./identity.js";
 import { receive } from "./uploads.js";
 
@@ -31,8 +32,7 @@ export class OriginalReferences {
   ) {
     const source = adapter === "canvas" || adapter === "canvas-edit" ? null : await this.p.registry.referenceImporter(this.p.db,adapter);
     requireValue((source?.capability.kinds ?? ["video","audio"]).includes(kind),400,"参考素材类型不受支持");
-    const selected=req.headers["x-workspace-id"] ? String(req.headers["x-workspace-id"]) :
-      new URL(req.originalUrl,"http://localhost").searchParams.getAll("workspace").at(-1);
+    const selected = requestedWorkspace(req);
     const identity=new OriginalIdentity(this.p);
     await identity.activeWorkspace(this.p.db,user,selected);
     const directory = await mkdtemp(join(tmpdir(), "fumiao-reference-")),

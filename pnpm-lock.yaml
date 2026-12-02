@@ -27,6 +27,9 @@ catalogs:
     '@nestjs/platform-express':
       specifier: ^11.1.0
       version: 11.2.10
+    '@noble/hashes':
+      specifier: 1.8.0
+      version: 1.8.0
     '@phenomen/libavif-wasm':
       specifier: 1.4.203
       version: 1.4.203
@@ -154,6 +157,9 @@ importers:
       '@fumiao/image-import':
         specifier: workspace:*
         version: link:packages/image-import
+      '@fumiao/media-runtime':
+        specifier: workspace:*
+        version: link:packages/media-runtime
       '@fumiao/original-api':
         specifier: workspace:*
         version: link:packages/original-api
@@ -175,9 +181,6 @@ importers:
       '@fumiao/plugin-muse':
         specifier: workspace:*
         version: link:plugins/muse
-      '@fumiao/plugin-remote':
-        specifier: workspace:*
-        version: link:plugins/remote
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:packages/plugin-sdk
@@ -263,6 +266,9 @@ importers:
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@fumiao/web-compat':
+        specifier: workspace:*
+        version: link:../../packages/web-compat
       '@nestjs/common':
         specifier: 'catalog:'
         version: 11.2.10(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -354,9 +360,6 @@ importers:
 
   packages/image-import:
     dependencies:
-      '@fumiao/platform':
-        specifier: workspace:*
-        version: link:../platform
       '@phenomen/libavif-wasm':
         specifier: 'catalog:'
         version: 1.4.203
@@ -372,6 +375,9 @@ importers:
 
   packages/media-runtime:
     dependencies:
+      '@fumiao/image-import':
+        specifier: workspace:*
+        version: link:../image-import
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -408,6 +414,9 @@ importers:
       rxjs:
         specifier: 'catalog:'
         version: 7.8.2
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
   packages/platform:
     dependencies:
@@ -423,9 +432,6 @@ importers:
       '@fumiao/media-runtime':
         specifier: workspace:*
         version: link:../media-runtime
-      '@fumiao/original-api':
-        specifier: workspace:*
-        version: link:../original-api
       '@fumiao/plugin-chat':
         specifier: workspace:*
         version: link:../../plugins/chat
@@ -441,9 +447,6 @@ importers:
       '@fumiao/plugin-muse':
         specifier: workspace:*
         version: link:../../plugins/muse
-      '@fumiao/plugin-remote':
-        specifier: workspace:*
-        version: link:../../plugins/remote
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -471,11 +474,18 @@ importers:
 
   packages/plugin-sdk:
     dependencies:
+      ajv:
+        specifier: 'catalog:'
+        version: 8.20.0
       zod:
         specifier: 'catalog:'
         version: 4.6.7
 
-  packages/web-compat: {}
+  packages/web-compat:
+    dependencies:
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 1.8.0
 
   plugins/chat:
     dependencies:
@@ -485,9 +495,9 @@ importers:
 
   plugins/flow:
     dependencies:
-      '@fumiao/plugin-muse':
+      '@fumiao/media-runtime':
         specifier: workspace:*
-        version: link:../muse
+        version: link:../../packages/media-runtime
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -501,7 +511,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
       '@noble/hashes':
-        specifier: 1.8.0
+        specifier: 'catalog:'
         version: 1.8.0
 
   plugins/images:
@@ -509,38 +519,20 @@ importers:
       '@fumiao/image-import':
         specifier: workspace:*
         version: link:../../packages/image-import
-      '@fumiao/plugin-muse':
-        specifier: workspace:*
-        version: link:../muse
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
 
   plugins/muse:
     dependencies:
-      '@fumiao/image-import':
+      '@fumiao/media-runtime':
         specifier: workspace:*
-        version: link:../../packages/image-import
-      '@fumiao/platform':
-        specifier: workspace:*
-        version: link:../../packages/platform
+        version: link:../../packages/media-runtime
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
 
   plugins/payments: {}
-
-  plugins/remote:
-    dependencies:
-      '@fumiao/platform':
-        specifier: workspace:*
-        version: link:../../packages/platform
-      '@fumiao/plugin-sdk':
-        specifier: workspace:*
-        version: link:../../packages/plugin-sdk
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
 
   plugins/storyboard: {}
 

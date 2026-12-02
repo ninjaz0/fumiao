@@ -1,5 +1,7 @@
 import type { RedisOptions } from "bullmq";
 
+export const generationQueueName = "fumiao-jobs";
+
 export function redisConnection(value: string): RedisOptions {
   try {
     const url = new URL(value);

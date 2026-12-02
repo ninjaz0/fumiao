@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { one } from "@fumiao/platform/db.js";
@@ -96,7 +97,7 @@ export class OriginalChatApplications {
       requireValue(message, 409, "请等待回复完成后再采用");
       const text = chatText(message.content);
       requireValue(
-        [...text].length <= 12000,
+        [...text].length <= canvasNodeTextLimit,
         400,
         "回复超过单个文本节点的长度上限，请让 AI 缩短后再采用",
       );

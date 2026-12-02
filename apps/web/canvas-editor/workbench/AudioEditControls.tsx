@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ArrowRight, Pause, Play, RotateCcw } from "lucide-react";
-import { workspaceURL } from "../api";
+import { renderClip, workspaceURL } from "../api";
 import { paintAudioPeaks, readAudioPeaks } from "./audio-waveform";
 import { videoClock, videoTimeKey } from "./VideoFilmstrip";
 import "./video-trim.css";
@@ -248,12 +248,13 @@ function AudioSession({ media, title, tool, onRate, publish, onCancel }: Props) 
     exporting.current = controller;
     source.current?.pause(); setBusy(true); setError("");
     try {
-      const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
-        method: "POST", credentials: "same-origin", signal: controller.signal, headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ output: "audio", preserveAudio: true, ...(trimming ? { start, end } : { speed }) }),
-      });
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "音频处理失败，请重试");
-      const file = new File([await response.blob()], title + (trimming ? " · 音频修剪" : "_" + speed + "x") + ".wav", { type: "audio/wav" });
+      const blob = await renderClip(
+        media,
+        { output: "audio", preserveAudio: true, ...(trimming ? { start, end } : { speed }) },
+        controller.signal,
+        "音频处理失败，请重试",
+      );
+      const file = new File([blob], title + (trimming ? " · 音频修剪" : "_" + speed + "x") + ".wav", { type: "audio/wav" });
       controller.signal.throwIfAborted();
       await publish(file, trimming ? undefined : speed);
     } catch (cause) {

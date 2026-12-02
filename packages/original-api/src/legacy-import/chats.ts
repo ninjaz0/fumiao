@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import { requireValue } from "./security.js";
-import { one, type Sql } from "./db.js";
-import { chatBytes } from "./chat-values.js";
+import { requireValue } from "@fumiao/platform/security.js";
+import { one, type Sql } from "@fumiao/platform/db.js";
+import { chatBytes } from "@fumiao/platform/chat-values.js";
 import { pythonJsonText } from "@fumiao/plugin-sdk/json.js";
 
 const number = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -453,7 +453,7 @@ export async function importChats(
   ) {
     await sql.query(
       await readFile(
-        new URL(`../../../migrations/${backfill}`, import.meta.url),
+        new URL(`../../../../migrations/${backfill}`, import.meta.url),
         "utf8",
       ),
     );

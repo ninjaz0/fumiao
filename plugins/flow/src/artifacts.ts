@@ -1,8 +1,8 @@
 import { flowDownload } from "./download.js";
 import {
-  inspectProviderMedia,
+  inspectLegacyProviderMedia,
   ProviderMediaError,
-} from "@fumiao/plugin-muse/artifacts.js";
+} from "@fumiao/media-runtime/provider-output.js";
 import {
   ArtifactValidationError,
   type ProviderPlugin,
@@ -29,7 +29,7 @@ export const flowArtifacts: ProviderPlugin = {
   },
   async validateArtifact(job, bytes, _receipt, signal) {
     try {
-      return { metadata: await inspectProviderMedia(bytes, job.kind, signal) };
+      return { metadata: await inspectLegacyProviderMedia(bytes, job.kind, signal) };
     } catch (error) {
       if (error instanceof ArtifactValidationError && error.status === 503)
         throw error;
