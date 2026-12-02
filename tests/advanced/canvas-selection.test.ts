@@ -8,10 +8,32 @@ import {
 import {
   cloneSelection,
   collapsedStackOwners,
+  keepCanvasInView,
   layoutSelection,
   moveNodes,
 } from "../../apps/web/canvas-editor/selection.js";
 import { parseCanvasDocument } from "@fumiao/original-api/canvas-draft.js";
+
+test("a narrow viewport opens on visible nodes, preserves a usable view and skips hidden stack members", () => {
+  const first = newNode("image", 4100, 600, 1);
+  const second = newNode("video", 4520, 600, 2);
+  const initial = { x: 200, y: 140, zoom: 1 };
+  const fits = (node: typeof first, view: typeof initial) => {
+    const x = view.x + (node.x + node.width / 2) * view.zoom;
+    const y = view.y + (node.y + node.height / 2) * view.zoom;
+    return x > 48 && x < 320 && y > 92 && y < 740;
+  };
+  const overview = keepCanvasInView([first, second], initial, 320, 812);
+  assert.ok(fits(first, overview) && fits(second, overview));
+  assert.equal(keepCanvasInView([first, second], overview, 320, 812), overview);
+  const distant = { ...second, x: 100_000 };
+  assert.ok(fits(first, keepCanvasInView([first, distant], initial, 320, 812)));
+  const stack = { ...newNode("group", 4090, 590, 1), stack_collapsed: true };
+  assert.deepEqual(
+    keepCanvasInView([stack, { ...distant, parent_id: stack.id }], initial, 320, 812),
+    keepCanvasInView([stack], initial, 320, 812),
+  );
+});
 
 const group = {
   ...newNode("group", 10, 10, 1),

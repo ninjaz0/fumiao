@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { chromium, expect, type Browser } from "@playwright/test";
 import sharp from "sharp";
-import { newNode } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
 
 let baseURL: string;
 let username: string;
@@ -208,6 +208,11 @@ test(
         },
         { bytes: [...droppedBytes] },
       );
+      const viewport = await page.locator(".react-flow__viewport").evaluate(el => {
+        const matrix = new DOMMatrix(getComputedStyle(el).transform);
+        const bounds = el.closest(".react-flow")!.getBoundingClientRect();
+        return { x: bounds.x + matrix.e, y: bounds.y + matrix.f, zoom: matrix.a };
+      });
       await page.locator(".react-flow__pane").dispatchEvent("drop", {
         dataTransfer: transfer,
         clientX: 1000,
@@ -249,7 +254,47 @@ test(
         "drop after cancellation must add a second node",
       );
       assert.equal(unchanged, true, "original image must not be replaced");
-      await expect(page.locator(".react-flow__node")).toHaveCount(2);
+      const imported: CanvasNode = saved.document.nodes.find((n: CanvasNode) => n.id !== original.id);
+      const left = viewport.x + (imported.x + imported.width / 2) * viewport.zoom;
+      const top = viewport.y + (imported.y + imported.height / 2) * viewport.zoom;
+      assert.ok(Math.abs(left - 1000) < 2 && Math.abs(top - 650) < 2, "image center follows the drop");
+      const nodes = page.locator(".react-flow__node");
+      const undo = page.getByRole("button", { name: "撤销画布操作" });
+      const redo = page.getByRole("button", { name: "重做画布操作" });
+      await undo.click();
+      await expect(nodes).toHaveCount(1);
+      await redo.click();
+      await expect(page.locator(`.react-flow__node[data-id="${imported.id}"] img`).first()).toHaveJSProperty("naturalWidth", 240);
+      const root = page.locator(".canvas-workspace");
+      const batch = await page.evaluateHandle(bytes => {
+        const files = new DataTransfer();
+        for (const name of ["第一张.png", "第二张.png"])
+          files.items.add(new File([Uint8Array.from(bytes)], name, { type: "image/png" }));
+        return files;
+      }, [...droppedBytes]);
+      const pasteFiles = (target: Element, files: DataTransfer) =>
+        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true, cancelable: true }));
+      await root.evaluate(pasteFiles, batch);
+      await expect(nodes).toHaveCount(4);
+      await undo.click();
+      await expect(nodes).toHaveCount(2);
+      await page.getByRole("button", { name: "搜索节点", exact: true }).click();
+      const search = page.getByRole("dialog", { name: "搜索节点" });
+      await search.getByRole("searchbox").fill(original.title);
+      await search.getByRole("searchbox").press("Enter");
+      await expect(node).toHaveClass(/selected/);
+      await root.focus();
+      await page.keyboard.press("ControlOrMeta+c");
+      await page.keyboard.press("ControlOrMeta+v");
+      await expect(nodes).toHaveCount(3);
+      await page.getByRole("button", { name: "搜索节点", exact: true }).click();
+      await search.getByRole("button", { name: "关闭" }).focus();
+      await page.keyboard.press("Delete");
+      await search.evaluate(pasteFiles, batch);
+      await page.keyboard.press("Escape");
+      await expect(nodes).toHaveCount(3);
+      await undo.click();
+      await expect(nodes).toHaveCount(2);
     } finally {
       await context.close();
     }

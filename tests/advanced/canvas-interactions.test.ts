@@ -9,6 +9,7 @@ import {
   formatRunsError,
   hasCanvasSelectionToolbar,
   hasDownloadableNodes,
+  historyNodeId,
   isCanvasComposerOpen,
   matchViewportFocusShortcut,
   newNode,
@@ -387,7 +388,7 @@ test("#26 history modal distinguishes loading, error, empty and list states with
     { kind: "error", items: [], error: "服务暂时不可用" },
   );
 
-  // Only a clean successful load with no non-audio runs shows empty state
+  // Only a clean successful load with no runs shows empty state
   assert.deepEqual(
     resolveHistoryModalState({
       runs: [],
@@ -398,6 +399,11 @@ test("#26 history modal distinguishes loading, error, empty and list states with
     { kind: "empty", items: [], error: "" },
   );
   const audioRun = makeJob({ id: 21, kind: "audio", result: "voice-1" });
+  const shot = newNode("video", 0, 0, 1);
+  const nodes = new Map([[shot.id, shot]]);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: "voice:" + shot.id }, nodes), shot.id);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: `dialogue:${shot.id}:line-1` }, nodes), shot.id);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: "voice:deleted" }, nodes), undefined);
   assert.deepEqual(
     resolveHistoryModalState({
       runs: [audioRun],
@@ -405,10 +411,10 @@ test("#26 history modal distinguishes loading, error, empty and list states with
       loaded: true,
       error: "",
     }),
-    { kind: "empty", items: [], error: "" },
+    { kind: "list", items: [audioRun], error: "" },
   );
 
-  // Successful runs render as list (filtering out audio) and keep surfacing poll errors if they occur later
+  // Successful runs keep all media types in submission order and keep surfacing poll errors if they occur later
   const imgRun = makeJob({ id: 22, kind: "image", result: "img-22" });
   assert.deepEqual(
     resolveHistoryModalState({
@@ -417,7 +423,7 @@ test("#26 history modal distinguishes loading, error, empty and list states with
       loaded: true,
       error: "",
     }),
-    { kind: "list", items: [imgRun], error: "" },
+    { kind: "list", items: [audioRun, imgRun], error: "" },
   );
   assert.deepEqual(
     resolveHistoryModalState({

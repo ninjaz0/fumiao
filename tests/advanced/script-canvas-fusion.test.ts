@@ -1897,3 +1897,29 @@ test("script drafts restore the previous tab key, retain conflicts and report fa
   assert.equal(storeScriptDraft(11, 22, "script-1", null), true);
   assert.equal(items.has(key), false);
 });
+
+test("script sync reports a full canvas instead of dropping selected shots or existing shot order", () => {
+  const breakdown = parseScriptBreakdown(SAMPLE_SCRIPT, { docId: "capacity", docPath: "分镜.md" });
+  const options = { includeAssets: false, selectedAnchors: [breakdown.shots[0].anchor] };
+  const nodes = Array.from({ length: 399 }, (_, index) => newNode("sticky", index * 5, 0, index + 1));
+  const full: Doc = { schemaVersion: 1, nodes, edges: [] };
+  assert.throws(() => syncScriptBreakdownToCanvas(full, breakdown, options), /400 个节点/);
+  assert.equal(full.nodes.length, 399);
+  const fits = syncScriptBreakdownToCanvas({ ...full, nodes: nodes.slice(1) }, breakdown, options);
+  assert.equal(fits.document.nodes.length, 400);
+  assert.equal(fits.shotNodeIds.length, 1);
+
+  const shots = nodes.slice(0, 200).map(n => ({ ...n, type: "video" as const }));
+  const ordered = { ...full, nodes: shots, shots: shots.map(n => n.id) };
+  assert.throws(() => syncScriptBreakdownToCanvas(ordered, breakdown, options), /200 个镜头/);
+  assert.equal(ordered.shots.length, 200);
+
+  const inputs = Array.from({ length: 40 }, (_, i) => newNode("text", 0, i * 100, i + 1));
+  const outputs = shots.slice(0, 30);
+  const edges = inputs.flatMap(input => outputs.map(output => ({
+    id: crypto.randomUUID(), source: input.id, target: output.id,
+  })));
+  const allLinked = { ...full, nodes: [...inputs, ...outputs], edges };
+  assert.throws(() => syncScriptBreakdownToCanvas(allLinked, breakdown, options), /1200 条参考连线/);
+  assert.equal(edges.length, 1200);
+});
