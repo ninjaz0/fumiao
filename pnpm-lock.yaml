@@ -266,6 +266,9 @@ importers:
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@fumiao/web-compat':
+        specifier: workspace:*
+        version: link:../../packages/web-compat
       '@nestjs/common':
         specifier: 'catalog:'
         version: 11.2.10(reflect-metadata@0.2.2)(rxjs@7.8.2)

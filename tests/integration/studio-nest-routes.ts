@@ -16,6 +16,8 @@ const nextPaths = new Set([
 ]);
 
 const examples = {
+  "/studio": "/studio?q=one&q=two",
+  "/canvas": "/canvas?q=one&q=two",
   "/avatars/{filename}": "/avatars/alpine.svg",
   "/avatars/uploads/{filename}": "/avatars/uploads/" + "0".repeat(32) + ".webp",
   "/connect/{file}": "/connect/install.sh",
@@ -73,8 +75,17 @@ async function checkNext(
     // These pages need a definite session, which only the API can provide.
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("retry-after"), "5");
-    if (method === "GET")
-      assert.match(Buffer.from(body).toString(), /http-equiv="refresh"/);
+    assert.match(response.headers.get("content-security-policy") ?? "", /style-src 'unsafe-inline'/);
+    if (method === "GET") {
+      const html = Buffer.from(body).toString();
+      assert.match(html, /http-equiv="refresh" content="5"/);
+      assert.match(html, /服务暂时不可用/);
+      assert.match(html, /刷新重试/);
+      assert.match(html, /prefers-color-scheme:\s*dark/);
+      assert.match(html, /#3686ad/i);
+      assert.match(html, /#68a8db/i);
+      assert.ok(html.includes(`href="${path}?q=one&amp;q=two"`));
+    }
   } else if (path === "/studio/") {
     assert.equal(response.status, 308);
     assert.equal(response.headers.get("location"), "/studio?q=a%20b&q=%2F");

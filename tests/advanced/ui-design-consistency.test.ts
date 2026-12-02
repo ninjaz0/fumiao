@@ -237,7 +237,7 @@ test("Canvas editor opens the director preview dialog, strips neon hexes, and st
 
 });
 
-test("Not-found page and 503 gateway fallback use Fumiao ocean-blue adaptive theme, Chinese copy, and /studio recovery actions", () => {
+test("Not-found page uses the adaptive theme, Chinese copy and Studio recovery actions", () => {
   const notFoundPath = join(repoRoot, "apps/web/app/not-found.tsx");
   assert.equal(
     existsSync(notFoundPath),
@@ -262,16 +262,6 @@ test("Not-found page and 503 gateway fallback use Fumiao ocean-blue adaptive the
   assert.match(notFoundCss, /PingFang SC[\s\S]*?sans-serif/);
   assert.doesNotMatch(notFoundCss, /Songti|STSong|SimSun/i);
 
-  const proxyTs = readRepoFile("apps/web/proxy.ts");
-  assert.match(proxyTs, /status:\s*503/);
-  assert.match(proxyTs, /"retry-after":\s*"5"/);
-  assert.match(proxyTs, /http-equiv="refresh"\s+content="5"/);
-  assert.match(proxyTs, /服务暂时不可用/);
-  assert.match(proxyTs, /刷新重试/);
-  assert.match(proxyTs, /prefers-color-scheme:\s*dark/);
-  assert.match(proxyTs, /#3686ad/i);
-  assert.match(proxyTs, /#68a8db/i);
-  assert.match(proxyTs, /style-src\s+'unsafe-inline'/);
 });
 
 test("OriginalRechargeController.pay returns status-accurate XSS-escaped HTML error card for Accept: text/html and rethrows for JSON callers", async () => {
