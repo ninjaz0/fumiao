@@ -168,6 +168,7 @@ export type Project = Draft & {
   covers?: { id: string; type: string }[];
 };
 export type Job = {
+  animation_frames?: 16;
   audio_settings?: import("@fumiao/web-compat/director.js").DirectorVoiceSettings;
   model_label?: string;
   batch?:{uid:string;index:number;count:number}|null;

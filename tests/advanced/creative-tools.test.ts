@@ -17,6 +17,8 @@ import { ChatExecution } from "@fumiao/original-api/chat-execution.js";
 import { ChatRuntime } from "@fumiao/original-api/chat-runtime.js";
 import { one } from "@fumiao/platform/db.js";
 import { fitCanvasImage } from "@fumiao/platform/media.js";
+import { Executor } from "@fumiao/platform/executor.js";
+import { animationSheet } from "@fumiao/platform/model-access/creative-animation.js";
 import {
   creativeDocument,
   toolUsesFilm,
@@ -58,6 +60,120 @@ const frame: Source = {
   h: 360,
 };
 const film = { seconds: 5, start: 0, end: 2, ratio: "16:9", x: 0.5, y: 0.5 };
+
+test("官方短片按已受理的设置生成动画，帧序和计费随私有成品保存", async (t) => {
+  const f = await chatsFixture();
+  t.after(f.cleanup);
+  await f.db.query(
+    "INSERT INTO studio_plugin_profile(mode) VALUES('compatible') ON CONFLICT DO NOTHING",
+  );
+  const api = new OriginalModelAccess(f.identity);
+  const conn = await api.create(f.admin, {
+    base_url: "https://api.openai.com/v1",
+    api_key: "synthetic-animation",
+  });
+  const id = randomUUID();
+  const draft = await api.saveDraft(f.admin, id, {
+    expected_revision: 0,
+    connection_id: conn.id,
+    connection_revision: 1,
+    upstream_id: "gpt-image-2.6-sunburst",
+    purpose: "image",
+    price: "1",
+  });
+  assert.deepEqual(draft.draft.parameters.definitions?.n, {
+    type: "range",
+    min: 1,
+    max: 10,
+  });
+  const quality = draft.draft.parameters.definitions?.quality;
+  assert.ok(quality?.type === "enum" && quality.values.includes("high"));
+  await api.publish(f.admin, {
+    uid: randomUUID(),
+    items: [{ draft_id: id, draft_revision: 1, action: "create" }],
+  });
+  const project = await f.request("POST", "/api/canvases", {
+    ...creativeDocument(
+      "video-generate",
+      [],
+      "一只小船缓缓驶入画面",
+      "",
+      film.ratio,
+      film,
+    ),
+    uid: randomUUID(),
+  });
+  assert.equal(project.status, 200);
+  const base = "/api/canvases/" + project.body.id;
+  const requested = {
+    node_ids: ["tool-output"],
+    stages: ["image"],
+    expected_revision: 1,
+  };
+  const pre = await f.request("POST", base + "/batch-precheck", requested);
+  assert.equal(pre.body.summary.exact_total_credits, "1");
+  const submit = {
+    ...requested,
+    uid: randomUUID(),
+    price_revision: pre.body.price_revision,
+    expected_total_credits: pre.body.summary.exact_total_credits,
+    precheck_token: pre.body.precheck_token,
+  };
+  const batch = await f.request("POST", base + "/batch-runs", submit);
+  assert.equal(batch.status, 200, JSON.stringify(batch.body));
+  const job = await one(f.db, "SELECT id,input FROM jobs WHERE public_id=$1", [
+    batch.body.submitted[0].job_id,
+  ]);
+  assert.deepEqual(job.input.canvasAnimation, {
+    frames: 16,
+    durationMs: 310,
+    size: "640x368",
+  });
+  const raw = Buffer.alloc(16 * 16 * 2 * 3);
+  for (let i = 0; i < 16 * 16 * 2; i++) raw[i * 3 + (i < 256 ? 0 : 2)] = 255;
+  const gif = await sharp(raw, {
+    raw: { width: 16, height: 32, channels: 3, pageHeight: 16 },
+  })
+    .gif({ delay: [100, 100] })
+    .toBuffer();
+  assert.equal(await animationSheet(Buffer.from("not an animation")), null);
+  let requests = 0;
+  const worker = new Executor(f.p, async (_url, init) => {
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.output_format, "gif");
+    assert.equal(body.frame_count, 16);
+    assert.equal(body.frame_duration_ms, 310);
+    assert.doesNotMatch(body.prompt, /2×2 四格/);
+    assert.match(body.prompt, /小船/);
+    requests++;
+    return {
+      status: 200,
+      contentType: "application/json",
+      body: Buffer.from(
+        JSON.stringify({ data: [{ b64_json: gif.toString("base64") }] }),
+      ),
+    };
+  });
+  await worker.execute(job.id);
+  await worker.execute(job.id);
+  assert.equal(requests, 1);
+  const run = (await f.request("GET", base + "/runs")).body.runs[0];
+  assert.equal(run.animation_frames, 16);
+  assert.equal(run.status, "done");
+  const asset = await one(
+    f.db,
+    "SELECT object_key,mime FROM assets WHERE public_id=$1",
+    [run.result],
+  );
+  assert.equal(asset.mime, "image/png");
+  const sheet = await sharp(await f.p.storage.read(asset.object_key))
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.deepEqual([sheet.info.width, sheet.info.height], [64, 64]);
+  assert.deepEqual([...sheet.data.subarray(0, 3)], [255, 0, 0]);
+  assert.deepEqual([...sheet.data.subarray(-3)], [0, 0, 255]);
+});
 test("目录的 31 种工具构建可保存的画布，分开参考与主体，保留视频原片", () => {
   assert.equal(Object.keys(creativeTools).length, 31);
   for (const id of Object.keys(creativeTools) as CreativeToolId[]) {

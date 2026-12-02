@@ -1242,6 +1242,8 @@ export function CanvasWorkspace({
     const node = nodeById.get(id);
     return node?.type === kind ? resolveNodeFromIndex(node, runsByNode).media : null;
   }
+  const creativeGrid = keyframes ? toolMedia(keyframes.id, "image") : null;
+  const creativeGridSide = creativeGrid && runs.some(r => r.result === creativeGrid && r.animation_frames === 16) ? 4 : 2;
   const completedVersions = current?.list.filter((job) => job.status === "done" && job.result) ?? [];
   const shotIds = doc.value.document.shots ?? [];
   const availableModel = useCallback(
@@ -4995,7 +4997,7 @@ export function CanvasWorkspace({
             onClick={() => setCutout({source:nodeById.get("source-1-1")!,media:toolMedia("source-1-1","image")!,
               matte:toolMedia("tool-output","image")!,layers:session.id === "layers"})}><Layers size={16}/>应用主体蒙版</button></div>}
           {session?.film && keyframes && <CreativeFilmExport session={session}
-            grid={toolMedia("tool-output", "image")} video={session.id === "video-generate" ? null : toolMedia("source-1-1", "video")}
+            grid={creativeGrid} gridSide={creativeGridSide} video={session.id === "video-generate" ? null : toolMedia("source-1-1", "video")}
             portrait={toolMedia("source-1-1", "image")} audio={toolMedia("source-2-1", "audio") || (speechRun?.status === "done" ? speechRun.result : null)}
             speech={speechLine ? { price:speechQuote ?? null, status:speechRun?.status,
               error:speechRun?.status === "failed" ? speechRun.note : undefined,
