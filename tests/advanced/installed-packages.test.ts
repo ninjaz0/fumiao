@@ -27,7 +27,7 @@ import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { wavFixture } from "../helpers/timing.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { secret } from "@fumiao/platform/security.js";
-import { OriginalNodes } from "@fumiao/original-api/nodes.js";
+import { OriginalNodes } from "@fumiao/platform/node-management.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import { OriginalCanvasRuns } from "@fumiao/original-api/canvas-runs.js";
 import { OriginalChatSettings } from "@fumiao/original-api/chat-settings.js";
@@ -1353,9 +1353,9 @@ test("current installation upgrades its configured GPU service without requiring
     const [pkg] = await new StudioPackages(f.p).list(actor);
     assert.equal(pkg.version, file.version);
     assert.equal(pkg.enabled, true);
-    const { NodeManagement } = await registry.nodeExtension(f.db);
+    await registry.requireNodeExtension(f.db);
     assert.deepEqual(
-      await new NodeManagement(f.p).registration("Bearer " + token),
+      await new OriginalNodes(f.p).registration("Bearer " + token),
       before,
     );
     assert.equal((await f.p.studioConnections(actor))[0].id, service.id);

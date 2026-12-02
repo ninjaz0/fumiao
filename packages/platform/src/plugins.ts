@@ -29,9 +29,6 @@ import {
   hasStudioPackages,
 } from "./studio-plugin-profile.js";
 
-import { OriginalNodes as NodeManagement } from "./node-management.js";
-import { OriginalPairedAgent as Agent } from "./node-agent.js";
-
 // Explicit imports are host-owned compatibility code. Installed files and database
 // fields cannot select a module path. Current packages use the sandbox or a remote.
 type LegacyStudio = readonly [ProviderPlugin, ProviderPlugin, string];
@@ -70,7 +67,7 @@ const legacyProviders = new Map<string, () => Promise<LegacyReleases>>([
 export class PluginRegistry {
   private builtins = new Map<string, ProviderPlugin>();
   private protocols = new Map<string, PairedAgentProtocol>();
-  async nodeExtension(sql: Sql, pluginId?: string) {
+  async requireNodeExtension(sql: Sql, pluginId?: string): Promise<void> {
     if (await hasStudioPackages(sql)) {
       const row = await one(
         sql,
@@ -80,7 +77,7 @@ export class PluginRegistry {
         [pluginId ?? "gpu"],
       );
       if (row && packageContributions(row).hostCapabilities.includes("nodes"))
-        return { NodeManagement, Agent };
+        return;
       requireValue(
         (await studioPluginProfile(sql)) !== "explicit",
         404,
@@ -88,7 +85,6 @@ export class PluginRegistry {
       );
     }
     requireValue(pluginId === undefined, 404, "尚未安装节点插件");
-    return { NodeManagement, Agent };
   }
   private custom: boolean;
   constructor(

@@ -1,3 +1,4 @@
+import { OriginalPairedAgent } from "@fumiao/platform/node-agent.js";
 import {
   Controller,
   Get,
@@ -166,11 +167,11 @@ async function resultBody(req: Request) {
 export class OriginalAgentController {
   constructor(@Inject(OriginalIdentity) private identity: OriginalIdentity) {}
   private async agent(req: Request & { nodePool?: string }) {
-    const { Agent } = await this.identity.p.registry.nodeExtension(
+    await this.identity.p.registry.requireNodeExtension(
       this.identity.p.db,
       req.nodePool,
     );
-    return new Agent(this.identity.p, req.nodePool ?? "gpu", !!req.nodePool);
+    return new OriginalPairedAgent(this.identity.p, req.nodePool ?? "gpu", !!req.nodePool);
   }
   @Post("agent/heartbeat")
   @HttpCode(200)

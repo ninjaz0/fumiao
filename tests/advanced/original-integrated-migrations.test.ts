@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { OriginalNodes } from "@fumiao/original-api/nodes.js";
+import { OriginalNodes } from "@fumiao/platform/node-management.js";
 import { migrate, one } from "@fumiao/platform/db.js";
 import { GpuGateway } from "@fumiao/platform/gpu.js";
 import { Executor } from "@fumiao/platform/executor.js";
