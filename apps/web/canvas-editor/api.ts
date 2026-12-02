@@ -1,3 +1,4 @@
+import type { CanvasClipRequest } from "@fumiao/plugin-sdk/canvas-clip.js";
 import { canvasRequest, workspaceURL as canvasURL } from "../workspace-api";
 
 let workspaceId: string | null = null;
@@ -105,4 +106,24 @@ export async function uploadH3(file: File, canvasMedia = false, format?: CanvasE
   const result = await response.json();
   if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "上传失败，请重试");
   return result;
+}
+
+export async function renderClip(
+  media: string,
+  edit: CanvasClipRequest,
+  signal: AbortSignal,
+  failureMessage: string,
+): Promise<Blob> {
+  const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
+    method: "POST",
+    credentials: "same-origin",
+    signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(edit),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error?.detail || failureMessage);
+  }
+  return response.blob();
 }

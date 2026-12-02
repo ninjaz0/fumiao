@@ -111,7 +111,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { ApiError } from "../workspace-api";
-import { api, upload, uploadH3, downloadJSON, workspaceURL, type CanvasExportFormat } from "./api";
+import { renderClip, api, upload, uploadH3, downloadJSON, workspaceURL, type CanvasExportFormat } from "./api";
 import {
   directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio,
 } from "./canvas-audio";
@@ -2470,12 +2470,15 @@ export function CanvasWorkspace({
     audioRequest.current = controller;
     setPendingAudio({ sourceId: source.id, action, node: mediaBeside(live, doc.ref.current.document.nodes, audioCardSize, action, "audio") });
     try {
-      const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
-        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({output: "audio", ...(action === "分离音频" ? {preserveAudio:true} : {audioStem:action === "提取人声" ? "voice" : "background"})}),
-      });
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || action + "失败，请重试");
-      const file = new File([await response.blob()], truncateCanvasLabel(source.title, 68) + " · " + action + ".wav", { type: "audio/wav" });
+      const blob = await renderClip(
+        media,
+        action === "分离音频"
+          ? { output: "audio", preserveAudio: true }
+          : { output: "audio", audioStem: action === "提取人声" ? "voice" : "background" },
+        controller.signal,
+        action + "失败，请重试",
+      );
+      const file = new File([blob], truncateCanvasLabel(source.title, 68) + " · " + action + ".wav", { type: "audio/wav" });
       await saveAudioDerivative(source.id, media, action, file, () => !controller.signal.aborted);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
@@ -3672,14 +3675,14 @@ export function CanvasWorkspace({
           gifDownload.current = controller;
           try {
             notify("正在导出 GIF…");
-            const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(keys[0]) + "/clip"), {
-              method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ output: "gif", posterRatio: mediaNode.poster_ratio }), signal: controller.signal,
-            });
-            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "无法导出动态海报");
-            const file = await response.blob();
+            const blob = await renderClip(
+              keys[0],
+              { output: "gif", posterRatio: mediaNode.poster_ratio },
+              controller.signal,
+              "无法导出动态海报",
+            );
             controller.signal.throwIfAborted();
-            const url = URL.createObjectURL(file);
+            const url = URL.createObjectURL(blob);
             a.href = url;
             a.download = mediaNode.title + ".gif";
             a.click();

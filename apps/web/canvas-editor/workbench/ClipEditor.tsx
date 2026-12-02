@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ModelForm } from "@fumiao/plugin-sdk/model-form.js";
-import { workspaceURL } from "../api";
+import { renderClip, workspaceURL } from "../api";
 import { VideoEditMarks } from "./VideoEditMarks";
 import { videoEditPrompt, videoEditPromptLimit, type VideoEditMark } from "./video-mark-geometry";
 import {
@@ -29,6 +29,10 @@ export type ClipEdit = {
   kind: "video" | "audio";
   tool: Tool | "片段重拍" | "视频编辑" | "字幕擦除" | "视频抠像";
 };
+const rotations = [0, 90, 180, 270] as const;
+const scales = [2, 3] as const;
+const frameRates = [30, 48, 60] as const;
+
 export function ClipEditor({
   clip,
   referenceForm,
@@ -50,7 +54,7 @@ export function ClipEditor({
   const [from, setFrom] = useState(0),
     [to, setTo] = useState(0),
     [speed, setSpeed] = useState(1);
-  const [rotation, setRotation] = useState(0),
+  const [rotation, setRotation] = useState<(typeof rotations)[number]>(0),
     [reverse, setReverse] = useState(clip.tool === "倒放");
   const [crop, setCrop] = useState({ x: 0, y: 0, width: 1, height: 1 });
   const [audioOnly, setAudioOnly] = useState(["音频分离","提取人声","提取背景音"].includes(clip.tool));
@@ -77,7 +81,8 @@ export function ClipEditor({
     saturation: 1,
   });
   const [sharpness, setSharpness] = useState(clip.tool === "清晰度" ? 0.8 : 0);
-  const [scale,setScale]=useState(2),[fps,setFps]=useState(48);
+  const [scale, setScale] = useState<(typeof scales)[number]>(2);
+  const [fps, setFps] = useState<(typeof frameRates)[number]>(48);
   const controller = useRef<AbortController | null>(null);
   const loadedDone = useRef(false);
   useEffect(() => () => controller.current?.abort(), []);
@@ -116,36 +121,29 @@ export function ClipEditor({
     setError("");
     const audio = activeAudio;
     try {
-      const response = await fetch(
-        workspaceURL("/api/assets/" + encodeURIComponent(clip.media) + "/clip"),
-        {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          signal: current.signal,
-          body: JSON.stringify(marking || frameRate ? { output: "video", start: from, end: to, preserveResolution: true, frameRate } : {
-            output: audio ? "audio" : "video",
-            start: from,
-            end: to,
-            speed,
-            lighting: video ? light : undefined,
-            upscale: tool==="超清"?scale:undefined,
-            interpolate: tool==="补帧"?fps:undefined,
-            audioStem: tool==="提取人声"?"voice":tool==="提取背景音"?"background":undefined,
-            sharpness: video ? sharpness : undefined,
-            rotation,
-            reverse: activeReverse,
-            crop: video ? crop : undefined,
-          }),
-        },
+      const blob = await renderClip(
+        clip.media,
+        marking || frameRate
+          ? { output: "video", start: from, end: to, preserveResolution: true, frameRate }
+          : {
+              output: audio ? "audio" : "video",
+              start: from,
+              end: to,
+              speed,
+              lighting: video ? light : undefined,
+              upscale: tool === "超清" ? scale : undefined,
+              interpolate: tool === "补帧" ? fps : undefined,
+              audioStem: tool === "提取人声" ? "voice" : tool === "提取背景音" ? "background" : undefined,
+              sharpness: video ? sharpness : undefined,
+              rotation,
+              reverse: activeReverse,
+              crop: video ? crop : undefined,
+            },
+        current.signal,
+        "剪辑未完成，请重试",
       );
-      if (!response.ok)
-        throw new Error(
-          (await response.json().catch(() => ({}))).detail ||
-            "剪辑未完成，请重试",
-        );
       const file = new File(
-        [await response.blob()],
+        [blob],
         clip.title + (audio ? ".wav" : ".mp4"),
         { type: audio ? "audio/wav" : "video/mp4" },
       );
@@ -382,8 +380,22 @@ export function ClipEditor({
               <output>{light[key].toFixed(2)}</output>
             </label>
           ))}
-        {tool==="超清" && <label>放大倍率<select value={scale} onChange={e=>setScale(+e.target.value)}><option value={2}>2x</option><option value={3}>3x</option></select></label>}
-        {tool==="补帧" && <label>目标帧率<select value={fps} onChange={e=>setFps(+e.target.value)}>{[30,48,60].map(n=><option key={n} value={n}>{n} FPS</option>)}</select></label>}
+        {tool === "超清" && (
+          <label>
+            放大倍率
+            <select value={scale} onChange={e => setScale(scales[e.currentTarget.selectedIndex])}>
+              {scales.map(n => <option key={n} value={n}>{n}x</option>)}
+            </select>
+          </label>
+        )}
+        {tool === "补帧" && (
+          <label>
+            目标帧率
+            <select value={fps} onChange={e => setFps(frameRates[e.currentTarget.selectedIndex])}>
+              {frameRates.map(n => <option key={n} value={n}>{n} FPS</option>)}
+            </select>
+          </label>
+        )}
         {(tool==="提取人声" || tool==="提取背景音") && <p>从所选时段分离人声和环境音，支持单声道和立体声。</p>}
         {tool === "清晰度" && (
           <label>
@@ -404,9 +416,9 @@ export function ClipEditor({
             角度
             <select
               value={rotation}
-              onChange={(e) => setRotation(+e.target.value)}
+              onChange={(e) => setRotation(rotations[e.currentTarget.selectedIndex])}
             >
-              {[0, 90, 180, 270].map((r) => (
+              {rotations.map((r) => (
                 <option key={r} value={r}>
                   {r}°
                 </option>
