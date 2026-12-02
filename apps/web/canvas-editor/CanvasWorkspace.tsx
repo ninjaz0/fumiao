@@ -6171,7 +6171,7 @@ export function CanvasWorkspace({
         </Modal>;
       })()}
       {gradePicker && <div className="wb-grade-picking" role="status">选择画布上的参考图<button onClick={()=>endGradePick()}>取消</button></div>}
-      {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={dismissGuided}>
+      {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onDismiss={() => { closedGuide.current = guided; activeGuide.current = null; }} onClose={dismissGuided}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "电商主图" || guided.tool === "商品套图" || guided.tool === "商品替换" ? <CommerceEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} assets={workAssets} upload={importWorkbenchFile} models={imageReferenceChoices} save={saveCommerce} close={dismissGuided}/> :
           guided.tool === "动态海报" ? <AnimatedPoster key={guided.media} media={guided.media} studio={studio} models={posterModels} save={savePoster}/> :

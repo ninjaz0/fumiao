@@ -894,7 +894,10 @@ export function PluginSettings({
                   <button
                     aria-expanded={opened === p.id}
                     onClick={() =>
-                      opened === p.id ? closeDrawer() : openDrawer(p.id)
+                      // A drawer still fading out counts as closed, so this click reopens it.
+                      opened === p.id && document.querySelector("dialog.plugin-drawer[open]")
+                        ? closeDrawer()
+                        : openDrawer(p.id)
                     }
                   >
                     设置
