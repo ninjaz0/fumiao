@@ -1,6 +1,6 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 15:48 UTC 监督记录。** 本机 Devin Desktop 原会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max。功能分支 `aninjaz/polish-ux-and-motion` 当前提交为 `f98eef1499cbcbf5b6f2e898d679c7f5536eec22`。此前失败的五个 Studio 阶段已在修复后的提交上分别通过。基础超清取消与插件抽屉重开已按实际用户操作复测通过。Devin 正在把关闭时放回旧回执的情形固化为回归用例，监督线程在独立干净 checkout 运行完整套件。固定验收等待最终提交和完整结果。[功能工作树][worktree]、[隔离预览][preview]、[当前提交的交互结果][seventh-review]
+**2026-12-02 16:03 UTC 监督记录。** Devin Desktop 本机会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，已交出干净候选提交 **`3590d9f21e0d2ff30cbaa994092d8f7598c9bcdd`**，分支为 `aninjaz/polish-ux-and-motion`。最后一次提交仅改动抠图回执与宫格测量两份集成测试。上一提交的完整 Studio 套件已通过，关闭回执的新断言也已在旧版与修复版分别验证。监督线程正在候选提交的独立干净 checkout 运行全套检查，固定验收尚待更新。[功能工作树][worktree]、[候选提交检查记录][final-checks]、[上个提交的 Studio 输出][seventh-studio]
 
 ## Devin 接手后的进展
 
@@ -9,6 +9,12 @@
 - `744d211c` 把折叠宽度的 CSS 变量限定在侧栏及跟随它的界面上，并隔离资产管理面板列表内继承的宽度变量。监督线程在该提交重跑上述两项 Chromium 测试，两项通过。拖动数据见下方。[侧栏样式][polish]、[资产管理面板样式][manager-css]
 - `93de7afd` 提交了 13 个文件。Devin 的 lint、后端和 Web 类型检查均通过。监督线程在独立干净 checkout 安装冻结依赖、准备原生图片解码器，并按 `package.json` 的原命令完整运行 Studio 第一阶段。28 项通过，零失败、零跳过；涵盖时间线导出、图片再次生成、聊天和侧栏。此前预检、视频及聊天独立复测记录的相关文件也已逐一核对 Git 对象，均与此提交相符。[首阶段输出][new-first-stage]、[执行记录][new-first-stage-info]、[生产构建][new-production-build]
 - 实际浏览器验证覆盖了 375×667 手机工作区菜单的快速开合、点外部关闭及减少动态效果，以及画布模型选择器的键盘选择。资产筛选测试使用 300 个节点、366 个素材，清除筛选后搜索词、素材 ID、节点 ID 和画布版本均按预期保留。[筛选复测脚本][filter-probe]
+
+### 候选提交的测试与审查
+
+- 抠图回归用例挂起一次已获服务端接受的上传，在点击关闭前读取画布基准，关闭后立即放行回执，再检查页面节点数与持久化版本。最初只在 400 ms 时读数据库会漏报，旧版当时仍是 1 个节点、版本 2，稍后会变为 2 个节点、版本 3。最终用例（Git 对象 `b43fd6e6`）在 `33382733` 因页面出现 2 个节点而失败，在修复版通过，1.2 秒后再次读取仍为 1/2。Devin 已从功能分支复跑完整阶段 22 通过。[旧版反例][cutout-red]、[修复版对照][cutout-green]、[候选用例][cutout-reopen]
+- 宫格子菜单的四个预设等入场结束后，在同一帧中读取位置，保留了按钮可用性、纵向对齐和横向间距断言。功能文件与 `f98eef14` 完全相同。[几何断言][grid-geometry-test]
+- `f98eef14` 的独立 Studio 全套从安装、首组 28 项，到正式入口、媒体、画布、插件和手机路径完整通过。该提交的平台首轮有两项在公共 HTTPS 地址解析检查处失败，同一提交用新建 PostgreSQL 和 Redis 定向复跑这两份文件，10 项全过。这次记录保留首轮与复跑，候选 SHA 的平台全量结果单独采集。[上一次全量平台输出][seventh-platform]、[定向复跑][dns-recheck]、[候选检查记录][final-checks]
 
 ### 当前修复与独立复测
 
@@ -79,7 +85,7 @@ Devin 另外构建了包含本地侧栏样式的生产模式测试实例，构�
 
 资产管理面板中有 300 项，1280×800 下连续拖动 60 步，最终宽度和无障碍数值均为预期的 260 px。Devin 比较四倍 CPU 降速下的两种样式，拖动帧间隔 P95 从 33.4 ms 降到 16.7 ms。另在原速和四倍降速下把助手向左移动 300 px、向上移动 120 px，再加宽 120 px、加高 80 px。位置和尺寸均符合预期，聊天滚动位置始终为 1761 px。监督线程已核对会话产生的测量数据。[拖动测量脚本][drag-probe]、[逐次测量记录][drag-data]
 
-接下来核对仓库内的关闭回执回归用例及最终提交上的全套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
+接下来核对候选提交上的全套检查，并更新固定验收。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
 
 ## 最初交接快照（`0f8998f6`）
 
@@ -198,6 +204,12 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [quote-error-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-normal.log
 [quote-error-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-reduced.log
 [precheck-verified]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-20261202-1443-worktree.json
+[final-checks]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-3590d9f2-0vht9_lh/checks.jsonl
+[seventh-studio]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-f98eef14-0f_g8gvi/studio.log
+[seventh-platform]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-f98eef14-0f_g8gvi/platform-f98eef14.log
+[dns-recheck]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-f98eef14-0f_g8gvi/platform-targeted-f98eef14.log
+[cutout-red]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-33382733-t62susvp/close-regression-b43fd6e6/trial.log
+[cutout-green]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-f98eef14-0f_g8gvi/close-regression-b43fd6e6/trial.log
 [seventh-review]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-f98eef14-0f_g8gvi/interaction-audit.json
 [full-desktop-green]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-9ae41f47-7o6xwdav/stage2.log
 [sixth-review]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-9ae41f47-7o6xwdav/interaction-review.json
