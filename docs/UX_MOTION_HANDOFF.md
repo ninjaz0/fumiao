@@ -1,8 +1,33 @@
 # 弗淼 Studio 体验与动效优化交接
 
-2026-12-02（UTC）核对。**接手代码请从本机分支 `aninjaz/polish-ux-and-motion` 的 `0f8998f6` 开始。** 4 个功能提交都在本机，功能工作区干净。当前停在浏览器验收前，首个已复现的问题是桌面侧栏收起时长与集成测试不符。
+**2026-12-02 13:37 UTC 监督记录。** 开发已交给本机 Devin Desktop 会话 `opaque-newspaper`，模型为 Claude Opus 5.5 Max。继续使用[原功能 worktree][worktree] 的 `aninjaz/polish-ux-and-motion` 分支。本次核对的功能提交为 `f4a95067458a81ee9e73c8886d4fe94a56579c19`。会话仍在运行，接手前用 `git status --short --branch` 和 `git log -3 --oneline` 核对最新改动。
 
-## 接手入口
+## Devin 接手后的进展
+
+- `5673d95c` 修正桌面侧栏和手机抽屉的回归测试，覆盖中途反向、弹层锚点和遮罩点击。`63736735` 将当时的 `origin/main` 整合到功能分支。
+- `f4a95067` 提交了聊天提示与历史遮罩动效、模型能力标识、手机工作区箭头和「清除筛选」。监督线程在该提交独立串行运行 `pnpm exec tsx --test --test-concurrency=1 tests/integration/chat-motion-browser.ts tests/integration/sidebar-motion-browser.ts`，两项均通过。完整 Studio 套件仍待核对。
+- 实际浏览器验证覆盖了 375×667 手机工作区菜单的快速开合、点外部关闭及减少动态效果，以及画布模型选择器的键盘选择。资产筛选测试使用 300 个节点、366 个素材，清除筛选后搜索词、素材 ID、节点 ID 和画布版本均按预期保留。[筛选复测脚本][filter-probe]
+- 两个问题已进原 Devin 会话的修复队列。隔离 Studio 的聊天页中，对话 A 断线重连时删除对话 B，关闭删除提示并恢复连接后，页面仍有三个「对话已删除」。聊天提示使用的 React key 会重复。另一个问题在素材库视频卡片，封面加载后仍保留占位元素，导致时长文字继续使用占位态的灰色且无阴影。前者用两个合成对话复测，后者需覆盖封面加载成功、失败及慢加载。[聊天复测脚本][chat-overlap-probe]、[视频封面组件][media]
+
+### 已保存的长列表测量
+
+监督线程在隔离开发版的 `/studio?workspace=2` 打开素材库「图片」，渲染了 364 张卡片。浏览器为本机无头 Chromium，视口 1280×800，未人为降低 CPU 速度，空闲时测得约 60 Hz。每轮执行 4 次收起、4 次展开、4 次中途反向，帧间隔来自 `requestAnimationFrame`，Layout 来自同一渲染线程的 Chrome Performance 记录。
+
+| 页面与轮次 | 点击收起后首个帧间隔（4 次） | 全部动作帧间隔 P95 | 12 个动作内 Layout |
+| --- | --- | --- | --- |
+| 364 张图片，第 1 轮 | 66.7、66.6、66.6、83.3 ms | 33.3 ms | 151 次，共 229.54 ms |
+| 364 张图片，第 2 轮 | 83.3、66.7、66.8、66.6 ms | 33.4 ms | 147 次，共 223.63 ms |
+| 同工作区 1 张视频卡片 | 16.7、16.7、16.7、16.6 ms | 16.7 ms | 152 次，共 65.03 ms |
+
+长图片列表在两轮都复现收起首帧延迟。Devin 正在做自己的性能测量。生产构建就绪后，用同一批素材复测，再结合主线程记录判断是否需要改侧栏实现。面板拖动、助手拖动及聊天滚动保持仍待验证。Chrome DevTools 的 Performance 面板可导入下面的录制，脚本和原始数据放在本机临时目录。[测量脚本][rail-probe]、[图片第 1 轮][rail-trace-one]、[图片第 2 轮][rail-trace-two]、[短列表对照][rail-trace-control]
+
+接下来继续跟进两个回归、剩余浏览器路径、性能和整套检查，再在最终干净 SHA 上做独立代码审查、更新固定验收实例并交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
+
+## 最初交接快照（`0f8998f6`）
+
+最初交接时的功能分支有 4 个本地提交，工作区干净。首个已复现的问题是桌面侧栏收起时长与集成测试不符，后续处理见上方 `5673d95c`。
+
+### 接手入口
 
 | 项目 | 位置或状态 |
 | --- | --- |
@@ -24,7 +49,7 @@ python3 scripts/worktree.py status
 pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 ```
 
-## 已完成的实现
+## 初次交接的 4 个功能提交
 
 原任务要求系统替用户完成能判断的步骤，只呈现当下有用的信息。同一操作在各处应一致，按下有反馈、可撤回，危险操作有保护，后台更新也不能打断正在做的事。动效按出现、消失、位移、尺寸、内容替换、按压、加载和出错等状态检查，要求可打断、拖拽跟手，并在长列表、窄屏、宽屏、深浅色及减少动态效果设置下亲测。Gemini 已完成两份只读顾问报告，分别列出 28 项 UX 发现和 38 项动效发现。原 agent 估计已处理约 25 个 UX 问题，逐项验收仍待完成。完整需求和两份报告见 [项目体验与动效全面优化](t3-thread://v2/e4bc23d8-69a4-4323-8daa-25a1012e5a2d/6b0ba932-d7a2-4fcb-81e3-127364477a2f)、[Gemini UX 顾问：复杂留给系统](t3-thread://v2/e4bc23d8-69a4-4323-8daa-25a1012e5a2d/thread:delegated-task:command%3Amcp%3A27842aad-3c0a-44e0-941a-06d47ed5833a%3Adelegate-task%3Ab55b9116-eba1-4ffe-95aa-8e6d5e50e649)、[Gemini 动效顾问：按状态变化审查](t3-thread://v2/e4bc23d8-69a4-4323-8daa-25a1012e5a2d/thread:delegated-task:command%3Amcp%3A27842aad-3c0a-44e0-941a-06d47ed5833a%3Adelegate-task%3A0e72941b-48a8-48ff-ac2b-8d14918b342f)。
 
@@ -44,7 +69,7 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 - 画布助手外窗已处理打开焦点、退场、拖动和缩放。拖动中直接更新外窗位置，结束时再写入 React 状态。聊天内容区仍有单独的待办，见下表。[FloatingCanvasAgent.tsx][floating]
 - 顾问关于导演台 WASD 抢占工具快捷键的意见已核对。界面说明使用 WASD 走位、Q/E 升降、0–3 切工具，上轮保留了这套映射。[导演视角帮助][director-help]
 
-## 验证到哪一步
+## 初次交接时的验证结果
 
 | 项目 | 结果与证据 |
 | --- | --- |
@@ -56,7 +81,7 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 
 本地 `main` 已包含 #239 的架构整理。以交接时的两个提交运行 `git merge-tree --write-tree --name-only --messages main HEAD` 成功，9 个双方均改过的文件可自动合并。实际集成时先刷新 `origin/main`，重点复测 `CanvasWorkspace.tsx` 的任务状态、`ScriptWorkspace.tsx` 的草稿恢复与版本冲突，以及助手和音频请求。主干已把相关状态分别移入 [canvas-runs.ts][runs-main] 和 [script-drafts.ts][drafts-main]。
 
-## 剩余开发与验收
+## 原定开发与验收清单
 
 | 待办 | 入口与验收动作 |
 | --- | --- |
@@ -91,6 +116,12 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 6. 隔离环境由上一轮保留，供接手继续验证。验证结束后在原功能 worktree 执行 `python3 scripts/worktree.py down`，再用 `python3 scripts/worktree.py status` 确认该项目容器列表为空。固定验收实例按负责人验收节奏保留。
 
 [worktree]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69
+[filter-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/asset-filter.sh
+[chat-overlap-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/chat-notice-overlap.sh
+[rail-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/rail-profile.mjs
+[rail-trace-one]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/rail-1CZe1l/performance.json
+[rail-trace-two]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/rail-ygyhrh/performance.json
+[rail-trace-control]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/rail-videos-QVAiOL/performance.json
 [motion]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/motion.css
 [motion-ts]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/motion.ts
 [dialog]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/app/dialog-motion.ts
