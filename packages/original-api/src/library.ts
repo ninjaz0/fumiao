@@ -17,9 +17,7 @@ import { normalizeMediaMime } from "@fumiao/plugin-sdk/media-filename.js";
 import { parseBody } from "./validation.js";
 import { identityBodies } from "./contracts.js";
 import { zipStream, type ArchiveEntry } from "./zip.js";
-// Only native media carries a host-written delivery index. Existing plugin
-// queries retain their historical tie-breakers.
-export const nativeOutputIndex = "CASE WHEN j.plugin_id IS NULL THEN (a.metadata->>'outputIndex')::int END";
+import { nativeOutputIndex } from "./job-output.js";
 type Selection = { kind: "job" | "asset"; row: any };
 const terminal = ["completed", "failed", "cancelled"];
 const extensions: Record<string, string> = {

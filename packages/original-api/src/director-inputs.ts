@@ -18,7 +18,7 @@ import {
 } from "@fumiao/web-compat/director.js";
 import type { CanvasDocument, CanvasNode, CinematographySpec } from "./canvas-draft.js";
 import { canvasMediaParameters } from "./canvas-values.js";
-import { canvasNodeMedia } from "./canvases.js";
+import { canvasNodeMedia } from "./job-output.js";
 import { resolveDialogueInput } from "./dialogue.js";
 import { expandOriginalPacks, originalFlowSource } from "./generation-inputs.js";
 

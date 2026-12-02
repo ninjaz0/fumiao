@@ -1,3 +1,4 @@
+import { canvasNodeMedia } from "@fumiao/original-api/job-output.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -1320,8 +1321,8 @@ test("工作台、画布与素材库按已交付顺序选择第一张", async (t
     use_media: false,
     active_job: null,
     media_id: null,
-  } as Parameters<typeof canvases.mediaForNode>[2];
-  assert.equal(await canvases.mediaForNode(f.db, project.id, node), first);
+  } as Parameters<typeof canvasNodeMedia>[2];
+  assert.equal(await canvasNodeMedia(f.db, project.id, node), first);
   const { OriginalLibrary } = await import("@fumiao/original-api/library.js");
   assert.equal(
     (await new OriginalLibrary(f.p).result(f.db, job)).public_id,
