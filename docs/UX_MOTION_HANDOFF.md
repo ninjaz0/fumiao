@@ -1,6 +1,6 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**已交负责人验收 · 2026-12-02 16:25 UTC。** 本机 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max 完成开发。固定实例已从干净提交 **`3590d9f21e0d2ff30cbaa994092d8f7598c9bcdd`** 构建，功能分支为 `aninjaz/polish-ux-and-motion`。负责人可登录 Studio 验收，确认通过后以这个提交向 `main` 提 PR。生产发布由负责人单独批准。[打开固定验收 Studio][acceptance]、[验收版源码][fixed-release]、[功能工作树][worktree]
+**负责人验收通过，PR #241 已提交。** 本机 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max 完成开发。固定实例已从干净提交 **`3590d9f21e0d2ff30cbaa994092d8f7598c9bcdd`** 构建，功能分支为 `aninjaz/polish-ux-and-motion`。负责人已在固定实例验收通过，这个提交已向 `main` 提交正式 PR。生产发布由负责人单独批准。[查看 PR #241](https://github.com/ninjaz0/fumiao/pull/241)、[打开固定验收 Studio][acceptance]、[验收版源码][fixed-release]、[功能工作树][worktree]
 
 ## 负责人验收路径
 
