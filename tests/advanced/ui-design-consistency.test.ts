@@ -11,7 +11,7 @@ import {
   originalRechargeRequest,
   prefersHtmlResponse,
 } from "../../apps/api/src/original-recharge.js";
-import type { OriginalAuthRequest } from "../../apps/api/src/original-request.js";
+import type { OriginalAuthRequest } from "@fumiao/original-api/request.js";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 

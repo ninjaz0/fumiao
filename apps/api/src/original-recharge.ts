@@ -29,7 +29,7 @@ import {
   originalWorkspace,
   requestQuery,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 
 const routes = [
   { path: /^\/api\/recharge$/, methods: ["GET"], session: true },

@@ -27,7 +27,7 @@ import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import {
   originalSessionToken,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 import { originalAgentRoutes } from "./original-agent.js";
 
 const pairFields: Fields = {

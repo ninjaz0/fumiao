@@ -35,7 +35,7 @@ import {
   originalSessionToken,
   originalWorkspace,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 

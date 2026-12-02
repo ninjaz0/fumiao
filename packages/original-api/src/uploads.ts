@@ -14,6 +14,7 @@ import {
 } from "@fumiao/image-import/index.js";
 import { referenceImageByteLimit, referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
 import { fusionLimits } from "@fumiao/web-compat/canvas-workbench.js";
+import { requestedWorkspace, requestQuery } from "./request.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";
 import { discardAvatar } from "./avatar-storage.js";
@@ -146,11 +147,7 @@ export class OriginalUploads {
     }
   }
   private async selection(sql: Sql, user: Actor, req: Request) {
-    const selected = req.headers["x-workspace-id"]
-      ? String(req.headers["x-workspace-id"])
-      : new URL(req.originalUrl, "http://localhost").searchParams
-          .getAll("workspace")
-          .at(-1);
+    const selected = requestedWorkspace(req);
     const workspace = await this.identity.activeWorkspace(sql, user, selected),
       source = req.headers["x-frame-source"],
       frame = req.headers["x-frame-time"];
@@ -185,7 +182,7 @@ export class OriginalUploads {
     return { workspace, provenance };
   }
   async asset(user: Actor, req: Request, res: Response) {
-    const kind = new URL(req.originalUrl, "http://localhost").searchParams.get("kind");
+    const kind = requestQuery(req).get("kind");
     const generatedPng = isGeneratedPng(kind);
     if (generatedPng) {
       await this.selection(this.p.db, user, req);

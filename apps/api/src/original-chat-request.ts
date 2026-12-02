@@ -24,7 +24,7 @@ import {
 import {
   originalSessionToken,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 
 const routes: { path: RegExp; methods: Record<string, Fields | null> }[] = [
   { path: /^\/api\/chat\/messages\/[^/]+\/source$/, methods: { GET: null } },
