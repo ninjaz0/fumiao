@@ -161,6 +161,11 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.reload();
     await expect(nav.getByRole("tab")).toHaveText(["画布", "文档"]);
     await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    const searchTool = page.getByRole("button", { name: "搜索节点", exact: true });
+    assert.ok(await searchTool.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), `搜索按钮被其他工具遮挡 · ${width}px`);
     await expect(page.locator(".fm-view-switch, .fm-docked-storyboard, .fm-director-desk")).toHaveCount(0);
     await shot.click();
     await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
@@ -175,7 +180,15 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await nav.getByRole("tab", { name: "文档" }).click();
     await expect(page.locator(".fm-doc-workspace")).toBeVisible();
     await expect(shot).toBeHidden();
-    await nav.getByRole("tab", { name: "画布" }).click();
+    await searchTool.click();
+    const search = page.getByRole("dialog", { name: "搜索节点" });
+    const query = search.getByRole("searchbox");
+    await expect(query).toBeFocused();
+    await query.fill("找不到这个节点");
+    await expect(search.getByRole("status")).toHaveText("没有匹配的节点");
+    await query.fill("  雨夜街道  ");
+    await query.press("Enter");
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
     await expect(shot).toBeVisible();
   }
   assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
@@ -723,6 +736,13 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("button", { name: "已采用", exact: true }).click();
     await page.getByRole("button", { name: "跟随最新版本" }).click();
     await expect.poll(savedAudio).toMatchObject({ active_job: null, use_media: false });
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "生成历史", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "生成历史" });
+    await history.getByRole("button", { name: "音频", exact: true }).click();
+    await history.getByRole("button", { name: new RegExp("#" + third.public_id + " · 音频") }).click();
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('.react-flow__node[data-id="speech"]')).toHaveClass(/selected/);
   });
 
   await t.test("浏览器保存普通旧画布时移除之前写入的空标签和排序", async () => {

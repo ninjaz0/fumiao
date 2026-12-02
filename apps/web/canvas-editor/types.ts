@@ -1,3 +1,4 @@
+import { canvasEdgeLimit } from "@fumiao/plugin-sdk/canvas-limits";
 import type { Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import type { CanvasExtension, CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import {acceptsCanvasEdge,canvasSourceKind} from "@fumiao/plugin-sdk/canvas-ports";
@@ -312,6 +313,7 @@ export function connectionError(
   from?: string | null,
   to?: string | null,
 ): string {
+  if (doc.edges.length >= canvasEdgeLimit) return `每张画布最多 ${canvasEdgeLimit} 条参考连线`;
   const a = doc.nodes.find((n) => n.id === source),
     b = doc.nodes.find((n) => n.id === target);
   if (!a || !b || source === target || !acceptsCanvasEdge(a, b, from, to))
@@ -331,6 +333,7 @@ export function connectionError(
     )
   )
     return "已经连接";
+  const imageLimit = b.workbench?.kind === "layers" || b.workbench?.kind === "timeline" ? 64 : 9;
   if (
     canvasSourceKind(a, from) === "image" &&
     doc.edges.filter(
@@ -340,9 +343,9 @@ export function connectionError(
           doc.nodes.find((n) => n.id === e.source)!,
           e.sourcePort,
         ) === "image",
-    ).length >= (["layers","timeline"].includes(b.workbench?.kind??"") ? 64 : 9)
+    ).length >= imageLimit
   )
-    return "最多连接 9 张参考图片";
+    return `最多连接 ${imageLimit} 张参考图片`;
   const seen = new Set<string>();
   const stack = [target];
   while (stack.length) {
@@ -534,7 +537,7 @@ export function formatRunsError(error: unknown): string {
 }
 
 export type HistoryModalState =
-  | { kind: "list"; items: Job[]; error: string }
+  | { kind: "list"; items: readonly Job[]; error: string }
   | { kind: "error"; items: []; error: string }
   | { kind: "loading"; items: []; error: "" }
   | { kind: "empty"; items: []; error: "" };
@@ -545,7 +548,7 @@ export function resolveHistoryModalState(input: {
   loaded: boolean;
   error: string;
 }): HistoryModalState {
-  const items = input.runs.filter((j) => j.kind !== "audio");
+  const items = input.runs;
   const error = input.error.trim();
   if (items.length > 0) {
     return { kind: "list", items, error };
@@ -557,6 +560,16 @@ export function resolveHistoryModalState(input: {
     return { kind: "loading", items: [], error: "" };
   }
   return { kind: "empty", items: [], error: "" };
+}
+
+export function historyNodeId(job: Pick<Job, "kind" | "canvas_node">, nodes: ReadonlyMap<string, CanvasNode>) {
+  const link = job.canvas_node;
+  if (!link) return;
+  if (nodes.has(link)) return link;
+  if (job.kind !== "audio") return;
+  const shot = link.startsWith("voice:") ? link.slice(6) :
+    link.startsWith("dialogue:") ? link.slice(9, link.lastIndexOf(":")) : undefined;
+  if (shot && nodes.get(shot)?.type === "video") return shot;
 }
 
 export function resolveFocusTargets(
