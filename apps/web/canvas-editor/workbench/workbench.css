@@ -2058,17 +2058,19 @@ span.fm-grid-cell {pointer-events:none;}
   overscroll-behavior:contain;
 }
 .wb-finished-menu[data-tools="预设"] {width:240px;padding:2px 4px;}
-.wb-finished-menu[data-tools="营销"] {width:280px;padding:4px;}
-.wb-finished-menu[data-tools="营销"]>small {display:block;padding:10px 12px 4px;color:var(--cv-muted);font-size:11px;}
+.wb-finished-menu[data-tools="营销"] {width:264px;padding:4px;}
 .canvas-workspace .wb-finished-menu:is([data-tools="预设"],[data-tools="营销"])>button {
   display:flex;justify-content:flex-start;align-items:center;gap:8px;padding:0 12px;height:40px;
   border-radius:8px;text-align:start;font-size:13px;
 }
-.canvas-workspace .wb-finished-menu[data-tools="营销"]>button {height:56px;}
-.wb-finished-menu :is(svg,.wb-marketing-item i) {flex:none;}
-.wb-marketing-item {display:grid;gap:3px;min-width:0;}
-.wb-marketing-item i {margin-left:4px;color:var(--cv-focus);font-style:normal;font-size:11px;}
-.wb-marketing-item small {overflow:hidden;text-overflow:ellipsis;color:var(--cv-muted);font-size:11px;font-weight:400;}
+.canvas-workspace .wb-finished-menu[data-tools="营销"]>button {height:auto;min-height:44px;padding:5px 8px;white-space:normal;}
+.canvas-workspace .wb-finished-menu[data-tools="营销"]>button:focus-visible {outline-offset:-2px;}
+.wb-finished-menu svg {flex:none;}
+.wb-finished-menu[data-tools="营销"]>button>svg {box-sizing:border-box;width:28px;height:28px;padding:6px;border-radius:7px;background:var(--cv-soft);}
+.wb-finished-menu[data-tools="营销"]>button>.wb-marketing-item {
+  display:grid;gap:2px;min-width:0;margin-left:0;color:inherit;font-size:inherit;line-height:17px;font-weight:600;
+}
+.wb-marketing-item small {color:var(--cv-muted);font-size:11px;line-height:15px;font-weight:400;text-wrap:pretty;}
 .canvas-workspace .wb-finished-menu[data-tools="AI 助手"] {
   display:grid;justify-items:start;gap:4px;min-width:0;width:max-content;padding:0;border:0;background:transparent;box-shadow:none;
 }
