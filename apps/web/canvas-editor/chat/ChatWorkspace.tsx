@@ -311,7 +311,7 @@ export function ChatWorkspace(props:Props){
  </div>;
  const field:ChatTextField={
   'aria-label':'发送消息',value:draft,maxLength:DRAFT_LIMIT,rows:2,onPaste:measurePaste,
-  placeholder:!model?'暂无可用模型':refs?(props.stage?'描述场景、走位和运镜，@ 引用剧本或节点…':'输入消息，@ 引用剧本或节点…'):compact?'说说你的修改想法…':'发送消息…',
+  placeholder:noModels?'暂无可用模型':refs?(props.stage?'描述场景、走位和运镜，@ 引用剧本或节点…':'输入消息，@ 引用剧本或节点…'):compact?'说说你的修改想法…':'发送消息…',
   onChange:e=>updateDraft(e.currentTarget.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste',e.currentTarget.selectionStart),
   onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}},
  };
@@ -360,7 +360,7 @@ export function ChatWorkspace(props:Props){
     {draftConfirmBanner}
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
      {props.onCanvasRevision && model && config?.models[model]?.canvas_tools === false && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
-     {refs&&model?<CanvasMentionInput key={cid} references={refs} mentions={mentions} inputRef={input} field={field}
+     {refs&&!noModels?<CanvasMentionInput key={cid} references={refs} mentions={mentions} inputRef={input} field={field}
        onEdit={(text,caret,picked)=>updateDraft(text,false,caret,picked)}/>:<textarea {...field} ref={input}/>}
      {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
     </form>

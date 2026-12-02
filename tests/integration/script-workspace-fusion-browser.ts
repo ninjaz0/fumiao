@@ -1043,11 +1043,23 @@ try {
     }).toBe(true);
 
     if (!externalOrigin) {
+      let releaseConfig!: () => void;
+      const configReady = new Promise<void>(resolve => { releaseConfig = resolve; });
+      await page.route("**/api/chat/config", async route => {
+        await configReady;
+        await route.continue();
+      }, { times: 1 });
       await launcher.click();
       const input = agentPanel.getByRole("textbox", { name: "发送消息" });
       await expect(agentPanel.locator(".fm-floating-agent-head").getByRole("button", { name: "新对话" })).toBeVisible();
-      await input.fill("请参考@" + fileAName);
-      await expect(agentPanel.getByRole("option", { name: new RegExp(fileAName) })).toBeVisible();
+      try {
+        await input.fill("请参考@" + fileAName);
+        await expect(agentPanel.getByRole("option", { name: new RegExp(fileAName) })).toBeVisible();
+      } finally {
+        releaseConfig();
+      }
+      await expect(agentPanel.getByRole("button", { name: /^对话模型：/ })).toBeVisible();
+      await expect(input).toBeFocused();
       await input.press("Enter");
       await expect(input).toHaveValue("请参考@" + fileAName + " ");
       await page.reload();
