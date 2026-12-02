@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ESLint } from "eslint";
+import tseslint from "typescript-eslint";
 
 test("workspace boundaries cover type imports, re-exports and lazy frozen adapters", async () => {
-  const lint = new ESLint();
+  // The paths select the real workspace rules. Parse each in-memory snippet
+  // directly so CI's type-aware parser cannot substitute the file on disk.
+  const lint = new ESLint({
+    overrideConfig: tseslint.configs.disableTypeChecked,
+  });
   const cases = [
     [
       "packages/image-import/src/index.ts",
