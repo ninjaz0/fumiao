@@ -176,9 +176,9 @@ import {
   type ScriptWorkspaceHandle,
 } from "./ScriptWorkspace";
 import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
+import { createCanvasRunsTracker } from "./canvas-runs";
 import {
   buildCanvasLocalBackup,
-  createCanvasRunsTracker,
   resolveChatReplaceTarget,
   scriptSourceJump,
 } from "./script-fusion";

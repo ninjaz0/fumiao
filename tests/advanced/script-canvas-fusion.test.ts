@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCanvasRunsTracker } from "../../apps/web/canvas-editor/canvas-runs.js";
 import {
   applyMatchSpansReplacement,
   buildCanvasLocalBackup,
-  createCanvasRunsTracker,
   detectAmbiguousShotMatches,
   detachScriptShotClaim,
   extractScriptAnchorsMap,
