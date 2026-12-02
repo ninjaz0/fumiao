@@ -875,6 +875,12 @@
 .wb-capture-bar button {
   white-space: nowrap;
 }
+.wb-capture-bar .wb-capture-status {
+  padding: 0 8px;
+  color: #bdbdbd;
+  font-size: 12px;
+  white-space: nowrap;
+}
 @media (max-width: 680px) {
   .wb-capture-bar {
     flex-wrap: wrap;

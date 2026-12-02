@@ -169,7 +169,7 @@ function VideoPoster({ id }: { id: string }) {
   }, [state, retries]);
 
   return (
-    <span className="asset-video-cover">
+    <span className="asset-video-cover" data-poster={state}>
       {/* Stays under the poster so the poster dissolves over it on arrival. */}
       <span className="placeholder-media" aria-hidden="true">
         <Icon name="film" />

@@ -842,7 +842,8 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       });
     }
     await publish.click();
-    const exporting = dialog.getByRole("button", { name: "正在导出…", exact: true });
+    // The export button counts up while the timeline records.
+    const exporting = dialog.getByRole("button", { name: /^正在导出 \d+%$/ });
     await expect(exporting).toBeVisible();
     const resized = { ...image, name: "协作者改成竖屏" };
     await save(f.member, latest.revision, resized, "9:16");

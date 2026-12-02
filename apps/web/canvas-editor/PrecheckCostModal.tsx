@@ -21,6 +21,7 @@ export function PrecheckCostModal({
   onClose,
   onRecharge,
   onSync,
+  onBusyChange,
 }: {
   workspace: number;
   projectId: string;
@@ -38,14 +39,26 @@ export function PrecheckCostModal({
   onClose: () => void;
   /** Opens credits so a short balance can be topped up without hunting. */
   onRecharge?: () => void;
-  /** Saves the canvas; the precheck re-runs on the new revision by itself. */
+  /** Saves the canvas and pulls the latest revision; the precheck then runs again. */
   onSync?: () => Promise<unknown>;
+  /** Tells the owner a batch is being submitted, so the dialog cannot be dismissed. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [stages, setStages] = useState<PrecheckStage[]>(initialStages);
-  const [data, setData] = useState<PrecheckResponse | null>(null);
+  // A quote only holds for the canvas revision, nodes and stages it was taken for.
+  const quoteKey = [revision, nodeIds.join(","), stages.join(",")].join("|");
+  const [quote, setQuote] = useState<{ key: string; data: PrecheckResponse } | null>(null);
+  const data = quote?.key === quoteKey ? quote.data : null;
   const [loading, setLoading] = useState(true);
+  const [quoteError, setQuoteError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  // The owner's dialog locks in the same update that starts the submission, so an
+  // Escape or ✕ right after 提交 cannot close it; it unlocks when the receipt is in.
+  const busyChange = useRef(onBusyChange);
+  busyChange.current = onBusyChange;
+  useEffect(() => () => busyChange.current?.(false), []);
   // F010 (#9): Persist deterministic batch UID across retries AND page reloads
   // keyed by (workspace, project, nodes, stages) so lost responses recover the same receipt.
   const batchStorageKey = canvasBatchKey(workspace,projectId,nodeIds,stages);
@@ -70,9 +83,11 @@ export function PrecheckCostModal({
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    const key = [revision, nodeIds.join(","), stages.join(",")].join("|");
     const run = async () => {
+      setQuoteError("");
       if (!stages.length || !nodeIds.length) {
-        setData(null);
+        setQuote(null);
         setLoading(false);
         return;
       }
@@ -97,10 +112,13 @@ export function PrecheckCostModal({
           throw new Error(
             typeof json.detail === "string" ? json.detail : "预检失败",
           );
-        if (active) setData(json);
+        if (active) setQuote({ key, data: json });
       } catch (e) {
-        if (active && !controller.signal.aborted)
-          setError((e as Error).message);
+        // A failed check voids the earlier quote, even for a combination it once matched.
+        if (active && !controller.signal.aborted) {
+          setQuote(null);
+          setQuoteError((e as Error).message);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -110,9 +128,11 @@ export function PrecheckCostModal({
       active = false;
       controller.abort();
     };
-  }, [workspace, projectId, revision, nodeIds.join(","), stages.join(",")]);
+  }, [workspace, projectId, revision, nodeIds.join(","), stages.join(","), attempt]);
 
   const toggleStage = (stage: PrecheckStage) => {
+    // The batch being submitted keeps the stages it was quoted with.
+    if (submitting) return;
     setStages((prev) =>
       prev.includes(stage) ? prev.filter((s) => s !== stage) : [...prev, stage],
     );
@@ -121,6 +141,7 @@ export function PrecheckCostModal({
   const confirm = async () => {
     if (!data || submitting) return;
     setSubmitting(true);
+    busyChange.current?.(true);
     setError("");
     const uid = getOrCreateBatchUid();
     try {
@@ -158,6 +179,7 @@ export function PrecheckCostModal({
       setError((e as Error).message);
     } finally {
       setSubmitting(false);
+      busyChange.current?.(false);
     }
   };
 
@@ -168,16 +190,18 @@ export function PrecheckCostModal({
     setError("");
     try {
       await onSync();
+      setAttempt((n) => n + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setSyncing(false);
     }
   };
+  const checking = loading || (!data && !quoteError && stages.length > 0);
 
   const canSubmit =
     !!data &&
-    !loading &&
+    !checking &&
     !submitting &&
     data.summary.runnable > 0 &&
     data.summary.sufficient &&
@@ -193,6 +217,7 @@ export function PrecheckCostModal({
             <input
               type="checkbox"
               checked={stages.includes(s.id)}
+              disabled={submitting}
               onChange={() => toggleStage(s.id)}
             />
             <span>{s.label}</span>
@@ -205,12 +230,24 @@ export function PrecheckCostModal({
           {error}
         </p>
       )}
+      {quoteError && !checking && (
+        <p className="error fm-precheck-action" role="alert">
+          <span>{quoteError}，这组环节还没有报价，暂不能提交。</span>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            重新检查
+          </button>
+        </p>
+      )}
 
       {!stages.length ? (
         <p className="fm-precheck-empty" role="status">
           至少勾选一个环节，才能计算需要冻结的积分。
         </p>
-      ) : loading ? (
+      ) : checking ? (
         <p className="fm-precheck-loading">正在检查节点状态与积分预算…</p>
       ) : data ? (
         <>

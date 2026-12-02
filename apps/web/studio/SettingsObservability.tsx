@@ -124,8 +124,6 @@ export function SettingsObservability({
       );
       notify(remoteId ? "已恢复原线路任务查询" : "已完成核对并退回积分");
       await load(days);
-    } catch (err) {
-      notify((err as Error).message || "核对操作失败");
     } finally {
       setReconciling(null);
     }
@@ -329,7 +327,11 @@ export function SettingsObservability({
                       const remoteId = String(
                         new FormData(event.currentTarget).get("remoteId") ?? "",
                       ).trim();
-                      if (remoteId) void reconcile(j.id, remoteId);
+                      // The refund confirmation shows its own failure; this form reports by toast.
+                      if (remoteId)
+                        void reconcile(j.id, remoteId).catch((err: Error) =>
+                          notify(err.message || "核对操作失败"),
+                        );
                     }}
                   >
                     <small>

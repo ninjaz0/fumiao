@@ -260,7 +260,7 @@ export function ChatWorkspace(props:Props){
  });
  const inlineFailure=latest&&['failed','stopped','interrupted'].includes(latest.state)?latest.error||(latest.state==='stopped'?'已停止，积分已退回':'生成中断，积分已退回'):'';
  // Cues stay mounted while they fade out (app/presence.ts) and arrive again when they come back, even with the same text.
- // A dismissed cue hands keyboard focus back to the composer.
+ // Their keys are prefixed because they share one parent. A dismissed cue hands keyboard focus back to the composer.
  const latestCue=usePresence(newBelow),noticeCue=usePresence(notice),deletedCue=usePresence(deleted),networkCue=usePresence(network),errorCue=usePresence(inline?error||inlineFailure:error);
  const refocus=(e:MouseEvent<HTMLElement>)=>{if(e.currentTarget.matches(':focus-visible'))input.current?.focus({preventScroll:true})};
  const draftLimit=draft.length>=DRAFT_WARN&&<p className="fm-chat-balance fm-chat-limit fm-number">{draft.length}/{DRAFT_LIMIT} 字{clipped>0&&<span role="alert">，已达上限，粘贴内容末尾 {clipped} 字未保留</span>}</p>;
@@ -289,7 +289,7 @@ export function ChatWorkspace(props:Props){
    {noModelBanner||(model&&<div className="fm-text-presets">{[['补充镜头','保留原意，补充画面主体、动作、镜头运动和环境细节，只输出可直接使用的镜头提示词。'],['改写图生视频','基于当前文字改写为图生视频提示词，重点描述动作、镜头和画面变化，不虚构参考图片中未提供的事实。只输出提示词。']].map(([label,text])=><button type="button" key={label} disabled={busy||running} onClick={()=>applyPresetDraft(text)}>{label}</button>)}</div>)}
    {draftConfirmBanner}
    <textarea ref={input} className="composer-prompt" aria-label="文本生成要求" placeholder={model?'描述你想生成的文字，或说明修改要求':'暂无可用模型'} value={draft} maxLength={DRAFT_LIMIT} rows={3} onChange={e=>updateDraft(e.target.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste')} onPaste={measurePaste} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}}}/>
-   {errorCue.shown&&<div key={errorCue.version+errorCue.shown} className="fm-chat-error" role="alert" data-leaving={errorCue.leaving||undefined}><span>{errorCue.shown}</span>{error&&<button type="button" className="fm-chat-icon" aria-label="关闭错误提示" onClick={e=>{refocus(e);setError('')}}><X size={14}/></button>}</div>}
+   {errorCue.shown&&<div key={"error"+errorCue.version+errorCue.shown} className="fm-chat-error" role="alert" data-leaving={errorCue.leaving||undefined}><span>{errorCue.shown}</span>{error&&<button type="button" className="fm-chat-icon" aria-label="关闭错误提示" onClick={e=>{refocus(e);setError('')}}><X size={14}/></button>}</div>}
    {network&&<p className="fm-text-state" role="status">正在重新连接</p>}
    <div className="composer-bottom fm-text-bottom">
     {model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>
@@ -334,14 +334,14 @@ export function ChatWorkspace(props:Props){
      </article>)}{billError}
     </div>
    </div>
-   {latestCue.shown&&<button key={latestCue.version} type="button" className="fm-chat-latest fm-chat-icon" aria-label="查看最新回复" data-leaving={latestCue.leaving||undefined} aria-hidden={latestCue.leaving||undefined} tabIndex={latestCue.leaving?-1:undefined} onClick={e=>{follow.current=true;scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:scrollMotion()});setNewBelow(false);refocus(e)}}><ArrowDown size={18}/></button>}
+   {latestCue.shown&&<button key={"latest"+latestCue.version} type="button" className="fm-chat-latest fm-chat-icon" aria-label="查看最新回复" data-leaving={latestCue.leaving||undefined} aria-hidden={latestCue.leaving||undefined} tabIndex={latestCue.leaving?-1:undefined} onClick={e=>{follow.current=true;scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:scrollMotion()});setNewBelow(false);refocus(e)}}><ArrowDown size={18}/></button>}
    <div className="fm-chat-compose-area">
     {picker&&<section className="fm-chat-canvas-picker fm-reveal" aria-label="放入画布"><header><strong>放入画布</strong><button type="button" className="fm-chat-icon" aria-label="取消放入画布" onClick={()=>setPicker(null)}><X size={16}/></button></header><select aria-label="选择画布" value={target} onChange={e=>setTarget(e.target.value)}><option value="">新建画布</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>{!target&&<input aria-label="画布名称" value={canvasName} maxLength={80} onChange={e=>setCanvasName(e.target.value)}/>}<button type="button" className="fm-chat-primary" disabled={busy} onClick={()=>void confirmCanvas()}>添加文本节点</button></section>}
-    {deletedCue.shown&&<div key={deletedCue.version} className="fm-chat-notice" role="status" data-leaving={deletedCue.leaving||undefined}>对话已删除<button type="button" disabled={busy||deletedCue.leaving} onClick={e=>{refocus(e);void restore()}}>撤销</button><button type="button" className="fm-chat-icon" aria-label="关闭删除提示" disabled={deletedCue.leaving} onClick={e=>{refocus(e);setDeleted('')}}><X size={14}/></button></div>}
-    {noticeCue.shown&&<div key={noticeCue.shown.id} className="fm-chat-notice" role="status" data-leaving={noticeCue.leaving||undefined}>{noticeCue.shown.text}</div>}
+    {deletedCue.shown&&<div key={"deleted"+deletedCue.version} className="fm-chat-notice" role="status" data-leaving={deletedCue.leaving||undefined}>对话已删除<button type="button" disabled={busy||deletedCue.leaving} onClick={e=>{refocus(e);void restore()}}>撤销</button><button type="button" className="fm-chat-icon" aria-label="关闭删除提示" disabled={deletedCue.leaving} onClick={e=>{refocus(e);setDeleted('')}}><X size={14}/></button></div>}
+    {noticeCue.shown&&<div key={"notice"+noticeCue.shown.id} className="fm-chat-notice" role="status" data-leaving={noticeCue.leaving||undefined}>{noticeCue.shown.text}</div>}
     {!!data?.messages.length&&noModelBanner}
-    {networkCue.shown&&<div key={networkCue.version} className="fm-chat-notice" role="status" data-leaving={networkCue.leaving||undefined}>正在重新连接，回复会在后台继续</div>}
-    {errorCue.shown&&<div key={errorCue.version+errorCue.shown} className="fm-chat-error" role="alert" data-leaving={errorCue.leaving||undefined}><span>{errorCue.shown}</span><button type="button" className="fm-chat-icon" aria-label="关闭错误提示" disabled={errorCue.leaving} onClick={e=>{refocus(e);setError('')}}><X size={16}/></button></div>}
+    {networkCue.shown&&<div key={"network"+networkCue.version} className="fm-chat-notice" role="status" data-leaving={networkCue.leaving||undefined}>正在重新连接，回复会在后台继续</div>}
+    {errorCue.shown&&<div key={"error"+errorCue.version+errorCue.shown} className="fm-chat-error" role="alert" data-leaving={errorCue.leaving||undefined}><span>{errorCue.shown}</span><button type="button" className="fm-chat-icon" aria-label="关闭错误提示" disabled={errorCue.leaving} onClick={e=>{refocus(e);setError('')}}><X size={16}/></button></div>}
     {draftConfirmBanner}
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
      {props.onCanvasRevision && model && !canEditCanvas(config?.models[model]) && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}

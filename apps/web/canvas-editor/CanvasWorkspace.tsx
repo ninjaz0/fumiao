@@ -429,6 +429,7 @@ function Modal({
   wide = false,
   onCanvas = false,
   suspended = false,
+  locked = false,
 }: {
   title: string;
   children: React.ReactNode;
@@ -436,6 +437,8 @@ function Modal({
   wide?: boolean;
   onCanvas?: boolean;
   suspended?: boolean;
+  /** While a request it started is pending, the dialog stays put. */
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const dismiss = useDialogExit(ref, onClose);
@@ -451,10 +454,10 @@ function Modal({
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        dismiss();
+        if (!locked) dismiss();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) {
+        if (e.target === ref.current && !locked) {
           const r = ref.current!.getBoundingClientRect();
           if (
             e.clientX < r.left ||
@@ -469,7 +472,7 @@ function Modal({
     >
       <div className="dialog-head">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={dismiss} />
+        <IconButton icon={X} label="关闭" onClick={dismiss} disabled={locked} />
       </div>
       {children}
     </dialog>
@@ -1054,6 +1057,7 @@ export function CanvasWorkspace({
     title?: string;
     stages?: PrecheckStage[];
   } | null>(null);
+  const [precheckSubmitting, setPrecheckSubmitting] = useState(false);
   const [gridCropTarget, setGridCropTarget] = useState<{
     nodeId: string;
     mediaId: string;
@@ -3962,15 +3966,18 @@ export function CanvasWorkspace({
     setStudio(s=>({...s,assets:[{...asset,name:file.name,owner:s.me.id},...s.assets.filter(a=>a.id!==asset.id)]}));
     return {id:asset.id,kind,title:file.name,seconds:asset.seconds};
   }
-  async function publishWorkbenchFile(source: CanvasNode, file: File, signal?: AbortSignal) {
+  async function publishWorkbenchFile(source: CanvasNode, file: File, signal?: AbortSignal, commit?: () => void) {
     const format = source.workbench?.kind === "layers" && file.type === "image/png" ? "canvas-png" : undefined;
     const asset = await importWorkbenchFile(file, format, signal);
     signal?.throwIfAborted();
+    commit?.();
     await placeWorkbenchOutput(source,asset,true);
   }
-  async function archiveStageTake(source:CanvasNode,file:File) {
-    const asset=await importWorkbenchFile(file);
+  async function archiveStageTake(source:CanvasNode,file:File,signal?:AbortSignal,commit?:()=>void) {
+    const asset=await importWorkbenchFile(file,undefined,signal);
+    signal?.throwIfAborted();
     if (!aliveRef.current || asset.kind==="audio")return;
+    commit?.();
     const take:StageTake={media:asset.id,kind:asset.kind,name:truncateCanvasLabel(source.title,72)+(asset.kind==="image"?" · 取景图":" · 录像")};
     if (!doc.ref.current.document.nodes.some(n=>n.id===source.id))throw new Error("源节点已移除，素材已保存在资产库");
     doc.change(d=>({...d,document:{...d.document,nodes:d.document.nodes.map(n=>n.id===source.id && n.workbench?
@@ -6264,7 +6271,7 @@ export function CanvasWorkspace({
             </Modal>
           );
         }
-        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={f=>archiveStageTake(toolNode,f)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={f=>publishWorkbenchFile(toolNode,f)} onClose={close}/>;
+        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={(f,signal,commit)=>archiveStageTake(toolNode,f,signal,commit)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={(f,signal,commit)=>publishWorkbenchFile(toolNode,f,signal,commit)} onClose={close}/>;
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={(file, signal)=>publishWorkbenchFile(toolNode,file,signal)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
@@ -6816,6 +6823,7 @@ export function CanvasWorkspace({
         <Modal
           title={precheckTarget.title || "批量生成预检与积分确认"}
           wide
+          locked={precheckSubmitting}
           onClose={() => setPrecheckTarget(null)}
         >
           <PrecheckCostModal
@@ -6881,7 +6889,11 @@ export function CanvasWorkspace({
             }}
             onClose={() => setPrecheckTarget(null)}
             onRecharge={openCredits}
-            onSync={() => doc.flush()}
+            onSync={async () => {
+              await doc.flush();
+              await doc.refreshFromRemote();
+            }}
+            onBusyChange={setPrecheckSubmitting}
           />
         </Modal>
       )}

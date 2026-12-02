@@ -144,6 +144,10 @@ test(
     try {
       browser = await chromium.launch({ headless: true });
       const page = await browser.newPage({ viewport: { width: 375, height: 667 } });
+      const keyWarnings: string[] = [];
+      page.on("console", (entry) => {
+        if (/same key|two children/.test(entry.text())) keyWarnings.push(entry.text());
+      });
       await page.route(`${origin}/**`, (route) => {
         const request = route.request();
         const { pathname } = new URL(request.url());
@@ -155,11 +159,12 @@ test(
           return route.fulfill({
             json: { ...config, pricing: { revision: 1, items: Object.keys(config.models).map((key) => ({ key: key + "|reply", amount: 1 })) }, credits: { available: 100 } },
           });
-        if (pathname === "/api/chats") return route.fulfill({ json: { conversations: [conversation()] } });
+        if (pathname === "/api/chats")
+          return route.fulfill({ json: { conversations: [conversation(), conversation({ id: "c2", title: "旧对话" })] } });
         if (pathname.endsWith("/bills")) return route.fulfill({ json: { bills: [] } });
         if (pathname.endsWith("/restore")) return route.fulfill({ json: { conversation: conversation(), messages: thread } });
         if (method === "PATCH") return route.fulfill({ status: 409, json: { detail: "对话已在别处修改，请刷新后重试" } });
-        if (method === "DELETE") return route.fulfill({ json: { conversation: { id: "c1", revision: 9 } } });
+        if (method === "DELETE") return route.fulfill({ json: { conversation: { id: pathname.split("/").at(-1), revision: 9 } } });
         return route.fulfill({ json: { conversation: conversation(), messages: thread } });
       });
       const tokens = { sheet: 280, sheetExit: 200, exit: 110 };
@@ -252,6 +257,14 @@ test(
       const reconnecting = page.locator(".fm-chat-notice", { hasText: "正在重新连接" });
       await page.evaluate(() => (window as unknown as { __streams: { fail(): void }[] }).__streams.at(-1)!.fail());
       await expect(reconnecting).toBeVisible();
+      // Deleting another conversation while reconnecting shows both notices, once each.
+      // The notice resizes the message list; that scroll must not close another row's menu.
+      await page.getByRole("button", { name: "旧对话的更多操作" }).click();
+      await page.getByRole("menuitem", { name: "删除", exact: true }).click();
+      const notices = page.locator(".fm-chat-compose-area .fm-chat-notice");
+      await expect(notices).toHaveText(["对话已删除撤销", "正在重新连接，回复会在后台继续"]);
+      await page.getByRole("button", { name: "关闭删除提示" }).click();
+      await expect(notices).toHaveText(["正在重新连接，回复会在后台继续"]);
       await watchExit(page, ".fm-chat-compose-area .fm-chat-notice");
       await emit(page, settled);
       await exited(page, tokens.exit, "The reconnect notice");
@@ -307,6 +320,7 @@ test(
       await page.getByRole("button", { name: "对话模型：画布工具模型" }).click();
       await expect(options).toHaveCount(3);
       await expect(page.locator(".fm-chat-model-capability")).toHaveCount(0);
+      assert.deepEqual(keyWarnings, [], "Cues sharing a parent need distinct keys");
     } finally {
       await browser?.close();
     }

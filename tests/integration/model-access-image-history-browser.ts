@@ -228,19 +228,22 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
   assert.equal(restored.draft.prompt, input.prompt);
   await detail(originalId);
   const again = page.getByRole("button", { name: "再次生成" });
+  // Repeating a paid generation asks in Studio's own dialog, quoting the cap first.
   const confirm = async (accept: boolean) => {
-    const dialog = page.waitForEvent("dialog", { timeout: 5000 });
-    const click = again.click();
-    const box = await dialog.catch(async (error) => {
+    await again.click();
+    const box = page.getByRole("dialog", { name: "再次生成？" });
+    await box.waitFor({ timeout: 5000 }).catch(async (error) => {
       throw new Error(
         "未弹出积分确认：" + (await page.locator("#toast").textContent()),
         { cause: error },
       );
     });
-    assert.match(box.message(), /最高使用 0\.25 积分/);
-    if (accept) await box.accept();
-    else await box.dismiss();
-    await click;
+    await expect(box).toContainText(/本次最多使用 0\.25 积分/);
+    await expect(box.getByRole("button", { name: "取消", exact: true })).toBeEnabled();
+    await box
+      .getByRole("button", { name: accept ? "再次生成" : "取消", exact: true })
+      .click();
+    await expect(box).toHaveCount(0);
   };
   await confirm(false);
   assert.deepEqual(await credits(), opening);

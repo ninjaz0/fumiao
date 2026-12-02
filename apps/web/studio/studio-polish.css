@@ -108,6 +108,24 @@
   min-height: 0;
   object-fit: cover;
 }
+/* The placeholder stays mounted under the poster. Once the poster is in, the
+   icon fades away with it and the duration returns to its overlay style
+   (studio.css keys the muted style on the placeholder being present). */
+.asset-video-cover > .placeholder-media {
+  transition: opacity var(--motion-enter) var(--motion-ease);
+}
+.asset-video-cover[data-poster="loaded"] > .placeholder-media {
+  opacity: 0;
+}
+.asset-preview .asset-duration {
+  transition:
+    color var(--motion-enter) var(--motion-ease),
+    text-shadow var(--motion-enter) var(--motion-ease);
+}
+.asset-preview:has(.asset-video-cover[data-poster="loaded"]) .asset-duration {
+  color: #fff;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.7);
+}
 .ref-entry > .asset-video-cover {
   flex: none;
   width: 36px;

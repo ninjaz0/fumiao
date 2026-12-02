@@ -143,9 +143,11 @@ export function AssetDialog({
       if (!element!.open) {
         element!.showModal();
         // A safe confirmation starts on its action; a destructive one on 取消.
-        if (dialog.content.kind === "confirm" && dialog.content.tone !== "danger")
+        if (dialog.content.kind === "confirm")
           element!
-            .querySelector<HTMLElement>("#confirm")
+            .querySelector<HTMLElement>(
+              dialog.content.tone === "danger" ? "#back" : "#confirm",
+            )
             ?.focus({ preventScroll: true });
       } else if (!element!.contains(document.activeElement)) {
         element!
@@ -157,6 +159,9 @@ export function AssetDialog({
     } else {
       stopDialogMedia(element);
       if (element!.open) element!.close();
+      // A finished confirmation leaves its buttons busy while it fades out; re-enable
+      // them once it is gone, so the next one can start on 取消.
+      setConfirming(false);
     }
     return () => {
       cancelAnimationFrame(closeFrame.current);
