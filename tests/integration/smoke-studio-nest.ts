@@ -37,7 +37,7 @@ import { gpuText } from "@fumiao/plugin-gpu/text.js";
 import { imagesText } from "@fumiao/plugin-images/text.js";
 import { museText } from "@fumiao/plugin-muse/text.js";
 import { chatProviderFixture } from "../helpers/chat-provider.js";
-import { prepareModelAccess } from "./studio-model-access.js";
+import { prepareAppleVideo, prepareModelAccess } from "./studio-model-access.js";
 import { modelProviderFixture, type ModelProvider } from "./studio-model-access-provider.js";
 import { studioBrowser } from "./studio-nest-browser.js";
 import { verifyStudioHTTPS } from "./studio-nest-https.js";
@@ -54,6 +54,8 @@ import { verifyRemoteProvider } from "./studio-remote-provider.js";
 import { verifyStudioReplicas } from "./studio-nest-replicas.js";
 
 const host = "127.0.0.1";
+const serving = process.argv.includes("--serve");
+const appleFixture = serving ? process.env.FUMIAO_APPLE_FIXTURE : undefined;
 const restoring = process.argv.includes("--restore");
 const https = process.argv.includes("--https");
 const remoteProvider = process.argv.includes("--remote-provider");
@@ -939,7 +941,7 @@ async function start() {
     !https &&
     !remoteProvider &&
     !replicas &&
-    !process.argv.includes("--serve")
+    !serving
   )
     payment = await studioPayment(directory, webOrigin);
   const previewEnv = {
@@ -952,8 +954,8 @@ async function start() {
     FUMIAO_NEXT_DIST: nextDist,
   };
   const production = ["scripts/dev-studio.ts", "--production"];
-  if (!https && !remoteProvider && !replicas && !process.argv.includes("--serve"))
-    modelProvider = await modelProviderFixture();
+  if (!https && !remoteProvider && !replicas && (!serving || appleFixture))
+    modelProvider = await modelProviderFixture(appleFixture ? "libx264" : "mpeg4");
   const nestEnv = {
     ...previewEnv,
     STUDIO_ENV_FILE: profile,
@@ -1242,7 +1244,7 @@ async function start() {
   }
   const checks = await verifyStudio(p, webOrigin, s3);
   shutdown.signal.throwIfAborted();
-  if (process.argv.includes("--serve")) {
+  if (serving) {
     const services = {
       postgres,
       redis,
@@ -1254,9 +1256,18 @@ async function start() {
         child.pid && child.exitCode === null && child.signalCode === null,
         name + " exited",
       );
-    console.log(
-      `Isolated Studio ${webOrigin}/studio\nSynthetic login ${user.name} / ${user.password}`,
-    );
+    if (appleFixture) {
+      assert.ok(modelProvider);
+      await prepareAppleVideo(webOrigin, user, modelProvider);
+      await writeFile(appleFixture, JSON.stringify({
+        origin: webOrigin, username: user.name, password: user.password,
+        prompt: "Apple video " + randomUUID().slice(0, 8),
+      }), { mode: 0o600, flag: "wx" });
+    } else {
+      console.log(
+        `Isolated Studio ${webOrigin}/studio\nSynthetic login ${user.name} / ${user.password}`,
+      );
+    }
     await Promise.race([
       once(shutdown.signal, "abort"),
       ...Object.entries(services).map(async ([name, child]) => {

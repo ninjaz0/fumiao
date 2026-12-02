@@ -1,0 +1,138 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		88F000000000000000000019 = {isa = PBXContainerItemProxy; containerPortal = 88F000000000000000000001; proxyType = 1; remoteGlobalIDString = 88F000000000000000000006; remoteInfo = Fumiao; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		88F000000000000000000005 /* Fumiao.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Fumiao.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		88F000000000000000000011 /* FumiaoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FumiaoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		88F000000000000000000021 /* macOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = macOS.entitlements; sourceTree = "<group>"; };
+		88F000000000000000000022 /* Fumiao.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Fumiao.xcconfig; sourceTree = "<group>"; };
+		88F000000000000000000023 /* Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Debug.plist"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		88F000000000000000000004 /* Fumiao */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Fumiao; sourceTree = "<group>"; };
+		88F000000000000000000010 /* FumiaoUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = FumiaoUITests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		88F000000000000000000002 = {
+			isa = PBXGroup;
+			children = (88F000000000000000000004 /* Fumiao */, 88F000000000000000000010 /* FumiaoUITests */, 88F000000000000000000021 /* macOS.entitlements */, 88F000000000000000000022 /* Fumiao.xcconfig */, 88F000000000000000000023 /* Info-Debug.plist */, 88F000000000000000000003 /* Products */);
+			sourceTree = "<group>";
+		};
+		88F000000000000000000003 /* Products */ = {isa = PBXGroup; children = (88F000000000000000000005 /* Fumiao.app */, 88F000000000000000000011 /* FumiaoUITests.xctest */); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		88F000000000000000000006 /* Fumiao */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 88F00000000000000000000B;
+			buildPhases = (88F000000000000000000007 /* Sources */, 88F000000000000000000008 /* Frameworks */, 88F000000000000000000009 /* Resources */);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (88F000000000000000000004 /* Fumiao */);
+			name = Fumiao;
+			productName = Fumiao;
+			productReference = 88F000000000000000000005 /* Fumiao.app */;
+			productType = "com.apple.product-type.application";
+		};
+		88F000000000000000000012 /* FumiaoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 88F000000000000000000016;
+			buildPhases = (88F000000000000000000013 /* Sources */, 88F000000000000000000014 /* Frameworks */, 88F000000000000000000015 /* Resources */);
+			buildRules = ();
+			dependencies = (88F00000000000000000001A /* Fumiao */);
+			fileSystemSynchronizedGroups = (88F000000000000000000010 /* FumiaoUITests */);
+			name = FumiaoUITests;
+			productName = FumiaoUITests;
+			productReference = 88F000000000000000000011 /* FumiaoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		88F000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = {88F000000000000000000012 = {TestTargetID = 88F000000000000000000006; }; }; };
+			buildConfigurationList = 88F00000000000000000000A;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", en, Base);
+			mainGroup = 88F000000000000000000002;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 88F000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (88F000000000000000000006 /* Fumiao */, 88F000000000000000000012 /* FumiaoUITests */);
+		};
+/* End PBXProject section */
+
+/* Begin PBXBuildPhase sections */
+		88F000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		88F000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		88F000000000000000000009 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		88F000000000000000000013 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		88F000000000000000000014 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		88F000000000000000000015 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXBuildPhase sections */
+
+/* Begin PBXTargetDependency section */
+		88F00000000000000000001A /* Fumiao */ = {isa = PBXTargetDependency; target = 88F000000000000000000006; targetProxy = 88F000000000000000000019; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		88F00000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		88F00000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		88F00000000000000000000E /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 88F000000000000000000022; buildSettings = {INFOPLIST_FILE = "Info-Debug.plist"; }; name = Debug; };
+		88F00000000000000000000F /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 88F000000000000000000022; buildSettings = {}; name = Release; };
+		88F000000000000000000017 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.nvmes.fumiao.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Fumiao; }; name = Debug; };
+		88F000000000000000000018 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.nvmes.fumiao.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Fumiao; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		88F00000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (88F00000000000000000000C, 88F00000000000000000000D); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		88F00000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (88F00000000000000000000E, 88F00000000000000000000F); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		88F000000000000000000016 = {isa = XCConfigurationList; buildConfigurations = (88F000000000000000000017, 88F000000000000000000018); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = 88F000000000000000000001 /* Project object */;
+}

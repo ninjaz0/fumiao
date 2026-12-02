@@ -77,6 +77,8 @@
 
 **创作流程**：AI 对话构思 → 分镜编排（手动 / AI 拟定） → 添加参考素材（人物 / 场景 / 风格） → 镜头候选生成与并排采用 → 分镜旁白配音 → 合成 MP4 成片与字幕下载。
 
+**Mac、iPhone 和 iPad 客户端**支持直接进入工作台。Mac 通用安装包和 iOS Xcode 工程随 GitHub Release 发布。[下载客户端](https://github.com/ninjaz0/fumiao/releases) · [安装与运行说明](clients/apple/README.md)
+
 ### 常见问题
 
 **弗淼（Fumiao）适合谁？** 适合需要统一管理多模型生成、分镜画布制作、团队素材共享、精细权限与积分结算的创作团队及自部署开发者。

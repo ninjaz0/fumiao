@@ -1,0 +1,143 @@
+name: Apple clients
+on:
+  pull_request:
+    branches: [main]
+    paths: ['clients/apple/**', '.github/workflows/apple.yml']
+  push:
+    branches: [main]
+    paths: ['clients/apple/**', '.github/workflows/apple.yml']
+  workflow_dispatch:
+    inputs:
+      verify_live_studio:
+        description: "在 iPhone 模拟器检查生产登录和注册入口，保存截图"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: Build and test macOS
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: clients/apple
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise the Mac app
+        run: xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -destination 'platform=macOS' -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Fumiao-mac.xcresult" CODE_SIGN_IDENTITY=- test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: mac-test-result
+          path: ${{ runner.temp }}/Fumiao-mac.xcresult
+      - name: Package the universal app and Xcode project
+        run: |
+          xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/FumiaoBuild" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- build
+          app="$RUNNER_TEMP/FumiaoBuild/Build/Products/Release/Fumiao.app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Fumiao"
+          codesign --verify --strict --deep "$app"
+          mkdir -p "$RUNNER_TEMP/apple-clients"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/apple-clients/Fumiao-macOS.zip"
+          git -C ../.. archive --format=zip --prefix=Fumiao/ --output="$RUNNER_TEMP/apple-clients/Fumiao-Xcode.zip" "HEAD:clients/apple"
+          unzip -Z1 "$RUNNER_TEMP/apple-clients/Fumiao-Xcode.zip" | grep -Fx Fumiao/Fumiao.xcodeproj/project.pbxproj
+          cd "$RUNNER_TEMP/apple-clients"
+          shasum -a 256 *.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apple-clients
+          path: ${{ runner.temp }}/apple-clients/
+          if-no-files-found: error
+  ios:
+    name: Build and test iOS
+    runs-on: macos-15
+    timeout-minutes: 65
+    defaults:
+      run:
+        working-directory: clients/apple
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        if: github.event_name == 'pull_request' || inputs.verify_live_studio
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'pull_request' || inputs.verify_live_studio
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Build the isolated Studio used by the simulator
+        if: github.event_name == 'pull_request' || inputs.verify_live_studio
+        working-directory: .
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install postgresql@18
+          command -v redis-server >/dev/null || brew install redis
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          command -v ninja >/dev/null || brew install ninja
+          command -v cmake >/dev/null || brew install cmake
+          echo "PG_BINDIR=$(brew --prefix postgresql@18)/bin" >> "$GITHUB_ENV"
+          echo "REDIS_SERVER=$(command -v redis-server)" >> "$GITHUB_ENV"
+          pnpm install --frozen-lockfile
+          pnpm images:prepare
+          pnpm build
+      - name: Build the device app
+        run: |
+          xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DeviceBuild" CODE_SIGNING_ALLOWED=NO build
+          plist="$RUNNER_TEMP/DeviceBuild/Build/Products/Release-iphoneos/Fumiao.app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$plist")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$plist")" = true
+      - name: Exercise the iPhone app
+        env:
+          VERIFY_LOCAL: ${{ github.event_name == 'pull_request' || inputs.verify_live_studio }}
+          VERIFY_LIVE: ${{ inputs.verify_live_studio }}
+        run: |
+          device=$(xcrun simctl list devices available --json | jq -er '[.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[] | select(.isAvailable and (.name | startswith("iPhone")))] | last.udid')
+          xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
+          settings=()
+          conditions='$(inherited) DEBUG'
+          if [[ "$VERIFY_LOCAL" = true ]]; then
+            umask 077
+            export FUMIAO_APPLE_FIXTURE="$RUNNER_TEMP/studio-fixture.json"
+            (cd "$GITHUB_WORKSPACE" && exec node --import tsx tests/integration/smoke-studio-nest.ts --serve) >"$RUNNER_TEMP/studio-fixture.log" 2>&1 &
+            fixture_pid=$!
+            cleanup() {
+              kill "$fixture_pid" 2>/dev/null || true
+              wait "$fixture_pid" || true
+              rm -f FumiaoUITests/StudioFixture.json "$FUMIAO_APPLE_FIXTURE"
+            }
+            trap cleanup EXIT
+            for ((i=0; i<180; i++)); do
+              if jq -e '.origin and .prompt' "$FUMIAO_APPLE_FIXTURE" >/dev/null 2>&1; then break; fi
+              kill -0 "$fixture_pid"
+              sleep 1
+            done
+            install -m 600 "$FUMIAO_APPLE_FIXTURE" FumiaoUITests/StudioFixture.json
+            conditions+=' FUMIAO_LOCAL_STUDIO'
+          fi
+          if [[ "$VERIFY_LIVE" = true ]]; then
+            conditions+=' FUMIAO_LIVE_VERIFICATION'
+          fi
+          settings+=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$conditions")
+          xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Fumiao-ios.xcresult" "${settings[@]}" test
+          if [[ "$VERIFY_LOCAL" = true ]]; then
+            container=$(xcrun simctl get_app_container "$device" com.nvmes.fumiao data)
+            (cd "$GITHUB_WORKSPACE" && node --import tsx tests/integration/verify-apple-download.ts "$FUMIAO_APPLE_FIXTURE" "$container/Documents/下载")
+          fi
+      - name: Export iPhone screenshots
+        if: github.event_name == 'pull_request' || inputs.verify_live_studio
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Fumiao-ios.xcresult" --output-path "$RUNNER_TEMP/studio-iphone"
+          minimum=1
+          if [[ "${{ inputs.verify_live_studio }}" = true ]]; then minimum=3; fi
+          test "$(find "$RUNNER_TEMP/studio-iphone" -type f -iname '*.png' | wc -l)" -ge "$minimum"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' || inputs.verify_live_studio
+        with:
+          name: studio-iphone
+          path: ${{ runner.temp }}/studio-iphone/**/*.png
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ios-test-result
+          path: ${{ runner.temp }}/Fumiao-ios.xcresult

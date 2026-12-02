@@ -23,6 +23,39 @@ type Publication = {
 };
 type ModelMap = Record<Kind, Publication>;
 
+/** Publish a text-to-video route for an installed Apple client driving the real Studio. */
+export async function prepareAppleVideo(
+  origin: string,
+  user: { name: string; password: string },
+  provider: ModelProvider,
+) {
+  const client = studio(origin);
+  await client.signIn("/api/login", user);
+  const connection = await client.write(access + "/connections", {
+    name: "Apple 客户端验收",
+    base_url: host + "/primary/v1",
+    api_key: provider.keys.primary,
+    default_video_protocol: "new-api-videos",
+  });
+  await client.write(access + "/connections/" + connection.id + "/discover", {
+    expected_revision: connection.revision,
+  });
+  const { draft } = await client.write(access + "/drafts/" + randomUUID(), {
+    expected_revision: 0,
+    connection_id: connection.id,
+    connection_revision: connection.revision,
+    upstream_id: "suite-video",
+    purpose: "video",
+    price: "0.25",
+    overrides: { durations: [8] },
+  }, "PUT");
+  await client.write(access + "/publications", {
+    uid: randomUUID(),
+    items: [{ action: "create", draft_id: draft.id, draft_revision: draft.revision }],
+  });
+  provider.release();
+}
+
 async function sessionPage(
   browser: Browser,
   origin: string,

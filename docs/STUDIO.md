@@ -41,6 +41,18 @@ node --env-file=.env.studio-nest --import tsx scripts/bootstrap.ts
 
 同一实例由多处受信任入口访问时，将 `PUBLIC_URL` 设为用户访问的主 HTTPS 源地址，支付回跳使用这个地址。其他入口可在 API 的 `STUDIO_ADDITIONAL_ORIGINS` 中显式指定，例如 `http://localhost:3000`。多个源用逗号分隔，每项包括协议、主机和实际使用的端口。只添加由本实例控制的页面来源。
 
+### 资产长列表的动效复测
+
+完成生产前端构建后，将 `FUMIAO_APPLE_FIXTURE` 设为临时目录中尚不存在的 JSON 文件，以 `pnpm exec tsx tests/integration/smoke-studio-nest.ts --serve` 启动独立工作台。使用文件中的本机地址和临时账号进入 `/studio`，生成一条视频。测试启动时已准备一张参考图。
+
+```sh
+pnpm exec playwright install chromium webkit
+pnpm exec tsx tests/integration/benchmark-studio-library-motion.ts "$FUMIAO_APPLE_FIXTURE"
+pnpm exec tsx tests/integration/benchmark-studio-library-motion.ts "$FUMIAO_APPLE_FIXTURE" --webkit
+```
+
+每组复用同一素材，显示 360 张图片或视频卡片，测量侧栏开关、中途反向和连续滚过四屏时的帧间隔。输出包含每次操作的首帧、P95、最慢帧与实际卡片数。手机、窄窗口和宽屏分别测量，Chromium 额外测试四倍 CPU 降速。
+
 ### 插件注册设置页
 
 可导入的 `.fmplugin.json` 包可选声明 `settingsPages`。管理员确认安装后，这些页面出现在「设置 → 插件设置」。每页使用包 ID 和页 ID 标识，字段值使用字段 ID 保存。升级时保留这三个 ID 即可修改标题或字段标签。已有 GPU 包继续使用 `settingsPage` 声明节点管理面板。只提供模型的包沿用模型目录和定价入口。

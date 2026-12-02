@@ -7,6 +7,7 @@
 ```mermaid
 flowchart LR
   browser[浏览器 /studio] --> web[Next 路由与同源代理]
+  apple[Mac、iPhone 与 iPad 的 WebKit 工作台] --> web
   web --> api[Nest 控制器]
   api --> studio[original-api 工作区用例]
   studio --> platform[platform 事务与存储]
@@ -24,6 +25,7 @@ flowchart LR
 | 改动对象 | 逻辑入口与所有者 | 写入、读模型与并发边界 |
 | --- | --- | --- |
 | 账号、会话、Token、空间成员 | API 请求适配、original-api 的 identity、tokens，platform 的 workspace 权限 | PG 用户、会话、成员、Token 绑定空间。每次请求解析 actor 与当前空间，UI 的选择只决定请求的目标。 |
+| Apple 客户端 | `clients/apple` 的 SwiftUI 窗口与 WebKit 工作台 | 每个站点按协议、主机和端口独立保存会话和草稿。工作台沿用 `/studio` 的鉴权与工作区，下载交给原生文件系统。[构建与安装](../clients/apple/README.md) |
 | 创作台和设置 | web/studio 的 Studio、state 和各设置表单，original-api 的 state、state-records | 服务端按角色、空间投影 state。前端管理选中项、待提交输入及轮询生命周期。管理操作经过服务端权限检查。 |
 | 画布与剧本 | web/canvas、canvas-editor 的 useDocument、CanvasWorkspace、ScriptWorkspace。original-api 的 canvases、canvas-draft、script-documents、canvas-runs | PG 保存画布文档、引用、剧本及版本。保存提交 expected revision，冲突保留浏览器草稿。运行按空间和请求 UID 绑定版本与任务。 |
 | 对话、工具、提案 | original-api 的 chats、chat-runtime、chat-execution、chat-tools、proposals。platform 的 chat-providers | PG 管理消息、轮次、工具快照、账单与 outbox。Worker 在租约内执行，浏览器通过流和刷新读取进度。 |

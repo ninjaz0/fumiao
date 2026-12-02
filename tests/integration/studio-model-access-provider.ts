@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
 import sharp from "sharp";
 
-export async function modelProviderFixture() {
+export async function modelProviderFixture(videoCodec: "mpeg4" | "libx264" = "mpeg4") {
   const keys = {
     primary: randomBytes(24).toString("hex"),
     secondary: randomBytes(24).toString("hex"),
@@ -29,7 +29,7 @@ export async function modelProviderFixture() {
       "-t",
       "7.8",
       "-c:v",
-      "mpeg4",
+      videoCodec,
       "-movflags",
       "frag_keyframe+empty_moov",
       "-f",
@@ -40,6 +40,7 @@ export async function modelProviderFixture() {
   );
   const wire: string[] = [];
   const errors: string[] = [];
+  const videoReceipts = { primary: new Set<string>(), secondary: new Set<string>() };
   let release = false;
   const server = createServer(async (req, res) => {
     const json = (value: unknown) =>
@@ -128,14 +129,12 @@ export async function modelProviderFixture() {
         assert.equal(data.n ?? 1, 1);
         json({ data: [{ b64_json: image.toString("base64") }] });
       } else if (path === "videos" && req.method === "POST") {
-        const id = line + "-video-receipt";
         if (line === "primary") {
           const form = await new Response(new Uint8Array(payload), {
             headers: { "content-type": req.headers["content-type"]! },
           }).formData();
           assert.equal(form.get("model"), "suite-video");
           assert.equal(form.get("seconds"), "8");
-          json({ id, status: "queued" });
         } else {
           const data = JSON.parse(payload.toString());
           assert.equal(data.model, "suite-video");
@@ -145,42 +144,32 @@ export async function modelProviderFixture() {
             data.frame_images[0].image_url.url,
             "data:image/png;base64," + image.toString("base64"),
           );
-          json({
-            id,
-            status: "pending",
-            polling_url:
-              "https://model-access.invalid/secondary/v1/videos/" + id,
-          });
         }
-      } else if (
-        req.method === "GET" &&
-        path === "videos/" + line + "-video-receipt"
-      ) {
-        const id = line + "-video-receipt";
-        json({
-          id,
-          status: release ? "completed" : "in_progress",
-          ...(line === "secondary"
-            ? {
-                unsigned_urls: [
-                  "https://model-access.invalid/secondary/v1/videos/" +
-                    id +
-                    "/content",
-                ],
-              }
-            : {}),
+        const receipts = videoReceipts[line];
+        const id = line + "-video-receipt" + (receipts.size ? "-" + (receipts.size + 1) : "");
+        receipts.add(id);
+        json(line === "primary" ? { id, status: "queued" } : {
+          id, status: "pending", polling_url: "https://model-access.invalid/secondary/v1/videos/" + id,
         });
-      } else if (
-        req.method === "GET" &&
-        path === "videos/" + line + "-video-receipt/content"
-      ) {
-        assert.ok(release);
-        res
-          .writeHead(200, {
+      } else if (req.method === "GET" && path.startsWith("videos/")) {
+        const [, id, resource, ...extra] = path.split("/");
+        assert.ok(videoReceipts[line].has(id));
+        assert.equal(extra.length, 0);
+        if (resource === "content") {
+          assert.ok(release);
+          res.writeHead(200, {
             "content-type": "video/mp4",
             "content-length": video.length,
-          })
-          .end(video);
+          }).end(video);
+        } else {
+          assert.equal(resource, undefined);
+          const content = "https://model-access.invalid/secondary/v1/videos/" + id + "/content";
+          json({
+            id,
+            status: release ? "completed" : "in_progress",
+            ...(line === "secondary" ? { unsigned_urls: [content] } : {}),
+          });
+        }
       } else
         throw new Error(
           "Unexpected model provider request " + req.method + " " + path,
