@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import {
   computeScriptDescendantsSignature, MAX_SCRIPT_BYTES, SCRIPT_DOC_KINDS as docKinds,
   type ScriptDocKind, type ScriptDocumentDetail, type ScriptDocumentSummary, type ScriptEntryType,
@@ -1270,10 +1271,10 @@ export class OriginalScriptDocuments {
                 `节点「${node.title || node.id}」文字已变化，保留原文`,
               );
             }
-            if ([...patch.next_text].length > 12000) {
+            if ([...patch.next_text].length > canvasNodeTextLimit) {
               throw new DomainError(
                 422,
-                `节点「${node.title || node.id}」替换后超出 12000 字上限，已保留原文`,
+                `节点「${node.title || node.id}」替换后超出 ${canvasNodeTextLimit} 字上限，已保留原文`,
               );
             }
             return { ...node, [field]: patch.next_text };

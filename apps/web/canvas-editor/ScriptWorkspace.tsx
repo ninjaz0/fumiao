@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import React, {
   forwardRef,
   useCallback,
@@ -3733,7 +3734,7 @@ function CanvasNodeDocumentEditor({
           <h4>{isTextKind ? "节点文本内容（与画布实时双向同步）" : "生成提示词 Prompt"}</h4>
           <textarea
             rows={7}
-            maxLength={12000}
+            maxLength={canvasNodeTextLimit}
             value={isTextKind ? node.text : node.prompt}
             placeholder={
               isTextKind

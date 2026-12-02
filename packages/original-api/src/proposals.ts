@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { canvasMediaQuotes } from "./canvas-media-quote.js";
 import { creditUnits, formatCredits } from "@fumiao/platform/credit-amount.js";
 import { randomUUID } from "node:crypto";
@@ -177,10 +178,10 @@ function parseProposalOp(raw: unknown): CanvasProposalOp {
         ? { height: obj.height }
         : {}),
       ...(typeof obj.text === "string"
-        ? { text: slicePoints(obj.text, 12000) }
+        ? { text: slicePoints(obj.text, canvasNodeTextLimit) }
         : {}),
       ...(typeof obj.prompt === "string"
-        ? { prompt: slicePoints(obj.prompt, 12000) }
+        ? { prompt: slicePoints(obj.prompt, canvasNodeTextLimit) }
         : {}),
       ...(typeof obj.narration_text === "string"
         ? { narration_text: slicePoints(obj.narration_text, 300) }

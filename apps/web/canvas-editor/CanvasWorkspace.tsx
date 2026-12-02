@@ -188,7 +188,7 @@ import { DirectAudio, DirectVideo } from "../app/media-playback";
 import { AudioNodePreview } from "./workbench/AudioNodePreview";
 import { ClipEditor, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
-import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
+import { canvasNodeLimit, canvasEdgeLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits";
 import { legacyImageRecipes, type ImageRecipe } from "./workbench/ImageCreationTools";
 import { FinishedMediaTools, imageRecipes, type FinishedMenu } from "./workbench/FinishedMediaTools";
 import type { GuidedTool } from "./workbench/GuidedImageEdit";
@@ -813,7 +813,7 @@ const ContentNode = memo(function ContentNode({
               aria-label={n.type === "text" ? "文本内容" : "便签内容"}
               placeholder={n.type === "text" ? "输入文本" : "写下想法"}
               value={n.text}
-              maxLength={12000}
+              maxLength={canvasNodeTextLimit}
               onChange={(e) => ctx.edit(n.id, { text: e.target.value }, false)}
               onBlur={() => {
                 ctx.end();

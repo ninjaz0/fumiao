@@ -1,4 +1,4 @@
-import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
+import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/plugin-sdk/canvas-limits";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../workspace-api";
 import { api } from "./api";

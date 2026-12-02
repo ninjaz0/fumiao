@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import type { ScriptSearchMatch } from "@fumiao/web-compat/script-documents.js";
 import { canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports";
 import {
@@ -525,7 +526,7 @@ export function parseScriptBreakdown(
     ]
       .filter(Boolean)
       .join(" ")
-      .slice(0, 12000);
+      .slice(0, canvasNodeTextLimit);
 
     const shortAction = (actionText || dialogueSummary || scene.heading)
       .replace(/^[△▲]\s*/, "")
@@ -945,7 +946,7 @@ export function syncScriptBreakdownToCanvas(
         );
         created.id = `asset_${sanitizeIdPart(asset.code)}_${crypto.randomUUID().slice(0, 8)}`;
         created.title = expectedTitle;
-        created.prompt = asset.prompt.slice(0, 12000);
+        created.prompt = asset.prompt.slice(0, canvasNodeTextLimit);
         created.color =
           asset.category === "character"
             ? "mint"
@@ -1950,8 +1951,6 @@ export function searchCanvasTextNodes(
   return results;
 }
 
-export const MAX_CANVAS_NODE_TEXT_CHARS = 12000;
-
 export function replaceCanvasNodeText(
   doc: Doc,
   nodeId: string,
@@ -1968,9 +1967,9 @@ export function replaceCanvasNodeText(
   if (current !== expectedText) {
     throw new Error(`节点「${target.title}」内容已变化，请重新搜索后再替换`);
   }
-  if ([...nextText].length > MAX_CANVAS_NODE_TEXT_CHARS) {
+  if ([...nextText].length > canvasNodeTextLimit) {
     throw new Error(
-      `节点「${target.title || target.id}」替换后超出 ${MAX_CANVAS_NODE_TEXT_CHARS} 字上限，已保留原文`,
+      `节点「${target.title || target.id}」替换后超出 ${canvasNodeTextLimit} 字上限，已保留原文`,
     );
   }
   return {

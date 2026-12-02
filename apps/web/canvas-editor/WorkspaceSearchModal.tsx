@@ -1,9 +1,9 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FileText, Layers, Replace, Search, X } from "lucide-react";
 import { scriptApi } from "./script-api";
 import { MAX_SCRIPT_BYTES, type ScriptSearchCanvasResult, type ScriptSearchFileResult } from "@fumiao/web-compat/script-documents.js";
 import {
-  MAX_CANVAS_NODE_TEXT_CHARS,
   applyMatchSpansReplacement,
   replaceCanvasNodeText,
   searchCanvasTextNodes,
@@ -328,9 +328,9 @@ export function WorkspaceSearchModal({
             n.matches,
             replacement,
           );
-          if ([...nextText].length > MAX_CANVAS_NODE_TEXT_CHARS) {
+          if ([...nextText].length > canvasNodeTextLimit) {
             failures.push(
-              `画布「${c.canvas_title}」节点「${n.node_title}」替换后超出 ${MAX_CANVAS_NODE_TEXT_CHARS} 字上限，已保留原文`,
+              `画布「${c.canvas_title}」节点「${n.node_title}」替换后超出 ${canvasNodeTextLimit} 字上限，已保留原文`,
             );
             continue;
           }
