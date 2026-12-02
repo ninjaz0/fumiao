@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useModalFocus } from "../app/dialog-motion";
 import {
   Check,
   Clapperboard,
@@ -56,6 +57,8 @@ export function ScriptSyncModal({
   >({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialogRef);
 
   const ambiguousMediaNodes = useMemo(
     () =>
@@ -69,13 +72,6 @@ export function ScriptSyncModal({
     [canvasDoc, breakdown, selectedAnchors, runs, runsKnown],
   );
 
-  const hasUnresolvedAmbiguity = useMemo(
-    () =>
-      ambiguousMediaNodes.some(
-        (amb) => !ambiguousDecisions[amb.existingVideoNodeId],
-      ),
-    [ambiguousMediaNodes, ambiguousDecisions],
-  );
 
   const toggleAnchor = (anchor: string) => {
     setSelectedAnchors((prev) => {
@@ -100,12 +96,8 @@ export function ScriptSyncModal({
   }, [breakdown.shots, existingLinks, selectedAnchors]);
 
   const submit = async (switchAfterSync: boolean) => {
-    if (hasUnresolvedAmbiguity) {
-      setError(
-        "请先确认上方已出片视频节点的归属方式（选择保留原节点独立或绑定到指定镜号）",
-      );
-      return;
-    }
+    // Unchosen rows keep their video as an independent node: the safe default
+    // the dialog promises, so nothing blocks the sync.
     const explicitBindings: Record<string, string> = {};
     for (const [videoNodeId, decision] of Object.entries(ambiguousDecisions)) {
       if (decision && decision !== "__keep_separate__") {
@@ -146,8 +138,14 @@ export function ScriptSyncModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !busy) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
     >
-      <div className="fm-script-sync-dialog">
+      <div className="fm-script-sync-dialog" ref={dialogRef} tabIndex={-1}>
         <header className="fm-script-sync-head">
           <div>
             <h2>
@@ -238,12 +236,13 @@ export function ScriptSyncModal({
             <section className="fm-sync-section" role="region" aria-label="已出片镜头复用确认">
               <h3>已出片镜头复用确认（{ambiguousMediaNodes.length} 项）</h3>
               <p style={{ fontSize: 12.5, color: "var(--cv-muted)", marginBottom: 8 }}>
-                检测到场次镜头数量增删且正文已改写。为防止把已有视频误挂到新插入的镜头上，请确认以下已出片节点的对应镜头（留空则保留原节点独立，不覆盖已有视频）：
+                场次的镜头有增删，且正文改写过。已出片的视频默认保留为独立节点，不会被覆盖；如需改挂到新镜头，在右侧选择即可。
               </p>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {ambiguousMediaNodes.map((amb) => {
                   const chosenValue =
-                    ambiguousDecisions[amb.existingVideoNodeId] ?? "";
+                    ambiguousDecisions[amb.existingVideoNodeId] ||
+                    "__keep_separate__";
                   return (
                     <label
                       key={amb.existingVideoNodeId}
@@ -284,7 +283,6 @@ export function ScriptSyncModal({
                           });
                         }}
                       >
-                        <option value="">— 请确认此视频的归属 —</option>
                         <option value="__keep_separate__">
                           保留原视频节点独立（不绑定新镜头）
                         </option>
@@ -457,7 +455,7 @@ export function ScriptSyncModal({
               onClick={() => void submit(false)}
             >
               <Check size={15} />
-              仅同步留在文档
+              同步，留在文档
             </button>
             <button
               type="button"
@@ -470,7 +468,7 @@ export function ScriptSyncModal({
               onClick={() => void submit(true)}
             >
               <Sparkles size={15} />
-              {busy ? "正在落图…" : "一键落图并查看画布"}
+              {busy ? "正在同步…" : "同步并查看画布"}
             </button>
           </div>
         </footer>

@@ -515,7 +515,7 @@ try {
     await expect(syncDialog).toContainText(fileAName);
     // First sync in grid_preview mode so grid_preview nodes exist on canvasA with media_id=null & active_job=null
     await syncDialog.getByLabel("生成链路").selectOption("grid_preview");
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
     await expect(page.locator(".canvas-header")).toContainText("已保存", {
       timeout: 5000,
@@ -591,7 +591,7 @@ try {
     await syncDialog.getByLabel("生成链路").selectOption("omni_ref");
     // Click submit WHILE initial /runs request is STILL held in flight (and setBusy(true) state update is pending)!
     const clickSubmitPromise = syncDialog
-      .getByRole("button", { name: "一键落图并查看画布" })
+      .getByRole("button", { name: "同步并查看画布" })
       .click();
     await page.waitForTimeout(80);
     runsInterceptMode = "passthrough";
@@ -621,7 +621,7 @@ try {
     await page.getByRole("tab", { name: "文档" }).click();
     await syncMainScript.click();
     await syncDialog.getByLabel("生成链路").selectOption("grid_preview");
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
     await expect(page.locator(".canvas-header")).toContainText("已保存", {
       timeout: 5000,
@@ -646,7 +646,7 @@ try {
     await syncMainScript.click();
     await expect(syncDialog).toContainText(fileAName);
     await syncDialog.getByLabel("生成链路").selectOption("omni_ref");
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
     await expect(page.locator(".canvas-header")).toContainText("已保存", {
       timeout: 5000,
@@ -1034,7 +1034,7 @@ try {
     await expect(page.getByRole("tab", { selected: true }).filter({ hasText: fileBName })).toBeVisible();
     await syncScript.click();
     await expect(syncDialog).toContainText(fileBName);
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect.poll(async () => {
       const response = await context.request.get(`/api/canvases/${newCanvasId}`, { headers });

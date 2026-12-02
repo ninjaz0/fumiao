@@ -473,6 +473,13 @@ function Modal({
     </dialog>
   );
 }
+const isMacLike =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+/** Shortcut hints follow the keyboard in front of the user. */
+function keyHint(mac: string, other: string) {
+  return isMacLike ? mac : other;
+}
 function duration(seconds: number) {
   const unit = seconds >= 3600 ? 60 : seconds >= 60 ? 15 : 5;
   const value = Math.max(5, Math.round(Math.max(0, seconds) / unit) * unit);
@@ -483,15 +490,15 @@ function timeLabel(j?: Job) {
   if (!j) return "";
   const eta = j.eta || {};
   if (j.status === "queued") {
-    if (eta.reason === "waiting_gpu") return "等待 GPU 上线";
+    if (eta.reason === "waiting_gpu") return "等待算力上线";
     if (eta.reason === "service_paused") return "等待图片服务开启";
-    if (eta.reason === "observing") return "观测中";
+    if (eta.reason === "observing") return "正在估算等待时间";
     return Number.isFinite(eta.high)
       ? (eta.median ?? eta.high) > 0 ? `预计约 ${duration(eta.median ?? eta.high)}后开始` : "等待开始"
       : "排队中";
   }
   if (j.status === "running") {
-    if (eta.phase === "uploading") return "正在回传";
+    if (eta.phase === "uploading") return "正在取回结果";
     if (eta.phase === "validating") return "正在校验";
     if (eta.phase === "finalizing") return "正在整理成片";
     if (eta.overdue) return "生成时间较长，仍在处理中";
@@ -4919,18 +4926,21 @@ export function CanvasWorkspace({
           {archived && (
             <span className="canvas-archived-pill" title="已归档，仍可编辑">已归档</span>
           )}
-          <span className="menu-trigger wb-summary"><button type="button" className="node-count fm-number" aria-expanded={menu==="summary"} onClick={()=>setMenu(menu==="summary"?null:"summary")}>节点 {nodes.length}</button>
-            {menu==="summary"&&<div className="cv-menu wb-count-menu">{Object.entries(doc.value.document.nodes.reduce<Record<string,number>>((counts,n)=>{const name=n.workbench?workbenchNames[n.workbench.kind]:names[n.type];counts[name]=(counts[name]??0)+1;return counts},{})).map(([name,n])=><div key={name}>{name}<span>{n}</span></div>)}<button onClick={()=>setMenu("info")}><Info size={15}/>查看项目信息</button></div>}</span>
+          {nodes.length > 0 && <span className="menu-trigger wb-summary"><button type="button" className="node-count fm-number" aria-expanded={menu==="summary"} onClick={()=>setMenu(menu==="summary"?null:"summary")}>节点 {nodes.length}</button>
+            {menu==="summary"&&<div className="cv-menu wb-count-menu">{Object.entries(doc.value.document.nodes.reduce<Record<string,number>>((counts,n)=>{const name=n.workbench?workbenchNames[n.workbench.kind]:names[n.type];counts[name]=(counts[name]??0)+1;return counts},{})).map(([name,n])=><div key={name}>{name}<span>{n}</span></div>)}<button onClick={()=>setMenu("info")}><Info size={15}/>查看画布信息</button></div>}</span>}
           <button
             className={
               "save-state " +
               (["error", "conflict"].includes(doc.status) ? "save-error" : "")
             }
+            // Only a failed save is something to press; otherwise it is a status.
+            aria-disabled={doc.status !== "error" || undefined}
+            tabIndex={doc.status === "error" ? undefined : -1}
             onClick={() => {
               if (doc.status === "error")
                 void doc.flush().catch((e) => notify(e.message));
             }}
-            title={doc.error || "自动保存"}
+            title={doc.error || (doc.status === "error" ? "点击重试保存" : "修改会自动保存")}
           >
             {doc.status === "saved" ? (
               <>
@@ -4985,11 +4995,6 @@ export function CanvasWorkspace({
               </section>;
             })()}
           </span>
-          <span className="menu-trigger wb-more"><IconButton icon={Ellipsis} label="更多" aria-expanded={menu==="more"} onClick={()=>setMenu(menu==="more"?null:"more")}/>
-            {menu==="more"&&<div className="cv-menu" role="menu" aria-label="更多">
-              <button role="menuitem" onClick={()=>setMenu("info")}><Info size={16}/>项目信息</button>
-              <button role="menuitem" onClick={()=>{setMenu(null);void guardedTransition({kind:"duplicate"})}}><Copy size={16}/>复制项目</button>
-            </div>}</span>
           <IconButton icon={FileText} label="AI 分镜" onClick={() => setAiStoryboard(true)} />
           {graphVisible && <span className="wb-account-group">
             <button type="button" className="wb-balance" aria-label={"可用积分 " + availableCredits} title="查看积分" onClick={openCredits}><span aria-hidden="true">✦</span>{availableCredits}</button>
@@ -5111,6 +5116,10 @@ export function CanvasWorkspace({
           >
             <Download size={16} />
             下载画布文档
+          </button>
+          <button onClick={() => setMenu("info")}>
+            <Info size={16} />
+            画布信息
           </button>
           {project.can_delete && (
             <button
@@ -5306,7 +5315,7 @@ export function CanvasWorkspace({
           <button className="menu-trigger" aria-expanded={menu==="multi-layout"} onClick={() => setMenu(menu==="multi-layout"?null:"multi-layout")}><LayoutGrid size={15}/>布局<ChevronDown size={12}/></button>
           <IconButton icon={Download} label="批量下载" disabled={!canDownloadSelected} onClick={downloadNodes}/>
           <span className="menu-trigger"><IconButton icon={Ellipsis} label="更多选区操作" aria-expanded={menu==="multi-more"} onClick={() => setMenu(menu==="multi-more"?null:"multi-more")}/></span>
-          {menu==="multi-group" && <div className="cv-menu wb-multi-menu"><button disabled={selectedNodes.filter(n=>n.type!=="group").length<2} onClick={() => createGroupFromSelection()}><Layers size={15}/>建工作流组<span aria-hidden="true">⌘G</span></button></div>}
+          {menu==="multi-group" && <div className="cv-menu wb-multi-menu"><button disabled={selectedNodes.filter(n=>n.type!=="group").length<2} onClick={() => createGroupFromSelection()}><Layers size={15}/>建工作流组<span aria-hidden="true">{keyHint("⌘G","Ctrl+G")}</span></button></div>}
           {menu==="multi-layout" && <div className="cv-menu wb-multi-menu">{(Object.keys(layouts) as Layout[]).map(key=><button key={key} disabled={(key==="across"||key==="down")&&selectedNodes.length<3} onClick={()=>arrange(key)}>{layouts[key]}</button>)}</div>}
           {menu==="multi-tags" && <div className="cv-menu wb-multi-menu wb-tag-menu">{colors.map((c,i)=><button key={c} title={colorNames[i]} aria-label={colorNames[i]} className={"color-choice "+c} onClick={()=>{
             const tagsOf=(n:CanvasNode)=>n.tags??(n.color==="none"?[]:[n.color]);
@@ -6047,16 +6056,16 @@ export function CanvasWorkspace({
                 }}
               >
                 <Copy size={16} />
-                复制<span>⌘C</span>
+                复制<span>{keyHint("⌘C","Ctrl+C")}</span>
               </button>
               <button onClick={() => paste(true)}>
-                复制副本<span>⌘D</span>
+                复制副本<span>{keyHint("⌘D","Ctrl+D")}</span>
               </button>
               <button disabled={single?.type !== "image" || !current?.media} onClick={() => {
                 if(current?.media) void copyRaster(current.media).then(()=>notify("已复制图片")).catch(e=>notify(e.message));
                 setContext(null);
               }}><ImageIcon size={16}/>复制为图片</button>
-              <button disabled={!clipboard.current?.nodes.length} onClick={() => paste(false,flow.screenToFlowPosition(context))}><ClipboardPaste size={16}/>粘贴<span>⌘V</span></button>
+              <button disabled={!clipboard.current?.nodes.length} onClick={() => paste(false,flow.screenToFlowPosition(context))}><ClipboardPaste size={16}/>粘贴<span>{keyHint("⌘V","Ctrl+V")}</span></button>
               <div className="menu-divider"/>
               <button onClick={() => {actOnAssets("links",selected);setContext(null);}}><Link2 size={16}/>查看引用节点</button>
               <button onClick={chooseDestination}><FolderOpen size={16}/>保存到其他画布</button>
@@ -6102,13 +6111,13 @@ export function CanvasWorkspace({
                   )
                 }
               >
-                粘贴<span>⌘V</span>
+                粘贴<span>{keyHint("⌘V","Ctrl+V")}</span>
               </button>
             </>
           )}
           <div className="menu-divider" />
-          <button disabled={!doc.canRedo} onClick={() => {doc.travel(true);setContext(null);}}><Redo2 size={16}/>重做<span>⌘⇧Z</span></button>
-          <button disabled={!doc.canUndo} onClick={() => {doc.travel();setContext(null);}}><Undo2 size={16}/>撤销<span>⌘Z</span></button>
+          <button disabled={!doc.canUndo} onClick={() => {doc.travel();setContext(null);}}><Undo2 size={16}/>撤销<span>{keyHint("⌘Z","Ctrl+Z")}</span></button>
+          <button disabled={!doc.canRedo} onClick={() => {doc.travel(true);setContext(null);}}><Redo2 size={16}/>重做<span>{keyHint("⌘⇧Z","Ctrl+Shift+Z")}</span></button>
           {context.node && <button onClick={removeSelected}><Trash2 size={16}/>删除节点<span>⌫</span></button>}
         </div>
       )}
@@ -6257,7 +6266,7 @@ export function CanvasWorkspace({
           focusNodes(ids);
         }}
         rename={(id,title)=>edit(id,{title})} act={actOnAssets} insert={ids=>importAssetIds(new Set(ids),null)}/>}
-      {menu==="info"&&<Modal title="项目信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>项目名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
+      {menu==="info"&&<Modal title="画布信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>画布名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
       {uploadPresence.shown !== null && (
         <div
           className="upload-progress fm-number"
@@ -6465,14 +6474,35 @@ export function CanvasWorkspace({
             />
           </div>
           <div className="source-list">
-            {doc.value.document.nodes
-              .filter(n=>searchKind==="all"||searchKind===(n.workbench?.kind??n.type))
-              .filter((n) =>
-                (n.title + " " + n.text + " " + n.prompt)
-                  .toLowerCase()
-                  .includes(find.toLowerCase()),
-              )
-              .map((n) => (
+            {(() => {
+              const matches = doc.value.document.nodes
+                .filter(n=>searchKind==="all"||searchKind===(n.workbench?.kind??n.type))
+                .filter((n) =>
+                  (n.title + " " + n.text + " " + n.prompt)
+                    .toLowerCase()
+                    .includes(find.toLowerCase()),
+                );
+              if (!matches.length)
+                return (
+                  <div className="empty" role="status">
+                    {doc.value.document.nodes.length
+                      ? "没有匹配的节点"
+                      : "画布上还没有节点"}
+                    {(find || searchKind !== "all") && doc.value.document.nodes.length > 0 && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                          setFind("");
+                          setSearchKind("all");
+                        }}
+                      >
+                        清除筛选
+                      </button>
+                    )}
+                  </div>
+                );
+              return matches.map((n) => (
                 <button
                   key={n.id}
                   onClick={() => {
@@ -6487,7 +6517,8 @@ export function CanvasWorkspace({
                     <small>{n.text || n.prompt || names[n.type]}</small>
                   </span>
                 </button>
-              ))}
+              ));
+            })()}
           </div>
         </Modal>
       )}

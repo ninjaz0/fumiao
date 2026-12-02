@@ -46,3 +46,20 @@ export function useDialogExit(
     }, exit);
   }, [ref, token]);
 }
+
+/**
+ * For overlay modals built from plain elements: move focus inside on open so
+ * Escape and Tab work at once, and hand it back to the opener on close.
+ */
+export function useModalFocus(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const container = ref.current;
+    if (container && !container.contains(document.activeElement))
+      container.focus({ preventScroll: true });
+    return () => {
+      if (opener?.isConnected && !opener.closest("[inert]"))
+        opener.focus({ preventScroll: true });
+    };
+  }, [ref]);
+}

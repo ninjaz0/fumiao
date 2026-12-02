@@ -862,6 +862,17 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     );
   }
 
+  /** A confirmation any member can see (e.g. revoking their own API token). */
+  function confirmAction(
+    title: string,
+    summary: string,
+    run: () => Promise<void>,
+    opener: HTMLElement,
+    options?: ConfirmOptions,
+  ) {
+    showDialog({ kind: "confirm", title, summary, ...options, run }, opener);
+  }
+
   function showDetail(next: Detail | null) {
     ++viewVersion.current;
     closeMenu();
@@ -1837,7 +1848,12 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     imageToVideo={imageToVideo}
                     openCanvas={followCanvas}
                     composer={editing ? composer : null}
-                    more={(button) => openMenu("detail-more", button)}
+                    more={
+                      isOwner(state, job) ||
+                      actionButtons(job.id, job.result).length
+                        ? (button) => openMenu("detail-more", button)
+                        : undefined
+                    }
                     menuOpen={
                       menuShown && menu === "detail-more"
                     }
@@ -1941,6 +1957,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     selectWorkspace={selectWorkspace}
                     openAdmin={openAdminDialog}
                     confirmAdmin={confirmAdmin}
+                    confirm={confirmAction}
                     adminRequest={adminRequest}
                   />
                 ) : page === "queue" && !detail ? (

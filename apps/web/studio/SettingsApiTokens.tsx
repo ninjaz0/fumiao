@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { SkillEditorCard } from "./SkillEditorCard";
+import type { AdminConfirm } from "./settings-admin";
 
 type ApiToken = {
   id: string;
@@ -54,10 +55,12 @@ const codeBlockStyle = {
 export function SettingsApiTokens({
   workspace,
   canEditPolicy,
+  confirm,
   notify,
 }: {
   workspace: number;
   canEditPolicy: boolean;
+  confirm: AdminConfirm;
   notify: (msg: string) => void;
 }) {
   const [tokens, setTokens] = useState<ApiToken[]>([]);
@@ -119,7 +122,7 @@ export function SettingsApiTokens({
         rate_limit_rpm: rpm,
       })) as { token: string };
       setCreatedSecret(res.token);
-      notify("已签发工作区 Scoped API Token（请立即复制保存）");
+      notify("已创建 API 令牌，请立即复制保存，离开后无法再次查看");
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -128,20 +131,18 @@ export function SettingsApiTokens({
     }
   };
 
-  const revokeToken = async (id: string) => {
-    setBusy(true);
-    setError("");
-    try {
-      await api(String(workspace), `/api/tokens/${id}`, undefined, "DELETE");
-      notify("已吊销该 API Token");
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  const revokeToken = (token: ApiToken, opener: HTMLElement) =>
+    confirm(
+      `吊销「${token.name}」？`,
+      "吊销后，使用这个令牌的外部工具会立即失去访问权限，且无法恢复。",
+      async () => {
+        await api(String(workspace), `/api/tokens/${token.id}`, undefined, "DELETE");
+        notify("已吊销该 API 令牌");
+        await load();
+      },
+      opener,
+      { confirmLabel: "吊销", tone: "danger" },
+    );
   const savePolicy = async (next: AgentPolicy) => {
     setBusy(true);
     setError("");
@@ -372,7 +373,10 @@ export function SettingsApiTokens({
                       wordBreak: "break-word",
                     }}
                   >
-                    {t.scopes.join(", ")} · {t.rate_limit_rpm} RPM
+                    {t.scopes.map((scope) => SCOPE_LABELS[scope] ?? scope).join("、")}
+                    {" · 每分钟 "}
+                    {t.rate_limit_rpm}
+                    {" 次"}
                     {t.revoked_at ? " · 已吊销" : ""}
                   </div>
                 </div>
@@ -382,7 +386,7 @@ export function SettingsApiTokens({
                     className="secondary"
                     disabled={busy}
                     style={{ flexShrink: 0 }}
-                    onClick={() => void revokeToken(t.id)}
+                    onClick={(event) => revokeToken(t, event.currentTarget)}
                   >
                     吊销
                   </button>

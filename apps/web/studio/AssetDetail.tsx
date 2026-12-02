@@ -209,7 +209,8 @@ export function JobDetail({
   composer: React.ReactNode;
   edit: (id: number) => void;
   again: (id: number) => void;
-  more: (button: HTMLButtonElement) => void;
+  /** Absent when there is nothing more to do, so the ⋯ button stays hidden. */
+  more?: (button: HTMLButtonElement) => void;
   menuOpen: boolean;
   menuUsed: boolean;
   notify: (message: string) => void;
@@ -320,15 +321,17 @@ export function JobDetail({
           ) : (
             <span className="muted">{`#${job.id}`}</span>
           )}
-          <button
-            className="icon-button"
-            data-menu="detail-more"
-            aria-label="更多"
-            aria-expanded={menuUsed ? menuOpen : undefined}
-            onClick={(event) => more(event.currentTarget)}
-          >
-            <Icon name="more" />
-          </button>
+          {more && (
+            <button
+              className="icon-button"
+              data-menu="detail-more"
+              aria-label="更多"
+              aria-expanded={menuUsed ? menuOpen : undefined}
+              onClick={(event) => more(event.currentTarget)}
+            >
+              <Icon name="more" />
+            </button>
+          )}
         </div>
         <div className="detail-copy">
           <div className="subheading">

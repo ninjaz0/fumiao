@@ -888,11 +888,11 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const isSave = (url: string, method: string) => new URL(url).pathname === path && method === "PUT";
     const started = page.waitForRequest((req) => isSave(req.url(), req.method()));
     const response = page.waitForResponse((res) => isSave(res.url(), res.request().method()));
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     let stillWaiting = false;
     try {
       await started;
-      stillWaiting = await dialog.getByRole("button", { name: "正在落图…" }).isVisible();
+      stillWaiting = await dialog.getByRole("button", { name: "正在同步…" }).isVisible();
       assert.equal((await scripts.get(f.admin, script.id, workspace)).revision, script.revision);
       await scripts.update(f.admin, script.id, {
         expected_revision: script.revision,

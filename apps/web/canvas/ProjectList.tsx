@@ -595,8 +595,21 @@ export default function ProjectList({
             <div className="project-empty">
               {archivedView ? <Archive size={40} /> : <LayoutGrid size={40} />}
               <h2>{archivedView ? "暂无已归档画布" : "暂无画布"}</h2>
-              {archivedView && (
+              {archivedView ? (
                 <p>归档的画布会显示在这里，仍可通过原链接打开和编辑。</p>
+              ) : (
+                <>
+                  <p>在一张无限画布上排列分镜、素材和视频，边看边改。</p>
+                  <button
+                    className="primary"
+                    disabled={!!opening}
+                    aria-busy={opening?.kind === "create"}
+                    onClick={() => create()}
+                  >
+                    <Plus size={18} />
+                    {opening?.kind === "create" ? "正在新建…" : "新建第一个画布"}
+                  </button>
+                </>
               )}
             </div>
           ) : !visibleProjects.length ? (

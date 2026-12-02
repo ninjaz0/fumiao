@@ -10,6 +10,7 @@ import React, {
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { DirectVideo } from "../app/media-playback";
+import { useModalFocus } from "../app/dialog-motion";
 import {
   Bold,
   ChevronDown,
@@ -2544,37 +2545,12 @@ export const ScriptWorkspace = forwardRef<
 
       {/* Delete confirmation dialog */}
       {deletingTarget && (
-        <div
-          className="fm-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="确认删除文档"
-        >
-          <div className="fm-confirm-card">
-            <h3>删除「{deletingTarget.item.name}」？</h3>
-            <p>
-              {deletingTarget.item.entry_type === "directory"
-                ? "将删除该文件夹及其内部剧本文档，画布上的已生成节点与媒体不受影响。"
-                : "删除该剧本文档后，画布上已同步的镜头节点仍会保留。"}
-            </p>
-            <div className="fm-script-sync-actions">
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setDeletingTarget(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="primary danger"
-                onClick={() => void handleConfirmDelete()}
-              >
-                确认删除
-              </button>
-            </div>
-          </div>
-        </div>
+        <ScriptDeleteConfirm
+          name={deletingTarget.item.name}
+          directory={deletingTarget.item.entry_type === "directory"}
+          onCancel={() => setDeletingTarget(null)}
+          onConfirm={() => void handleConfirmDelete()}
+        />
       )}
 
       {/* Script -> Canvas Interactive Fusion Modal */}
@@ -4045,6 +4021,65 @@ function CanvasNodeDocumentEditor({
             </section>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Delete confirmation: focus starts on 取消; Escape or a backdrop click cancels. */
+function ScriptDeleteConfirm({
+  name,
+  directory,
+  onCancel,
+  onConfirm,
+}: {
+  name: string;
+  directory: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const card = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useModalFocus(card);
+  useEffect(() => {
+    cancel.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      className="fm-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="确认删除文档"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <div className="fm-confirm-card" ref={card} tabIndex={-1}>
+        <h3>删除「{name}」？</h3>
+        <p>
+          {directory
+            ? "将删除该文件夹及其内部剧本文档，画布上的已生成节点与媒体不受影响。"
+            : "删除该剧本文档后，画布上已同步的镜头节点仍会保留。"}
+        </p>
+        <div className="fm-script-sync-actions">
+          <button
+            ref={cancel}
+            type="button"
+            className="secondary"
+            onClick={onCancel}
+          >
+            取消
+          </button>
+          <button type="button" className="primary danger" onClick={onConfirm}>
+            删除
+          </button>
+        </div>
       </div>
     </div>
   );

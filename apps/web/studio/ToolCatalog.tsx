@@ -4,7 +4,7 @@ import "./tool-catalog.css";
 export function ToolCatalog({ openChat }: { openChat: () => void }) {
   return (
     <section className="tool-catalog" aria-labelledby="tool-catalog-heading">
-      <h1 id="tool-catalog-heading">AI工具</h1>
+      <h1 id="tool-catalog-heading">AI 工具</h1>
       <button
         className="tool-card"
         type="button"

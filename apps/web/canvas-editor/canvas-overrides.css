@@ -1036,3 +1036,23 @@ button.fm-cine-replay:hover {
 .cv-h3-preview > button:hover {
   background: var(--cv-hover);
 }
+
+/* The save status is only pressable when a save failed. */
+.canvas-workspace .save-state[aria-disabled="true"] {
+  cursor: default;
+}
+.canvas-workspace .save-state[aria-disabled="true"]:is(:hover, :active) {
+  background: transparent;
+  opacity: 1;
+}
+
+/* Empty search results say so and offer the way back. */
+.source-list > .empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 12px;
+  color: var(--cv-muted);
+  font-size: 13px;
+  text-align: center;
+}

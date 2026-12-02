@@ -396,13 +396,16 @@ export function Library({
             ) : (
               <>
                 {importButton}
-                <button
-                  className="quiet-button"
-                  data-act="start-select"
-                  onClick={library.start}
-                >
-                  多选
-                </button>
+                {/* Nothing to pick in this view yet, so no 多选. */}
+                {library.hasVisible && (
+                  <button
+                    className="quiet-button"
+                    data-act="start-select"
+                    onClick={library.start}
+                  >
+                    多选
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -434,7 +437,9 @@ export function Library({
         >
           {!groups.length && !visibleAssets.length && (
               <div className="empty-state">
-                {filter.scope === "favorites" ? "暂无收藏" : "暂无相关资产"}
+                {filter.scope === "favorites"
+                  ? "还没有收藏。在作品上点星标，就会收在这里"
+                  : `生成或上传的${filters.find(([tab]) => tab === filter.tab)?.[1] ?? "作品"}会出现在这里`}
               </div>
             )}
           {groups.map(({ key, label, jobs }) => (

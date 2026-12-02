@@ -1186,6 +1186,15 @@
   display: grid;
   place-items: center;
   padding: 16px;
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+/* The card rises with its backdrop, like the shared <dialog> entrance. */
+.fm-modal-backdrop > * {
+  --motion-from-y: 8px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+.fm-modal-backdrop > :focus {
+  outline: none;
 }
 
 .fm-script-sync-dialog,
