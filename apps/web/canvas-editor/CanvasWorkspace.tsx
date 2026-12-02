@@ -6190,7 +6190,7 @@ export function CanvasWorkspace({
         <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {
-        return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
+        return <Modal key={activeFrameStudy.current?.id} title="视频拉片" wide onDismiss={()=>activeFrameStudy.current?.controller.abort()} onClose={()=>setFrameStudy(null)}>
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
             const session = activeFrameStudy.current;
             if (session?.value !== frameStudy) return;
@@ -6201,7 +6201,7 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal title={clipEdit.tool==="片段重拍"?"局部重拍":["视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
+      {clipEdit && <Modal key={activeClipEdit.current?.id} onDismiss={()=>activeClipEdit.current?.controller.abort()} title={clipEdit.tool==="片段重拍"?"局部重拍":["视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
         <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={async(file,size,reshoot)=>{
           if (reshoot) return createReshoot(clipEdit, file, reshoot);
           const session = activeClipEdit.current;
@@ -6210,7 +6210,7 @@ export function CanvasWorkspace({
           if (activeClipEdit.current === session) showClipEdit(null);
         }}/>
       </Modal>}
-      {imageEdit && <Modal title="编辑图片" wide onClose={() => setImageEdit(null)}>
+      {imageEdit && <Modal key={activeImageEdit.current?.id} title="编辑图片" wide onDismiss={() => activeImageEdit.current?.controller.abort()} onClose={() => setImageEdit(null)}>
         <ImageEditor media={imageEdit.media} title={imageEdit.node.title} initial={imageEdit.tool} publish={async(file,size)=>{
           const session = activeImageEdit.current;
           if (session?.value !== imageEdit) return;
