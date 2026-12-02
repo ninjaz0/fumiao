@@ -145,6 +145,49 @@ async function hasImageReferenceModel(page: Page) {
   return !noModel && (await references.getAttribute("hidden")) === null;
 }
 
+async function checkSheetDrag(page: Page) {
+  const dock = page.locator("#home-composer .composer-dock");
+  const prompt = dock.locator("#prompt");
+  await prompt.tap();
+  await prompt.fill("手势验收草稿");
+  const sheet = dock.locator(".composer-dock-sheet");
+  const handleButton = dock.locator(".composer-dock-handle");
+  const handle = await handleButton.boundingBox();
+  assert.ok(handle);
+  const x = handle.x + handle.width / 2;
+  let y = handle.y + handle.height / 2;
+  const initialTop = (await sheet.boundingBox())!.y;
+  const input = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", offset = 0) =>
+    input.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x, y: y + offset, id: 1 }],
+    });
+  try {
+    await touch("touchStart");
+    await touch("touchMove", 72);
+    await expect.poll(async () => Math.round((await sheet.boundingBox())!.y - initialTop)).toBe(72);
+    await touch("touchMove", 8);
+    await expect.poll(async () => Math.round((await sheet.boundingBox())!.y - initialTop)).toBe(8);
+    await touch("touchEnd");
+    await expect(sheet).toHaveCSS("transform", "none");
+    await expect(dock).toHaveAttribute("data-expanded", "true");
+    await expect(prompt).toBeFocused();
+    const settledHandle = await handleButton.boundingBox();
+    assert.ok(settledHandle);
+    y = settledHandle.y + settledHandle.height / 2;
+    await touch("touchStart");
+    await touch("touchMove", 170);
+    await touch("touchEnd");
+    await expect(dock).toHaveAttribute("data-expanded", "false");
+    await prompt.tap();
+    await expect(prompt).toHaveText("手势验收草稿");
+    await clearPrompt(page);
+  } finally {
+    await input.detach();
+  }
+}
+
 async function clearReferences(page: Page) {
   if (!(await page.locator("#home-composer .reference-layer").count())) return;
   await page.locator('#home-composer [data-act="reference"]').tap();
@@ -1151,7 +1194,7 @@ async function checkHomeAndLogin(browser: Browser, origin: string) {
 
 const checks = [
   checkTabBar, checkDrawerClosesAfterNavigation, checkLongWorkspaceName,
-  checkDockCollapseExpand, checkLongDraft, checkWidenClearsDock, checkPickingReturnsExpanded,
+  checkDockCollapseExpand, checkSheetDrag, checkLongDraft, checkWidenClearsDock, checkPickingReturnsExpanded,
   checkMenuSheet, checkDarkSurfaces,
   checkTouchTargets, checkNoOverflowAndNoCover,
   checkCanvasList,

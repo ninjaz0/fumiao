@@ -329,14 +329,22 @@
 }
 
 @media (min-width: 761px) {
-  .shell {
+  /* Changing inherited rail settings on the shell recalculated every asset
+     card. Only the rail and the two fixed surfaces consume these settings. */
+  .shell,
+  .shell.collapsed {
+    --rail: initial;
+  }
+  .shell :is(.side, .floating-composer, .detail-view) {
+    --rail: 240px;
     --rail-duration: 240ms;
     --rail-ease: cubic-bezier(0.28, 0.42, 0.28, 1);
     --rail-motion: var(--rail-duration) var(--rail-ease);
     --rail-label-duration: 150ms;
     --rail-label-delay: 56ms;
   }
-  .shell.collapsed {
+  .shell.collapsed :is(.side, .floating-composer, .detail-view) {
+    --rail: 64px;
     --rail-duration: 190ms;
     --rail-label-duration: 90ms;
     --rail-label-delay: 0ms;
@@ -367,6 +375,19 @@
     transition:
       opacity var(--rail-label-duration) var(--motion-ease) var(--rail-label-delay),
       visibility var(--rail-label-duration) linear var(--rail-label-delay);
+  }
+  /* Captionless desktop cards are the same size as their preview. Keep
+     captions and mobile action rows in layout, and leave focus rings free. */
+  @supports (content-visibility: auto) {
+    #library-grid .asset-preview {
+      content-visibility: auto;
+    }
+    #library-grid [data-job]:has(> .pending-caption:empty):not(
+      :focus-within, :hover, .is-selected, .new-result, .is-reference-added
+    ) {
+      content-visibility: auto;
+      aspect-ratio: 16 / 10;
+    }
   }
 }
 /* The phone drawer and its backdrop live in studio-mobile.css. */

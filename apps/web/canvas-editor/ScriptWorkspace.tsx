@@ -11,6 +11,7 @@ import React, {
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { DirectVideo } from "../app/media-playback";
+import { scrollMotion } from "../app/motion";
 import {
   Bold,
   ChevronDown,
@@ -2843,7 +2844,7 @@ function MarkdownScriptEditor({
       const domEl = container?.querySelector<HTMLElement>(
         `[data-block-id="${targetBlock.id}"]`,
       );
-      domEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      domEl?.scrollIntoView({ behavior: scrollMotion(), block: "center" });
     });
     const timer = setTimeout(() => {
       setHighlightedBlockId((cur) => (cur === targetBlock.id ? null : cur));

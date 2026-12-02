@@ -352,8 +352,9 @@ export function Settings({
         )}
         {tab === "apiTokens" && (
           <SettingsApiTokens
-            key={workspace}
+            key={`${state.me.id}:${workspace}`}
             workspace={workspace}
+            viewer={state.me}
             canEditPolicy={
               admin ||
               state.workspaces.find((w) => w.id === workspace)?.kind ===

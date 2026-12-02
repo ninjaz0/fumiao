@@ -453,10 +453,12 @@ function restoreStoredDraft(state: StudioState, saved: StoredDraft | null): Draf
       draft.model = state.images.default_model;
     if (!state.video_models[draft.videoModel]) draft.videoModel = H3;
   }
-  const normalizedDraft =
-    saved?.draft && keepUnavailableDraft(state, draft)
+  // Only a session without a saved draft gets a system choice of model.
+  const normalizedDraft = !saved?.draft
+    ? openingDraft(state)
+    : keepUnavailableDraft(state, draft)
       ? draft
-      : normalizeParams(state, saved?.draft ? draft : ensureModel(state, draft), Boolean(saved?.draft));
+      : normalizeParams(state, draft, true);
   const session: DraftSession = {
     parent: typeof saved?.parent === "number" ? saved.parent : null,
     retainedSeed:
@@ -483,6 +485,19 @@ function restoreStoredDraft(state: StudioState, saved: StoredDraft | null): Draf
 }
 export function writeDraft(state: StudioState, session: DraftSession) {
   writeStoredDraft(state, session, keyFor(state));
+}
+
+/** Replacing the composer must also preserve work parked in another creation mode. */
+export function hasDraftToRestore(state: StudioState, session: DraftSession) {
+  const { draft } = session;
+  if (
+    draft.prompt || draft.voiceDescription || draft.seed || draft.flowSourceJob ||
+    draft.h3ReferenceDraft || draft.suspendedH3Frames || draft.packs?.length ||
+    session.refs.length || session.parent !== null || session.retainedSeed !== null ||
+    session.suspendedImageDraft || session.suspendedMediaDraft || session.suspendedAudioDraft
+  ) return true;
+  const fresh = { draft: openingDraft(state), refs: [] };
+  return JSON.stringify(estimateBody(state, session)) !== JSON.stringify(estimateBody(state, fresh));
 }
 
 export function writeDraftBackup(state: StudioState, session: DraftSession | null) {
@@ -688,6 +703,11 @@ export function seedError(form: ModelForm | undefined, raw: string): string {
 }
 export const publishedMedia = (state: StudioState, model: string) =>
   state.pricing?.published?.some(p => p.model === model && p.price.kind !== "chat") ?? false;
+/** GPU node plugins list their models in gpu_models. A published route takes
+ * over a catalog id even when a GPU plugin still lists it. */
+export const servedByGpu = (state: StudioState, model: string) =>
+  Boolean(state.gpu_models && Object.hasOwn(state.gpu_models, model)) &&
+  !publishedMedia(state, model);
 
 export type MediaQuote = { price_revision: number; route_revision: string; price_revision_id: string; max_charge: string };
 
@@ -776,6 +796,47 @@ function ensureCreation(state: StudioState, draft: Draft, kind: Draft["kind"]) {
       ? next
       : chooseModel(next, available[0] || ""),
   );
+}
+/** Models of a creation type in menu order, with its default first. */
+function openingModels(state: StudioState, kind: Draft["kind"]) {
+  const models = modelsForKind(state, kind);
+  const preferred =
+    kind === "image"
+      ? state.images.default_model
+      : kind === "audio"
+        ? initialDraft.audioModel
+        : initialDraft.videoModel;
+  return [...new Set([preferred, ...Object.keys(models)])].filter(
+    (id) =>
+      Object.hasOwn(models, id) &&
+      !state.model_catalog[id]?.hidden &&
+      modelAvailable(state, id),
+  );
+}
+/** The state can charge the draft as it stands: a priced tier in the price
+ * list, or a published route whose amount /api/estimate quotes later. */
+function priced(state: StudioState, draft: Draft) {
+  const model = selectedModel(draft);
+  return (
+    modelAvailable(state, model) &&
+    (publishedMedia(state, model) || quote(state, draft).amount !== undefined)
+  );
+}
+/** Keep the video entry on video, even when only another kind is priced.
+ * The toolbar offers other kinds explicitly. Prefer a model that a fresh
+ * text prompt can use without a reference image or an earlier video. */
+function openingDraft(state: StudioState): Draft {
+  let first: Draft | undefined;
+  let firstPriced: Draft | undefined;
+  for (const model of openingModels(state, initialDraft.kind)) {
+    const draft = normalizeParams(state, chooseModel(initialDraft, model));
+    first ??= draft;
+    if (!priced(state, draft)) continue;
+    firstPriced ??= draft;
+    const empty = { draft, refs: [] };
+    if (!referenceIssue(state, empty) && !flowIssue(state, empty)) return draft;
+  }
+  return firstPriced ?? first ?? normalizeParams(state, chooseModel(initialDraft, ""));
 }
 function restoreParent(state: StudioState, saved: DraftSnapshot) {
   const hasParent =
@@ -1541,7 +1602,7 @@ export function addImages(
 
 export function referenceIssue(
   state: StudioState,
-  session: DraftSession,
+  session: Pick<DraftSession, "draft" | "refs">,
   job?: Job,
 ) {
   const { draft } = session;
@@ -1626,7 +1687,7 @@ export function referenceIssue(
 }
 export function flowIssue(
   state: StudioState,
-  session: DraftSession,
+  session: Pick<DraftSession, "draft" | "refs">,
   job?: Job,
 ) {
   const spec = flowSpec(state, job ? job.model : selectedModel(session.draft));

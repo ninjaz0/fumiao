@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { releaseVelocity, sheetDragSlop, sheetRelease } from "./composer-dock";
 
 function applyCaret(target: HTMLElement, range: Range) {
   const selection = getSelection();
@@ -30,7 +37,23 @@ export function ComposerDock({
   setExpanded: (next: boolean) => void;
   children: ReactNode;
 }) {
+  const dock = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
+  // A drag on the handle: where it started, how far the sheet has moved and
+  // the recent pointer positions that give the release speed.
+  const drag = useRef<{
+    pointer: number;
+    startY: number;
+    from: number;
+    offset: number;
+    height: number;
+    moved: boolean;
+    samples: { t: number; y: number }[];
+  } | null>(null);
+  // Stops the ease after a release, when a new drag catches the sheet first.
+  const settling = useRef<(() => void) | null>(null);
+  // Until then, the click a finished drag may still fire is dropped.
+  const swallowClickUntil = useRef(0);
   const caret = useRef<Range | null>(null);
   const lastOpenCaret = useRef<Range | null>(null);
   const savedScrollTop = useRef<number | null>(null);
@@ -93,6 +116,7 @@ export function ComposerDock({
     };
     const onPointerDown = (event: PointerEvent) => {
       clearPending();
+      swallowClickUntil.current = 0;
       if (latest.current.narrow && latest.current.expanded) {
         snapshotOpenScrollTop();
       }
@@ -107,6 +131,7 @@ export function ComposerDock({
     };
     const onKeyDown = () => {
       clearPending();
+      swallowClickUntil.current = 0;
       if (latest.current.narrow && latest.current.expanded) {
         snapshotOpenScrollTop();
       }
@@ -116,6 +141,16 @@ export function ComposerDock({
       if (latest.current.narrow && latest.current.expanded) {
         snapshotOpenScrollTop();
       }
+    };
+    // A drag that ends on the handle can still produce a click, which must not
+    // fold the sheet it just sprang back, or reopen the bar it just folded into.
+    // A real tap starts with a pointerdown and keyboard activation with a
+    // keydown, and both cancel this.
+    const swallowDragClick = (event: MouseEvent) => {
+      if (performance.now() > swallowClickUntil.current) return;
+      swallowClickUntil.current = 0;
+      event.preventDefault();
+      event.stopImmediatePropagation();
     };
     const expand = (event: Event) => {
       const current = latest.current;
@@ -164,6 +199,7 @@ export function ComposerDock({
     node.addEventListener("focusin", restoreCaret);
     node.addEventListener("focusin", expand);
     node.addEventListener("mouseup", reapplyPending);
+    node.addEventListener("click", swallowDragClick, true);
     node.addEventListener("click", expand, true);
     node.addEventListener("click", reapplyPending);
     node.addEventListener("beforeinput", clearPending, true);
@@ -180,6 +216,7 @@ export function ComposerDock({
       node.removeEventListener("focusin", restoreCaret);
       node.removeEventListener("focusin", expand);
       node.removeEventListener("mouseup", reapplyPending);
+      node.removeEventListener("click", swallowDragClick, true);
       node.removeEventListener("click", expand, true);
       node.removeEventListener("click", reapplyPending);
       node.removeEventListener("beforeinput", clearPending, true);
@@ -262,11 +299,157 @@ export function ComposerDock({
     wasOpen.current = open;
   }, [narrow, open]);
 
+  // Dragging the handle down moves the sheet with the finger (studio-mobile.css
+  // reads data-drag and these properties); folding by drag goes through the
+  // same path as a tap, so the draft, caret and keyboard behave the same.
+  const collapse = () => {
+    snapshotOpenScrollTop();
+    latest.current.setExpanded(false);
+  };
+  const place = (offset: number, height: number) => {
+    const node = dock.current!;
+    node.style.setProperty("--composer-dock-drag", `${offset}px`);
+    node.style.setProperty(
+      "--composer-dock-fade",
+      String(height > 0 ? Math.max(0, 1 - offset / height) : 1),
+    );
+  };
+  const stopSettling = () => {
+    settling.current?.();
+    settling.current = null;
+  };
+  const resetDrag = () => {
+    stopSettling();
+    drag.current = null;
+    const node = dock.current;
+    if (!node) return;
+    delete node.dataset.drag;
+    node.style.removeProperty("--composer-dock-drag");
+    node.style.removeProperty("--composer-dock-drag-height");
+    node.style.removeProperty("--composer-dock-fade");
+  };
+  /** Eases the sheet back up, or on down off the screen and then folds it. */
+  const settle = (to: "open" | "close", height: number) => {
+    const node = dock.current!;
+    const sheetNode = sheet.current!;
+    node.dataset.drag = to === "open" ? "settle" : "dismiss";
+    place(to === "open" ? 0 : height, height);
+    const finish = () => {
+      stopSettling();
+      const current = latest.current;
+      if (to === "close" && current.narrow && current.expanded) collapse();
+      else resetDrag();
+    };
+    // Reduced motion removes the transition, and with it the transitionend.
+    const duration =
+      parseFloat(getComputedStyle(sheetNode).transitionDuration) * 1000;
+    if (!(duration > 0)) {
+      finish();
+      return;
+    }
+    const end = (event: TransitionEvent) => {
+      if (event.target === sheetNode && event.propertyName === "transform")
+        finish();
+    };
+    const timer = window.setTimeout(finish, duration + 100);
+    sheetNode.addEventListener("transitionend", end);
+    settling.current = () => {
+      clearTimeout(timer);
+      sheetNode.removeEventListener("transitionend", end);
+    };
+  };
+  const grab = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!event.isPrimary || event.button !== 0 || drag.current) return;
+    const sheetNode = sheet.current!;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.isContentEditable && sheetNode.contains(active))
+      event.preventDefault();
+    // A sheet still easing up or down is caught where it is.
+    const from = settling.current
+      ? Math.max(
+          0,
+          new DOMMatrixReadOnly(getComputedStyle(sheetNode).transform).m42,
+        )
+      : 0;
+    const height = sheetNode.getBoundingClientRect().height;
+    const caught = from >= sheetDragSlop;
+    if (caught) {
+      stopSettling();
+      dock.current!.dataset.drag = "drag";
+      place(from, height);
+    } else {
+      resetDrag();
+      dock.current!.dataset.drag = "hold";
+    }
+    dock.current!.style.setProperty("--composer-dock-drag-height", `${height}px`);
+    drag.current = {
+      pointer: event.pointerId,
+      startY: event.clientY,
+      from: caught ? from : 0,
+      offset: caught ? from : 0,
+      height,
+      moved: caught,
+      samples: [{ t: event.timeStamp, y: event.clientY }],
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const follow = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = drag.current;
+    if (!current || event.pointerId !== current.pointer) return;
+    const travel = event.clientY - current.startY;
+    if (!current.moved) {
+      // Until the finger has really moved this is still a tap.
+      if (Math.abs(travel) < sheetDragSlop) return;
+      current.moved = true;
+      dock.current!.dataset.drag = "drag";
+    }
+    current.offset = Math.max(0, current.from + travel);
+    current.samples.push({ t: event.timeStamp, y: event.clientY });
+    while (
+      current.samples.length > 2 &&
+      event.timeStamp - current.samples[0].t > 150
+    )
+      current.samples.shift();
+    place(current.offset, current.height);
+  };
+  const release = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = drag.current;
+    if (!current || event.pointerId !== current.pointer) return;
+    drag.current = null;
+    // A tap: the click that follows folds the sheet as before.
+    if (!current.moved) {
+      resetDrag();
+      return;
+    }
+    swallowClickUntil.current = performance.now() + 400;
+    current.samples.push({ t: event.timeStamp, y: event.clientY });
+    const to = sheetRelease({
+      offset: current.offset,
+      velocity: releaseVelocity(current.samples, event.timeStamp),
+      height: current.height,
+    });
+    if (to === "open" && current.offset <= 0) resetDrag();
+    else settle(to, current.height);
+  };
+  // The browser took the pointer (a system gesture, a lost capture): back up.
+  const abandon = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const current = drag.current;
+    if (!current || event.pointerId !== current.pointer) return;
+    drag.current = null;
+    if (current.moved && current.offset > 0) settle("open", current.height);
+    else resetDrag();
+  };
+  useLayoutEffect(() => {
+    if (!open) resetDrag();
+  }, [open]);
+  useEffect(() => stopSettling, []);
+
   return (
     <div
       className="composer-dock"
       data-narrow={narrow || undefined}
       data-expanded={String(open)}
+      ref={dock}
     >
       {open && (
         <button
@@ -275,10 +458,7 @@ export function ComposerDock({
           aria-label="收起创作框"
           tabIndex={-1}
           onPointerDown={snapshotOpenScrollTop}
-          onClick={() => {
-            snapshotOpenScrollTop();
-            setExpanded(false);
-          }}
+          onClick={collapse}
         />
       )}
       <div className="composer-dock-sheet" ref={sheet}>
@@ -287,10 +467,12 @@ export function ComposerDock({
             type="button"
             className="composer-dock-handle"
             aria-label="收起创作框"
-            onClick={() => {
-              snapshotOpenScrollTop();
-              setExpanded(false);
-            }}
+            onPointerDown={grab}
+            onPointerMove={follow}
+            onPointerUp={release}
+            onPointerCancel={abandon}
+            onLostPointerCapture={abandon}
+            onClick={collapse}
           />
         )}
         {children}

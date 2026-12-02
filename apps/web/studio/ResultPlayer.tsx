@@ -1,10 +1,33 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMediaPlayback } from "./AssetMedia";
 import { Icon } from "./Icon";
+import { fullscreenRoute, playerClock } from "./result-player";
 import { mediaURL, type Job } from "./state";
 
-function timestamp(value: number) {
-  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+/** Prefixed fullscreen: older iPadOS Safari, and the video-only player that
+ *  iPhone Safari offers instead of element fullscreen. */
+type WebKitDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+type WebKitPlayer = HTMLDivElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+type WebKitVideo = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+  webkitSupportsFullscreen?: boolean;
+  webkitDisplayingFullscreen?: boolean;
+};
+
+/** Runs a fullscreen call that may throw, return nothing or return a promise. */
+function attempt(call: () => Promise<void> | void): Promise<void> {
+  try {
+    return Promise.resolve(call());
+  } catch (error) {
+    return Promise.reject(error as Error);
+  }
 }
 
 export function ResultPlayer({
@@ -21,11 +44,13 @@ export function ResultPlayer({
     [number, number, boolean]
   >([0, 0, false]);
   const [[muted, silent], setSound] = useState([false, false]);
+  const [fullscreen, setFullscreen] = useState(false);
   const src = mediaURL(job.result!);
   const videoPlayback = useMediaPlayback(src);
   const subtitles = job.actual?.storyboard_export;
 
-  function update() {
+  /** Moves the bar and its thumb to the current position. */
+  function paint() {
     const media = video.current!;
     const duration = Number.isFinite(media.duration) ? media.duration : 0;
     const slider = seek.current!;
@@ -35,7 +60,11 @@ export function ResultPlayer({
       "--progress",
       (duration ? (media.currentTime / duration) * 100 : 0) + "%",
     );
-    setPlayback([media.currentTime, duration, !media.paused]);
+    return duration;
+  }
+  function update() {
+    const media = video.current!;
+    setPlayback([media.currentTime, paint(), !media.paused]);
   }
   function fit() {
     const node = player.current!;
@@ -61,6 +90,46 @@ export function ResultPlayer({
     return () => observer.disconnect();
   }, [job.width, job.height]);
 
+  // timeupdate arrives about four times a second, which moves the bar of a
+  // five-second clip in 5% jumps; while playing the bar follows every frame.
+  useEffect(() => {
+    if (!playing) return;
+    let frame = requestAnimationFrame(function follow() {
+      paint();
+      frame = requestAnimationFrame(follow);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing]);
+
+  // Fullscreen can also end through Esc, the browser or WebKit's own video
+  // player, whose play, seek and mute controls change the video meanwhile.
+  useEffect(() => {
+    const doc = document as WebKitDocument;
+    const node = player.current!;
+    const media = video.current!;
+    const elementChange = () => {
+      const element =
+        doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+      setFullscreen(element === node);
+      if (!element) fit();
+    };
+    const videoChange = (event: Event) => {
+      setFullscreen(event.type === "webkitbeginfullscreen");
+      update();
+      sound();
+    };
+    document.addEventListener("fullscreenchange", elementChange);
+    document.addEventListener("webkitfullscreenchange", elementChange);
+    media.addEventListener("webkitbeginfullscreen", videoChange);
+    media.addEventListener("webkitendfullscreen", videoChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", elementChange);
+      document.removeEventListener("webkitfullscreenchange", elementChange);
+      media.removeEventListener("webkitbeginfullscreen", videoChange);
+      media.removeEventListener("webkitendfullscreen", videoChange);
+    };
+  }, []);
+
   function toggle() {
     const media = video.current!;
     if (media.paused)
@@ -71,12 +140,49 @@ export function ResultPlayer({
     const media = video.current!;
     setSound([media.muted, media.muted || media.volume === 0]);
   }
-  async function fullscreen() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await player.current!.requestFullscreen();
-    } catch {
-      notify("请使用浏览器的全屏功能");
+  // Every request starts inside the click: one made after an await has lost
+  // the user activation that fullscreen needs.
+  function toggleFullscreen() {
+    const doc = document as WebKitDocument;
+    const node = player.current as WebKitPlayer;
+    const media = video.current as WebKitVideo;
+    const enterVideo = () => {
+      try {
+        media.webkitEnterFullscreen!();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const refused = () => notify("请使用浏览器的全屏功能");
+    switch (fullscreenRoute(doc, node, media)) {
+      case "exit":
+        void attempt(() => {
+          if (media.webkitDisplayingFullscreen && media.webkitExitFullscreen)
+            return media.webkitExitFullscreen();
+          if (document.fullscreenElement) return document.exitFullscreen();
+          return doc.webkitExitFullscreen?.();
+        }).catch(refused);
+        return;
+      case "player":
+        void attempt(() =>
+          document.fullscreenEnabled && node.requestFullscreen
+            ? node.requestFullscreen()
+            : node.webkitRequestFullscreen?.(),
+        ).catch(() => {
+          const route = fullscreenRoute(doc, {}, media);
+          if (route === "loading") notify("视频加载中，请稍后全屏");
+          else if (route !== "video" || !enterVideo()) refused();
+        });
+        return;
+      case "video":
+        if (!enterVideo()) refused();
+        return;
+      case "loading":
+        notify("视频加载中，请稍后全屏");
+        return;
+      default:
+        refused();
     }
   }
 
@@ -105,6 +211,7 @@ export function ResultPlayer({
         }}
         onPlay={update}
         onPause={update}
+        onVolumeChange={sound}
       >
         {job.model === "storyboard" &&
           subtitles &&
@@ -141,9 +248,7 @@ export function ResultPlayer({
           >
             <Icon name={playing ? "pause" : "play"} />
           </button>
-          <span className="player-time">
-            {timestamp(time) + " / " + timestamp(length)}
-          </span>
+          <span className="player-time">{playerClock(time, length)}</span>
           <span className="player-fill"></span>
           <div className="volume-control">
             <button
@@ -173,8 +278,8 @@ export function ResultPlayer({
           <span className="player-quality">原画</span>
           <button
             className="player-fullscreen"
-            aria-label="在浏览器中全屏显示"
-            onClick={fullscreen}
+            aria-label={fullscreen ? "退出全屏" : "在浏览器中全屏显示"}
+            onClick={toggleFullscreen}
           >
             <Icon name="fullscreen" />
           </button>

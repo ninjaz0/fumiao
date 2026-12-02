@@ -18,6 +18,56 @@ export async function settings(page: Page) {
   await expect(page.locator(".settings-title h1")).toHaveText("设置");
   await expect(page.locator("#popover")).toBeHidden();
 }
+
+export async function checkTokenRevocation(page: Page) {
+  await setTab(page, "apiTokens");
+  const name = page.getByRole("textbox", { name: "名称", exact: true });
+  const issue = page.getByRole("button", { name: "生成 Scoped API Token" });
+  const copy = page.getByRole("button", { name: "复制 Token", exact: true });
+  const first = "撤销验收 A";
+  const second = "撤销验收 B";
+  const row = (label: string) => page.locator('.ledger-card div[tabindex="-1"]').filter({ hasText: label });
+  for (const label of [first, second]) {
+    await name.fill(label);
+    await issue.click();
+    await expect(row(label)).toBeVisible();
+    await expect(copy).toBeVisible();
+  }
+  const revoke = (label: string) => row(label).getByRole("button", { name: /^吊销 / });
+  const confirm = (label: string) => row(label).getByRole("button", { name: "确认吊销", exact: true });
+  await revoke(first).click();
+  await expect(row(first).getByRole("button", { name: "取消" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(revoke(first)).toBeFocused();
+
+  const endpoint = /\/api\/tokens\/[^/?]+(?:\?.*)?$/;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "DELETE") await held;
+    await route.continue();
+  });
+  try {
+    await revoke(first).click();
+    await confirm(first).click();
+    await expect(row(first).getByRole("button", { name: "正在吊销…" })).toBeVisible();
+    await name.fill("继续输入的新名称");
+    release();
+    await expect(row(first)).toContainText("已吊销");
+    await expect(name).toBeFocused();
+    await expect(copy).toBeVisible();
+  } finally {
+    release();
+    await page.unroute(endpoint);
+  }
+  await revoke(second).click();
+  await confirm(second).click();
+  await expect(row(second)).toContainText("已吊销");
+  await expect(row(second)).toBeFocused();
+  await expect(copy).toBeHidden();
+  await expect(page.locator(".ledger-card pre")).toContainText("<YOUR_FMK_TOKEN>");
+}
+
 export async function open(
   page: Page,
   path: string,

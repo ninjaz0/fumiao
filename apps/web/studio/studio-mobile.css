@@ -484,6 +484,37 @@
     outline: 2px solid var(--focus);
     outline-offset: -4px;
   }
+  /* Dragging the handle down moves the sheet with the finger and fades the
+     page back in; letting go eases it back up or on down into the bar.
+     Hold the measured height through release so an arriving quote cannot
+     move the handle under the finger. The viewport max-height still applies. */
+  .composer-dock-handle {
+    touch-action: none;
+    cursor: grab;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .composer-dock[data-drag="drag"] .composer-dock-handle {
+    cursor: grabbing;
+  }
+  .composer-dock[data-drag] .composer-dock-sheet {
+    box-sizing: border-box;
+    height: var(--composer-dock-drag-height);
+    transform: translate3d(0, var(--composer-dock-drag, 0px), 0);
+  }
+  .composer-dock[data-drag] .composer-dock-backdrop {
+    opacity: var(--composer-dock-fade, 1);
+  }
+  .composer-dock:is([data-drag="settle"], [data-drag="dismiss"])
+    :is(.composer-dock-sheet, .composer-dock-backdrop) {
+    transition-property: transform, opacity;
+    transition-duration: var(--motion-sheet, var(--motion-enter));
+    transition-timing-function: var(--motion-ease-sheet, var(--motion-ease));
+  }
+  .composer-dock[data-drag="dismiss"]
+    :is(.composer-dock-sheet, .composer-dock-backdrop) {
+    transition-duration: var(--motion-sheet-exit, var(--motion-exit));
+  }
 
   /* Popover menus become bottom sheets on phones (#popover is a sibling of
      #app, so html #popover.popover[data-sheet] outranks all baseline .popover

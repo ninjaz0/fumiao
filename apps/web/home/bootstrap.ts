@@ -5,16 +5,22 @@ export function initializeHomepage({
 } = {}) {
   const storageKey = "fumiao-appearance";
   const themeColor = syncThemeColor ? document.createElement("meta") : null;
+  // The pinned stylesheets only read data-theme, so an appearance the user has
+  // not chosen yet is resolved from the system setting here.
+  const system = window.matchMedia?.("(prefers-color-scheme: dark)");
   const apply = (value: string | null) => {
-    const dark = value === "dark";
+    const dark = value === "dark" || (value !== "light" && !!system?.matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     if (themeColor) themeColor.content = dark ? "#171918" : "#f8f9fa";
   };
-  let saved: string | null = null;
-  try {
-    saved = localStorage.getItem(storageKey);
-  } catch {}
-  apply(saved);
+  const read = () => {
+    try {
+      return localStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  };
+  apply(read());
   // React matches head metadata by its content during hydration.
   if (themeColor) {
     themeColor.name = "theme-color";
@@ -29,6 +35,13 @@ export function initializeHomepage({
   };
   window.addEventListener("storage", (e) => {
     if (e.key === storageKey || e.key === null) apply(e.newValue);
+  });
+  // Until the user picks one, the page follows the system as it changes.
+  system?.addEventListener?.("change", () => {
+    const saved = read();
+    if (saved === "dark" || saved === "light") return;
+    apply(saved);
+    window.dispatchEvent(new Event("fumiao-theme"));
   });
   if (!homepage) return;
   const forward = () => {

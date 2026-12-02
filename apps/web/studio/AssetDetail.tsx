@@ -232,7 +232,7 @@ export function JobDetail({
     <div className="result-pending">
       {!audio && <Icon name={glyph(job)} />}
       <h2 className="fm-state-change" key={status(job)}>{status(job)}</h2>
-      <p data-time-job={job.id}>{timing(job, delta) || job.note}</p>
+      <p data-time-job={job.id}>{timing(job, delta, state) || job.note}</p>
       {job.status === "queued" && isOwner(state, job) && (
         <CancelGeneration job={job} pending={cancelling} cancel={cancel} />
       )}

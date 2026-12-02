@@ -17,6 +17,7 @@ import { openStudioChat } from "./studio-chat-navigation.js";
 import { verifyChatSettingsRetry } from "./studio-chat-settings.js";
 import {
   assertStudio,
+  checkTokenRevocation,
   open,
   request,
   settings,
@@ -222,11 +223,13 @@ async function checkCreditHistoryRefresh(page: Page, state: StudioState) {
 
 async function checkMobileSidebar(page: Page) {
   const viewport = page.viewportSize()!;
-  await page.setViewportSize({ width: 375, height: 667 });
   const sidebar = page.locator(".side");
   const expand = page.getByRole("button", { name: "打开导航" });
   const railExpand = sidebar.getByRole("button", { name: "展开侧边栏" });
   const collapse = sidebar.getByRole("button", { name: "收起侧边栏" });
+  if (await railExpand.isVisible()) await railExpand.click();
+  await expect(collapse).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 667 });
   const brand = sidebar.getByRole("button", { name: "去首页" });
   const account = sidebar.getByRole("button", { name: "账户" });
   const backdrop = page.locator(".rail-backdrop");
@@ -294,6 +297,14 @@ async function checkMobileSidebar(page: Page) {
   await expect(expand).toBeFocused();
   await expect(workspace).toHaveJSProperty("inert", false);
   await page.setViewportSize(viewport);
+  // Mobile navigation keeps the previous wide-window preference in both directions.
+  await expect(collapse).toBeVisible();
+  await collapse.click();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await expand.click();
+  await backdrop.click();
+  await page.setViewportSize(viewport);
+  await expect(railExpand).toBeVisible();
   await railExpand.click();
   await page.keyboard.press("Escape");
   await expect(collapse).toBeVisible();
@@ -773,6 +784,7 @@ export async function studioBrowser(
       assert.equal(response.status(), 404);
     }
     await verifyChatSettingsRetry(page);
+    await checkTokenRevocation(page);
     await expect(currentSettings).toHaveAttribute("aria-current", "page");
     await expect(sidebar.locator(".workspace-switch")).toBeVisible();
     await expect.poll(() => sidebar.evaluate((rail) => {

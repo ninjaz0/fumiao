@@ -7,10 +7,12 @@ import {
   useCardClasses,
   useHoverVideo,
 } from "./AssetMedia";
+import { label as modelLabel } from "../canvas-editor/flowPicker";
 import { Icon } from "./Icon";
 import {
   jobDownloadFilename,
   modelAvailable,
+  servedByGpu,
   type Job,
   type StudioState,
 } from "./state";
@@ -64,18 +66,24 @@ export function timeTaken(seconds: number | undefined) {
     ? timeParts(Math.max(0, Math.round(seconds))) || "不到 1 秒"
     : "—";
 }
-function waitLabel(job: Job) {
+/** Who a queued job waits for. Only a model a GPU node plugin serves waits
+ * for a GPU; other providers are named by the model. Without the studio
+ * state the provider is unknown, so the wording stays generic. */
+export function queuedLabel(job: Job, state?: StudioState) {
+  if (job.kind === "image") return "等待图片生成";
+  if (state && servedByGpu(state, job.model)) return "等待 GPU 接单";
+  return state?.model_catalog?.[job.model]
+    ? `等待 ${modelLabel(state.model_catalog, job.model)} 接单`
+    : "等待开始";
+}
+function waitLabel(job: Job, state?: StudioState) {
   if (isMuse(job))
     return (
       job.note || (job.status === "queued" ? "等待 Muse 就绪" : "Muse 生成中")
     );
-  return job.status === "queued"
-    ? job.kind === "image"
-      ? "等待图片生成"
-      : "等待 GPU 接单"
-    : "正在生成";
+  return job.status === "queued" ? queuedLabel(job, state) : "正在生成";
 }
-export function timing(job: Job, delta: number) {
+export function timing(job: Job, delta: number, state?: StudioState) {
   if (isMuse(job) && job.note?.includes("待确认")) return job.note;
   const eta = job.eta || {};
   if (job.status === "done")
@@ -95,7 +103,7 @@ export function timing(job: Job, delta: number) {
       ? ahead
         ? "观测中 · " + ahead
         : "观测中"
-      : ahead || waitLabel(job);
+      : ahead || waitLabel(job, state);
   }
   if (job.status !== "running") return "";
   if (eta.phase === "uploading") return "正在回传";
@@ -110,7 +118,7 @@ export function timing(job: Job, delta: number) {
   }
   if (typeof eta.elapsed === "number")
     return "已用 " + timeTaken(eta.elapsed + delta);
-  return job.note || waitLabel(job);
+  return job.note || waitLabel(job, state);
 }
 function Preview({ job, active }: { job: Job; active: boolean }) {
   if (job.result && job.kind === "audio")
@@ -249,7 +257,7 @@ export function JobCard({
       </div>
       {["running", "queued", "done"].includes(job.status) && (
         <div className="pending-caption fm-number" data-time-job={job.id}>
-          {timing(job, delta)}
+          {timing(job, delta, state)}
         </div>
       )}
     </article>
@@ -326,7 +334,7 @@ export function Queue({
               </div>
               <div className="job-progress">
                 <span className="fm-state-change" key={status(job)}>{status(job)}</span>
-                <small data-time-job={job.id}>{timing(job, delta)}</small>
+                <small data-time-job={job.id}>{timing(job, delta, state)}</small>
               </div>
               <div className="job-actions">
                 {job.status === "queued" &&

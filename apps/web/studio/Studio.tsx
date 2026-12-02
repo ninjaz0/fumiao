@@ -74,6 +74,7 @@ import {
   generationRequest,
   h3Options,
   hasDraftPacks,
+  hasDraftToRestore,
   isH3,
   keepUnavailableDraft,
   imageToVideoDraft,
@@ -109,6 +110,7 @@ import { reducedMotion, scrollMotion } from "../app/motion";
 import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
+import { useRailSettle } from "./rail-settle";
 
 type Page = Exclude<Destination, "canvas"> | "settings" | "chat";
 type Detail = { job: number } | { image: string };
@@ -245,6 +247,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   }, [showsJobTimes]);
   const mobileDrawerOpen = narrowScreen && !collapsed;
   const keyboardOpen = useSoftKeyboard();
+  useRailSettle(shell, view, collapsed, narrowScreen);
   // The docked composer is on screen: creation or asset page on a phone,
   // outside the drawer, details, reference picking and library multi-select.
   const composerDocked =
@@ -692,7 +695,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         notify("图片正在上传，请稍候切换");
         return;
       }
-      if (busy.current.has("submit") || busy.current.has("session")) return;
+      if (busy.current.has("submit")) {
+        notify("生成正在提交，请稍候切换");
+        return;
+      }
+      if (busy.current.has("session")) return;
       const draft = currentDraft.current;
       if (draft) writeDraft(space, draft);
       leaving.current = true;
@@ -858,7 +865,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
 
   function changeSidebar(nextCollapsed: boolean, moveFocus: boolean) {
     setCollapsed(nextCollapsed);
-    localStorage.setItem("fm-sidebar", nextCollapsed ? "collapsed" : "expanded");
+    // The phone drawer opens and closes all the time; only the desktop rail's
+    // state is a preference worth keeping for the next wide window.
+    if (!narrowScreen)
+      localStorage.setItem("fm-sidebar", nextCollapsed ? "collapsed" : "expanded");
     closeMenu();
     if (moveFocus)
       requestAnimationFrame(() =>
@@ -902,7 +912,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       notify("图片正在上传，请稍候切换");
       return;
     }
-    if (busy.current.has("submit")) return;
+    if (busy.current.has("submit")) {
+      notify("生成正在提交，请稍候切换");
+      return;
+    }
     void mutate("session", async () => {
       if (active.current && currentDraft.current)
         writeDraft(active.current, currentDraft.current);
@@ -984,16 +997,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     const space = active.current;
     const previous = currentDraft.current;
     const job = space?.jobs.find((item) => item.id === id);
-    if (!space || !previous || !job || busy.current.has("upload") || busy.current.has("submit")) return;
+    if (!space || !previous || !job || draftWorkPending()) return;
     if (previous.parent === id && detail && "job" in detail && detail.job === id && editing)
       return;
     if (!detail) assetScroll.current = scrollY;
     setReferencePicking(null);
     if (previous.parent !== id) {
-      if (!hasDraftBackup && (previous.draft.prompt.trim() || packReferences(previous).length)) {
-        writeDraftBackup(space, previous);
-        setHasDraftBackup(true);
-      }
+      stashDraft(space, previous);
       updateDraft(loadJob(space, previous, job));
     }
     showDetail({ job: id });
@@ -1002,6 +1012,26 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       scrollTo(0, 0);
       focusEditor();
     };
+  }
+
+  // An upload or a submission in flight still owns the draft: actions that
+  // would replace it wait, and say so instead of ignoring the click.
+  function draftWorkPending() {
+    const message = busy.current.has("upload")
+      ? "图片正在上传，请稍候"
+      : busy.current.has("submit")
+        ? "生成正在提交，请稍候"
+        : "";
+    if (message) notify(message);
+    return Boolean(message);
+  }
+
+  // Loading a result into the composer keeps the unsent draft it replaces, once,
+  // so 恢复刚才草稿 (and the receipt of the loaded generation) brings it back.
+  function stashDraft(space: StudioState, previous: DraftSession) {
+    if (hasDraftBackup || !hasDraftToRestore(space, previous)) return;
+    writeDraftBackup(space, previous);
+    setHasDraftBackup(true);
   }
 
   function recoverDraft(space: StudioState) {
@@ -1033,10 +1063,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     const space = active.current;
     const previous = currentDraft.current;
     const job = space?.jobs.find((item) => item.id === id);
-    if (!space || !previous || !job?.result || busy.current.has("upload"))
-      return;
+    if (!space || !previous || !job?.result || draftWorkPending()) return;
     try {
-      updateDraft(imageToVideoDraft(space, previous, job.result));
+      const next = imageToVideoDraft(space, previous, job.result);
+      stashDraft(space, previous);
+      updateDraft(next);
       openHomeComposer();
     } catch (error) {
       notify((error as Error).message);
@@ -1483,12 +1514,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           offered = undefined;
           if (space.pricing.published?.some(p => p.model === job.model)) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
+            if (leaving.current || !sameSpace(space, active.current) || originalView !== viewVersion.current) return;
             if (!offered) throw new Error("未取得当前报价，请重试");
             if (!window.confirm(`重新生成最高使用 ${offered.max_charge} 积分？`)) return;
           }
         }
         const request = generationRequest(space, session, job, retryId, offered);
-        writeDraft(space, session);
+        if (!job) writeDraft(space, session);
         const { id } = await api<{ id: number }>(
           String(space.workspace_id),
           request.path,
@@ -1500,7 +1532,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         if (!sameSpace(space, active.current) || leaving.current) return;
         const latest = currentDraft.current!;
         const draftUnchanged = latest.submitId === session.submitId;
-        setComposerExpanded(false);
+        // Fold the phone sheet only when it still holds what was just sent and
+        // the user is where they sent it from; a newer draft or another view
+        // keeps the sheet (and its keyboard) as the user left it.
+        if (!job && draftUnchanged && originalView === viewVersion.current)
+          setComposerExpanded(false);
         const draftRestored = !job && draftUnchanged && recoverDraft(active.current!);
         if (!job && draftUnchanged) {
           if (!draftRestored) updateDraft(submittedDraft(latest));

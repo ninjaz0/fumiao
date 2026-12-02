@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { ApiError } from "../workspace-api";
 import { api } from "./api";
 import { SkillEditorCard } from "./SkillEditorCard";
+import type { Member } from "./state";
 
 type ApiToken = {
   id: string;
@@ -49,14 +58,75 @@ const codeBlockStyle = {
   borderRadius: 8,
   background: "rgba(128,128,128,0.12)",
   margin: "6px 0",
+  // One tap selects the whole value, for copying by hand.
+  userSelect: "all" as const,
+  WebkitUserSelect: "all" as const,
 };
+
+/**
+ * A value with its copy button. Success is reported only once the clipboard
+ * has taken the text. Plain-HTTP pages have no clipboard API and a browser may
+ * refuse the write, so the value is then selected for copying by hand.
+ */
+function CopyableCode({
+  text,
+  label,
+  copied,
+  notify,
+}: {
+  text: string;
+  label: string;
+  copied: string;
+  notify: (msg: string) => void;
+}) {
+  const code = useRef<HTMLPreElement>(null);
+  const [manual, setManual] = useState(false);
+  const copy = async () => {
+    setManual(false);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+      notify(copied);
+    } catch {
+      const selection = getSelection();
+      if (code.current && selection) {
+        const range = document.createRange();
+        range.selectNodeContents(code.current);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      setManual(true);
+    }
+  };
+  return (
+    <>
+      <pre ref={code} style={codeBlockStyle}>
+        {text}
+      </pre>
+      <button type="button" className="secondary" onClick={() => void copy()}>
+        {label}
+      </button>
+      {manual && (
+        <p
+          className="console-description"
+          role="status"
+          style={{ marginTop: 6, fontSize: 12, overflowWrap: "anywhere" }}
+        >
+          浏览器未允许自动复制，已选中上方内容，请按 Ctrl+C（Mac 为 ⌘C）或长按手动复制。
+        </p>
+      )}
+    </>
+  );
+}
 
 export function SettingsApiTokens({
   workspace,
+  viewer,
   canEditPolicy,
   notify,
 }: {
   workspace: number;
+  viewer: Pick<Member, "name" | "role">;
   canEditPolicy: boolean;
   notify: (msg: string) => void;
 }) {
@@ -74,11 +144,24 @@ export function SettingsApiTokens({
     "mcp:use",
   ]);
   const [rpm, setRpm] = useState(120);
-  const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+  const [createdSecret, setCreatedSecret] = useState<{ id: string; token: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The token whose revocation is being confirmed in its own row.
+  const [revoking, setRevoking] = useState<{
+    id: string;
+    pending: boolean;
+    error: string;
+  } | null>(null);
+  const revokeIds = useId();
+  const rows = useRef(new Map<string, HTMLDivElement>());
+  const revokeButtons = useRef(new Map<string, HTMLButtonElement>());
+  const refocus = useRef<{ id: string; on: "row" | "button" } | null>(null);
+  const mounted = useRef(false);
+  const loadRevision = useRef(0);
 
   const load = useCallback(async () => {
+    const version = ++loadRevision.current;
     setError("");
     try {
       const [tRes, pRes] = (await Promise.all([
@@ -88,19 +171,29 @@ export function SettingsApiTokens({
         { tokens?: ApiToken[]; available_scopes?: string[] },
         { execution_policy?: AgentPolicy; has_active_cap_budget?: boolean },
       ];
-      setTokens(tRes.tokens || []);
+      if (loadRevision.current !== version) return;
+      const list = tRes.tokens || [];
+      setTokens(list);
+      setCreatedSecret((secret) =>
+        secret && list.some((t) => t.id === secret.id && t.revoked_at) ? null : secret,
+      );
       if (Array.isArray(tRes.available_scopes)) {
         setAvailableScopes(tRes.available_scopes);
       }
       if (pRes.execution_policy) setPolicy(pRes.execution_policy);
       setHasActiveCapBudget(Boolean(pRes.has_active_cap_budget));
     } catch (e) {
-      setError((e as Error).message);
+      if (loadRevision.current === version) setError((e as Error).message);
     }
   }, [workspace]);
 
   useEffect(() => {
+    mounted.current = true;
     void load();
+    return () => {
+      mounted.current = false;
+      ++loadRevision.current;
+    };
   }, [load]);
 
   const toggleScope = (scope: string) => {
@@ -117,8 +210,9 @@ export function SettingsApiTokens({
         name: name.trim(),
         scopes: selectedScopes,
         rate_limit_rpm: rpm,
-      })) as { token: string };
-      setCreatedSecret(res.token);
+      })) as { id: string; token: string };
+      if (!mounted.current) return;
+      setCreatedSecret({ id: res.id, token: res.token });
       notify("已签发工作区 Scoped API Token（请立即复制保存）");
       await load();
     } catch (e) {
@@ -128,18 +222,53 @@ export function SettingsApiTokens({
     }
   };
 
+  // Closing the confirmation hands focus back to its 吊销 button; a finished
+  // revocation moves it to the row, which now reads 已吊销.
+  useLayoutEffect(() => {
+    const target = refocus.current;
+    if (!target) return;
+    refocus.current = null;
+    (target.on === "row"
+      ? rows.current.get(target.id)
+      : revokeButtons.current.get(target.id)
+    )?.focus();
+  }, [revoking, tokens]);
+
+  const cancelRevoke = () => {
+    if (!revoking || revoking.pending) return;
+    refocus.current = { id: revoking.id, on: "button" };
+    setRevoking(null);
+  };
+
+  // Revoking twice is harmless (the server keeps the first time), so a failed
+  // attempt can simply be retried from the same row.
   const revokeToken = async (id: string) => {
-    setBusy(true);
-    setError("");
+    if (revoking?.pending) return;
+    setRevoking({ id, pending: true, error: "" });
     try {
       await api(String(workspace), `/api/tokens/${id}`, undefined, "DELETE");
-      notify("已吊销该 API Token");
-      await load();
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
+      setRevoking({
+        id,
+        pending: false,
+        error:
+          e instanceof ApiError
+            ? `未能吊销：${e.message}`
+            : "网络异常，未能确认吊销结果，请重试",
+      });
+      return;
     }
+    if (!mounted.current) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (rows.current.get(id)?.contains(document.activeElement))
+      refocus.current = { id, on: "row" };
+    setCreatedSecret((secret) => secret?.id === id ? null : secret);
+    setTokens((list) =>
+      list.map((t) => (t.id === id ? { ...t, revoked_at: t.revoked_at ?? now } : t)),
+    );
+    setRevoking(null);
+    notify("已吊销该 API 令牌");
+    await load();
   };
 
   const savePolicy = async (next: AgentPolicy) => {
@@ -152,6 +281,7 @@ export function SettingsApiTokens({
         { execution_policy: next },
         "PUT",
       )) as { execution_policy: AgentPolicy };
+      if (!mounted.current) return;
       setPolicy(res.execution_policy);
       notify("已更新工作区 Agent 安全执行策略");
     } catch (e) {
@@ -170,7 +300,7 @@ export function SettingsApiTokens({
           type: "http",
           url: `${origin}/api/mcp`,
           headers: {
-            Authorization: `Bearer ${createdSecret || "<YOUR_FMK_TOKEN>"}`,
+            Authorization: `Bearer ${createdSecret?.token || "<YOUR_FMK_TOKEN>"}`,
           },
         },
       },
@@ -307,34 +437,26 @@ export function SettingsApiTokens({
             }}
           >
             <strong>新 Token（仅显示一次，请妥善保管）：</strong>
-            <pre style={codeBlockStyle}>{createdSecret}</pre>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                void navigator.clipboard.writeText(createdSecret);
-                notify("已复制 Token");
-              }}
-            >
-              复制 Token
-            </button>
+            <CopyableCode
+              key={createdSecret.id}
+              text={createdSecret.token}
+              label="复制 Token"
+              copied="已复制 Token"
+              notify={notify}
+            />
           </div>
         )}
       </div>
 
       <div className="ledger-card" style={cardStyle}>
         <h3>MCP Server 连接配置（Claude Code / Cursor）</h3>
-        <pre style={codeBlockStyle}>{mcpSnippet}</pre>
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => {
-            void navigator.clipboard.writeText(mcpSnippet);
-            notify("已复制 MCP 配置 JSON");
-          }}
-        >
-          一键复制 MCP JSON
-        </button>
+        <CopyableCode
+          key={mcpSnippet}
+          text={mcpSnippet}
+          label="一键复制 MCP JSON"
+          copied="已复制 MCP 配置 JSON"
+          notify={notify}
+        />
       </div>
 
       <div className="ledger-card" style={cardStyle}>
@@ -346,6 +468,11 @@ export function SettingsApiTokens({
             {tokens.map((t) => (
               <div
                 key={t.id}
+                ref={(row) => {
+                  if (row) rows.current.set(t.id, row);
+                  else rows.current.delete(t.id);
+                }}
+                tabIndex={-1}
                 style={{
                   display: "flex",
                   flexWrap: "wrap",
@@ -376,16 +503,91 @@ export function SettingsApiTokens({
                     {t.revoked_at ? " · 已吊销" : ""}
                   </div>
                 </div>
-                {!t.revoked_at && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    style={{ flexShrink: 0 }}
-                    onClick={() => void revokeToken(t.id)}
+                {revoking?.id === t.id ? (
+                  <div
+                    role="group"
+                    aria-labelledby={`${revokeIds}-${t.id}-title`}
+                    aria-describedby={`${revokeIds}-${t.id}-impact`}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      cancelRevoke();
+                    }}
+                    style={{
+                      flex: "1 1 100%",
+                      display: "grid",
+                      gap: 6,
+                      minWidth: 0,
+                      padding: 10,
+                      borderRadius: 8,
+                      border: "1px solid var(--danger)",
+                      boxSizing: "border-box",
+                      overflowWrap: "anywhere",
+                    }}
                   >
-                    吊销
-                  </button>
+                    <strong id={`${revokeIds}-${t.id}-title`} style={{ fontSize: 13 }}>
+                      吊销「{t.name}」（<code>{t.prefix}…</code>）？
+                    </strong>
+                    <p
+                      id={`${revokeIds}-${t.id}-impact`}
+                      className="console-description"
+                      style={{ margin: 0, fontSize: 12 }}
+                    >
+                      使用这个令牌的外部工具（如 Claude Code、Cursor、自动化流水线）会立即失去访问权限。吊销后无法恢复，需要继续接入时请重新生成令牌并更新配置。
+                      {t.last_used_at
+                        ? `最近使用于 ${new Date(t.last_used_at * 1000).toLocaleString()}。`
+                        : "这个令牌尚未被使用过。"}
+                    </p>
+                    {revoking.error && (
+                      <p role="alert" className="error" style={{ margin: 0, fontSize: 12 }}>
+                        {revoking.error}
+                      </p>
+                    )}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      {/* A destructive choice starts on 取消, so Enter alone cannot revoke. */}
+                      <button
+                        type="button"
+                        className="secondary"
+                        autoFocus
+                        aria-disabled={revoking.pending || undefined}
+                        onClick={cancelRevoke}
+                      >
+                        取消
+                      </button>
+                      {/* Stays enabled while busy so keyboard focus is not dropped. */}
+                      <button
+                        type="button"
+                        className="secondary danger"
+                        aria-disabled={revoking.pending || undefined}
+                        style={{ cursor: revoking.pending ? "progress" : undefined }}
+                        onClick={() => void revokeToken(t.id)}
+                      >
+                        {revoking.pending
+                          ? "正在吊销…"
+                          : revoking.error
+                            ? "重试吊销"
+                            : "确认吊销"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  !t.revoked_at && (viewer.role === "admin" || t.creator === viewer.name) && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-label={`吊销 ${t.name}（${t.prefix}…）`}
+                      disabled={busy || revoking?.pending}
+                      ref={(button) => {
+                        if (button) revokeButtons.current.set(t.id, button);
+                        else revokeButtons.current.delete(t.id);
+                      }}
+                      style={{ flexShrink: 0 }}
+                      onClick={() => setRevoking({ id: t.id, pending: false, error: "" })}
+                    >
+                      吊销
+                    </button>
+                  )
                 )}
               </div>
             ))}

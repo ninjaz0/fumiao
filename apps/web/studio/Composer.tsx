@@ -26,6 +26,7 @@ import { label as modelLabel } from "../canvas-editor/flowPicker";
 import {
   estimateBody,
   activeReferences,
+  changeCreation,
   composerFeedback,
   creationOptions,
   flowSpec,
@@ -165,7 +166,7 @@ export function Composer({
   submitting: boolean;
   uploading: boolean;
   change: (prompt: string) => void;
-  update: (session: DraftSession) => void;
+  update: (session: DraftSession, options?: { keepSubmitId: boolean }) => void;
   submit: () => void;
   upload: (files: FileList, frame?: FrameSlot) => void;
   menu: ComposerMenu | null;
@@ -220,18 +221,29 @@ export function Composer({
   const hasAvailableModel = Object.keys(modelsForKind(state, draft.kind)).some(
     (id) => modelAvailable(state, id),
   );
-  const hasAnyAvailableModel = creationOptions.some(([kind]) =>
-    Object.keys(modelsForKind(state, kind)).some((id) => modelAvailable(state, id)),
-  );
+  // No model of this creation type: the toolbar says so once, with the one
+  // thing this user can do about it here, so the status line and the phone
+  // bar's notice stay quiet instead of repeating it.
+  const noModelHere = Boolean(state.studio_plugins) && !hasAvailableModel;
+  const usableKind = noModelHere
+    ? creationOptions.find(
+        ([kind]) =>
+          kind !== draft.kind &&
+          Object.keys(modelsForKind(state, kind)).some((id) =>
+            modelAvailable(state, id),
+          ),
+      )
+    : undefined;
   const { status, submitReason } = composerFeedback(state, session, {
     uploading,
     submitting,
     offered,
     quoteError: estimate?.quoteError,
   });
-  const statusMessage = status || (unavailable && hasAnyAvailableModel && !hasAvailableModel
-    ? "当前类型暂无可用模型，可切换创作类型"
-    : "");
+  const statusMessage =
+    noModelHere && !uploading && !submitting ? "" : status;
+  const showCredit = !!model && !unavailable &&
+    (price.amount !== undefined || statusMessage === price.label);
   const notice = dockNotice({
     status: statusMessage,
     busy: uploading || submitting,
@@ -694,11 +706,32 @@ export function Composer({
             <span>{creation}</span>
             <Chevron />
           </button>
-          {state.studio_plugins && !hasAvailableModel && (
-            state.me.role === "admin"
-              ? <button className="parameter-button" onClick={managePlugins}>前往配置生成模型</button>
-              : <span>请联系管理员开通模型</span>
-          )}
+          {noModelHere &&
+            (state.me.role === "admin" ? (
+              <button
+                className="parameter-button"
+                title={`${creation}暂无可用模型`}
+                onClick={managePlugins}
+              >
+                前往配置生成模型
+              </button>
+            ) : usableKind ? (
+              <button
+                className="parameter-button"
+                data-act="switch-creation"
+                title={`${creation}暂无可用模型`}
+                disabled={uploading}
+                onClick={() => {
+                  const next = changeCreation(state, session, usableKind[0]);
+                  if (next !== session) update(next, { keepSubmitId: true });
+                }}
+              >
+                <Icon name={usableKind[2]} />
+                <span>{`改用${usableKind[1]}`}</span>
+              </button>
+            ) : (
+              <span>请联系管理员开通模型</span>
+            ))}
           <button
             className={`model-name parameter-button${available ? "" : " model-unavailable"}`}
             data-menu="image-model"
@@ -803,7 +836,8 @@ export function Composer({
           <span className="submit-controls">
             <span
               className="composer-credit fm-number"
-              hidden={unavailable}
+              hidden={!showCredit}
+              aria-live="polite"
               aria-label={model ? price.label : ""}
               title={
                 model
@@ -876,7 +910,9 @@ export function Composer({
         {notice}
       </button>
       <div className="composer-status" aria-live="polite">
-        {statusMessage && <span className="fm-state-change" key={statusMessage}>{statusMessage}</span>}
+        {statusMessage && !(showCredit && statusMessage === price.label) && (
+          <span className="fm-state-change" key={statusMessage}>{statusMessage}</span>
+        )}
       </div>
       {available && price.amount !== undefined && !price.allowed && (
         <button className="quiet-button" onClick={onRecharge}>去充值</button>

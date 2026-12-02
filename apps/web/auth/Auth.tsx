@@ -72,17 +72,19 @@ function Appearance() {
 }
 async function request(
   path: string,
-  body?: Record<string, string>,
-  workspace?: string | null,
+  body: Record<string, string>,
+  workspace: string | null,
+  signal: AbortSignal,
 ) {
   const response = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
+    method: "POST",
     credentials: "same-origin",
+    signal,
     headers: {
-      ...(body ? { "Content-Type": "application/json" } : {}),
+      "Content-Type": "application/json",
       ...(workspace ? { "X-Workspace-Id": workspace } : {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: JSON.stringify(body),
   });
   const data: { detail?: unknown } = await response.json().catch(() => ({}));
   if (!response.ok)
@@ -107,7 +109,7 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
   const [note, setNote] = useState("");
   const revision = useRef(0);
   const lastHash = useRef<string | null>(null);
-  const busyRevision = useRef<number | null>(null);
+  const pending = useRef<AbortController | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const focusNext = useRef(false);
   const registering = locationState.mode === "register";
@@ -126,7 +128,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
       setLocationState({ mode, retired, revision: ++revision.current });
       setUsernameError(false);
       setNote(retired ? "邀请链接已停用，请向管理员获取邀请码后注册。" : "");
-      busyRevision.current = null;
+      pending.current?.abort();
+      pending.current = null;
       setBusy(false);
       setReady(true);
     };
@@ -134,6 +137,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
     window.addEventListener("hashchange", read);
     window.addEventListener("popstate", read);
     return () => {
+      pending.current?.abort();
+      pending.current = null;
       window.removeEventListener("hashchange", read);
       window.removeEventListener("popstate", read);
     };
@@ -153,7 +158,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
     focusNext.current = true;
     setLocationState({ mode, retired: false, revision: ++revision.current });
     setUsernameError(false);
-    busyRevision.current = null;
+    pending.current?.abort();
+    pending.current = null;
     setBusy(false);
     setNote("");
   };
@@ -161,9 +167,9 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
     setUsernameError(event.currentTarget.validity.patternMismatch);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const version = revision.current;
-    if (busyRevision.current === version) return;
-    busyRevision.current = version;
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setBusy(true);
     setNote("");
     const fields = new FormData(event.currentTarget);
@@ -182,14 +188,16 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
             : {}),
         },
         search.get("workspace"),
+        controller.signal,
       );
+      if (controller.signal.aborted) return;
       location.replace(studioLoginDestination(search));
       redirecting = true;
     } catch (error) {
-      if (revision.current === version) setNote((error as Error).message);
+      if (!controller.signal.aborted) setNote((error as Error).message);
     } finally {
-      if (!redirecting && busyRevision.current === version) {
-        busyRevision.current = null;
+      if (!redirecting && pending.current === controller) {
+        pending.current = null;
         setBusy(false);
       }
     }

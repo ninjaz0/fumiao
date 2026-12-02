@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   createReferenceToken,
   paintPrompt,
@@ -16,9 +18,11 @@ import {
   chooseModel,
   composerFeedback,
   generationRequest,
+  ensureModel,
   estimateBody,
   H3,
   hasDraftPacks,
+  hasDraftToRestore,
   imageToVideoDraft,
   isH3,
   loadJob,
@@ -27,7 +31,9 @@ import {
   packReferences,
   pruneDraftPacks,
   pruneDraftAssets,
+  quote,
   readDraft,
+  readDraftBackup,
   referenceType,
   removeDraftPack,
   referenceIssue,
@@ -35,6 +41,7 @@ import {
   submittedDraft,
   syncDraftReferences,
   writeDraft,
+  writeDraftBackup,
   type DraftSession,
   type Job,
   type StudioState,
@@ -1921,4 +1928,311 @@ test("从语音和视频恢复挂起的原生图片时保留原格式、模型�
   assert.equal(latest.draft.prompt, job.prompt);
   assert.equal(latest.parent, job.id);
   assert.equal(latest.submitId, historical.submitId);
+});
+
+// A published model-access video route next to the listed, unpriced GPU model.
+const remoteVideo = "seedance-pro";
+function remoteForm(min = 0): StudioState["model_forms"][string] {
+  return {
+    canvas: true,
+    parameterObject: true,
+    fields: { seconds: { type: "integer", default: 5, enum: [5, 10] } },
+    required: ["seconds"],
+    tiers: [],
+    references: { min, max: min ? 1 : 0 },
+  };
+}
+function remoteState(overrides: Partial<StudioState> = {}): StudioState {
+  const base = makeState();
+  return makeState({
+    video_models: { [H3]: H3, [remoteVideo]: "Seedance Pro" },
+    model_policy: {
+      revision: 1,
+      enabled: { ...base.model_policy.enabled, [remoteVideo]: true },
+    },
+    model_forms: {
+      ...base.model_forms,
+      [H3]: {
+        ...base.model_forms[H3],
+        tiers: [
+          { tier: "480|5", when: { quality: [480], seconds: [5] } },
+          { tier: "768|10", when: { quality: [768], seconds: [10] } },
+        ],
+      },
+      [remoteVideo]: remoteForm(),
+    },
+    model_catalog: {
+      ...base.model_catalog,
+      // Published routes carry no provider in their catalog descriptor.
+      [remoteVideo]: { label: "Seedance Pro" } as StudioState["model_catalog"][string],
+    },
+    pricing: {
+      revision: 3,
+      items: [
+        { key: `${H3}|480|5`, model: H3, kind: "video", label: "480P 5s", amount: null },
+        { key: `${H3}|768|10`, model: H3, kind: "video", label: "768P 10s", amount: null },
+      ],
+      published: [{ model: remoteVideo, price: { kind: "video", unit: "4" } }],
+    },
+    ...overrides,
+  });
+}
+const offer = {
+  price_revision: 3,
+  route_revision: "00000000-0000-4000-8000-000000000001",
+  price_revision_id: "00000000-0000-4000-8000-000000000002",
+  max_charge: "20",
+};
+
+test("首次打开在默认模型未定价时选中可下单的同类型模型，报价仍等网关估价", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = remoteState();
+  // The listed GPU model stays selectable but has no price for its spec.
+  const listed = normalizeParams(state, chooseModel(readDraft(makeState()).draft, H3));
+  assert.equal(
+    composerFeedback(state, { ...readDraft(state), draft: listed }).priceReason,
+    "当前规格尚未定价",
+  );
+
+  const opened = readDraft(state);
+  assert.equal(opened.draft.kind, "video");
+  assert.equal(opened.draft.videoModel, remoteVideo);
+  assert.deepEqual(opened.draft.params, { seconds: 5 });
+  assert.deepEqual(opened.refs, []);
+  assert.equal(opened.parent, null);
+  // No amount is invented: the composer waits for /api/estimate.
+  assert.equal(quote(state, opened.draft).amount, undefined);
+  assert.equal(quote(state, opened.draft).label, "正在估价");
+  assert.equal(composerFeedback(state, opened).priceReason, "正在估价");
+  assert.deepEqual(composerFeedback(state, opened, { offered: offer }), {
+    status: "",
+    submitReason: "请输入提示词",
+    priceReason: "",
+  });
+  // Opening a session reads no network and writes nothing.
+  assert.equal(sessionStorage.length, 0);
+  // Polling re-normalizes the same draft and leaves it untouched.
+  assert.equal(ensureModel(state, opened.draft), opened.draft);
+});
+
+test("首次打开优先可直接输入文字的视频模型，其他类型的价格不会改变创作意图", (t) => {
+  t.after(installFakeEnv().restore);
+  const base = remoteState();
+  const pricedH3 = {
+    ...base.pricing,
+    items: base.pricing.items.map((item) =>
+      item.key === `${H3}|480|5` ? { ...item, amount: 5 } : item,
+    ),
+  };
+  // A priced default keeps the default model.
+  assert.equal(readDraft(remoteState({ pricing: pricedH3 })).draft.videoModel, H3);
+  // Nothing priced: the default stays and the composer keeps saying why.
+  const unpriced = remoteState({ pricing: { ...base.pricing, published: [] } });
+  const fallback = readDraft(unpriced);
+  assert.equal(fallback.draft.videoModel, H3);
+  assert.equal(composerFeedback(unpriced, fallback).priceReason, "当前规格尚未定价");
+  // Disabled or hidden priced models are never chosen.
+  assert.equal(
+    readDraft(remoteState({
+      model_policy: { revision: 2, enabled: { ...base.model_policy.enabled, [remoteVideo]: false } },
+    })).draft.videoModel,
+    H3,
+  );
+  assert.equal(
+    readDraft(remoteState({
+      model_catalog: { ...base.model_catalog, [remoteVideo]: { ...base.model_catalog[remoteVideo], hidden: true } },
+    })).draft.videoModel,
+    H3,
+  );
+
+  // A model that needs a first frame only wins when nothing else is priced.
+  const firstFrame = "first-frame-video";
+  const withFirstFrame = (published: string[]) =>
+    remoteState({
+      video_models: { [H3]: H3, [firstFrame]: "图生视频", [remoteVideo]: "Seedance Pro" },
+      model_policy: {
+        revision: 1,
+        enabled: { ...base.model_policy.enabled, [firstFrame]: true, [remoteVideo]: true },
+      },
+      model_forms: { ...base.model_forms, [firstFrame]: remoteForm(1) },
+      model_catalog: {
+        ...base.model_catalog,
+        [firstFrame]: { label: "图生视频" } as StudioState["model_catalog"][string],
+      },
+      pricing: {
+        ...base.pricing,
+        published: published.map((model) => ({ model, price: { kind: "video" as const, unit: "4" } })),
+      },
+    });
+  const bothVideoModes = withFirstFrame([firstFrame, remoteVideo]);
+  assert.equal(readDraft(bothVideoModes).draft.videoModel, remoteVideo);
+  // Removing the built-in default still gives a fresh text prompt a usable model.
+  assert.equal(readDraft({
+    ...bothVideoModes,
+    video_models: { [firstFrame]: "图生视频", [remoteVideo]: "Seedance Pro" },
+  }).draft.videoModel, remoteVideo);
+  const onlyFirstFrame = withFirstFrame([firstFrame]);
+  const needsFrame = readDraft(onlyFirstFrame);
+  assert.equal(needsFrame.draft.videoModel, firstFrame);
+  assert.equal(referenceIssue(onlyFirstFrame, needsFrame), "这个模型需要 1–1 张参考图片");
+
+  // A priced image does not turn a video prompt into an image request.
+  const pricedImage = {
+    ...base.pricing,
+    published: [],
+    items: [
+      ...base.pricing.items,
+      { key: "gpt-image-2.6-sunburst|1K", model: "gpt-image-2.6-sunburst", kind: "image" as const, label: "1K", amount: 3 },
+    ],
+  };
+  const imageForms = {
+    ...base.model_forms,
+    "gpt-image-2.6-sunburst": {
+      ...base.model_forms["gpt-image-2.6-sunburst"],
+      tiers: [{ tier: "1K", when: { resolution: ["1K"] } }],
+    },
+  };
+  const imageState = remoteState({ pricing: pricedImage, model_forms: imageForms });
+  const video = readDraft(imageState);
+  assert.equal(video.draft.kind, "video");
+  assert.equal(video.draft.videoModel, H3);
+  const image = changeCreation(imageState, video, "image");
+  assert.equal(image.draft.kind, "image");
+  assert.equal(image.draft.model, "gpt-image-2.6-sunburst");
+  assert.equal(image.draft.videoModel, H3);
+  assert.equal(
+    readDraft(remoteState({
+      pricing: { ...pricedImage, published: base.pricing.published },
+      model_forms: imageForms,
+    })).draft.videoModel,
+    remoteVideo,
+  );
+});
+
+test("替换草稿保留暂存的其他类型、未发送的参数和参考，并能恢复到原输入", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = makeState();
+  const fresh = readDraft(state);
+  assert.equal(hasDraftToRestore(state, fresh), false);
+  const configured = { ...fresh, draft: { ...fresh.draft, seed: "23", seconds: "10" } };
+  assert.equal(hasDraftToRestore(state, configured), true);
+  assert.equal(hasDraftToRestore(state, { ...fresh, draft: { ...fresh.draft, ratio: "9:16" } }), true);
+  const original = { ...configured, draft: { ...configured.draft, prompt: "海上的第一缕阳光" }, refs: ["img1"] };
+  const speech = changeCreation(state, original, "audio");
+  assert.equal(speech.draft.prompt, "");
+  assert.deepEqual(speech.refs, []);
+  assert.equal(hasDraftToRestore(state, speech), true);
+  writeDraftBackup(state, speech);
+  const restored = readDraftBackup(state)!;
+  assert.equal(restored.draft.kind, "audio");
+  const video = changeCreation(state, restored, "video");
+  assert.equal(video.draft.prompt, original.draft.prompt);
+  assert.equal(video.draft.seed, original.draft.seed);
+  assert.deepEqual(video.refs, original.refs);
+});
+
+test("已保存、旧版和历史任务草稿保留原模型、参数和参考，轮询不改写", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = remoteState();
+  const h3 = (prompt: string) => {
+    const session = readDraft(makeState());
+    return {
+      ...session,
+      refs: prompt ? ["img1"] : [],
+      draft: {
+        ...normalizeParams(state, chooseModel(session.draft, H3)),
+        prompt,
+        quality: "768",
+        seconds: "10",
+      },
+    };
+  };
+  // Hand-picked model with content, and an empty draft left after a submit.
+  for (const prompt of ["保留手选模型", ""]) {
+    writeDraft(state, h3(prompt));
+    const restored = readDraft(state);
+    assert.equal(restored.draft.videoModel, H3, prompt);
+    assert.equal(restored.draft.prompt, prompt);
+    assert.equal(restored.draft.quality, "768");
+    assert.equal(restored.draft.seconds, "10");
+    assert.deepEqual(restored.refs, prompt ? ["img1"] : []);
+    // The polling refresh normalizes through ensureModel and keeps it as is.
+    assert.equal(ensureModel(state, restored.draft), restored.draft);
+  }
+  // A draft written by the pre-workspace client under the legacy key.
+  sessionStorage.clear();
+  sessionStorage.setItem(
+    "fm-draft-1",
+    JSON.stringify({ draft: { kind: "video", videoModel: H3, prompt: "" }, refs: [], submitId: "legacy" }),
+  );
+  const legacy = readDraft(state);
+  assert.equal(legacy.draft.videoModel, H3);
+  assert.equal(legacy.submitId, "legacy");
+  // Re-editing an existing task keeps its model, parameters and references.
+  const job = state.jobs[0];
+  const edited = loadJob(state, readDraft(state), { ...job, quality: 768, seconds: 10 });
+  assert.equal(edited.draft.videoModel, H3);
+  assert.equal(edited.draft.quality, "768");
+  assert.equal(edited.draft.seconds, "10");
+  assert.deepEqual(edited.refs, job.refs);
+  assert.equal(edited.parent, job.id);
+});
+
+test("排队文案只对 GPU 模型写 GPU，内置远程模型写出对应模型", async () => {
+  // History.tsx uses JSX; tsc for tests does not compile it, tsx does.
+  const historyModule = "../../apps/web/studio/History.tsx";
+  const { History, Queue, timing } = (await import(historyModule)) as {
+    timing: (job: Job, delta: number, state?: StudioState) => string;
+    History: (props: Record<string, unknown>) => ReturnType<typeof createElement>;
+    Queue: (props: Record<string, unknown>) => ReturnType<typeof createElement>;
+  };
+  const state = remoteState({ gpu_models: { [H3]: { label: H3, min_vram_gib: 96 } } });
+  const queued = (model: string, kind: Job["kind"] = "video", id = 30): Job => ({
+    ...state.jobs[0],
+    id,
+    kind,
+    model,
+    status: "queued",
+    refs: [],
+    ahead: 0,
+    eta: { reason: "unknown" },
+  });
+  const remote = queued(remoteVideo);
+  assert.equal(timing(remote, 0, state), "等待 Seedance Pro 接单");
+  assert.equal(timing(queued(H3), 0, state), "等待 GPU 接单");
+  // A published route that took over a GPU-listed catalog id no longer waits for a GPU.
+  const adopted = {
+    ...state,
+    pricing: {
+      ...state.pricing,
+      published: [...state.pricing.published!, { model: H3, price: { kind: "video" as const, unit: "2" } }],
+    },
+  };
+  assert.equal(timing(queued(H3), 0, adopted), "等待 MiniMax H3 接单");
+  // Without the studio state the provider is unknown, so the wording stays generic.
+  assert.equal(timing(remote, 0), "等待开始");
+  assert.equal(timing(queued(H3), 0), "等待开始");
+  assert.equal(timing(queued("unknown-model"), 0, state), "等待开始");
+  assert.equal(timing(queued("gpt-image-2.6-sunburst", "image"), 0, state), "等待图片生成");
+  // Queue positions, GPU plan reasons and running jobs keep their wording.
+  assert.equal(timing({ ...remote, ahead: 2 }, 0, state), "前方 2 个任务");
+  assert.equal(timing({ ...queued(H3), eta: { reason: "waiting_gpu" } }, 0, state), "等待 GPU 上线");
+  assert.equal(timing({ ...remote, status: "running", eta: {} }, 0, state), "正在生成");
+
+  const previous = (globalThis as Record<string, unknown>).React;
+  (globalThis as Record<string, unknown>).React = React;
+  try {
+    const listed = { ...state, jobs: [remote, queued(H3, "video", 31)] };
+    const actions = { favorite() {}, detail() {}, edit() {} };
+    const cards = renderToStaticMarkup(createElement(History, { state: listed, delta: 0, ...actions }));
+    const queue = renderToStaticMarkup(
+      createElement(Queue, { state: listed, delta: 0, detail() {}, cancel() {}, cancelling: new Set() }),
+    );
+    for (const markup of [cards, queue]) {
+      assert.match(markup, /等待 Seedance Pro 接单/);
+      assert.equal(markup.match(/等待 GPU 接单/g)?.length, 1);
+    }
+  } finally {
+    (globalThis as Record<string, unknown>).React = previous;
+  }
 });

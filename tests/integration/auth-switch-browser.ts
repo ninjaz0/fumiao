@@ -65,6 +65,34 @@ after(async () => {
   }
 });
 
+test("a late login response preserves an in-progress registration", async () => {
+  const page = await browser!.newPage({ baseURL });
+  let sendResponse!: () => void;
+  const responseGate = new Promise<void>((resolve) => { sendResponse = resolve; });
+  try {
+    await page.route("**/api/login", async (route) => {
+      await responseGate;
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.goto("/studio");
+    await page.getByLabel("用户名").fill("mode-change");
+    await page.locator('[name="pw"]').fill("local-test-password");
+    const submitted = page.waitForRequest("**/api/login");
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await submitted;
+    await page.locator("#auth-switch").click();
+    const nickname = page.getByLabel("昵称");
+    await nickname.fill("正在填写的昵称");
+    sendResponse();
+    await page.waitForLoadState("networkidle");
+    await expect(page).toHaveURL(/#register$/);
+    await expect(nickname).toHaveValue("正在填写的昵称");
+  } finally {
+    sendResponse();
+    await page.close();
+  }
+});
+
 for (const width of [320, 390, 1280]) {
   for (const registering of [false, true]) {
     const path = registering ? "/studio#register" : "/studio";
