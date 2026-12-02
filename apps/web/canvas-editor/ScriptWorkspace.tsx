@@ -11,6 +11,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { DirectVideo } from "../app/media-playback";
 import { useModalFocus } from "../app/dialog-motion";
+import { scrollMotion } from "../app/motion";
 import {
   Bold,
   ChevronDown,
@@ -1751,24 +1752,37 @@ export const ScriptWorkspace = forwardRef<
     );
   }, [canvasDoc.nodes, filterLower]);
 
-  // Resize left sidebar
+  // Resize left sidebar: follow the pointer at most once per frame and always
+  // let go, even when the pointer is cancelled or capture is lost.
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = sidebarWidth;
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
+    let frame = 0;
+    let next = startW;
     const onMove = (ev: PointerEvent) => {
-      setSidebarWidth(
-        Math.max(200, Math.min(420, startW + (ev.clientX - startX))),
-      );
+      next = Math.max(200, Math.min(420, startW + (ev.clientX - startX)));
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          setSidebarWidth(next);
+        });
     };
     const onUp = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      setSidebarWidth(next);
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+      el.removeEventListener("lostpointercapture", onUp);
     };
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+    el.addEventListener("lostpointercapture", onUp);
   };
 
   useEffect(() => {
@@ -2990,7 +3004,7 @@ function MarkdownScriptEditor({
       const domEl = container?.querySelector<HTMLElement>(
         `[data-block-id="${targetBlock.id}"]`,
       );
-      domEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      domEl?.scrollIntoView({ behavior: scrollMotion(), block: "center" });
     });
     const timer = setTimeout(() => {
       setHighlightedBlockId((cur) => (cur === targetBlock.id ? null : cur));

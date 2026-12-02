@@ -6,7 +6,6 @@
 
 .canvas-workspace .canvas-header {
   right: 0;
-  transition: right 0.16s ease;
 }
 
 /* Top-center pill switcher: [ 画布 | 文档 ] */
@@ -31,6 +30,8 @@
 }
 
 .fm-surface-switcher > button {
+  position: relative;
+  z-index: 1;
   min-height: 28px;
   padding: 4px 13px;
   border-radius: 999px;
@@ -39,8 +40,12 @@
   color: var(--cv-muted);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  transition: background 0.14s ease, color 0.14s ease;
+  flex: 1 1 0;
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
 }
 
 .fm-surface-switcher > button:hover:not(.active) {
@@ -48,8 +53,25 @@
   background: var(--cv-hover);
 }
 
-.fm-surface-switcher > button.active {
+/* The selected pill slides between 画布 and 文档 instead of jumping. Both
+   segments share the width equally, so half the track is one segment. */
+.fm-surface-switcher::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 4px);
+  border-radius: 999px;
   background: var(--cv-button);
+  transition: translate var(--motion-layout) var(--motion-ease-move);
+}
+.canvas-workspace[data-surface="document"] .fm-surface-switcher::before {
+  translate: calc(100% + 2px) 0;
+}
+.fm-surface-switcher > button.active,
+.fm-surface-switcher > button.active:hover {
+  background: transparent;
   color: var(--cv-on-button);
 }
 
@@ -127,8 +149,23 @@
   overflow: hidden;
 }
 
+/* The document dissolves in over the canvas and back out, never a hard cut. */
+.fm-doc-workspace {
+  transition:
+    opacity var(--motion-exit) var(--motion-ease),
+    display var(--motion-exit) allow-discrete;
+}
+.fm-doc-workspace:not([hidden]) {
+  transition-duration: var(--motion-enter);
+}
 .fm-doc-workspace[hidden] {
   display: none;
+  opacity: 0;
+}
+@starting-style {
+  .fm-doc-workspace:not([hidden]) {
+    opacity: 0;
+  }
 }
 
 /* Left Workspace File & Node Tree */
@@ -148,7 +185,7 @@
   cursor: col-resize;
   flex: none;
   background: transparent;
-  transition: background 0.12s;
+  transition: background-color var(--motion-feedback) var(--motion-ease);
 }
 
 .fm-doc-resizer:hover {
@@ -837,7 +874,7 @@
   font-size: 11px;
   color: var(--cv-muted);
   opacity: 0;
-  transition: opacity 0.12s;
+  transition: opacity var(--motion-feedback) var(--motion-ease);
 }
 
 .fm-rich-scene-banner:hover .fm-block-edit-hint {
@@ -1813,11 +1850,12 @@
   box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.65);
 }
 
+/* A jump target is ringed, then the ring fades, like a located result in Studio. */
 .fm-rich-jump-highlight {
   outline: 2px solid var(--cv-accent, #3b82f6);
   outline-offset: 3px;
   border-radius: 10px;
-  transition: outline-color 0.25s ease;
+  transition: outline-color var(--motion-layout) var(--motion-ease);
 }
 
 @media (max-width: 1320px) {

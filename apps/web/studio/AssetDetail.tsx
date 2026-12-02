@@ -70,7 +70,13 @@ function parameters(state: StudioState, job: Job) {
       .filter(Boolean)
       .join(" · ");
   if (job.kind === "image")
-    return `${name} · ${job.quality === 2048 ? "2K" : "1K"} · ${job.image_quality && qualityLabels[job.image_quality]}`;
+    return [
+      name,
+      job.quality === 2048 ? "2K" : "1K",
+      job.image_quality ? qualityLabels[job.image_quality] : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   return [name, job.seconds > 0 && `${job.seconds}s`, job.quality > 0 && `${job.quality}P`]
     .filter(Boolean).join(" · ");
 }

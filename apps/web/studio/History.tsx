@@ -314,11 +314,13 @@ export function Queue({
                 </button>
                 <div className="metadata">
                   <span>{job.author}</span>
-                  <span>
-                    {job.width && job.height
-                      ? `${job.width} × ${job.height}`
-                      : "原生"}
-                  </span>
+                  {job.kind !== "audio" && (
+                    <span>
+                      {job.width && job.height
+                        ? `${job.width} × ${job.height}`
+                        : "原生"}
+                    </span>
+                  )}
                   <span>
                     {job.kind === "video" ? job.seconds + "s" : kindLabel(job)}
                   </span>
