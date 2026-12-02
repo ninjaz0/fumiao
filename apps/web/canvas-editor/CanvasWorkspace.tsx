@@ -433,6 +433,7 @@ function Modal({
   onCanvas = false,
   suspended = false,
   locked = false,
+  onDismiss,
 }: {
   title: string;
   children: React.ReactNode;
@@ -442,9 +443,15 @@ function Modal({
   suspended?: boolean;
   /** While a request it started is pending, the dialog stays put. */
   locked?: boolean;
+  /** Runs the moment the user closes it, before the exit fade ends. */
+  onDismiss?: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const dismiss = useDialogExit(ref, onClose);
+  const exit = useDialogExit(ref, onClose);
+  const dismiss = () => {
+    onDismiss?.();
+    exit();
+  };
   useEffect(() => {
     if (suspended) ref.current?.close();
     else if (!ref.current?.open) ref.current?.showModal();
@@ -6179,7 +6186,7 @@ export function CanvasWorkspace({
           <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} preserveRepaintSize save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
       </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
-      {cutout && <Modal key={activeCutout.current?.id} title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
+      {cutout && <Modal key={activeCutout.current?.id} title={cutout.layers?"图层分离":"抠图"} wide onDismiss={()=>activeCutout.current?.controller.abort()} onClose={()=>setCutout(null)}>
         <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {
