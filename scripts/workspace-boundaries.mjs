@@ -30,7 +30,7 @@ export function workspacePolicy(path, manifest, libraries) {
     layers[path] ??
     (path.startsWith("plugins/")
       ? media
-      : path.startsWith("apps/")
+      : (path === "." || path.startsWith("apps/"))
         ? libraries
         : undefined);
   if (!allowed)
@@ -45,7 +45,12 @@ export function workspacePolicy(path, manifest, libraries) {
     "optionalDependencies",
     "peerDependencies",
   ]) {
-    for (const name of Object.keys(manifest[group] ?? {})) {
+    for (const [name, version] of Object.entries(manifest[group] ?? {})) {
+      const expected = name.startsWith(namespace) ? "workspace:*" : "catalog:";
+      if (version !== expected)
+        throw new Error(
+          `${path}/package.json must declare ${name} as ${expected} in ${group}`,
+        );
       if (
         name.startsWith(namespace) &&
         !targets.has(name.slice(namespace.length))

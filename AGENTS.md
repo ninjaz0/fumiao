@@ -27,7 +27,7 @@
 | `apps/api`、`apps/worker` | 以上各层 |
 | `apps/web` | 只共享契约：`plugin-sdk`、`web-compat`、`original-api/asset-limits` |
 
-边界规则见 `scripts/workspace-boundaries.mjs`。清单依赖和源码导入都要通过检查。注册表可延迟加载列明的历史适配器及 GPU 节点协议，恢复既有任务和配对。包内运行时循环由 ESLint 检查，工作区依赖环会导致 pnpm 安装失败。新增第三方依赖时把版本写进 `pnpm-workspace.yaml` 的 `catalog`，在使用它的包里声明 `"catalog:"`。
+边界规则见 `scripts/workspace-boundaries.mjs`。清单依赖和源码导入都要通过检查。注册表可延迟加载列明的历史适配器及 GPU 节点协议，恢复既有任务和配对。包内运行时循环由 ESLint 检查，工作区依赖环会导致 pnpm 安装失败。新增第三方依赖时把版本写进 `pnpm-workspace.yaml` 的 `catalog`，在使用它的包里声明 `"catalog:"`。根清单和各工作区的包清单都通过 lint 核对依赖来源，内部包使用 `"workspace:*"`。
 
 服务栈为 Next.js / React、NestJS、PostgreSQL 18、Redis 8 / BullMQ 和私有存储。Compose 的 `api` 提供 Studio 协议，`worker` 消费队列，`web` 把 `/api`、`/agent`、`/media` 转发给 `api`。
 

@@ -22,6 +22,12 @@ const relative = {
 const libraries = workspaces.filter(({ path }) => !path.startsWith("apps/"))
   .map(({ manifest }) => manifest.name.slice("@fumiao/".length));
 
+workspacePolicy(
+  ".",
+  JSON.parse(readFileSync(join(root, "package.json"), "utf8")),
+  workspaces.map(({ manifest }) => manifest.name.slice("@fumiao/".length)),
+);
+
 export default tseslint.config(
   {
     ignores: [
