@@ -521,6 +521,15 @@
   html #popover.popover[data-sheet].open {
     transition-duration: var(--motion-sheet);
   }
+  /* A sheet's first frame starts low and full size, never from the desktop
+     popover's 0.98 scale and -4px lift. data-sheet can land after .open, so
+     the starting style keys on the phone width alone. */
+  @starting-style {
+    html #popover.popover.open {
+      scale: 1;
+      translate: 0 24px;
+    }
+  }
   #popover.popover[data-sheet] .flow-model-options {
     min-width: 0;
     max-width: none;

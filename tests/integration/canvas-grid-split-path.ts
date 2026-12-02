@@ -118,6 +118,10 @@ export async function verifyCanvasGridSplit(page: Page, read: () => Promise<Proj
     Math.abs(anchor.x - (popup.x + popup.width)),
   );
   assert.ok(sideGap < 32, "the submenu opens alongside the More Tools entry");
+  // The submenu settles in (app/motion.css); measure its rows once it has landed.
+  await grid.evaluate((el) =>
+    Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
   const presetBoxes = [];
   for (const n of [2, 3, 4, 5]) {
     await expect(preset(n)).toBeEnabled();
