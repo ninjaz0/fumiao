@@ -153,14 +153,28 @@ test("静音短片的时长从首帧进入编码器后起算", async (t) => {
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  const bytes = await page.evaluate(
-    () => (window as unknown as { recordShortFilm(): Promise<number[]> }).recordShortFilm(),
+  const bytes = await page.evaluate(() =>
+    (
+      window as unknown as { recordShortFilm(): Promise<number[]> }
+    ).recordShortFilm(),
   );
   const output = join(dir, "clip");
   await writeFile(output, Buffer.from(bytes));
-  const duration = Number(execFileSync("ffprobe", [
-    "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", output,
-  ], { encoding: "utf8" }).trim());
+  const duration = Number(
+    execFileSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+        output,
+      ],
+      { encoding: "utf8" },
+    ).trim(),
+  );
   assert.ok(Math.abs(duration - 1.5) < 0.22, `duration ${duration}`);
 });
 
@@ -177,22 +191,22 @@ test("相邻关键帧的内容位移能被补间，并在原时间点还原关�
       loader: "ts",
       contents: `
     import { prepareFilmMotion } from './apps/web/studio/creative/film-motion';
-    window.measureMotion = async () => {
-      const w=160,h=96,source=document.createElement('canvas');source.width=w*2;source.height=h*2;
+    window.measureMotion = async (side) => {
+      const w=160,h=96,source=document.createElement('canvas');source.width=w*side;source.height=h*side;
       const context=source.getContext('2d');
       const value=(x,y)=>Math.round(128+72*Math.sin(x*.28)+42*Math.sin(.11*x+.15*y));
-      for(let i=0;i<4;i++){
+      for(let i=0;i<side*side;i++){
         const pixels=context.createImageData(w,h);
         for(let y=0;y<h;y++)for(let x=0;x<w;x++){
           const j=(y*w+x)*4;pixels.data.fill(value(x-i*10,y),j,j+3);pixels.data[j+3]=255;
         }
-        context.putImageData(pixels,(i%2)*w,Math.floor(i/2)*h);
+        context.putImageData(pixels,(i%side)*w,Math.floor(i/side)*h);
       }
       const image=new Image();image.src=source.toDataURL();await image.decode();
       const out=document.querySelector('canvas');out.width=w;out.height=h;
-      const draw=prepareFilmMotion(image,w,h);if(!draw)throw Error('WebGL motion pipeline unavailable');
+      const draw=prepareFilmMotion(image,w,h,side);if(!draw)throw Error('WebGL motion pipeline unavailable');
       const ctx=out.getContext('2d',{willReadFrequently:true});const errors=[];
-      for(const p of [0,.5,1,3]){
+      for(const p of [0,.5,1,side*side-1]){
         if(!draw.draw(ctx,p,false))throw Error('Unexpected WebGL context loss');
         const bytes=ctx.getImageData(0,0,w,h).data;let motion=0,dissolve=0,samples=0;
         for(let y=10;y<h-10;y++)for(let x=20;x<w-20;x++){
@@ -208,12 +222,18 @@ test("相邻关键帧的内容位移能被补间，并在原时间点还原关�
     write: false,
   });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  const errors = await page.evaluate(() =>
-    (
-      window as unknown as { measureMotion(): Promise<number[][]> }
-    ).measureMotion(),
-  );
-  for (const i of [0, 2, 3])
-    assert.ok(errors[i][0] < 3, JSON.stringify(errors));
-  assert.ok(errors[1][0] < errors[1][1] * 0.5, JSON.stringify(errors));
+  for (const side of [2, 4]) {
+    const errors = await page.evaluate(
+      (gridSide) =>
+        (
+          window as unknown as {
+            measureMotion(side: number): Promise<number[][]>;
+          }
+        ).measureMotion(gridSide),
+      side,
+    );
+    for (const i of [0, 2, 3])
+      assert.ok(errors[i][0] < 3, JSON.stringify(errors));
+    assert.ok(errors[1][0] < errors[1][1] * 0.5, JSON.stringify(errors));
+  }
 });

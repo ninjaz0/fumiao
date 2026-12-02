@@ -6,6 +6,7 @@ import { renderToolFilm } from "../../studio/creative/film-render";
 export function CreativeFilmExport({
   session,
   grid,
+  gridSide,
   video,
   audio,
   portrait,
@@ -14,6 +15,7 @@ export function CreativeFilmExport({
 }: {
   session: CreativeSession;
   grid?: string | null;
+  gridSide: 2 | 4;
   video?: string | null;
   audio?: string | null;
   portrait?: string | null;
@@ -75,6 +77,7 @@ export function CreativeFilmExport({
         controller.signal,
         setProgress,
         resolution,
+        gridSide,
       );
       controller.signal.throwIfAborted();
       await save(file, controller.signal);
