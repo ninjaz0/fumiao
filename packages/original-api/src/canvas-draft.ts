@@ -1,4 +1,4 @@
-import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits.js";
+import { canvasNodeLimit, canvasEdgeLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
 import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
@@ -152,8 +152,8 @@ export const canvasNodeFields: Fields = {
   y: { kind: "float", min: -100000, max: 100000 },
   width: { kind: "float", min: 160, max: 3200, default: 320 },
   height: { kind: "float", min: 100, max: 3200, default: 240 },
-  text: text(12000, ""),
-  prompt: text(12000, ""),
+  text: text(canvasNodeTextLimit, ""),
+  prompt: text(canvasNodeTextLimit, ""),
   color: literal(
     ["none", "mint", "blue", "purple", "orange", "yellow"],
     "none",

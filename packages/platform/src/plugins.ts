@@ -11,11 +11,10 @@ import {
 } from "./distribution/legacy-releases.js";
 import { packageContributions } from "@fumiao/plugin-sdk/contributions.js";
 import type { PairedAgentProtocol } from "@fumiao/plugin-sdk/paired-agent.js";
-import { validator } from "./schema.js";
-export { validator } from "./schema.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { registerStudioModels } from "./catalog.js";
-import { remotePlugin } from "@fumiao/plugin-remote/index.js";
-import { validOriginalRemoteModels } from "@fumiao/plugin-remote/original.js";
+import { remotePlugin } from "./remote-provider/adapter.js";
+import { validOriginalRemoteModels } from "./remote-provider/original.js";
 import {
   manifestSchema,
   ProviderError,
@@ -29,9 +28,6 @@ import {
   studioPluginProfile,
   hasStudioPackages,
 } from "./studio-plugin-profile.js";
-
-import { OriginalNodes as NodeManagement } from "./node-management.js";
-import { OriginalPairedAgent as Agent } from "./node-agent.js";
 
 // Explicit imports are host-owned compatibility code. Installed files and database
 // fields cannot select a module path. Current packages use the sandbox or a remote.
@@ -71,7 +67,7 @@ const legacyProviders = new Map<string, () => Promise<LegacyReleases>>([
 export class PluginRegistry {
   private builtins = new Map<string, ProviderPlugin>();
   private protocols = new Map<string, PairedAgentProtocol>();
-  async nodeExtension(sql: Sql, pluginId?: string) {
+  async requireNodeExtension(sql: Sql, pluginId?: string): Promise<void> {
     if (await hasStudioPackages(sql)) {
       const row = await one(
         sql,
@@ -81,7 +77,7 @@ export class PluginRegistry {
         [pluginId ?? "gpu"],
       );
       if (row && packageContributions(row).hostCapabilities.includes("nodes"))
-        return { NodeManagement, Agent };
+        return;
       requireValue(
         (await studioPluginProfile(sql)) !== "explicit",
         404,
@@ -89,7 +85,6 @@ export class PluginRegistry {
       );
     }
     requireValue(pluginId === undefined, 404, "尚未安装节点插件");
-    return { NodeManagement, Agent };
   }
   private custom: boolean;
   constructor(
@@ -692,28 +687,20 @@ export class PluginRegistry {
       !row.endpoint &&
       !Object.hasOwn(row.manifest, "fmworkerResources")
     ) {
-      if (row.manifest.chat?.sandbox && row.manifest.originalSubmission?.version === 5) {
-        const release = await one(
-          db,
-          "SELECT package->>'studioProgram' AS source FROM studio_package_releases WHERE id=$1 AND package->>'adapterVersion'=$2 AND package ? 'studioProgram' LIMIT 1",
-          [id, version],
-        );
-        requireValue(release, 503, "缺少冻结的工作台程序");
-        return this.unifiedAdapter(
-          manifestSchema.parse(row.manifest),
-          release.source,
-        );
-      }
-      if (row.manifest.chat?.sandbox)
+      const abi = row.manifest.originalSubmission?.version;
+      const chat = row.manifest.chat?.sandbox;
+      if (chat && abi !== 5)
         return this.chatAdapter(manifestSchema.parse(row.manifest));
-      if ([4, 5].includes(row.manifest.originalSubmission?.version)) {
+      if (abi === 4 || abi === 5) {
         const release = await one(
           db,
           "SELECT package->>'studioProgram' AS source FROM studio_package_releases WHERE id=$1 AND package->>'adapterVersion'=$2 AND package ? 'studioProgram' LIMIT 1",
           [id, version],
         );
         requireValue(release, 503, "缺少冻结的工作台程序");
-        return row.manifest.originalSubmission.version === 5
+        if (chat)
+          return this.unifiedAdapter(manifestSchema.parse(row.manifest), release.source);
+        return abi === 5
           ? this.requestAdapter(row.manifest, release.source)
           : nodeStudioPlugin(row.manifest, release.source);
       }

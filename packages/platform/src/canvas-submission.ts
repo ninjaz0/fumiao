@@ -7,7 +7,7 @@ import {
   pickSpeechAudioModel,
 } from "@fumiao/plugin-sdk/speech-routing.js";
 import { one, type Sql } from "./db.js";
-import { validator } from "./plugins.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { requireValue } from "./security.js";
 import { hasStudioPackages, listedStudioCatalog } from "./studio-plugin-profile.js";
 

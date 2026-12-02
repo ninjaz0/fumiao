@@ -151,7 +151,7 @@ QuickJS 沿用现有限制（16 MB 内存、100 ms、2 MB 输出），无网络�
 | 工作流 | 负责文件 | 交付与验收 |
 | --- | --- | --- |
 | W1 平台：包格式与生命周期 | `packages/platform/src/studio-packages.ts`、`studio-updates.ts`、`plugins.ts`（`nodeExtension`）、回滚相关 API 调用点；新测试 `tests/advanced/plugin-contributions.test.ts` | `packageFile` 接受 `contributes`、互斥旧字段；导入执行 `contributionProblems` 和 `NodeManagement` 检查；去掉“设置页必须是节点插件”的限制；预览列出权限与变化；升级 / 回滚 / 移除完成时调用设置存储；GPU 旧包安装、节点页、配对、移除行为不变 |
-| W2 运行时与 API | 新 `packages/platform/src/plugin-pages.ts`、新 `apps/api/src/original-plugin-pages.ts`（并在 `original.ts` 注册）、`packages/original-api/src/state.ts`；新测试 `tests/advanced/plugin-pages.test.ts` | §5 全部行为；权限矩阵（管理员 / 成员 / 跨工作区）；viewSchema 拒绝无效输出；三类操作、修订冲突、审计记录；`plugin_pages` 排序和可见性；旧 GPU 页仍可用 |
+| W2 运行时与 API | 新 `packages/original-api/src/plugin-pages.ts`、新 `apps/api/src/original-plugin-pages.ts`（并在 `original.ts` 注册）、`packages/original-api/src/state.ts`；新测试 `tests/advanced/plugin-pages.test.ts` | §5 全部行为；权限矩阵（管理员 / 成员 / 跨工作区）；viewSchema 拒绝无效输出；三类操作、修订冲突、审计记录；`plugin_pages` 排序和可见性；旧 GPU 页仍可用 |
 | W3 前端 | 新 `apps/web/studio/PluginPage.tsx`（及配套 CSS）、`Settings.tsx`、`SettingsShell.tsx`、`settings-tabs.ts`、`apps/web/studio/state.ts` | §7 全部行为；`pnpm typecheck:web` 通过；不改动非插件设置页的行为和文案 |
 | W4 示例、打包与文档 | 新 `plugins/example-extension/`、`scripts/build-studio-packages.mjs`（仅新增通用 `contributes` 打包）、`docs/PLUGINS.md`；新测试 `tests/advanced/example-extension.test.ts` | 一个 remote 模式示例包，两页（设置表单 + 概览列表含 program 操作），声明全局和工作区设置及 `migrate`；测试用契约校验包并以样例输入运行每页 `view` 通过 `viewSchema`；文档写清字段、权限、生命周期和调试方法 |
 

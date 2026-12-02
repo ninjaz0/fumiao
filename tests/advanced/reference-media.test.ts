@@ -18,7 +18,7 @@ import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
-import { importLegacy } from "@fumiao/platform/importer.js";
+import { importLegacy } from "@fumiao/original-api/legacy-import/importer.js";
 import { S3Storage } from "@fumiao/platform/storage.js";
 import { gpuReferences } from "@fumiao/plugin-gpu/references.js";
 import {

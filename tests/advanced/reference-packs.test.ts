@@ -9,7 +9,7 @@ import {
   packPurposes,
   ReferencePacks,
 } from "@fumiao/platform/packs.js";
-import { legacyId } from "@fumiao/platform/importer.js";
+import { legacyId } from "@fumiao/original-api/legacy-import/importer.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";

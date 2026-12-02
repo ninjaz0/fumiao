@@ -8,8 +8,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@fumiao/image-import": "workspace:*",
-    "@fumiao/platform": "workspace:*",
+    "@fumiao/media-runtime": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*"
   }
 }

@@ -11,7 +11,7 @@ import {
   Req,
 } from "@nestjs/common";
 import { OriginalModelAccess } from "@fumiao/original-api/model-access.js";
-import type { OriginalAuthRequest } from "./original-request.js";
+import type { OriginalAuthRequest } from "@fumiao/original-api/request.js";
 
 @Controller("api/admin/model-access")
 export class OriginalModelAccessController {

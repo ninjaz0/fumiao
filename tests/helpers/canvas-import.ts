@@ -1,5 +1,5 @@
 import type { Sql } from "@fumiao/platform/db.js";
-import type { LegacyExport } from "@fumiao/platform/importer.js";
+import type { LegacyExport } from "@fumiao/original-api/legacy-import/importer.js";
 import { canvasText } from "@fumiao/original-api/canvas-values.js";
 import { uuid5 } from "@fumiao/platform/uuid.js";
 import { chatImportDraft } from "./chat-import.js";

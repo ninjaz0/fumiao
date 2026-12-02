@@ -110,7 +110,9 @@ import {
   BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { api, upload, uploadH3, downloadJSON, ApiError, workspaceURL, type CanvasExportFormat } from "./api";
+import { referenceImageByteLimit } from "@fumiao/original-api/asset-limits";
+import { ApiError } from "../workspace-api";
+import { renderClip, api, upload, uploadH3, downloadJSON, workspaceURL, type CanvasExportFormat } from "./api";
 import {
   directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio,
 } from "./canvas-audio";
@@ -150,7 +152,8 @@ import {
   type Params,
   type PrecheckStage,
 } from "./types";
-import {ChatWorkspace, chatRequest} from "./chat/ChatWorkspace";
+import { chatRequest } from "./chat/api";
+import {ChatWorkspace} from "./chat/ChatWorkspace";
 import { chatSettingsPath } from "./chat/guidance";
 import { VideoVersions } from "./VideoVersions";
 import { cameraMotion } from "../app/motion";
@@ -173,9 +176,9 @@ import {
   type ScriptWorkspaceHandle,
 } from "./ScriptWorkspace";
 import { scriptApi, type WorkspaceCanvasSummary } from "./script-api";
+import { createCanvasRunsTracker } from "./canvas-runs";
 import {
   buildCanvasLocalBackup,
-  createCanvasRunsTracker,
   resolveChatReplaceTarget,
   scriptSourceJump,
 } from "./script-fusion";
@@ -185,7 +188,7 @@ import { DirectAudio, DirectVideo } from "../app/media-playback";
 import { AudioNodePreview } from "./workbench/AudioNodePreview";
 import { ClipEditor, type ClipEdit } from "./workbench/ClipEditor";
 import { ImageEditor, type RasterTool } from "./workbench/ImageEditor";
-import { canvasNodeLimit, canvasEdgeLimit } from "@fumiao/web-compat/canvas-limits";
+import { canvasNodeLimit, canvasEdgeLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits";
 import { legacyImageRecipes, type ImageRecipe } from "./workbench/ImageCreationTools";
 import { FinishedMediaTools, imageRecipes, type FinishedMenu } from "./workbench/FinishedMediaTools";
 import type { GuidedTool } from "./workbench/GuidedImageEdit";
@@ -212,9 +215,8 @@ import {
 } from "./performance";
 
 type CanvasMediaTool = GuidedTool | PortraitTool | CommerceTool | "智能打光" | "动态海报" | "多角度" | "全景" | "图片调色" | "超清" | "智能多尺寸" | "编辑文字" | "视频修剪" | "裁剪与旋转" | "裁剪" | "截取帧";
-const referenceImageBytes = 16 * 1024 * 1024;
 function largeCanvasPng(file: File) {
-  return file.type === "image/png" && file.size > referenceImageBytes ? "canvas-png" : undefined;
+  return file.type === "image/png" && file.size > referenceImageByteLimit ? "canvas-png" : undefined;
 }
 function assetNodeTitle(name: string) {
   return [...name].slice(0, 80).join("");
@@ -811,7 +813,7 @@ const ContentNode = memo(function ContentNode({
               aria-label={n.type === "text" ? "文本内容" : "便签内容"}
               placeholder={n.type === "text" ? "输入文本" : "写下想法"}
               value={n.text}
-              maxLength={12000}
+              maxLength={canvasNodeTextLimit}
               onChange={(e) => ctx.edit(n.id, { text: e.target.value }, false)}
               onBlur={() => {
                 ctx.end();
@@ -2468,12 +2470,15 @@ export function CanvasWorkspace({
     audioRequest.current = controller;
     setPendingAudio({ sourceId: source.id, action, node: mediaBeside(live, doc.ref.current.document.nodes, audioCardSize, action, "audio") });
     try {
-      const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(media) + "/clip"), {
-        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({output: "audio", ...(action === "分离音频" ? {preserveAudio:true} : {audioStem:action === "提取人声" ? "voice" : "background"})}),
-      });
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || action + "失败，请重试");
-      const file = new File([await response.blob()], truncateCanvasLabel(source.title, 68) + " · " + action + ".wav", { type: "audio/wav" });
+      const blob = await renderClip(
+        media,
+        action === "分离音频"
+          ? { output: "audio", preserveAudio: true }
+          : { output: "audio", audioStem: action === "提取人声" ? "voice" : "background" },
+        controller.signal,
+        action + "失败，请重试",
+      );
+      const file = new File([blob], truncateCanvasLabel(source.title, 68) + " · " + action + ".wav", { type: "audio/wav" });
       await saveAudioDerivative(source.id, media, action, file, () => !controller.signal.aborted);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
@@ -3670,14 +3675,14 @@ export function CanvasWorkspace({
           gifDownload.current = controller;
           try {
             notify("正在导出 GIF…");
-            const response = await fetch(workspaceURL("/api/assets/" + encodeURIComponent(keys[0]) + "/clip"), {
-              method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ output: "gif", posterRatio: mediaNode.poster_ratio }), signal: controller.signal,
-            });
-            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "无法导出动态海报");
-            const file = await response.blob();
+            const blob = await renderClip(
+              keys[0],
+              { output: "gif", posterRatio: mediaNode.poster_ratio },
+              controller.signal,
+              "无法导出动态海报",
+            );
             controller.signal.throwIfAborted();
-            const url = URL.createObjectURL(file);
+            const url = URL.createObjectURL(blob);
             a.href = url;
             a.download = mediaNode.title + ".gif";
             a.click();
@@ -3997,8 +4002,8 @@ export function CanvasWorkspace({
           notify("不支持该图片格式");
           continue;
         }
-        if (file.size > referenceImageBytes) {
-          notify("每张图片不能超过 16 MB");
+        if (file.size > referenceImageByteLimit) {
+          notify(`每张图片不能超过 ${referenceImageByteLimit / (1 << 20)} MB`);
           continue;
         }
         if (!target && doc.ref.current.document.nodes.length >= canvasNodeLimit)

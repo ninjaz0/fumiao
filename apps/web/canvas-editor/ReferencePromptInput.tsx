@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { useMemo, useRef, useState, type KeyboardEventHandler } from "react";
 export type PictureMention = { id: string; label: string; token: string };
 
@@ -39,7 +40,7 @@ export function ReferencePromptInput({
   refImages = [],
   placeholder = "输入提示词，键入 @ 引用参考图",
   rows = 3,
-  maxLength = 12000,
+  maxLength = canvasNodeTextLimit,
   ariaLabel = "生成提示词",
   onChange,
   onFocus,

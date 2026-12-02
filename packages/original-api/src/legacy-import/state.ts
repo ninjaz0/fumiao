@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { hash, secret, requireValue } from "./security.js";
-import type { Sql } from "./db.js";
+import { hash, secret, requireValue } from "@fumiao/platform/security.js";
+import type { Sql } from "@fumiao/platform/db.js";
 import { nodeTimingContextSchema } from "@fumiao/plugin-sdk/timing.js";
 
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);

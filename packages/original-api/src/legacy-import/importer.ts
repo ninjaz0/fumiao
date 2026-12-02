@@ -1,31 +1,31 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { Platform } from "./platform.js";
-import { one, type Sql } from "./db.js";
-import { requireValue, hash } from "./security.js";
-import { importModelSettings } from "./import-models.js";
-import { modifiedSeconds } from "./storage.js";
-import { canonical } from "./plugins.js";
-import { packStorage } from "./packs.js";
+import { Platform } from "@fumiao/platform/platform.js";
+import { one, type Sql } from "@fumiao/platform/db.js";
+import { requireValue, hash } from "@fumiao/platform/security.js";
+import { importModelSettings } from "./models.js";
+import { modifiedSeconds } from "@fumiao/platform/storage.js";
+import { canonical } from "@fumiao/platform/plugins.js";
+import { packStorage } from "@fumiao/platform/packs.js";
 import {
   canvasCollections,
   validateCanvasImport,
   importCanvasProjects,
   importCanvasRelations,
-} from "./import-canvases.js";
-import { importTiming } from "./import-timing.js";
+} from "./canvases.js";
+import { importTiming } from "./timing.js";
 import {
   chatCollections,
   validateChatImport,
   importChats,
-} from "./import-chats.js";
+} from "./chats.js";
 import {
   validateStateImport,
   validateRetiredFmworkerImport,
   importStateNodes,
   importStateSettings,
-} from "./import-state.js";
+} from "./state.js";
 export type LegacyExport = {
   version: 1;
   source: string;

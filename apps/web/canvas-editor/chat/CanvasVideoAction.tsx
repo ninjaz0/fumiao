@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type CanvasAssistantAction } from "@fumiao/web-compat/canvas-assistant.js";
 import { DirectVideo } from "../../app/media-playback";
 import type { Job, PrecheckResponse } from "../types";
-import { chatRequest } from "./ChatWorkspace";
+import { chatRequest } from "./api";
 
 export function CanvasVideoAction({
   action,

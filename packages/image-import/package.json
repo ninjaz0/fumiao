@@ -8,7 +8,6 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@fumiao/platform": "workspace:*",
     "@phenomen/libavif-wasm": "catalog:",
     "gifuct-js": "catalog:",
     "sharp": "catalog:",

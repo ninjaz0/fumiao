@@ -9,7 +9,7 @@ import type {
   ModelTrialQuote,
 } from "@fumiao/web-compat/model-access.js";
 import { api } from "./api";
-import { ApiError } from "../canvas/api";
+import { ApiError } from "../workspace-api";
 import type { AdminRequest } from "./settings-admin";
 import type { Asset, StudioState } from "./state";
 import type { RunAccess } from "./ModelAccessImport";

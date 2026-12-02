@@ -165,7 +165,7 @@ test("preview and import reject conflicting formats and invalid contribution per
     /节点池声明/,
   );
   assert.equal((await packages.list(actor))[0].version, file.version);
-  await assert.rejects(p.registry.nodeExtension(db), { status: 404 });
+  await assert.rejects(p.registry.requireNodeExtension(db), { status: 404 });
 });
 
 test("update-source review compares each page, action, audience, visibility and settings scope", async (t) => {
@@ -272,17 +272,17 @@ test("legacy GPU permissions survive database recovery and switch to the sandbox
   const legacy = await legacyPackage("gpu");
   await assert.rejects(packages.preview(actor, legacy), /已停止导入/);
   await seedLegacyPackage(p, legacy);
-  assert.ok((await p.registry.nodeExtension(db)).NodeManagement);
+  await p.registry.requireNodeExtension(db);
   const next = JSON.parse(
     await readFile("plugins/gpu/gpu.fmplugin.json", "utf8"),
   );
   await packages.install(actor, next, 1);
-  assert.ok((await p.registry.nodeExtension(db, legacy.id)).NodeManagement);
-  await assert.rejects(p.registry.nodeExtension(db, "unrelated"), {
+  await p.registry.requireNodeExtension(db, legacy.id);
+  await assert.rejects(p.registry.requireNodeExtension(db, "unrelated"), {
     status: 404,
   });
   await packages.change(actor, legacy.id, 2, "remove");
-  await assert.rejects(p.registry.nodeExtension(db), { status: 404 });
+  await assert.rejects(p.registry.requireNodeExtension(db), { status: 404 });
   const stored = await one(
     db,
     "SELECT package FROM studio_package_releases WHERE id=$1 AND version=$2",

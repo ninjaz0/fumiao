@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { databaseFixture } from "../helpers/database.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
-import { inspectProviderOutput } from "@fumiao/platform/provider-output.js";
+import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
 import { Executor } from "@fumiao/platform/executor.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";
@@ -22,8 +22,7 @@ import { museDownload } from "@fumiao/plugin-muse/download.js";
 import { gpuState } from "@fumiao/plugin-gpu/state.js";
 import { imagesState } from "@fumiao/plugin-images/state.js";
 import { ArtifactValidationError } from "@fumiao/plugin-sdk/index.js";
-import { imageImporter } from "@fumiao/image-import/index.js";
-import { DomainError } from "@fumiao/platform/security.js";
+import { imageImporter, ImageImportError } from "@fumiao/image-import/index.js";
 
 async function fixture() {
   const f = await databaseFixture(),
@@ -357,7 +356,7 @@ test("image inspection backpressure retains the accepted output and retries with
     );
     const job = await f.submit("muse-image", "image");
     imageImporter.inspect = async () => {
-      throw new DomainError(503, "请求处理失败");
+      throw new ImageImportError(503, "请求处理失败");
     };
     await f.executor.execute(job.id);
     const blocked = await one(f.db, "SELECT * FROM jobs WHERE id=$1", [job.id]);

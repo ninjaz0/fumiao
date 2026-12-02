@@ -221,7 +221,7 @@ test("import preserves sparse public IDs, avatars, defaults and revisions; newly
   try {
     const { randomBytes, scryptSync } = await import("node:crypto");
     const { importLegacy, legacyId } =
-      await import("@fumiao/platform/importer.js");
+      await import("@fumiao/original-api/legacy-import/importer.js");
     const salt = randomBytes(16).toString("hex"),
       pw = scryptSync(password, Buffer.from(salt, "hex"), 64, {
         N: 32768,

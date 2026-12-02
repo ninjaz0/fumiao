@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { parseBody, type Fields } from "./validation.js";
 export const chatContextFields: Fields = {
   canvas_assistant: { kind: "boolean", optional: true },
@@ -57,7 +58,7 @@ export const chatApplyFields: Fields = {
   expected_revision: { kind: "integer", min: 1 },
   mode: { kind: "literal", values: ["new", "replace"], default: "new" },
   node: { kind: "string", default: "", max: 80 },
-  expected_text: { kind: "string", default: "", max: 12000 },
+  expected_text: { kind: "string", default: "", max: canvasNodeTextLimit },
 };
 export type ChatContextInput = {
   project: string;

@@ -8,11 +8,13 @@ import { one, type Sql } from "@fumiao/platform/db.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import {
   imageImporter,
+  ImageImportError,
   ProviderImageError,
   type ImageImporter,
 } from "@fumiao/image-import/index.js";
-import { referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
+import { referenceImageByteLimit, referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
 import { fusionLimits } from "@fumiao/web-compat/canvas-workbench.js";
+import { requestedWorkspace, requestQuery } from "./request.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";
 import { discardAvatar } from "./avatar-storage.js";
@@ -29,7 +31,7 @@ const generatedPngPixels = {
   "fusion-png": fusionLimits.pixels,
 };
 type GeneratedPngKind = keyof typeof generatedPngPixels;
-const importByteLimits = { avatar: 5 << 20, reference: 16 << 20 };
+const importByteLimits = { avatar: 5 << 20, reference: referenceImageByteLimit };
 const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
 const invalidCanvasPng = "画布导出需要完整的单帧 PNG 图片";
 
@@ -134,6 +136,10 @@ export class OriginalUploads {
         : await this.importer.convert(input, output, mode, controller.signal);
       controller.signal.throwIfAborted();
       return await fn(output, info, directory);
+    } catch (error) {
+      if (error instanceof ImageImportError)
+        throw new DomainError(error.status, error.message);
+      throw error;
     } finally {
       req.off("aborted", abort);
       res.off("close", abort);
@@ -141,11 +147,7 @@ export class OriginalUploads {
     }
   }
   private async selection(sql: Sql, user: Actor, req: Request) {
-    const selected = req.headers["x-workspace-id"]
-      ? String(req.headers["x-workspace-id"])
-      : new URL(req.originalUrl, "http://localhost").searchParams
-          .getAll("workspace")
-          .at(-1);
+    const selected = requestedWorkspace(req);
     const workspace = await this.identity.activeWorkspace(sql, user, selected),
       source = req.headers["x-frame-source"],
       frame = req.headers["x-frame-time"];
@@ -180,7 +182,7 @@ export class OriginalUploads {
     return { workspace, provenance };
   }
   async asset(user: Actor, req: Request, res: Response) {
-    const kind = new URL(req.originalUrl, "http://localhost").searchParams.get("kind");
+    const kind = requestQuery(req).get("kind");
     const generatedPng = isGeneratedPng(kind);
     if (generatedPng) {
       await this.selection(this.p.db, user, req);

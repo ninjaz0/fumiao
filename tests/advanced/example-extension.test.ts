@@ -16,8 +16,8 @@ import {
   runProgram,
 } from "@fumiao/platform/plugin-program.js";
 import { hostLimits } from "@fumiao/platform/plugin-host.js";
-import { validator } from "@fumiao/platform/schema.js";
-import { validOriginalRemoteModels } from "@fumiao/plugin-remote/original.js";
+import { validator } from "@fumiao/plugin-sdk/json-schema.js";
+import { validOriginalRemoteModels } from "@fumiao/platform/remote-provider/original.js";
 
 const directory = new URL("../../plugins/example-extension/", import.meta.url);
 const bytes = readFileSync(

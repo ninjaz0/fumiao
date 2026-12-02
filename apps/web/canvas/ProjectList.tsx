@@ -13,9 +13,16 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { api, ApiError, workspaceURL, type Studio } from "./api";
-
+import { canvasRequest as api, ApiError, workspaceURL } from "../workspace-api";
 import { VideoThumb } from "../canvas-editor/VideoThumb";
+
+// Original canvas wire contract. Workspace selection comes from /api/state and
+// is carried explicitly so the list shares the editor's session and URLs.
+export type Studio = {
+  workspace_id: number;
+  workspaces?: { id: number; name: string }[];
+  me: { nickname?: string; name: string };
+};
 
 const COVER_VIDEO_PLACEHOLDER_STYLE = {
   display: "block",

@@ -8,7 +8,7 @@ import {
   type ModelForm,
 } from "@fumiao/plugin-sdk/model-form.js";
 import type { ModelSpec } from "@fumiao/plugin-sdk/index.js";
-import { remoteForm } from "@fumiao/plugin-remote/form.js";
+import { remoteForm } from "@fumiao/platform/remote-provider/form.js";
 
 const sampleForm: ModelForm = {
   parameterObject: true,

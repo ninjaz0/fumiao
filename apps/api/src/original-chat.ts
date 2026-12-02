@@ -26,7 +26,7 @@ import {
   originalWorkspace,
   requestQuery,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 
 @Controller("api")
 export class OriginalChatController implements OnModuleDestroy {

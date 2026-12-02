@@ -1,3 +1,4 @@
+import { canvasNodeMedia, selectNodeJob } from "./job-output.js";
 import { validateCanvasDefinitions } from "@fumiao/platform/canvas-node-plugins.js";
 import { randomUUID } from "node:crypto";
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
@@ -17,7 +18,7 @@ import {
 } from "@fumiao/web-compat/director.js";
 export { canvasConflict };
 import { OriginalIdentity } from "./identity.js";
-import { archiveEntry, nativeOutputIndex, OriginalLibrary } from "./library.js";
+import { archiveEntry, OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import {
   canvasGridCropFields,
@@ -46,34 +47,6 @@ const selectProject = `SELECT d.*,c.title AS original_title,c.document,c.created
   w.public_id AS workspace_number,u.public_id AS owner_number,e.public_id AS editor_number
   FROM documents d JOIN workspaces w ON w.id=d.workspace_id JOIN users u ON u.id=d.owner_id
   LEFT JOIN canvas_documents c ON c.project_id=d.id LEFT JOIN users e ON e.id=c.last_editor`;
-const selectNodeJob = `SELECT j.state,a.public_id AS result,l.fallback_media_id FROM canvas_job_links l
-  JOIN jobs j ON j.id=l.job_id AND j.deleted_at IS NULL
-  LEFT JOIN LATERAL (SELECT a.public_id FROM job_assets r JOIN assets a ON a.id=r.asset_id
-    WHERE r.job_id=j.id AND r.role='output' ORDER BY ${nativeOutputIndex},a.created_at,a.public_id LIMIT 1) a ON true`;
-export async function canvasNodeMedia(
-  sql: Sql,
-  project: string,
-  node: CanvasNode,
-  adoptedOnly = false,
-  fixedInput = false,
-  lock = fixedInput,
-): Promise<string | null> {
-  if (node.use_media) return node.media_id;
-  if (adoptedOnly && !node.active_job) return null;
-  const row = await one(
-    sql,
-    `${selectNodeJob}
-    WHERE l.project_id=$1 AND l.node=$2 ${node.active_job ? "AND j.public_id=$3" : "ORDER BY l.id DESC LIMIT 1"}
-    ${adoptedOnly ? "AND j.kind='video' AND j.workspace_id=(SELECT workspace_id FROM documents WHERE id=$1) FOR SHARE OF j" : ""}
-    ${fixedInput && node.active_job ? `AND j.state='completed'
-      AND j.workspace_id=(SELECT workspace_id FROM documents WHERE id=$1)
-      ${lock ? "FOR SHARE OF j" : ""}` : ""}`,
-    [project, node.id, ...(node.active_job ? [node.active_job] : [])],
-  );
-  if (!row) return adoptedOnly || (fixedInput && node.active_job) ? null : node.media_id;
-  if (row.state === "completed" && row.result) return row.result;
-  return node.active_job ? null : row.fallback_media_id;
-}
 type ShotVideo = {
   id: string;
   public_id: string;
@@ -302,7 +275,6 @@ export class OriginalCanvases {
       return this.publicProject(row, user);
     });
   }
-  mediaForNode = canvasNodeMedia;
   private async listCoverJobs(
     sql: Sql,
     pending: { project: string; node: CanvasNode }[],
@@ -346,7 +318,7 @@ export class OriginalCanvases {
     adoptedOnly = false,
     assetLock: "wait" | "nowait" = "wait",
   ) {
-    const key = await this.mediaForNode(sql, project, node, adoptedOnly);
+    const key = await canvasNodeMedia(sql, project, node, adoptedOnly);
     const { rows } = await sql.query<ShotVideo>(
       `SELECT id,public_id,workspace_id,mime,size FROM assets
        WHERE public_id=$1 AND (original_kind='video' OR original_kind='ref_video') AND state='ready' FOR SHARE${assetLock === "nowait" ? " NOWAIT" : ""}`,
@@ -484,7 +456,7 @@ export class OriginalCanvases {
             !node.use_media &&
             node.active_job !== null &&
             !Number.isSafeInteger(node.active_job)
-              ? await this.mediaForNode(sql, row.id, node)
+              ? await canvasNodeMedia(sql, row.id, node)
               : matched === undefined
                 ? node.media_id
                 : matched;
@@ -847,7 +819,7 @@ export class OriginalCanvases {
           const inEpisode = episodeMembers.has(node.id);
           node.media_id = inEpisode
             ? ((await this.videoForShot(sql, original.id, node, true))?.public_id ?? null)
-            : await this.mediaForNode(sql, original.id, node);
+            : await canvasNodeMedia(sql, original.id, node);
           node.active_job = null;
           node.use_media = !inEpisode || Boolean(node.media_id);
         }
@@ -975,7 +947,7 @@ export class OriginalCanvases {
         404,
         "未找到对应的画面节点",
       );
-      const mediaKey = await this.mediaForNode(sql, project.id, node);
+      const mediaKey = await canvasNodeMedia(sql, project.id, node);
       requireValue(mediaKey, 409, "该节点尚未生成图片");
       const asset = await one(
         sql,

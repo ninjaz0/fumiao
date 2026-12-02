@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@fumiao/image-import": "workspace:*",
-    "@fumiao/plugin-muse": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*"
   }
 }

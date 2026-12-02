@@ -1,3 +1,4 @@
+import { OriginalNodes } from "@fumiao/platform/node-management.js";
 import { one } from "@fumiao/platform/db.js";
 import { hasStudioPackages } from "@fumiao/platform/studio-plugin-profile.js";
 import {
@@ -26,7 +27,7 @@ import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import {
   originalSessionToken,
   type OriginalAuthRequest,
-} from "./original-request.js";
+} from "@fumiao/original-api/request.js";
 import { originalAgentRoutes } from "./original-agent.js";
 
 const pairFields: Fields = {
@@ -156,11 +157,11 @@ export function originalNodeRequest(
 export class OriginalNodesController {
   constructor(@Inject(OriginalIdentity) private identity: OriginalIdentity) {}
   private async nodes(pool?: string) {
-    const { NodeManagement } = await this.identity.p.registry.nodeExtension(
+    await this.identity.p.registry.requireNodeExtension(
       this.identity.p.db,
       pool,
     );
-    return new NodeManagement(this.identity.p, pool ?? "gpu");
+    return new OriginalNodes(this.identity.p, pool ?? "gpu");
   }
   @Get("api/pairs/default-name")
   async defaultName() {

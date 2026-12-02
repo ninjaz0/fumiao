@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ChatBill,type TurnBill} from './chat/ChatBill';
 import {ModelSelect} from './chat/ModelSelect';
 import {useChatQuote,quoteFunded} from './chat/useChatQuote';
-import {chatRequest} from './chat/ChatWorkspace';
+import {chatRequest} from './chat/api';
 import {chatFreshness} from './chat/freshness';
 import type {CanvasGenerationMode} from './types';
 

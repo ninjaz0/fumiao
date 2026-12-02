@@ -1,7 +1,7 @@
 import { one, type Sql } from "@fumiao/platform/db.js";
 import { parseCanvasDocument, type CanvasNode } from "./canvas-draft.js";
 import { canvasDocumentJson } from "./canvas-values.js";
-import { nativeOutputIndex } from "./library.js";
+import { nativeOutputIndex } from "./job-output.js";
 
 export const activeCanvasJobStates = [
   "queued",

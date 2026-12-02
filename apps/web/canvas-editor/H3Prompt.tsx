@@ -1,3 +1,4 @@
+import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import {useEffect,useMemo,useRef,useState,type KeyboardEventHandler} from 'react';
 import type {Asset} from './types';
 import {pictureMentions, PictureMentionMenu, type PictureMention} from './ReferencePromptInput';
@@ -32,7 +33,7 @@ export function H3Prompt({value,ids,assets,frames,onChange,onFocus,onBlur,onKeyD
   const atIndex=current.lastIndexOf('@');
   if(atIndex<0){setMentionQuery(null);return;}
   const insertion=`${cand.token} `;
-  const next=(current.slice(0,atIndex)+insertion).slice(0,12000);
+  const next=(current.slice(0,atIndex)+insertion).slice(0,canvasNodeTextLimit);
   setMentionQuery(null);
   onChange(next);
  };
@@ -45,7 +46,7 @@ export function H3Prompt({value,ids,assets,frames,onChange,onFocus,onBlur,onKeyD
   el.innerHTML=html+escape(value.slice(cursor)).replace(/\n/g,'<br>');signature.current=key;
  },[value,ids.join(','),frames,assets]);
  return <div className="fm-ref-prompt-wrap">
-  <div ref={editor} className="composer-prompt cv-h3-prompt" contentEditable suppressContentEditableWarning role="textbox" aria-label="生成提示词" aria-multiline="true" data-placeholder={frames?'描述画面的运动与首尾帧之间的过渡':'描述想生成的视频，键入 @ 引用参考图'} onFocus={onFocus} onBlur={()=>{setTimeout(()=>setMentionQuery(null),150);onBlur()}} onInput={()=>{const next=read().slice(0,12000);onChange(next);detectMention(next)}} onKeyDown={e=>{
+  <div ref={editor} className="composer-prompt cv-h3-prompt" contentEditable suppressContentEditableWarning role="textbox" aria-label="生成提示词" aria-multiline="true" data-placeholder={frames?'描述画面的运动与首尾帧之间的过渡':'描述想生成的视频，键入 @ 引用参考图'} onFocus={onFocus} onBlur={()=>{setTimeout(()=>setMentionQuery(null),150);onBlur()}} onInput={()=>{const next=read().slice(0,canvasNodeTextLimit);onChange(next);detectMention(next)}} onKeyDown={e=>{
    if(e.nativeEvent.isComposing)return;
    onKeyDown(e);
    if(e.defaultPrevented||mentionQuery===null||!candidates.length)return;
@@ -54,7 +55,7 @@ export function H3Prompt({value,ids,assets,frames,onChange,onFocus,onBlur,onKeyD
    else if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();applyCandidate(candidates[activeIdx]??candidates[0])}
    else if(e.key==='Escape'){setMentionQuery(null)}
   }} onPaste={e=>{
-   e.preventDefault();const text=e.clipboardData.getData('text/plain'),selection=getSelection();if(!selection?.rangeCount)return;const range=selection.getRangeAt(0);range.deleteContents();const node=document.createTextNode(text);range.insertNode(node);range.setStartAfter(node);range.collapse(true);selection.removeAllRanges();selection.addRange(range);const next=read().slice(0,12000);onChange(next);detectMention(next);
+   e.preventDefault();const text=e.clipboardData.getData('text/plain'),selection=getSelection();if(!selection?.rangeCount)return;const range=selection.getRangeAt(0);range.deleteContents();const node=document.createTextNode(text);range.insertNode(node);range.setStartAfter(node);range.collapse(true);selection.removeAllRanges();selection.addRange(range);const next=read().slice(0,canvasNodeTextLimit);onChange(next);detectMention(next);
   }}/>
   <PictureMentionMenu candidates={candidates} active={activeIdx} choose={applyCandidate} />
  </div>;

@@ -17,6 +17,7 @@
     "bullmq": "catalog:",
     "express": "catalog:",
     "reflect-metadata": "catalog:",
-    "rxjs": "catalog:"
+    "rxjs": "catalog:",
+    "zod": "catalog:"
   }
 }

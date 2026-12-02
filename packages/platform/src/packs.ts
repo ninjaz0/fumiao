@@ -73,6 +73,34 @@ export type PackDraft = {
 };
 export type PackSelection = { id: string; revision: number };
 
+export function selectedPackIds(packs: readonly PackSelection[]) {
+  const ids = packs.map(({ id }) => id);
+  requireValue(new Set(ids).size === ids.length, 400, "请勿重复引用素材包");
+  return ids;
+}
+
+/** Preserve selection order and number both direct and pack references in a single namespace. */
+export function appendPackReferences(
+  refs: string[],
+  media: readonly string[],
+  pack: { name: string; purpose: string; description: string },
+) {
+  const pictures = media.map((id) => {
+    const existing = refs.indexOf(id);
+    const number = existing < 0 ? refs.push(id) : existing + 1;
+    return `<Picture ${number}>`;
+  });
+  return `${pack.name}（${packPurposes[pack.purpose as keyof typeof packPurposes]}，${pictures.join(", ")}）：${pack.description}`;
+}
+
+export function requirePackInputCapacity(refs: readonly string[], prompt: string) {
+  requireValue(
+    refs.length <= 9 && [...prompt].length <= 12000,
+    400,
+    "参考图片合计最多 9 张，提示词和素材说明合计最多 12000 字",
+  );
+}
+
 const packWorkspaceAccess = `((w.kind='personal' AND w.owner_id=$2) OR
   (w.kind='team' AND ($3='admin' OR EXISTS(SELECT 1 FROM members m WHERE m.workspace_id=w.id AND m.user_id=$2))))`;
 
@@ -587,21 +615,17 @@ export class ReferencePacks {
     references: string[],
     selected: PackSelection[],
   ) {
-    requireValue(
-      new Set(selected.map((p) => p.id)).size === selected.length,
-      400,
-      "请勿重复引用素材包",
-    );
+    const ids = selectedPackIds(selected);
     const refs = [...references],
       prompts = [prompt.trim()],
       snapshots = [],
       packAssetIds: string[] = [];
     // Deterministic lock order; prompt/media order remains the user's selection.
     const rows = new Map<string, any>();
-    for (const pack of [...selected].sort((a, b) => a.id.localeCompare(b.id)))
+    for (const id of ids.sort((a, b) => a.localeCompare(b)))
       rows.set(
-        pack.id,
-        await this.get(sql, user, pack.id, wid, false, "share", true),
+        id,
+        await this.get(sql, user, id, wid, false, "share", true),
       );
     for (const selectedPack of selected) {
       const row = rows.get(selectedPack.id),
@@ -611,16 +635,9 @@ export class ReferencePacks {
         409,
         `素材包“${pack.name}”已更新，请重新选择后生成`,
       );
-      for (const id of row.body.assets) {
+      for (const id of row.body.assets)
         if (!packAssetIds.includes(id)) packAssetIds.push(id);
-        if (!refs.includes(id)) refs.push(id);
-      }
-      const indexes = row.body.assets
-        .map((id: string) => `<Picture ${refs.indexOf(id) + 1}>`)
-        .join(", ");
-      prompts.push(
-        `${pack.name}（${packPurposes[pack.purpose as keyof typeof packPurposes]}，${indexes}）：${pack.description}`,
-      );
+      prompts.push(appendPackReferences(refs, row.body.assets, pack));
       snapshots.push({
         id: pack.id,
         revision: pack.revision,
@@ -631,11 +648,7 @@ export class ReferencePacks {
       });
     }
     const expanded = prompts.join("\n\n");
-    requireValue(
-      refs.length <= 9 && [...expanded].length <= 12000,
-      400,
-      "参考图片合计最多 9 张，提示词和素材说明合计最多 12000 字",
-    );
+    requirePackInputCapacity(refs, expanded);
     return { prompt: expanded, references: refs, snapshots, packAssetIds };
   }
 }
