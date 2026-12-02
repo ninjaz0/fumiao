@@ -1,6 +1,6 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 15:08 UTC 监督记录。** 原 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，在[功能工作树][worktree] 的 `aninjaz/polish-ux-and-motion` 分支开发。最新提交 `93de7afd433dd4ea44ed1dcffcc64ea9b590fd80` 已包含导演台录制、设置确认及退款重试、批量预检、聊天和视频封面修复。监督线程在该提交的干净 checkout 独立通过 lint、Web 类型、生产构建和全部 865 项平台测试。Studio 第一阶段 28 项全过；原先失败的另外五个阶段在该提交各自复跑后仍失败。画布删除期间的点击穿透也已复现并交给 Devin。负责人固定验收待更新，开发复测使用[隔离预览][preview]。[当前提交的验收记录][new-checkpoint]
+**2026-12-02 15:32 UTC 监督记录。** 原 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，在[功能工作树][worktree] 的 `aninjaz/polish-ux-and-motion` 分支开发。当前提交为 `16a81bbc9db2f7010c098a3d7a74161603cd21cf`。桌面创作菜单、AI 分镜快速重开、画布删除期间的背景操作和手机账户菜单首帧均已通过独立浏览器复测。手机布局整组在 `d3b17592` 的生产构建通过。当前重点是媒体编辑器关闭后旧上传仍可能改动画布，以及桌面入口和剧本画布整组复测。固定验收等待最终提交和完整验证，开发使用[隔离预览][preview]。[浏览器实测][second-review]、[最近的生产套件结果][third-checks]
 
 ## Devin 接手后的进展
 
@@ -10,6 +10,22 @@
 - `93de7afd` 提交了 13 个文件。Devin 的 lint、后端和 Web 类型检查均通过。监督线程在独立干净 checkout 安装冻结依赖、准备原生图片解码器，并按 `package.json` 的原命令完整运行 Studio 第一阶段。28 项通过，零失败、零跳过；涵盖时间线导出、图片再次生成、聊天和侧栏。此前预检、视频及聊天独立复测记录的相关文件也已逐一核对 Git 对象，均与此提交相符。[首阶段输出][new-first-stage]、[执行记录][new-first-stage-info]、[生产构建][new-production-build]
 - 实际浏览器验证覆盖了 375×667 手机工作区菜单的快速开合、点外部关闭及减少动态效果，以及画布模型选择器的键盘选择。资产筛选测试使用 300 个节点、366 个素材，清除筛选后搜索词、素材 ID、节点 ID 和画布版本均按预期保留。[筛选复测脚本][filter-probe]
 
+### 当前修复与独立复测
+
+`333827332ecee60ee2e0089e13f798f831fc63b5` 修复了菜单上残留的缩放、AI 分镜重新打开时的旧退场回调，以及画布删除等待回执时的关闭入口。同一提交更新了插件设置抽屉、剧本同步及音频工具栏用例。独立干净 checkout 的生产构建、AI 分镜整组（阶段 8）和插件设置整组（阶段 17）均通过。[独立阶段记录][second-checks]
+
+- 桌面 132 px 宽的创作菜单落稳后与触发按钮齐边，375×667 手机上菜单铺满底边、三个选项各高 44 px。两种视口和两种动效设置下，约 36 ms 内连续开关再打开后均得到正确位置和焦点。生产测试副本使用 `93de7afd` 加与 `33382733` 相同的菜单 CSS 文件，Git 对象为 `7687797eb451fc8b62ea44ecb17828e426f80c12`。[菜单实测][menu-recovered]、[快速反向脚本][menu-reverse]
+- AI 分镜关闭后两次间隔 34 ms 真实点击重开，均重新请求消息并恢复刚编辑的镜头标题。画布删除挂起时，Esc、右上角、遮罩和背景「已归档」都无法把操作带离确认框。常规及减少动态效果下共五组实测均只发送一次模拟删除，503 后保留错误与重试入口。[会话与删除复测][second-review]
+- `a65effb3` 修改手机菜单的初始样式，并等待宫格子菜单动画完成后测量四个预设的几何位置。375×667 深色模式下，账户菜单出现的第一帧实测宽 375 px、选项高 44 px、缩放为 1，从下方 24 px 开始移动。减少动态效果时直接落在底边。[手机原始数据][account-recovered]、[手机样式][mobile-css]
+
+| 路径 | 独立复测与下一项核查 |
+| --- | --- |
+| 正式入口拖动（阶段 2） | 图片已经解码时，页面过渡仍在运行，起始坐标的 `pointerdown` 实际命中 HTML 根元素。等同一位置可以命中图片后，真实拖动可双向贴边平移，原图片 DOM 保留。`d3b17592` 在按下前检查图片是否可点击，整组随后走到「导演参数」还焦断言。退出中的六个控件和原触发按钮同被旧定位器匹配。`4b5ac167` 缩小到对话框外的原按钮，待复核焦点和后续用例。[指针轨迹][edge-trace]、[两图复测脚本][edge-probe]、[完整阶段 2 输出][third-desktop] |
+| 抠图与图层分离（阶段 22） | 挂起「保存透明图片」回执，关闭后立即打开「图层分离」。在 `33382733`，两次点击相隔 34 ms，新面板随旧退场关闭；`d3b17592` 的同一操作保留新面板和原有 1 个节点。另一条路径中，关闭后直接放行旧回执，常规动效从 1 个节点、版本 2 变为 2 个节点、版本 3，刷新读取的服务端值也已改变。减少动态效果下保持 1/2，正常点保存的对照得到 2/3。`4b5ac167` 已给抠图接入关闭时立即取消，需按相同时序复测。[整组首次失败][second-fusion]、[抠图原用例][cutout-reopen]、[六种时序的对照][third-cutout] |
+| 图片标注关闭后收到旧上传 | 从节点「更多工具 → 标注」画一笔并保存，截住已接受的上传，关闭编辑器后立即放行。独立生产测试重现了同类额外写入。常规动效保存了 2 个节点、版本 3；减少动态效果保持 1 个节点、版本 2；不点关闭的成功保存得到 2/3。已向原会话提供复现数据，请同步检查共享媒体会话的其他关闭入口。[实际响应与服务器版本][third-raster]、[图片编辑器][raster-editor] |
+| 手机布局（阶段 25） | 375×667 下，素材多选工具栏刚挂载时底边 609 px，6 px 入场结束后为 603 px，正好位于标签栏上方 8 px。`d3b17592` 保留 1.5 px 的原始容差并在落稳后测量。独立运行完整手机布局阶段通过，涵盖菜单、深色、触控、键盘、素材多选及画布列表。[落稳前后测量][mobile-settled]、[整组输出][third-mobile] |
+| 助手键盘移动与调整尺寸（阶段 22） | `d3b17592` 的整组在 375×812 助手面板中发现，首次读取窗口尺寸时仍在入场动画中。`16a81bbc` 等待入场结束再测键盘操作，保留了向上移动、缩窄和缩短三项断言，需在整组中复核。[原错误][third-fusion]、[剧本与画布用例][sync-test] |
+
 ### 已提交版本与开发工作树的独立验证
 
 - 在 `744d211c` 的独立干净 checkout 安装冻结依赖并准备原生图片解码器。全库 lint、Web 类型、包含后端类型检查的生产构建均通过。平台测试使用独立的 PostgreSQL 18.7 和 Redis 8.10.3，865 项通过，零跳过。这两套临时服务已随测试退出。[检查摘要][verify-summary]、[验证 checkout][verify-src]
@@ -17,7 +33,7 @@
 - 随后在开发工作树独立串行运行修正后的 `canvas-surfaces-browser.ts` 和 `model-access-image-history-browser.ts`。11 项通过，零跳过，覆盖协作者修改画幅时的导出、后台退出后重试、原成员的再次生成报价、取消和确认后的账目。[两份测试的完整输出][canvas-history-recheck]
 - 独立走查使用页面上的外观切换按钮。在 1280×800（减少动态效果）及 375×667（常规动效）下，匿名首页刷新、登录后的 Studio、画布列表、打开的画布及文档均保留深色，React Flow 的配色也已切换。记录中有实际主题与色值，截图保存在同目录。[外观复测脚本][theme-probe]、[实际主题记录][theme-result]
 
-### Studio 后续阶段和复测入口
+### 较早提交的失败记录（`93de7afd`）
 
 在 `93de7afd` 的生产构建中，监督线程按原命令分别重跑了第 2、8、17、22、25 阶段。下表的四条路径均再次复现，桌面创作菜单和手机底部菜单涉及两个阶段。375×667 的手机上，常规与减少动态效果实测都只有 367.5 px 宽，选项实际高度约 43.12 px。相同提交的平台测试使用独立 PostgreSQL 18.7 和 Redis 8.10.3，865 项通过，零跳过。[五阶段结果][new-studio-stages]、[平台结果][new-platform]、[手机复测脚本][mobile-sheet-probe]
 
@@ -33,7 +49,7 @@
 ### 其他已复现的交互问题
 
 - **聊天提示和视频封面。** 对话 A 断线重连时删除对话 B，关闭提示并恢复连接后，页面仍有三个「对话已删除」，控制台报告 React key 重复。Devin 修正后，以相同操作复测，删除和断线提示各出现一次；关闭删除提示后只剩断线提示，重连后两者都消失，全程重复 key 警告为零。[聊天复测结果][chat-overlap-fixed]。视频卡片在等待封面和封面失败时能显示占位；直接加载成功和自动重试成功后，时长都仍是灰色 `rgb(140, 140, 140)`，没有原本用于封面上方文字的阴影。Devin 修正后，监督线程分别验证了直接成功、模拟 503 后自动恢复，均覆盖常规和减少动态效果。等待及失败时占位图标可见；恢复后图标隐藏，时长保持 00:04，变为白色并带阴影。复测时使用 `--settled` 等待过渡结束；加 `--recovery` 验证失败后恢复，加 `--reduced` 验证减少动态效果。[四组视频封面记录][poster-verified]。[聊天复测脚本][chat-overlap-probe]、[视频复测脚本][poster-probe]、[视频封面组件][media]
-- **画布删除提交期间的点击穿透，待修复。** 在 Studio 打开画布列表，选择合成画布的「更多操作 → 删除」，提交并挂起模拟回执。底部取消和删除按钮已经禁用，Esc、右上角关闭及遮罩仍分别使原生弹窗关闭约 112、113、111 ms，随后重新打开。按 Esc 后立即点背景的「已归档」，浏览器实际切换到 `?view=archived`。减少动态效果下弹窗持续打开，右上角仍可按。五轮均只拦截到一次模拟删除，503 后原位出现错误，仍能重试。复测用 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/project-delete-pending.mjs --underlay`，另支持 `--header`、`--backdrop` 和 `--reduced`。验收时检查回执到达前背景持续无法操作，并保留失败后的恢复路径。[五组实测记录][project-delete-93]、[复测脚本][project-delete-probe]、[画布列表与删除确认][project-list-ui]
+- **画布删除提交期间的点击穿透，已在 `33382733` 修复。** 在 Studio 打开画布列表，选择合成画布的「更多操作 → 删除」，提交并挂起模拟回执。底部取消和删除按钮已经禁用，Esc、右上角关闭及遮罩仍分别使原生弹窗关闭约 112、113、111 ms，随后重新打开。按 Esc 后立即点背景的「已归档」，浏览器实际切换到 `?view=archived`。减少动态效果下弹窗持续打开，右上角仍可按。五轮均只拦截到一次模拟删除，503 后原位出现错误，仍能重试。复测用 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/project-delete-pending.mjs --underlay`，另支持 `--header`、`--backdrop` 和 `--reduced`。修复后用相同操作复测，弹窗持续打开，背景点击命中弹窗，地址和「已归档」选中状态保持原值。503 仍能原位重试。[五组实测记录][project-delete-93]、[复测脚本][project-delete-probe]、[画布列表与删除确认][project-list-ui]
 - **回复到达时保留正在使用的历史菜单。** 在 `/studio?page=chat` 的 40 条消息长对话里，打开另一对话的「更多操作」。新回复使消息区从 6637 滚到 8363 px，菜单按钮的位置保持不动，菜单却关闭并丢失焦点。Devin 修正了历史菜单的滚动监听。常规及减少动态效果下，同样的回复到达后菜单和焦点均保留，鼠标可以点「删除」。滚动历史列表使触发按钮移动 200 px 时菜单仍会关闭，Esc 能还焦，点外部和调整窗口大小也能关闭。仓库的聊天及侧栏用例保留了鼠标操作，两项均通过。[修复前记录][chat-scroll-before]、[两种动效复测结果][chat-scroll-after]、[聊天菜单实现][conversation-list]、[复现脚本][chat-scroll-probe]
 - 画布批量预检又复现两项，已排入同一会话。从 Studio 进入画布，选中两个节点，打开「更多选区操作」里的「预检并批量生成」。草稿已保存、远端从版本 3 升到 4 时，点击「同步并重新检查」没有立即读取远端或重新预检，两次分别等了 2464 ms 和 2471 ms 才由定时轮询恢复。另一次操作中，提交尚在等回执，底部「取消」已禁用，但 Esc 和右上角「关闭」均可把弹窗关掉。Devin 修复后，在三次独立操作中，主动同步从版本 3 更新至 4 分别耗时 282、285、307 ms。回执尚未返回时，立即按 Esc、点右上角或点遮罩均保留弹窗，取消按钮也禁用；模拟成功回执到达后弹窗关闭。[三次同步与关闭记录][precheck-verified]。涉及脏草稿和并发冲突的既有回归仍须随最终版本执行。在功能 worktree 里用 Node 24 运行 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs`，加 `--header` 可复测右上角。脚本只模拟预检与提交回执，两轮都没有真实任务或扣费。[预检复测脚本][precheck-probe]、[预检组件][precheck]、[画布弹窗与同步入口][canvas]、[文档状态与轮询][document-state]
 - **批量预检的报价失败与在途状态。** 在四个生成环节获得模拟的 4 积分报价，取消勾选「多角色对白」，让新报价返回 503。当前选项已变成三个环节，页面提示失败，仍展示「确认冻结 4 积分并提交」且允许按下。另一条路径中，已有提交在等回执，修改复选框仍会发起新的预检。常规及减少动态效果各复现一次，全部业务回执均为合成数据。恢复原环节并重试时两次请求沿用了同一批次 ID。修复后在两种动效模式再走一轮，首次切换失败、再切回原组合仍失败时均清除旧报价并禁用提交；点「重新检查」成功后恢复。已有批次等待回执时无法改环节，模拟提交失败后又可取消、关闭和修改，按原参数重试仍沿用同一批次 ID。[两种动效的修复后记录][precheck-verified]。[复测脚本][quote-error-probe]、[常规动效记录][quote-error-normal]、[减少动态效果记录][quote-error-reduced]
@@ -57,7 +73,7 @@ Devin 另外构建了包含本地侧栏样式的生产模式测试实例，构�
 
 资产管理面板中有 300 项，1280×800 下连续拖动 60 步，最终宽度和无障碍数值均为预期的 260 px。Devin 比较四倍 CPU 降速下的两种样式，拖动帧间隔 P95 从 33.4 ms 降到 16.7 ms。另在原速和四倍降速下把助手向左移动 300 px、向上移动 120 px，再加宽 120 px、加高 80 px。位置和尺寸均符合预期，聊天滚动位置始终为 1761 px。监督线程已核对会话产生的测量数据。[拖动测量脚本][drag-probe]、[逐次测量记录][drag-data]
 
-接下来复核 Devin 的修复，重点覆盖六个失败阶段及手工复现的体验问题，再在最终提交上核对整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
+接下来复核媒体编辑器的取消与正常保存、阶段 2 和阶段 22，再在最终提交上核对整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
 
 ## 最初交接快照（`0f8998f6`）
 
@@ -176,6 +192,23 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [quote-error-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-normal.log
 [quote-error-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-reduced.log
 [precheck-verified]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-20261202-1443-worktree.json
+[third-checks]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/targeted.jsonl
+[third-desktop]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/stage2.log
+[third-fusion]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/stage22.log
+[third-cutout]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/cutout-trace/full.log
+[third-raster]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/cutout-trace/raster.log
+[raster-editor]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/ImageEditor.tsx
+[mobile-settled]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/retest-menu-1xo0q5vy/mobile-control/bulk-settled.log
+[third-mobile]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-d3b17592-x91ifc51/stage25.log
+[second-review]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-33382733-t62susvp/interaction-review.json
+[second-checks]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-33382733-t62susvp/targeted.json
+[menu-recovered]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/retest-menu-1xo0q5vy/development-menu.json
+[menu-reverse]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/studio-choice-reverse.mjs
+[account-recovered]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/dark-account-1522-working.log
+[edge-trace]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/retest-menu-1xo0q5vy/trace-drag/evidence.json
+[edge-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/canvas-drag-edge.mjs
+[second-fusion]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-33382733-t62susvp/stage22.log
+[cutout-reopen]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/tests/integration/canvas-cutout-path.ts:181
 [new-checkpoint]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/checkpoint.json
 [new-studio-stages]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/previously-failing-stages/results.jsonl
 [new-platform]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/platform-93de7afd.log
