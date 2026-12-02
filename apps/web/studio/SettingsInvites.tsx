@@ -277,6 +277,9 @@ export function Invites({
                               );
                             },
                             event.currentTarget,
+                            item.enabled
+                              ? { confirmLabel: "停用", tone: "danger" }
+                              : { confirmLabel: "启用" },
                           )
                         }
                       >

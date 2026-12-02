@@ -119,6 +119,7 @@
   position: absolute;
   inset: 0;
   opacity: 0;
+  transition: opacity var(--motion-feedback) var(--motion-ease);
 }
 .asset-preview .asset-video-hover.is-playing {
   opacity: 1;
@@ -291,6 +292,18 @@
 .preview-close-button {
   margin-left: auto;
 }
+/* Dialog actions read left to right: 取消, then the named action on the right. */
+#modal .buttons {
+  justify-content: flex-end;
+}
+#modal .buttons .primary.danger {
+  border-color: transparent;
+  background: var(--danger);
+  color: #fff;
+}
+#modal .buttons .primary.danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--danger) 88%, #000);
+}
 #modal p.dialog-error {
   margin: 8px 0 0;
   color: var(--danger);
@@ -329,16 +342,16 @@
 }
 
 @media (min-width: 761px) {
+  /* The rail resizes in place: expanding takes the full layout beat, collapsing a
+     little less, and labels fade in once there is room for them. */
   .shell {
-    --rail-duration: 240ms;
-    --rail-ease: cubic-bezier(0.28, 0.42, 0.28, 1);
-    --rail-motion: var(--rail-duration) var(--rail-ease);
-    --rail-label-duration: 150ms;
+    --rail-motion: var(--motion-layout) var(--motion-ease-move);
+    --rail-label-duration: var(--motion-enter);
     --rail-label-delay: 56ms;
   }
   .shell.collapsed {
-    --rail-duration: 190ms;
-    --rail-label-duration: 90ms;
+    --rail-motion: var(--motion-sheet-exit) var(--motion-ease-move);
+    --rail-label-duration: var(--motion-exit);
     --rail-label-delay: 0ms;
   }
   #app .shell.collapsed .side,
@@ -346,7 +359,8 @@
     transition:
       width var(--rail-motion),
       min-width var(--rail-motion),
-      background-color var(--rail-motion);
+      background-color var(--rail-motion),
+      box-shadow var(--rail-motion);
   }
   /* Fixed work surfaces follow the width of the rail on desktop. */
   #app .shell :is(.floating-composer, .detail-view),
@@ -368,6 +382,10 @@
       opacity var(--rail-label-duration) var(--motion-ease) var(--rail-label-delay),
       visibility var(--rail-label-duration) linear var(--rail-label-delay);
   }
+  /* Hovering the collapsed brand swaps it for the expand glyph. */
+  #app .side :is(.collapse-glyph, .side-head .brand img) {
+    transition: opacity var(--motion-feedback) var(--motion-ease);
+  }
 }
 /* The phone drawer and its backdrop live in studio-mobile.css. */
 
@@ -384,15 +402,19 @@
 #popover.popover {
   opacity: 0;
   transform: none;
+  scale: 0.98;
   translate: var(--motion-popover-x, 0) var(--motion-popover-y, -4px);
+  transform-origin: var(--motion-popover-origin, top center);
   transition:
     opacity var(--motion-exit) var(--motion-ease),
-    translate var(--motion-exit) var(--motion-ease);
+    translate var(--motion-exit) var(--motion-ease),
+    scale var(--motion-exit) var(--motion-ease);
 }
 #popover.popover.open {
   opacity: 1;
+  scale: 1;
   translate: none;
-  transition-duration: var(--motion-feedback);
+  transition-duration: var(--motion-enter);
 }
 #popover.popover:not(.open) {
   pointer-events: none;
@@ -400,10 +422,12 @@
 @starting-style {
   #popover.popover.open {
     opacity: 0;
+    scale: 0.98;
     translate: var(--motion-popover-x, 0) var(--motion-popover-y, -4px);
   }
 }
 
+/* The toast rises in and sinks out; a new message while it is up re-settles it. */
 html #toast {
   transition:
     opacity var(--motion-exit) var(--motion-ease),
@@ -443,6 +467,21 @@ html #toast.visible {
   transition: transform var(--motion-feedback) var(--motion-ease);
 }
 
+/* A page, a filtered grid or a detail that replaced the previous one settles in.
+   Polling never remounts these, so the fade only follows the user's own move. */
+#app #view > :not(.detail-view),
+#app #library-grid {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+#app #view > .detail-view {
+  animation: fm-zoom-in var(--motion-enter) var(--motion-ease);
+}
+@keyframes fm-zoom-in {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
+}
 .detail-view :is(.video-stage, .audio-stage) > :is(.player, .detail-audio, .result-pending) {
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }

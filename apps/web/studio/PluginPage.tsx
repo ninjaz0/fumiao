@@ -423,8 +423,16 @@ function Confirmation({
       {error && <p role="alert">{error}</p>}
       <div className="buttons">
         <button
+          className="ghost"
+          disabled={busy}
+          onClick={(e) => openDialogFor(e.currentTarget)?.close()}
+        >
+          取消
+        </button>
+        <button
           className="primary"
           disabled={busy}
+          aria-busy={busy}
           onClick={async (e) => {
             const source = e.currentTarget;
             setBusy(true);
@@ -437,13 +445,7 @@ function Confirmation({
             }
           }}
         >
-          确定
-        </button>
-        <button
-          className="ghost"
-          onClick={(e) => openDialogFor(e.currentTarget)?.close()}
-        >
-          取消
+          {busy ? "处理中…" : "确定"}
         </button>
       </div>
     </>

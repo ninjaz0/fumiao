@@ -16,6 +16,8 @@ import {
 import { api, ApiError, workspaceURL, type Studio } from "./api";
 
 import { VideoThumb } from "../canvas-editor/VideoThumb";
+import { useDialogExit } from "../app/dialog-motion";
+import { usePresence } from "../app/presence";
 
 const COVER_VIDEO_PLACEHOLDER_STYLE = {
   display: "block",
@@ -57,7 +59,10 @@ function IconButton({
       aria-label={label}
       {...props}
     >
-      <Icon size={18} />
+      <Icon
+        size={18}
+        className={Icon === LoaderCircle ? "fm-spin" : undefined}
+      />
     </button>
   );
 }
@@ -143,7 +148,7 @@ function ProjectActions({
           }}
         >
           {!archived && pending ? (
-            <LoaderCircle size={18} />
+            <LoaderCircle size={18} className="fm-spin" />
           ) : (
             <Ellipsis size={18} />
           )}
@@ -229,16 +234,18 @@ function Modal({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const dismiss = useDialogExit(ref, onClose);
   useEffect(() => {
     ref.current?.showModal();
   }, []);
   return (
     <dialog
       ref={ref}
+      data-motion-exit=""
       className="cv-dialog "
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       onClick={(e) => {
         if (e.target === ref.current) {
@@ -249,14 +256,14 @@ function Modal({
             e.clientY < r.top ||
             e.clientY > r.bottom
           )
-            onClose();
+            dismiss();
         }
       }}
       aria-label={title}
     >
       <div className="dialog-head">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} />
+        <IconButton icon={X} label="关闭" onClick={dismiss} />
       </div>
       {children}
     </dialog>
@@ -299,7 +306,7 @@ export default function ProjectList({
   const query = search.trim().toLowerCase();
   const [loadError, setLoadError] = useState("");
   const [refreshError, setRefreshError] = useState("");
-  const noticeUndo = notice?.undoToken;
+  const { shown: shownNotice, leaving: noticeLeaving } = usePresence(notice);
   const noticeText = notice
     ? `${notice.archived ? "已归档" : "已恢复"}「${notice.project.title}」`
     : "";
@@ -673,15 +680,20 @@ export default function ProjectList({
       <span className="canvas-list-announcement" role="status">
         {noticeText}
       </span>
-      {notice && (
+      {shownNotice && (
         <div
           className="canvas-toast canvas-list-toast"
+          data-leaving={noticeLeaving || undefined}
+          inert={noticeLeaving || undefined}
           onKeyDown={(event) => {
             if (event.key === "Escape") dismissNotice();
           }}
         >
-          <span aria-hidden="true">{noticeText}</span>
-          {noticeUndo && (
+          <span aria-hidden="true">
+            {shownNotice.archived ? "已归档" : "已恢复"}「
+            {shownNotice.project.title}」
+          </span>
+          {shownNotice.undoToken && (
             <button
               type="button"
               className="canvas-list-undo"
@@ -689,9 +701,9 @@ export default function ProjectList({
               aria-disabled={archivePending !== null || !!opening}
               onClick={() =>
                 void changeArchive(
-                  notice.project,
-                  !notice.archived,
-                  noticeUndo,
+                  shownNotice.project,
+                  !shownNotice.archived,
+                  shownNotice.undoToken ?? undefined,
                 )
               }
             >

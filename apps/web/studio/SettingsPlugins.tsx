@@ -34,6 +34,7 @@ import {
   type PluginConfigField as Field,
 } from "./settings-plugins-helpers";
 import "./settings-plugins.css";
+import { useDialogExit } from "../app/dialog-motion";
 
 type Service = {
   values: Record<string, unknown>;
@@ -374,6 +375,7 @@ function PluginDrawer({
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const dismiss = useDialogExit(dialog, close, "--motion-sheet-exit");
   const heading = useId();
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -386,11 +388,12 @@ function PluginDrawer({
   return (
     <dialog
       ref={dialog}
+      data-motion-exit=""
       className="plugin-drawer"
       aria-labelledby={heading}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        dismiss();
       }}
       onClick={(event) => {
         if (event.target !== event.currentTarget) return;
@@ -401,7 +404,7 @@ function PluginDrawer({
           event.clientY < box.top ||
           event.clientY > box.bottom
         )
-          close();
+          dismiss();
       }}
     >
       <header className="plugin-drawer-head">
@@ -422,7 +425,7 @@ function PluginDrawer({
           type="button"
           className="plugin-drawer-close"
           aria-label="关闭插件设置"
-          onClick={close}
+          onClick={dismiss}
         >
           <X size={16} />
         </button>

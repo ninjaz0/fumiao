@@ -1,8 +1,40 @@
+/* One motion language for the whole product.
+ *
+ * Every state change picks a row below instead of inventing its own timing:
+ *   feedback  hover, press release, colour, icon and value changes      120ms  ease
+ *   enter     menus, popovers, dialogs, toasts and inline panels appear  180ms  ease
+ *   exit      the same surfaces leave (always faster than they came)     110ms  ease
+ *   layout    something already on screen moves, resizes or expands      240ms  ease-move
+ *   sheet     drawers, bottom sheets and side panels slide in / out  280 / 200ms  ease-sheet
+ *
+ * Only transform, translate, scale and opacity animate on large surfaces. Pressing is
+ * instant; releasing eases back. Reversible transitions beat one-shot keyframes so a
+ * second click mid-flight turns the motion around instead of restarting it.
+ */
 :root {
   --motion-feedback: 120ms;
   --motion-enter: 180ms;
   --motion-exit: 110ms;
+  --motion-layout: 240ms;
+  --motion-sheet: 280ms;
+  --motion-sheet-exit: 200ms;
   --motion-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --motion-ease-move: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-spin: 0.9s;
+}
+
+/* Full page navigations (Studio ⇄ canvas, workspace switch, sign-in) cross-fade
+   instead of flashing a blank page. Both documents load this file. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+  animation-timing-function: var(--motion-ease);
 }
 
 @keyframes fm-reveal {
@@ -12,9 +44,28 @@
   }
 }
 
+@keyframes fm-fade {
+  from {
+    opacity: 0;
+  }
+}
+
 @keyframes fm-recognize {
   from {
     opacity: 0.65;
+  }
+}
+
+@keyframes fm-pop {
+  from {
+    opacity: 0;
+    scale: 0.86;
+  }
+}
+
+@keyframes fm-spin {
+  to {
+    rotate: 1turn;
   }
 }
 
@@ -25,8 +76,33 @@
 .fm-state-change {
   animation: fm-recognize var(--motion-feedback) var(--motion-ease);
 }
+/* A swapped icon (copy → check, play → pause) grows into place. Key the icon. */
+.fm-icon-swap {
+  animation: fm-pop var(--motion-feedback) var(--motion-ease);
+}
 .fm-number {
   font-variant-numeric: tabular-nums;
+}
+/* Loading glyphs keep turning at one tempo everywhere, even with reduced motion. */
+html :is(.fm-spin, .spin, .fm-chat-spinner, .wb-pending-audio > svg) {
+  animation: fm-spin var(--motion-spin) linear infinite;
+}
+
+/* Media fades in once its pixels arrive instead of popping in row by row.
+   Cached media is marked loaded before paint and never fades. */
+html img.fm-media-fade,
+html video.fm-media-fade {
+  opacity: 0;
+  transition: opacity var(--motion-enter) var(--motion-ease);
+}
+html img.fm-media-fade[data-loaded],
+html video.fm-media-fade[data-loaded] {
+  opacity: 1;
+}
+
+/* A page or detail view that replaced the previous one settles in. */
+.fm-view-enter {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
 }
 
 html .stage .links path {
@@ -52,36 +128,59 @@ html .react-flow__edge.animated path {
   animation: none;
 }
 
+/* Hover and selection feedback for every control: colours, borders, fades. */
 html
   body
-  :where(#app, .canvas-workspace, .project-list, .fm-chat, dialog)
-  button,
+  :where(#app, .canvas-workspace, .project-list, .fm-chat, dialog, #popover, #modal, .auth)
+  :where(button, a, [role="tab"], [role="option"], [role="menuitem"], summary),
 html :is(.top-row .text-link, .top-row .icon-button, .cta-row .button) {
   transition:
     background-color var(--motion-feedback) var(--motion-ease),
     border-color var(--motion-feedback) var(--motion-ease),
-    color var(--motion-feedback) var(--motion-ease);
+    color var(--motion-feedback) var(--motion-ease),
+    opacity var(--motion-feedback) var(--motion-ease),
+    box-shadow var(--motion-feedback) var(--motion-ease);
 }
-/* Active feedback is immediate. Hit areas and focus outlines stay in place. */
+/* Pressing answers at once and releasing eases back. Hit areas and focus outlines
+   stay in place: positioned controls use `translate`, so `transform: none` only
+   cancels the baseline 1px press shift. */
 html
-  :where(#app, .canvas-workspace, .project-list, dialog, .fm-chat)
+  :where(#app, .canvas-workspace, .project-list, dialog, .fm-chat, #popover, #modal)
   button:not(:disabled):active {
   transition-duration: 0s;
   filter: none;
   transform: none;
   opacity: 0.76;
 }
+/* The send button lifts on hover and gives under the finger. */
+html .generate-button {
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease),
+    opacity var(--motion-feedback) var(--motion-ease),
+    transform var(--motion-feedback) var(--motion-ease),
+    scale var(--motion-feedback) var(--motion-ease);
+}
+html #app .generate-button:not(:disabled):active {
+  scale: 0.92;
+  opacity: 1;
+}
 
+/* Chevrons and disclosure arrows turn with the menu they belong to. */
+html :is(.chevron, .fm-choice-chevron, .fm-ui-chevron),
 .fm-chat-model-trigger > svg:last-child,
 .ledger-navigation-toggle > svg {
-  transition: rotate var(--motion-feedback) var(--motion-ease);
+  transition:
+    rotate var(--motion-feedback) var(--motion-ease),
+    transform var(--motion-feedback) var(--motion-ease);
 }
 .fm-chat-model-trigger[aria-expanded="true"] > svg:last-child {
   rotate: 180deg;
 }
 
+/* Small menus grow from their trigger. */
 html :is(.fm-chat-model-menu, .fm-chat-context-menu, .cv-menu) {
-  animation: fm-reveal var(--motion-feedback) var(--motion-ease);
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
 html .cv-menu.context-menu {
   --motion-from-y: 0;
@@ -90,12 +189,31 @@ html :is(.fm-chat-model-menu, .cv-menu) {
   --motion-from-y: 3px;
 }
 html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner) {
-  --motion-from-y: 4px;
+  --motion-from-y: 6px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+html .save-banner {
+  --motion-from-y: -6px;
+}
+/* Owners keep these mounted while they leave (app/presence.ts). */
+html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner)[data-leaving] {
+  opacity: 0;
+  translate: 0 var(--motion-from-y, 6px);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-exit) var(--motion-ease),
+    translate var(--motion-exit) var(--motion-ease);
+}
+/* Messages that appear after an action settle in instead of popping. */
+html
+  :where(#app, .canvas-workspace, .project-list, dialog, .fm-chat, .auth, #modal)
+  :is([role="alert"], .form-error, .dialog-error, .fm-chat-error, .fm-chat-notice) {
+  --motion-from-y: -3px;
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
 
 html dialog[open] {
-  --motion-from-y: 6px;
+  --motion-from-y: 8px;
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
 html dialog[open]::backdrop {
@@ -104,19 +222,19 @@ html dialog[open]::backdrop {
   --motion-from-y: 0;
 }
 html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
-  --motion-from-x: 12px;
+  --motion-from-x: 16px;
   --motion-from-y: 0;
 }
 @media (max-width: 640px) {
   html dialog.ledger-invite-sheet {
     --motion-from-x: 0;
-    --motion-from-y: 10px;
+    --motion-from-y: 16px;
   }
 }
 @supports (overlay: auto) and (transition-behavior: allow-discrete) {
   html dialog[data-motion-exit] {
     opacity: 0;
-    translate: var(--motion-from-x, 0) var(--motion-from-y, 6px);
+    translate: var(--motion-from-x, 0) var(--motion-from-y, 8px);
     transition:
       opacity var(--motion-exit) var(--motion-ease),
       translate var(--motion-exit) var(--motion-ease),
@@ -128,6 +246,13 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
     translate: none;
     animation: none;
     transition-duration: var(--motion-enter);
+  }
+  html dialog[data-motion-exit]:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
+    transition-duration: var(--motion-sheet-exit);
+    transition-timing-function: var(--motion-ease-sheet);
+  }
+  html dialog[data-motion-exit][open]:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
+    transition-duration: var(--motion-sheet);
   }
   html dialog[data-motion-exit]::backdrop {
     opacity: 0;
@@ -148,7 +273,7 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
   @starting-style {
     html dialog[data-motion-exit][open] {
       opacity: 0;
-      translate: var(--motion-from-x, 0) var(--motion-from-y, 6px);
+      translate: var(--motion-from-x, 0) var(--motion-from-y, 8px);
     }
     html dialog[data-motion-exit][open]::backdrop {
       opacity: 0;
@@ -163,7 +288,7 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
   z-index: 4;
   border-radius: 0;
   background: rgb(0 0 0 / 10%);
-  animation: fm-reveal var(--motion-feedback) var(--motion-ease);
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
 }
 .fm-chat button.fm-chat-history-backdrop:not(:disabled):is(:hover, :active) {
   background: rgb(0 0 0 / 10%);
@@ -177,11 +302,11 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
   background: var(--chat-bg);
   box-shadow: 8px 0 30px #00000014;
   opacity: 0;
-  translate: -8px 0;
+  translate: -12px 0;
   transition:
-    opacity var(--motion-exit) var(--motion-ease),
-    translate var(--motion-exit) var(--motion-ease),
-    display var(--motion-exit) allow-discrete;
+    opacity var(--motion-sheet-exit) var(--motion-ease-sheet),
+    translate var(--motion-sheet-exit) var(--motion-ease-sheet),
+    display var(--motion-sheet-exit) allow-discrete;
 }
 .fm-chat.fm-chat-compact[data-history-overlay] > .fm-chat-history {
   inset-inline-end: 48px;
@@ -190,20 +315,25 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
 .fm-chat[data-history-overlay].fm-chat-history-open > .fm-chat-history {
   opacity: 1;
   translate: none;
-  transition-duration: var(--motion-enter);
+  transition-duration: var(--motion-sheet);
 }
 @starting-style {
   .fm-chat[data-history-overlay].fm-chat-history-open > .fm-chat-history {
     opacity: 0;
-    translate: -8px 0;
+    translate: -12px 0;
   }
 }
 
+/* Reduced motion: nothing slides, scales or fades. Loading glyphs keep turning so
+   work in progress never looks frozen. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-feedback: 0s;
     --motion-enter: 0s;
     --motion-exit: 0s;
+    --motion-layout: 0s;
+    --motion-sheet: 0s;
+    --motion-sheet-exit: 0s;
   }
   html,
   html *,
@@ -213,5 +343,12 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
+  }
+  html :is(.fm-spin, .spin, .fm-chat-spinner, .wb-pending-audio > svg) {
+    animation: fm-spin calc(var(--motion-spin) * 1.6) linear infinite !important;
+  }
+  html img.fm-media-fade,
+  html video.fm-media-fade {
+    opacity: 1;
   }
 }

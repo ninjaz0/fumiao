@@ -9,6 +9,7 @@ import {
 import { CinematographyPreview } from "./CinematographyPreview";
 import { OptionSelect } from "./OptionSelect";
 import type { CinematographySpec } from "./types";
+import { useDialogExit } from "../app/dialog-motion";
 
 type CinematographyField = keyof CinematographySpec;
 type FieldEdits = Partial<Record<CinematographyField, { before: string; after: string }>>;
@@ -36,6 +37,7 @@ export function CinematographyPanel({
   }
   const activeCount = countActiveCinematography(draft);
   const ref = useRef<HTMLDialogElement>(null);
+  const dismiss = useDialogExit(ref, onClose);
   const applyButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
@@ -59,7 +61,7 @@ export function CinematographyPanel({
       return;
     }
     if (draft !== saved) onChange(draft);
-    onClose();
+    dismiss();
   }
 
   function editBaseline(key: CinematographyField, previous: FieldEdits): string {
@@ -92,11 +94,12 @@ export function CinematographyPanel({
   return (
     <dialog
       ref={ref}
+      data-motion-exit=""
       className="cv-dialog fm-cine-panel"
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        dismiss();
       }}
     >
       <div className="fm-cine-head">
@@ -109,7 +112,7 @@ export function CinematographyPanel({
           className="icon-button fm-cine-close"
           aria-label="关闭导演参数"
           title="关闭"
-          onClick={onClose}
+          onClick={dismiss}
         >
           <X size={18} />
         </button>
@@ -153,7 +156,7 @@ export function CinematographyPanel({
           重置
         </button>
         <div className="fm-cine-actions">
-          <button type="button" className="secondary" onClick={onClose}>
+          <button type="button" className="secondary" onClick={dismiss}>
             取消
           </button>
           <button

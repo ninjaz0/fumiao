@@ -154,6 +154,8 @@ import {ChatWorkspace, chatRequest} from "./chat/ChatWorkspace";
 import { chatSettingsPath } from "./chat/guidance";
 import { VideoVersions } from "./VideoVersions";
 import { cameraMotion } from "../app/motion";
+import { useDialogExit } from "../app/dialog-motion";
+import { usePresence } from "../app/presence";
 import { AiStoryboard } from "./AiStoryboard";
 import type { Pack } from "../studio/state";
 import { CinematographyPanel } from "./CinematographyPanel";
@@ -434,6 +436,7 @@ function Modal({
   suspended?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const dismiss = useDialogExit(ref, onClose);
   useEffect(() => {
     if (suspended) ref.current?.close();
     else if (!ref.current?.open) ref.current?.showModal();
@@ -441,11 +444,12 @@ function Modal({
   return (
     <dialog
       ref={ref}
+      data-motion-exit=""
       className={"cv-dialog " + (wide ? "wide " : "") + (onCanvas ? "wb-oncanvas" : "")}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       onClick={(e) => {
         if (e.target === ref.current) {
@@ -456,14 +460,14 @@ function Modal({
             e.clientY < r.top ||
             e.clientY > r.bottom
           )
-            onClose();
+            dismiss();
         }
       }}
       aria-label={title}
     >
       <div className="dialog-head">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} />
+        <IconButton icon={X} label="关闭" onClick={dismiss} />
       </div>
       {children}
     </dialog>
@@ -1389,6 +1393,9 @@ export function CanvasWorkspace({
   };
 
   const notify = useCallback((text: string) => setToast(text), []);
+  // Toasts and upload progress fade out instead of vanishing (app/presence.ts).
+  const toastPresence = usePresence(toast);
+  const uploadPresence = usePresence(progress === null ? null : String(progress));
   const { hasUnsavedChanges } = doc;
   const closeProjectMenu = useCallback(() => {
     if (projectMenu.current?.contains(document.activeElement))
@@ -3800,10 +3807,10 @@ export function CanvasWorkspace({
         void flow.zoomTo(1,cameraMotion());
       } else if (mod && ["+", "="].includes(e.key)) {
         e.preventDefault();
-        void flow.zoomIn(cameraMotion());
+        void flow.zoomIn(cameraMotion("step"));
       } else if (mod && e.key === "-") {
         e.preventDefault();
-        void flow.zoomOut(cameraMotion());
+        void flow.zoomOut(cameraMotion("step"));
       } else if (e.key.toLowerCase() === "v") setHand(false);
       else if (e.key.toLowerCase() === "h") setHand(true);
     };
@@ -5962,8 +5969,8 @@ export function CanvasWorkspace({
         {menu === "zoom" && (
           <div className="cv-menu zoom-menu">
             <ZoomField apply={z=>{void flow.zoomTo(z,cameraMotion());setMenu(null)}}/>
-            <button onClick={()=>{void flow.zoomIn(cameraMotion());setMenu(null)}}><ZoomIn size={15}/>放大视图</button>
-            <button onClick={()=>{void flow.zoomOut(cameraMotion());setMenu(null)}}><Minus size={15}/>缩小视图</button>
+            <button onClick={()=>{void flow.zoomIn(cameraMotion("step"));setMenu(null)}}><ZoomIn size={15}/>放大视图</button>
+            <button onClick={()=>{void flow.zoomOut(cameraMotion("step"));setMenu(null)}}><Minus size={15}/>缩小视图</button>
             <button
               onClick={() => {
                 focusNodes(nodes.map((n) => n.id));
@@ -6251,14 +6258,23 @@ export function CanvasWorkspace({
         }}
         rename={(id,title)=>edit(id,{title})} act={actOnAssets} insert={ids=>importAssetIds(new Set(ids),null)}/>}
       {menu==="info"&&<Modal title="项目信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>项目名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
-      {progress !== null && (
-        <div className="upload-progress" role="status">
-          正在上传 {progress}%
+      {uploadPresence.shown !== null && (
+        <div
+          className="upload-progress fm-number"
+          role="status"
+          data-leaving={uploadPresence.leaving || undefined}
+        >
+          正在上传 {uploadPresence.shown}%
         </div>
       )}
-      {toast && (
-        <div className="canvas-toast" role="status">
-          {toast}
+      {toastPresence.shown && (
+        <div
+          key={toastPresence.shown}
+          className="canvas-toast"
+          role="status"
+          data-leaving={toastPresence.leaving || undefined}
+        >
+          {toastPresence.shown}
         </div>
       )}
       {[...new Set([...activeTextNodes,...(single?.type==='text'?[single.id]:[])])].map(id=>{

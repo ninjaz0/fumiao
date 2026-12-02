@@ -206,11 +206,6 @@
     opacity: 1;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .wb-image-text-panel {
-    animation: wb-angle-appear 150ms ease-out;
-  }
-  .wb-image-text-box {
-    transition: background-color 100ms ease;
-  }
+.wb-image-text-box {
+  transition: background-color var(--motion-feedback) var(--motion-ease);
 }

@@ -19,9 +19,16 @@ export type AdminOpen = (
   opener: HTMLElement,
   presentation?: SettingsDialogPresentation,
 ) => void;
+export type ConfirmOptions = {
+  /** The action verb on the confirm button, e.g. "删除成员". */
+  confirmLabel?: string;
+  /** Destructive actions get a red button and start focus on 取消. */
+  tone?: "danger";
+};
 export type AdminConfirm = (
   title: string,
   summary: string,
   run: () => Promise<void>,
   opener: HTMLElement,
+  options?: ConfirmOptions,
 ) => void;

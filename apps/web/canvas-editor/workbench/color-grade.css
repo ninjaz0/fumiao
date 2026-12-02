@@ -527,11 +527,6 @@
     min-height: 32px;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .wb-grade-panel {
-    animation: wb-angle-appear 150ms ease-out;
-  }
-}
 
 .wb-grade-slider > span {
   white-space: nowrap;

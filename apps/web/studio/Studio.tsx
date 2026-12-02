@@ -31,6 +31,7 @@ import { deleteAssetPrompt } from "./media-metadata";
 import type {
   AdminOpen,
   AdminRequest,
+  ConfirmOptions,
   SettingsDialogPresentation,
 } from "./settings-admin";
 import { api } from "./api";
@@ -105,7 +106,7 @@ import {
   type Space,
   type StudioState,
 } from "./state";
-import { reducedMotion, scrollMotion } from "../app/motion";
+import { motionMs, reducedMotion, scrollMotion } from "../app/motion";
 import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
@@ -130,6 +131,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const [hasDraftBackup, setHasDraftBackup] = useState(false);
   const [expired, setExpired] = useState(false);
   const [bootstrapError, setBootstrapError] = useState("");
+  const [bootstrapRetrying, setBootstrapRetrying] = useState(false);
   const retryBootstrap = useRef(false);
   const [page, setPage] = useState<Page>("home");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("plugins");
@@ -177,6 +179,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const composerMenuAria = useRef<string>(undefined);
   const seenComposerMenus = useRef(new Set<ComposerMenu>());
   const retryIds = useRef(new Map<number, string>());
+  const pendingConfirm = useRef<((accepted: boolean) => void) | null>(null);
   const focusEditor = () =>
     view.current?.querySelector<HTMLElement>("#prompt")?.focus();
   const active = useRef<StudioState | null>(null);
@@ -330,15 +333,23 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     menuFocusTarget.current = null;
     setMenuShown(false);
     clearTimeout(menuTimer.current);
-    if (reducedMotion()) setMenuHidden(true);
-    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), 150);
+    // Unmount once the exit transition (or the longer phone sheet exit) is over.
+    const exit = motionMs(
+      popover.current?.hasAttribute("data-sheet")
+        ? "--motion-sheet-exit"
+        : "--motion-exit",
+    );
+    if (reducedMotion() || !exit) setMenuHidden(true);
+    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), exit + 30);
   }, []);
 
   const refresh = useCallback(
     async () => {
       if (leaving.current) return;
       retryBootstrap.current = false;
-      setBootstrapError("");
+      // Keep a failed first load on screen while it retries; flipping back to
+      // the spinner every few seconds reads as flicker.
+      if (!active.current) setBootstrapRetrying(true);
       const version = ++stateRead.current;
       pendingStateRead.current?.controller.abort();
       const controller = new AbortController();
@@ -494,6 +505,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         active.current = next;
         receivedAt.current = Date.now();
         setDelta(0);
+        setBootstrapError("");
         setState(next);
       } catch (error) {
         if (version !== stateRead.current || leaving.current) return;
@@ -539,6 +551,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         clearTimeout(deadline);
         if (pendingStateRead.current?.controller === controller)
           pendingStateRead.current = null;
+        if (version === stateRead.current) setBootstrapRetrying(false);
       }
     },
     [closeMenu, notify, persist],
@@ -830,6 +843,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     summary: string,
     run: () => Promise<void>,
     opener: HTMLElement,
+    options?: ConfirmOptions,
   ) {
     if (active.current?.me.role !== "admin") return;
     showDialog(
@@ -837,6 +851,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
+        ...options,
         run: async () => {
           await run();
           void refresh();
@@ -1052,6 +1067,25 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     closeMenu();
     setMenuHidden(true);
     setDialog({ content, opener, adminOnly });
+  }
+
+  /** Resolves true when the in-app confirmation is accepted, false when it is
+   *  cancelled or dismissed (Esc, backdrop, ✕). */
+  function askConfirm(
+    content: Omit<Extract<DialogContent, { kind: "confirm" }>, "kind" | "run">,
+  ): Promise<boolean> {
+    pendingConfirm.current?.(false);
+    return new Promise((resolve) => {
+      pendingConfirm.current = resolve;
+      showDialog({
+        kind: "confirm",
+        ...content,
+        run: async () => {
+          pendingConfirm.current = null;
+          resolve(true);
+        },
+      });
+    });
   }
 
   function actionButtons(jobId?: number, assetId?: string) {
@@ -1285,6 +1319,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
+        confirmLabel: "删除",
+        tone: "danger",
         onCancel,
         run: async () => {
           try {
@@ -1305,9 +1341,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function deleteSelected() {
     const keys = library.keys;
     if (!keys.length || library.activity) return;
+    const team =
+      active.current?.workspaces.find(
+        (space) => space.id === active.current?.workspace_id,
+      )?.kind === "team";
     confirmDelete(
       `删除所选 ${keys.length} 项内容？`,
-      "删除后将从团队资产和收藏夹中移除，无法恢复。",
+      `删除后将从${team ? "团队" : "个人空间的"}资产和收藏夹中移除，无法恢复。`,
       async () => {
         const { deleted } = await api<{ deleted: number }>(
           workspaceId.current,
@@ -1331,8 +1371,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           undefined,
           "DELETE",
         );
+        // Return to wherever the detail was opened from (home, queue or assets).
         showDetail(null);
-        setPage("library");
+        scrollAfterRender.current = () => scrollTo(0, assetScroll.current);
+        notify(`已删除该${kindLabel(job)}`);
       },
     );
   }
@@ -1356,6 +1398,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         );
         if (detail && "image" in detail && detail.image === id)
           showDetail(null);
+        notify(title.replace(/^删除(.*)？$/, "已删除$1"));
       },
       previousPreview ? previousPreview.opener : opener,
       previousPreview
@@ -1484,7 +1527,12 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           if (space.pricing.published?.some(p => p.model === job.model)) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
             if (!offered) throw new Error("未取得当前报价，请重试");
-            if (!window.confirm(`重新生成最高使用 ${offered.max_charge} 积分？`)) return;
+            const accepted = await askConfirm({
+              title: "再次生成？",
+              summary: `本次最多使用 ${offered.max_charge} 积分，实际按生成结果结算。`,
+              confirmLabel: "再次生成",
+            });
+            if (!accepted) return;
           }
         }
         const request = generationRequest(space, session, job, retryId, offered);
@@ -1997,14 +2045,16 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             </div>
             {bootstrapError ? (
               <>
-                <p>工作台加载失败，请稍后重试</p>
+                <p>暂时无法打开工作台，正在自动重试</p>
                 <small>{bootstrapError}</small>
                 <button
                   type="button"
                   className="ledger-button"
+                  disabled={bootstrapRetrying}
+                  aria-busy={bootstrapRetrying}
                   onClick={() => void refresh()}
                 >
-                  重试
+                  {bootstrapRetrying ? "正在重试…" : "立即重试"}
                 </button>
               </>
             ) : (
@@ -2026,7 +2076,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         key={state?.me.id}
         dialog={dialog}
         admin={state?.me.role === "admin"}
-        onClose={() => setDialog(null)}
+        onClose={() => {
+          pendingConfirm.current?.(false);
+          pendingConfirm.current = null;
+          setDialog(null);
+        }}
         notify={notify}
         state={state}
         onFavorite={favorite}

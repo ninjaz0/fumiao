@@ -405,6 +405,12 @@ export function PluginPanel({
                           } else await manage(allowedPath(a.path), {});
                         },
                         e.currentTarget,
+                        {
+                          confirmLabel: a.label,
+                          tone: ["stop", "remove", "drain"].includes(a.op)
+                            ? "danger"
+                            : undefined,
+                        },
                       )
                     }
                   >

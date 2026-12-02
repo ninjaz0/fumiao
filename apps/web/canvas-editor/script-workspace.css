@@ -1590,7 +1590,33 @@
   background: var(--cv-surface);
   box-shadow: var(--cv-shadow);
 }
-.fm-floating-agent[hidden] { display: none; }
+/* Grows out of the assistant button in the corner and folds back into it. */
+.fm-floating-agent {
+  transform-origin: bottom right;
+  transition:
+    opacity var(--motion-exit) var(--motion-ease),
+    scale var(--motion-exit) var(--motion-ease),
+    translate var(--motion-exit) var(--motion-ease),
+    display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+.fm-floating-agent:not([hidden]) {
+  transition-duration: var(--motion-sheet);
+  transition-timing-function: var(--motion-ease-sheet);
+}
+.fm-floating-agent[hidden] {
+  display: none;
+  opacity: 0;
+  scale: 0.96;
+  translate: 0 8px;
+}
+@starting-style {
+  .fm-floating-agent:not([hidden]) {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 8px;
+  }
+}
 .fm-floating-agent-head {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import {
   Download,
   Favorite,
@@ -35,15 +35,8 @@ import {
 const qualityLabels = { low: "草稿", medium: "标准", high: "高清" };
 
 function DetailImage({ id, alt }: { id: string; alt: string }) {
-  const [loaded, setLoaded] = useState(false);
-  return (
-    <MediaImage
-      className={loaded ? "detail-image fm-state-change" : "detail-image"}
-      id={id}
-      alt={alt}
-      onLoad={() => setLoaded(true)}
-    />
-  );
+  // MediaImage fades the picture in once it arrives; cached pictures show at once.
+  return <MediaImage className="detail-image" id={id} alt={alt} />;
 }
 
 function parameters(state: StudioState, job: Job) {

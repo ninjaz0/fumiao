@@ -428,7 +428,10 @@ export function Library({
               </button>
             ))}
         </div>
-        <div id="library-grid" key={library.redraw}>
+        <div
+          id="library-grid"
+          key={`${library.redraw}:${filter.scope}:${filter.tab}`}
+        >
           {!groups.length && !visibleAssets.length && (
               <div className="empty-state">
                 {filter.scope === "favorites" ? "暂无收藏" : "暂无相关资产"}
