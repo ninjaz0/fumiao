@@ -1,6 +1,6 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 14:28 UTC 监督记录。** 本机 Devin Desktop 会话 `opaque-newspaper` 正用 Claude Opus 5.5 Max 在[原功能 worktree][worktree] 的 `aninjaz/polish-ux-and-motion` 分支继续修复。最近一次已提交版本为 `744d211c7605478ba6a83d725d3922f8dc5a5b13`。该版本的平台测试 865 项全过，Studio 的 29 个测试阶段中有 23 个通过。导演台录制与保存、设置页危险操作确认和退款失败重试已在最新开发工作树通过独立复测。这些修改仍待最终提交和全套检查。接手时先看 `git status --short --branch` 和 `git log -3 --oneline`。
+**2026-12-02 14:43 UTC 监督记录。** 本机 Devin Desktop 会话 `opaque-newspaper` 正用 Claude Opus 5.5 Max 在[原功能 worktree][worktree] 的 `aninjaz/polish-ux-and-motion` 分支继续修复。最近一次已提交版本为 `744d211c7605478ba6a83d725d3922f8dc5a5b13`。该版本的平台测试 865 项全过，Studio 的 29 个测试阶段中有 23 个通过。导演台录制与保存、设置页危险操作确认、退款失败重试，以及聊天断线时的删除提示，均在开发工作树通过独立复测。批量预检已通过五组复测，覆盖报价失败与重试、主动同步，以及提交期间的三个关闭入口。这些修改仍待最终提交和全套检查。接手时先看 `git status --short --branch` 和 `git log -3 --oneline`。
 
 ## Devin 接手后的进展
 
@@ -26,10 +26,11 @@
 
 阶段 22 修正回执时序后，后面的音频工具栏断言还有一处旧预期。实际顺序是「音频修剪、变速、声音分离、下载、删除节点」；原断言只列前四项。监督线程在仓库外的测试副本中补上最后一项，独立运行整条媒体剪辑用例通过，覆盖 WAV 下载、波形、变速后的实际音频与最终渲染的 MP4。另一次整组测试在四个宫格预设按钮的纵坐标对齐断言处失败。单独复跑选区用例通过，同帧测得四个纵坐标均为 607.28125 px。这处波动需在最终提交复查。[音频断言][audio-toolbar-test]、[剪辑用例实测记录][clip-retest]、[宫格位置断言][grid-geometry-test]、[选区用例实测记录][selection-retest]
 
-### 其他已复现的七项体验问题
+### 其他已复现的交互问题
 
-- **聊天提示和视频封面。** 对话 A 断线重连时删除对话 B，关闭提示并恢复连接后，页面仍有三个「对话已删除」，控制台报告 React key 重复。视频卡片在等待封面和封面失败时能显示占位；直接加载成功和自动重试成功后，时长都仍是灰色 `rgb(140, 140, 140)`，没有原本用于封面上方文字的阴影。复测视频脚本时分别使用默认参数和 `--recovery`。[聊天复测脚本][chat-overlap-probe]、[视频复测脚本][poster-probe]、[视频封面组件][media]
-- 画布批量预检又复现两项，已排入同一会话。从 Studio 进入画布，选中两个节点，打开「更多选区操作」里的「预检并批量生成」。草稿已保存、远端从版本 3 升到 4 时，点击「同步并重新检查」没有立即读取远端或重新预检，两次分别等了 2464 ms 和 2471 ms 才由定时轮询恢复。另一次操作中，提交尚在等回执，底部「取消」已禁用，但 Esc 和右上角「关闭」均可把弹窗关掉。修复后需验证主动同步、脏草稿保护、提交期间的三种关闭入口，以及成功和失败的反馈。在功能 worktree 里用 Node 24 运行 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs`，加 `--header` 可复测右上角。脚本只模拟预检与提交回执，两轮都没有真实任务或扣费。[预检复测脚本][precheck-probe]、[预检组件][precheck]、[画布弹窗与同步入口][canvas]、[文档状态与轮询][document-state]
+- **聊天提示和视频封面。** 对话 A 断线重连时删除对话 B，关闭提示并恢复连接后，页面仍有三个「对话已删除」，控制台报告 React key 重复。Devin 修正后，以相同操作复测，删除和断线提示各出现一次；关闭删除提示后只剩断线提示，重连后两者都消失，全程重复 key 警告为零。[聊天复测结果][chat-overlap-fixed]。视频卡片在等待封面和封面失败时能显示占位；直接加载成功和自动重试成功后，时长都仍是灰色 `rgb(140, 140, 140)`，没有原本用于封面上方文字的阴影。复测视频脚本时分别使用默认参数和 `--recovery`。[聊天复测脚本][chat-overlap-probe]、[视频复测脚本][poster-probe]、[视频封面组件][media]
+- 画布批量预检又复现两项，已排入同一会话。从 Studio 进入画布，选中两个节点，打开「更多选区操作」里的「预检并批量生成」。草稿已保存、远端从版本 3 升到 4 时，点击「同步并重新检查」没有立即读取远端或重新预检，两次分别等了 2464 ms 和 2471 ms 才由定时轮询恢复。另一次操作中，提交尚在等回执，底部「取消」已禁用，但 Esc 和右上角「关闭」均可把弹窗关掉。Devin 修复后，在三次独立操作中，主动同步从版本 3 更新至 4 分别耗时 282、285、307 ms。回执尚未返回时，立即按 Esc、点右上角或点遮罩均保留弹窗，取消按钮也禁用；模拟成功回执到达后弹窗关闭。[三次同步与关闭记录][precheck-verified]。涉及脏草稿和并发冲突的既有回归仍须随最终版本执行。在功能 worktree 里用 Node 24 运行 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs`，加 `--header` 可复测右上角。脚本只模拟预检与提交回执，两轮都没有真实任务或扣费。[预检复测脚本][precheck-probe]、[预检组件][precheck]、[画布弹窗与同步入口][canvas]、[文档状态与轮询][document-state]
+- **批量预检的报价失败与在途状态。** 在四个生成环节获得模拟的 4 积分报价，取消勾选「多角色对白」，让新报价返回 503。当前选项已变成三个环节，页面提示失败，仍展示「确认冻结 4 积分并提交」且允许按下。另一条路径中，已有提交在等回执，修改复选框仍会发起新的预检。常规及减少动态效果各复现一次，全部业务回执均为合成数据。恢复原环节并重试时两次请求沿用了同一批次 ID。修复后在两种动效模式再走一轮，首次切换失败、再切回原组合仍失败时均清除旧报价并禁用提交；点「重新检查」成功后恢复。已有批次等待回执时无法改环节，模拟提交失败后又可取消、关闭和修改，按原参数重试仍沿用同一批次 ID。[两种动效的修复后记录][precheck-verified]。[复测脚本][quote-error-probe]、[常规动效记录][quote-error-normal]、[减少动态效果记录][quote-error-reduced]
 - **设置里的危险操作确认。** 从 Studio 设置依次走「API 与 MCP → 吊销」「兑换码 → 停用」「运营大盘 → 人工核对退款」。首次打开时焦点落在「取消」。完成一次模拟成功操作，再打开后两个确认框，焦点落在对话框本身，按 Enter 无法取消。另一项出现在退款收到模拟 503 时，错误只短暂提示，确认框关闭，重试要重新找到原任务。吊销和停用遇到同一错误都会保留弹窗、错误原因和重试按钮。三种操作在等待回执时都能挡住 Esc，点击取消后没有业务写入。监督线程在常规动效和减少动态效果下均复现，所有变更请求都由浏览器拦截。Devin 修复后，监督线程按原路径复跑两种动效模式。三项操作连续打开时焦点均在「取消」，按 Enter 后回到触发按钮，写入数为零。三种模拟 503 均保留弹窗和错误原因，重试成功。[常规动效复测][settings-working-normal]、[减少动态效果复测][settings-working-reduced]。用 Node 24 的 `--import tsx` 运行脚本，再加 `--reduced` 复测。[设置复测脚本][settings-confirm-probe]、[两组复测结果][settings-confirm-data]、[确认框][asset-dialog]、[退款回执处理][observability]
 
 - **导演台录制停止。** 在含一个导演台节点的合成画布中，打开「动态预演 → 导出视频」。四秒录制过程中点「停止录制」会阻止上传。录制完成、上传回执尚未到达时，同一按钮仍能按下，回执返回后却继续保存。「录制到画布」从一个节点变为两个，并新增一条镜头素材；「保存到镜头素材」也会新增一条。两条路径都复现两轮，业务写入全部用模拟回执。监督线程在 Devin 修改后的工作树重跑两条路径，上传中点击停止后均保留一个节点、零条镜头素材，版本保持 3，没有画布写请求。进入不可取消的保存阶段后，「录制到画布」返回画布，顶部显示「保存中」；「保存到镜头素材」保留导演台并显示「正在保存，无法停止」。两条路径均无停止按钮，模拟成功回执只把版本从 3 升到 4 一次，此后显示「已保存」。[保存到画布][post-commit-canvas]、[保存到镜头素材][post-commit-archive]。默认参数复测画布，加 `--archive` 复测镜头素材。[复测脚本][director-stop-probe]、[修复前回执][director-stop-result]、[画布复测][director-working-canvas]、[镜头素材复测][director-working-archive]、[录制逻辑][director]
@@ -164,6 +165,11 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [post-commit-archive]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/director-save-phase-archive.log
 [settings-working-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/settings-working-normal.log
 [settings-working-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/settings-working-reduced.log
+[chat-overlap-fixed]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/chat-notice-after-working.log
+[quote-error-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-error.mjs
+[quote-error-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-normal.log
+[quote-error-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-reduced.log
+[precheck-verified]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-20261202-1443-worktree.json
 [worktree]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69
 [filter-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/asset-filter.sh
 [chat-overlap-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/chat-notice-overlap.sh
