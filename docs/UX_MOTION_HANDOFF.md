@@ -1,12 +1,13 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 14:55 UTC 监督记录。** 原 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，在[功能工作树][worktree] 的 `aninjaz/polish-ux-and-motion` 分支开发。已提交的 `744d211c7605478ba6a83d725d3922f8dc5a5b13` 通过全部 865 项平台测试，Studio 的 29 个阶段有 23 个通过。此后的开发工作树已通过导演台录制中止及保存、设置确认和退款重试、批量预检、聊天流式回复和视频封面的独立复测。时间线导出与图片再次生成的两处失败用例也已通过。本轮修复仍待最终提交及全套检查，独立复测使用[隔离预览][preview]。接手时先看 `git status --short --branch` 和 `git log -3 --oneline`。
+**2026-12-02 14:58 UTC 监督记录。** 原 Devin Desktop 会话 `opaque-newspaper` 使用 Claude Opus 5.5 Max，在[功能工作树][worktree] 的 `aninjaz/polish-ux-and-motion` 分支开发。最新提交 `93de7afd433dd4ea44ed1dcffcc64ea9b590fd80` 已包含导演台录制中止及保存、设置确认和退款重试、批量预检、聊天菜单及视频封面修复。监督线程在该提交的干净 checkout 完成生产构建，并跑过 Studio 第一阶段，28 项全部通过。已复现并交给同一会话的后续问题包括画布删除中的点击穿透，以及下表里的创作菜单和 AI 分镜。功能分支尚在全套验证，负责人固定验收待更新。开发复测使用[隔离预览][preview]。
 
 ## Devin 接手后的进展
 
 - `5673d95c` 修正桌面侧栏和手机抽屉的回归测试，覆盖中途反向、弹层锚点和遮罩点击。`63736735` 将当时的 `origin/main` 整合到功能分支。
 - `f4a95067` 提交了聊天提示与历史遮罩动效、模型能力标识、手机工作区箭头和「清除筛选」。监督线程在该提交独立串行运行 `pnpm exec tsx --test --test-concurrency=1 tests/integration/chat-motion-browser.ts tests/integration/sidebar-motion-browser.ts`，两项均通过。后续版本的 Studio 全套实测结果见下方。
 - `744d211c` 把折叠宽度的 CSS 变量限定在侧栏及跟随它的界面上，并隔离资产管理面板列表内继承的宽度变量。监督线程在该提交重跑上述两项 Chromium 测试，两项通过。拖动数据见下方。[侧栏样式][polish]、[资产管理面板样式][manager-css]
+- `93de7afd` 提交了 13 个文件。Devin 的 lint、后端和 Web 类型检查均通过。监督线程在独立干净 checkout 安装冻结依赖、准备原生图片解码器，并按 `package.json` 的原命令完整运行 Studio 第一阶段。28 项通过，零失败、零跳过；涵盖时间线导出、图片再次生成、聊天和侧栏。此前预检、视频及聊天独立复测记录的相关文件也已逐一核对 Git 对象，均与此提交相符。[首阶段输出][new-first-stage]、[执行记录][new-first-stage-info]、[生产构建][new-production-build]
 - 实际浏览器验证覆盖了 375×667 手机工作区菜单的快速开合、点外部关闭及减少动态效果，以及画布模型选择器的键盘选择。资产筛选测试使用 300 个节点、366 个素材，清除筛选后搜索词、素材 ID、节点 ID 和画布版本均按预期保留。[筛选复测脚本][filter-probe]
 
 ### 已提交版本与开发工作树的独立验证
@@ -30,6 +31,7 @@
 ### 其他已复现的交互问题
 
 - **聊天提示和视频封面。** 对话 A 断线重连时删除对话 B，关闭提示并恢复连接后，页面仍有三个「对话已删除」，控制台报告 React key 重复。Devin 修正后，以相同操作复测，删除和断线提示各出现一次；关闭删除提示后只剩断线提示，重连后两者都消失，全程重复 key 警告为零。[聊天复测结果][chat-overlap-fixed]。视频卡片在等待封面和封面失败时能显示占位；直接加载成功和自动重试成功后，时长都仍是灰色 `rgb(140, 140, 140)`，没有原本用于封面上方文字的阴影。Devin 修正后，监督线程分别验证了直接成功、模拟 503 后自动恢复，均覆盖常规和减少动态效果。等待及失败时占位图标可见；恢复后图标隐藏，时长保持 00:04，变为白色并带阴影。复测时使用 `--settled` 等待过渡结束；加 `--recovery` 验证失败后恢复，加 `--reduced` 验证减少动态效果。[四组视频封面记录][poster-verified]。[聊天复测脚本][chat-overlap-probe]、[视频复测脚本][poster-probe]、[视频封面组件][media]
+- **画布删除提交期间的点击穿透，待修复。** 在 Studio 打开画布列表，选择合成画布的「更多操作 → 删除」，提交并挂起模拟回执。底部取消和删除按钮已经禁用，Esc、右上角关闭及遮罩仍分别使原生弹窗关闭约 112、113、111 ms，随后重新打开。按 Esc 后立即点背景的「已归档」，浏览器实际切换到 `?view=archived`。减少动态效果下弹窗持续打开，右上角仍可按。五轮均只拦截到一次模拟删除，503 后原位出现错误，仍能重试。复测用 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/project-delete-pending.mjs --underlay`，另支持 `--header`、`--backdrop` 和 `--reduced`。验收时检查回执到达前背景持续无法操作，并保留失败后的恢复路径。[五组实测记录][project-delete-93]、[复测脚本][project-delete-probe]、[画布列表与删除确认][project-list-ui]
 - **回复到达时保留正在使用的历史菜单。** 在 `/studio?page=chat` 的 40 条消息长对话里，打开另一对话的「更多操作」。新回复使消息区从 6637 滚到 8363 px，菜单按钮的位置保持不动，菜单却关闭并丢失焦点。Devin 修正了历史菜单的滚动监听。常规及减少动态效果下，同样的回复到达后菜单和焦点均保留，鼠标可以点「删除」。滚动历史列表使触发按钮移动 200 px 时菜单仍会关闭，Esc 能还焦，点外部和调整窗口大小也能关闭。仓库的聊天及侧栏用例保留了鼠标操作，两项均通过。[修复前记录][chat-scroll-before]、[两种动效复测结果][chat-scroll-after]、[聊天菜单实现][conversation-list]、[复现脚本][chat-scroll-probe]
 - 画布批量预检又复现两项，已排入同一会话。从 Studio 进入画布，选中两个节点，打开「更多选区操作」里的「预检并批量生成」。草稿已保存、远端从版本 3 升到 4 时，点击「同步并重新检查」没有立即读取远端或重新预检，两次分别等了 2464 ms 和 2471 ms 才由定时轮询恢复。另一次操作中，提交尚在等回执，底部「取消」已禁用，但 Esc 和右上角「关闭」均可把弹窗关掉。Devin 修复后，在三次独立操作中，主动同步从版本 3 更新至 4 分别耗时 282、285、307 ms。回执尚未返回时，立即按 Esc、点右上角或点遮罩均保留弹窗，取消按钮也禁用；模拟成功回执到达后弹窗关闭。[三次同步与关闭记录][precheck-verified]。涉及脏草稿和并发冲突的既有回归仍须随最终版本执行。在功能 worktree 里用 Node 24 运行 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs`，加 `--header` 可复测右上角。脚本只模拟预检与提交回执，两轮都没有真实任务或扣费。[预检复测脚本][precheck-probe]、[预检组件][precheck]、[画布弹窗与同步入口][canvas]、[文档状态与轮询][document-state]
 - **批量预检的报价失败与在途状态。** 在四个生成环节获得模拟的 4 积分报价，取消勾选「多角色对白」，让新报价返回 503。当前选项已变成三个环节，页面提示失败，仍展示「确认冻结 4 积分并提交」且允许按下。另一条路径中，已有提交在等回执，修改复选框仍会发起新的预检。常规及减少动态效果各复现一次，全部业务回执均为合成数据。恢复原环节并重试时两次请求沿用了同一批次 ID。修复后在两种动效模式再走一轮，首次切换失败、再切回原组合仍失败时均清除旧报价并禁用提交；点「重新检查」成功后恢复。已有批次等待回执时无法改环节，模拟提交失败后又可取消、关闭和修改，按原参数重试仍沿用同一批次 ID。[两种动效的修复后记录][precheck-verified]。[复测脚本][quote-error-probe]、[常规动效记录][quote-error-normal]、[减少动态效果记录][quote-error-reduced]
@@ -172,6 +174,12 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [quote-error-normal]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-normal.log
 [quote-error-reduced]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-quote-initial-reduced.log
 [precheck-verified]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-20261202-1443-worktree.json
+[new-production-build]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/production-build.log
+[new-first-stage]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/studio-stage1.log
+[new-first-stage-info]: /private/tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/verify-93de7afd-ehr2q_2j/results.json
+[project-delete-93]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/project-delete-93de7afd.json
+[project-delete-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/project-delete-pending.mjs
+[project-list-ui]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas/ProjectList.tsx:737
 [canvas-history-recheck]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/canvas-commerce-working-1453.log
 [chat-scroll-before]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/chat-menu-stream-first.log
 [chat-scroll-after]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/chat-canvas-20261202-1455-worktree.json
