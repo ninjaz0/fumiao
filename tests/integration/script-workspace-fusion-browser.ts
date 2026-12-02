@@ -1013,7 +1013,7 @@ try {
     await verifyMultiToolbarAtViewport("1080x800", 1080, 800);
     await verifyMultiToolbarAtViewport("1440x900", 1440, 900);
     await launcher.click();
-    await expect(agentPanel.getByText("已选 3 个节点", { exact: true })).toBeVisible();
+    await expect(agentPanel.locator(".fm-chat-composer").getByText("已选 3 个节点", { exact: true })).toBeVisible();
     await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
     const multiBarFinal = page.getByRole("toolbar", { name: "多选批量操作" });
     await multiBarFinal.getByRole("button", {name:"编组",exact:true}).click();
@@ -1045,10 +1045,21 @@ try {
     if (!externalOrigin) {
       await launcher.click();
       const input = agentPanel.getByRole("textbox", { name: "发送消息" });
-      await input.fill("给当前画布加一个灯塔镜头并生成视频");
+      await expect(agentPanel.locator(".fm-floating-agent-head").getByRole("button", { name: "新对话" })).toBeVisible();
+      await input.fill("请参考@" + fileAName);
+      await expect(agentPanel.getByRole("option", { name: new RegExp(fileAName) })).toBeVisible();
+      await input.press("Enter");
+      await expect(input).toHaveValue("请参考@" + fileAName + " ");
+      await page.reload();
+      await launcher.click();
+      await expect(input).toHaveValue("请参考@" + fileAName + " ");
+      await input.press("End");
+      await input.pressSequentially("给当前画布加一个灯塔镜头并生成视频");
+      const accepted = page.waitForRequest(req => req.method() === "POST" && /\/api\/chats\/[^/]+\/messages$/.test(req.url()));
       await agentPanel
         .getByRole("button", { name: "发送", exact: true })
         .click();
+      assert.ok((await accepted).postDataJSON().context.script_ids.includes(docA.id));
       await expect(
         page.getByRole("textbox", { name: "节点名称 新灯塔镜头", exact: true }),
       ).toHaveCount(1, { timeout: 20000 });
@@ -1115,6 +1126,7 @@ try {
         )
         .toBeTruthy();
       const video = (await runs()).find((run) => run.status === "done")!;
+      await expect(agentPanel.locator(".fm-chat-bill")).toHaveCount(0);
       assert.notEqual(video.result, imported);
       const media = await context.request.get("/media/" + video.result, {
         headers: { ...headers, range: "bytes=0-15" },

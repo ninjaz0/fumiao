@@ -7063,7 +7063,6 @@ export function CanvasWorkspace({
         }}
         onCanvasSend={doc.prepareAssistantUndo}
         onCanvasRevision={doc.syncAssistantRevision}
-        onNotify={notify}
       />}
       {leaveFailure && (
         <Modal

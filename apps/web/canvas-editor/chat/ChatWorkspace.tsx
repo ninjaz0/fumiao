@@ -11,6 +11,8 @@ import DOMPurify from 'dompurify';
 import {useChatQuote,quoteFunded,type ChatQuote} from './useChatQuote';
 import {ChatBill,type TurnBill} from './ChatBill';
 import {ModelSelect} from './ModelSelect';
+import {CanvasMentionInput, type CanvasReferences, type ChatTextField} from './CanvasMentionInput';
+import {editChatDraft, readChatDraft, storeChatDraft, type ChatReference, type DraftMention} from './mentions';
 import {ConversationList,type Conversation} from './ConversationList';
 import {chatFreshness} from './freshness';
 import {scrollMotion} from '../../app/motion';
@@ -22,7 +24,7 @@ type PendingSend={cid:string;body:{uid:string;model:string;text:string;expected_
 type Config={default_model?:string;models:Record<string,{label:string;provider:string;billing?:"token";canvas_tools?:boolean}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
 export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
 export type ApplyOptions={automatic?:boolean;expectedRevision?:number;expectedText?:string;targetNode?:string;targetProject?:string;uid?:string};
-type Props={draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;stage?:boolean;stageHeader?:HTMLElement|null;composerLeading?:React.ReactNode;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(firstRevision:number,lastRevision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:()=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
+type Props={draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;stage?:boolean;headerActionsHost?:HTMLElement|null;references?:CanvasReferences;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(firstRevision:number,lastRevision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:(mentions:readonly ChatReference[])=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
 function Markdown({text}:{text:string}){
  const html=useMemo(()=>DOMPurify.sanitize(marked.parse(text,{async:false,gfm:true,breaks:true}) as string,{ALLOWED_TAGS:['p','br','strong','em','del','ul','ol','li','blockquote','pre','code','h1','h2','h3','h4','hr','a','table','thead','tbody','tr','th','td'],ALLOWED_ATTR:['href','title'],ALLOW_DATA_ATTR:false,ALLOWED_URI_REGEXP:/^(?:https?:|mailto:)/i}),[text]);
  return <div className="fm-chat-prose" dangerouslySetInnerHTML={{__html:html}} onClick={e=>{const a=(e.target as HTMLElement).closest('a');if(a){e.preventDefault();if(/^https?:|^mailto:/i.test(a.href))window.open(a.href,'_blank','noopener,noreferrer')}}}/>;
@@ -48,7 +50,10 @@ export function ChatWorkspace(props:Props){
  const acceptConversation=useMemo(()=>chatFreshness(),[scope]);
  const [list,setList]=useState<Conversation[]>([]),[data,setData]=useState<Snapshot|null>(null),[cid,setCid]=useState(()=>sessionStorage.getItem(scope+'-active')||''),[config,setConfig]=useState<Config|null>(null),[selectedModel,setModel]=useState('deepseek-flash');
  const model=config?.models[selectedModel]?selectedModel:'';
- const [draft,setDraft]=useState(()=>sessionStorage.getItem(scope+'-draft-'+cid)||''),[pendingDraft,setPendingDraft]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loading,setLoading]=useState(true),[history,setHistory]=useState(false),[rename,setRename]=useState<string|null>(null),[notice,setNotice]=useState(''),[deleted,setDeleted]=useState(''),[copied,setCopied]=useState<number|null>(null),[network,setNetwork]=useState(false),[newBelow,setNewBelow]=useState(false),[clipped,setClipped]=useState(0);
+ const draftKey=(id:string)=>scope+'-draft-'+id;
+ const [chatDraft,setDraft]=useState(()=>readChatDraft(draftKey(cid)));
+ const {text:draft,mentions}=chatDraft;
+ const [pendingDraft,setPendingDraft]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loading,setLoading]=useState(true),[history,setHistory]=useState(false),[rename,setRename]=useState<string|null>(null),[notice,setNotice]=useState(''),[deleted,setDeleted]=useState(''),[copied,setCopied]=useState<number|null>(null),[network,setNetwork]=useState(false),[newBelow,setNewBelow]=useState(false),[clipped,setClipped]=useState(0);
  const [picker,setPicker]=useState<Message|null>(null),[projects,setProjects]=useState<{id:string;title:string}[]>([]),[target,setTarget]=useState(''),[canvasName,setCanvasName]=useState('新画布');
  const [applied,setApplied]=useState<{id:string;message:number}|null>(null);
  const [listLoading,setListLoading]=useState(true),[listError,setListError]=useState('');
@@ -72,17 +77,21 @@ export function ChatWorkspace(props:Props){
   refreshPending(v=>v+1);
  };
  const req=<T=any,>(path:string,body?:unknown,method?:string)=>chatRequest<T>(workspace,path,body,method);
- const loadList=async()=>{const started=acceptConversation.startList();try{const r=await req<{conversations:Conversation[]}>('/api/chats'+(project?'?project='+encodeURIComponent(project)+'&node='+encodeURIComponent(node||''):''));if(alive.current){setList(items=>acceptConversation.reconcile(r.conversations,items,started));setListError('');if(initialHistory.current&&compact&&!current.current&&r.conversations.length){const id=r.conversations[0].id;current.current=id;setCid(id);sessionStorage.setItem(scope+'-active',id)}initialHistory.current=false}}catch(e){if(alive.current)setListError((e as Error).message);throw e}finally{if(alive.current)setListLoading(false)}};
+ const loadList=async()=>{const started=acceptConversation.startList();try{const r=await req<{conversations:Conversation[]}>('/api/chats'+(project?'?project='+encodeURIComponent(project)+'&node='+encodeURIComponent(node||''):''));if(alive.current){setList(items=>acceptConversation.reconcile(r.conversations,items,started));setListError('');if(initialHistory.current&&compact&&!current.current&&!sessionStorage.getItem(draftKey(''))&&r.conversations.length){const id=r.conversations[0].id;current.current=id;setCid(id);setDraft(readChatDraft(draftKey(id)));sessionStorage.setItem(scope+'-active',id)}initialHistory.current=false}}catch(e){if(alive.current)setListError((e as Error).message);throw e}finally{if(alive.current)setListLoading(false)}};
  const loadConfig=async()=>{const c=await req<Config>('/api/chat/config');if(alive.current){cfgRef.current=c;setConfig(c);setModel(m=>m in c.models?m:c.default_model||Object.keys(c.models)[0]||'')}};
  const update=(s:Snapshot)=>{if(!alive.current||!acceptConversation(s.conversation))return;if(s.conversation.id===current.current)setData(s);setList(items=>[s.conversation,...items.filter(c=>c.id!==s.conversation.id)].sort((a,b)=>b.updated-a.updated));};
- const updateDraft=(value:string,pasted=false)=>{setDraft(value);setPendingDraft(null);if(!pasted&&value.length<DRAFT_LIMIT)setClipped(0);const key=scope+'-draft-'+current.current;if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key)};
+ const updateDraft=(value:string,pasted=false,caret=value.length,picked?:DraftMention)=>{
+  const next=editChatDraft(chatDraft,value,caret,picked);
+  setDraft(next);storeChatDraft(draftKey(current.current),next);setPendingDraft(null);
+  if(!pasted&&value.length<DRAFT_LIMIT)setClipped(0);
+ };
  const measurePaste=(e:ClipboardEvent<HTMLTextAreaElement>)=>{const field=e.currentTarget,text=e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n');let room=DRAFT_LIMIT-field.value.length+field.selectionEnd-field.selectionStart;if(/[\uD800-\uDBFF]/.test(text[room-1]??''))room--;setClipped(room<text.length?[...text.slice(room)].length:0)};
  const applyPresetDraft=(value:string)=>{if(!draft.trim()||draft===value){updateDraft(value);input.current?.focus();return}setPendingDraft(value)};
  const confirmPendingDraft=()=>{if(pendingDraft===null)return;updateDraft(pendingDraft);input.current?.focus()};
  const lastSuggestion=useRef("");
  useEffect(()=>{const next=props.draftSuggestion;if(!next||lastSuggestion.current===next.id||listLoading)return;lastSuggestion.current=next.id;applyPresetDraft(next.text)},[props.draftSuggestion,listLoading]);
  const cancelPendingDraft=()=>{setPendingDraft(null);input.current?.focus()};
- const choose=(id:string)=>{setDraft(sessionStorage.getItem(scope+'-draft-'+id)||'');setPendingDraft(null);setClipped(0);const found=list.find(c=>c.id===id);if(found&&config?.models[found.model])setModel(found.model);current.current=id;setCid(id);setData(null);setError('');setRename(null);setPicker(null);setHistory(false);pending.current=null;setLoading(!!id);follow.current=true;setNewBelow(false);sessionStorage.setItem(scope+'-active',id)};
+ const choose=(id:string)=>{setDraft(readChatDraft(draftKey(id)));setPendingDraft(null);setClipped(0);const found=list.find(c=>c.id===id);if(found&&config?.models[found.model])setModel(found.model);current.current=id;setCid(id);setData(null);setError('');setRename(null);setPicker(null);setHistory(false);pending.current=null;setLoading(!!id);follow.current=true;setNewBelow(false);sessionStorage.setItem(scope+'-active',id)};
  const switchConversation=(id:string)=>{
   if(creatingConversation.current)return;
   if(id===current.current){setHistory(false);return}
@@ -141,7 +150,7 @@ export function ChatWorkspace(props:Props){
  }, [firstEditedRevision, editedRevision, project]);
  const running=!!data?.conversation.active_turn;
  const activeWork=busy||running||applying||Object.keys(writes).length>0;
- useEffect(()=>{props.onConversationTitle?.(data?.conversation.title || "新会话")},[data?.conversation.title,props.onConversationTitle]);
+ useEffect(()=>{props.onConversationTitle?.(data?.conversation.title || "")},[data?.conversation.title,props.onConversationTitle]);
  const activityCallback=useRef(props.onActivityChange);activityCallback.current=props.onActivityChange;
  useEffect(()=>{activityCallback.current?.(activeWork)},[activeWork]);
  const native=config?.models[model]?.billing==="token";
@@ -149,8 +158,10 @@ export function ChatWorkspace(props:Props){
  const revision=data?.conversation.revision;
  const latest=data?.messages.at(-1);
  const retryId=latest && ['failed','stopped','interrupted'].includes(latest.state)?latest.id:undefined;
- const quoteKey=JSON.stringify([workspace,model,cid,revision,project,node,config?.pricing.revision,balance]);
- const quoteFor=async(text:string,retry?:number)=>req<ChatQuote>('/api/chat/quote',{cid:cid||null,model,text,retry,context:await props.getContext?.()});
+ const refs=props.references;
+ const quoteKey=JSON.stringify([workspace,model,cid,revision,project,node,config?.pricing.revision,balance,
+  refs?.script?.id,refs?.selected.map(n=>n.id),mentions.map(m=>[m.kind,m.id])]);
+ const quoteFor=async(text:string,retry?:number)=>req<ChatQuote>('/api/chat/quote',{cid:cid||null,model,text,retry,context:await props.getContext?.(retry?[]:mentions)});
  const offered=useChatQuote(native&&!waiting&&!running&&draft.trim()?JSON.stringify([quoteKey,draft]):null,()=>quoteFor(draft));
  const retryOffer=useChatQuote(native&&!waiting&&!running&&retryId?JSON.stringify([quoteKey,retryId]):null,()=>quoteFor('',retryId));
  const fixedPrice=config?.pricing.items.find(p=>p.key===model+'|reply')?.amount;
@@ -163,17 +174,19 @@ export function ChatWorkspace(props:Props){
  const ready=!!model&&!waiting&&!busy&&!applying&&!running&&!loading&&(!cid||!!data);
  const canSend=ready&&funds(price);
  const canRetry=ready&&funds(native?retryOffer.quote?.max_charge:fixedPrice);
+ const showBills=!refs;
  const [billing,setBilling]=useState<{cid:string;bills:TurnBill[];error?:string}>();
  const [billVersion,refreshBills]=useState(0);
  useEffect(()=>{
-  if(!cid||!revision)return;
+  if(!showBills||!cid||!revision)return;
   let current=true;
   void req<{bills:TurnBill[]}>('/api/chats/'+cid+'/bills').then(r=>{if(current)setBilling({cid,bills:r.bills})},
    ()=>{if(current)setBilling({cid,bills:[],error:'账单载入失败'})});
   return ()=>{current=false};
- },[cid,workspace,revision,billVersion]);
- const bills=billing?.cid===cid?billing.bills:[];
- const billError=billing?.cid===cid&&billing.error&&<button type="button" onClick={()=>refreshBills(v=>v+1)}>账单载入失败，重试</button>;
+ },[cid,workspace,revision,billVersion,showBills]);
+ const activeBilling=showBills&&billing?.cid===cid?billing:undefined;
+ const bills=activeBilling?.bills??[];
+ const billError=activeBilling?.error&&<button type="button" onClick={()=>refreshBills(v=>v+1)}>账单载入失败，重试</button>;
  const priceLabel=native?'本次最高扣费':'每条完整回复';
  const priceHint=price==null?(native?(offered.error?'报价不可用':draft.trim()?'报价中':'按 Token 计费'):'未定价'):undefined;
  const cost=<span className="fm-chat-cost fm-number" title={price!=null?`${priceLabel} ${price} 积分，可用 ${config?.credits.available}`:priceHint} aria-label={price!=null?`${priceLabel} ${price} 积分`:priceHint}>{priceHint??<><Credit/>{native?'最高 ':''}{price}</>}</span>;
@@ -221,9 +234,10 @@ export function ChatWorkspace(props:Props){
   }
   update(result);
   if(!body.retry)setDraft(latest=>{
-    const key=scope+'-draft-'+sentId;
-    if(current.current!==sentId){if(sessionStorage.getItem(key)===body.text)sessionStorage.removeItem(key);return latest}
-    if(latest===body.text){sessionStorage.removeItem(key);return ''}
+    const key=draftKey(sentId);
+    const empty={text:'',mentions:[]};
+    if(current.current!==sentId){if(sessionStorage.getItem(key)===body.text)storeChatDraft(key,empty);return latest}
+    if(latest.text===body.text){storeChatDraft(key,empty);return empty}
     return latest;
   });
   pending.current=null;follow.current=true;await loadConfig();
@@ -235,8 +249,8 @@ export function ChatWorkspace(props:Props){
   setPendingDraft(null);
   let active=data;
   creatingConversation.current=!active;
-  const context=props.getContext?await props.getContext():undefined;
-  if(!active){active=await req<Snapshot>('/api/chats',{model,context});const key=scope+'-draft-';const saved=sessionStorage.getItem(key);if(saved!==null){sessionStorage.setItem(key+active.conversation.id,saved);sessionStorage.removeItem(key)}current.current=active.conversation.id;setCid(active.conversation.id);sessionStorage.setItem(scope+'-active',active.conversation.id);setData(active)}
+  const context=await props.getContext?.(retry?[]:mentions);
+  if(!active){active=await req<Snapshot>('/api/chats',{model,context});const saved=readChatDraft(draftKey(''));storeChatDraft(draftKey(active.conversation.id),saved);storeChatDraft(draftKey(''),{text:'',mentions:[]});current.current=active.conversation.id;setCid(active.conversation.id);sessionStorage.setItem(scope+'-active',active.conversation.id);setData(active)}
   creatingConversation.current=false;
   const signature=JSON.stringify([active.conversation.id,model,draft,retry]);
   if(pending.current?.signature!==signature)pending.current={signature,uid:crypto.randomUUID()};
@@ -295,10 +309,18 @@ export function ChatWorkspace(props:Props){
    {billError}{bills.filter(b=>b.user_message===latest?.reply_to).map(b=><ChatBill key={b.turn} bill={b}/>)}
   </form>
  </div>;
+ const field:ChatTextField={
+  'aria-label':'发送消息',value:draft,maxLength:DRAFT_LIMIT,rows:2,onPaste:measurePaste,
+  placeholder:!model?'暂无可用模型':refs?(props.stage?'描述场景、走位和运镜，@ 引用剧本或节点…':'输入消息，@ 引用剧本或节点…'):compact?'说说你的修改想法…':'发送消息…',
+  onChange:e=>updateDraft(e.currentTarget.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste',e.currentTarget.selectionStart),
+  onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}},
+ };
  const headerTitle=compact?props.nodeTitle||'AI 写作':data?.conversation.title||'新对话';
- const chatHeader=(<header className="fm-chat-header"><button type="button" className="fm-chat-icon fm-chat-history-toggle" ref={historyToggle} aria-expanded={history} aria-label="对话历史" onClick={()=>setHistory(!history)}><PanelLeft size={18}/></button>
+ const historyButton=<button type="button" className="fm-chat-icon fm-chat-history-toggle" ref={historyToggle} aria-expanded={history} aria-label="对话历史" title="对话历史" onClick={()=>setHistory(!history)}><PanelLeft size={18}/></button>;
+ const newChatButton=compact&&<button type="button" className="fm-chat-icon" aria-label="新对话" title="新对话" disabled={busy&&creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/></button>;
+ const chatHeader=(<header className="fm-chat-header">{historyButton}
     {rename!==null?<form className="fm-chat-rename" onSubmit={e=>{e.preventDefault();void safely(async()=>{update(await req('/api/chats/'+cid,{title:rename,expected_revision:data!.conversation.revision},'PATCH'));setRename(null)})}}><input autoFocus maxLength={80} aria-label="对话名称" value={rename} onChange={e=>setRename(e.target.value)}/><button className="fm-chat-icon" type="submit" disabled={busy||!rename.trim()} aria-label="保存名称"><Check size={16}/></button><button className="fm-chat-icon" type="button" onClick={()=>setRename(null)} aria-label="取消改名"><X size={16}/></button></form>:<h1 title={headerTitle}>{headerTitle}</h1>}
-    <div className="fm-chat-header-actions">{data&&!compact&&rename===null&&<button type="button" className="fm-chat-icon" aria-label="重命名对话" disabled={busy} onClick={()=>setRename(data.conversation.title)}><Pencil size={16}/></button>}{data?.conversation.can_delete&&<button type="button" className="fm-chat-icon" aria-label="删除对话" disabled={running||busy} onClick={()=>void remove()}><Trash2 size={16}/></button>}{compact&&<button type="button" className="fm-chat-icon" aria-label="新对话" disabled={busy&&creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/></button>}{props.onClose&&<button type="button" className="fm-chat-icon" aria-label="关闭 AI 写作" onClick={props.onClose}><X size={18}/></button>}</div>
+    <div className="fm-chat-header-actions">{data&&!compact&&rename===null&&<button type="button" className="fm-chat-icon" aria-label="重命名对话" disabled={busy} onClick={()=>setRename(data.conversation.title)}><Pencil size={16}/></button>}{data?.conversation.can_delete&&<button type="button" className="fm-chat-icon" aria-label="删除对话" disabled={running||busy} onClick={()=>void remove()}><Trash2 size={16}/></button>}{newChatButton}{props.onClose&&<button type="button" className="fm-chat-icon" aria-label="关闭 AI 写作" onClick={props.onClose}><X size={18}/></button>}</div>
    </header>);
  return <div onKeyDown={e=>{if(e.key==='Escape'&&pendingDraft!==null){cancelPendingDraft();e.stopPropagation();return}if(e.key==='Escape'&&history){setHistory(false);e.stopPropagation()}}} data-history-overlay={historyOverlay||undefined} className={'fm-chat '+(compact?'fm-chat-compact ':'')+(history?'fm-chat-history-open':'')}>
   <aside className="fm-chat-history" aria-label="对话历史" inert={historyOverlay&&!history}>
@@ -308,7 +330,7 @@ export function ChatWorkspace(props:Props){
   </aside>
   {historyOverlay&&history&&<button type="button" className="fm-chat-history-backdrop" aria-hidden="true" tabIndex={-1} onClick={()=>setHistory(false)}/>}
   <section className="fm-chat-main" aria-label="AI 对话" inert={historyOverlay&&history}>
-   {props.stageHeader?createPortal(chatHeader,props.stageHeader):chatHeader}
+   {props.headerActionsHost===undefined?chatHeader:props.headerActionsHost&&createPortal(<>{historyButton}{newChatButton}</>,props.headerActionsHost)}
    <div className="fm-chat-scroll" ref={scroll} onScroll={()=>{const e=scroll.current!;follow.current=e.scrollHeight-e.scrollTop-e.clientHeight<80;if(follow.current)setNewBelow(false)}}>
     <div className="fm-chat-messages">
      {(loading||(!config&&!error))&&!data?<p className="fm-chat-empty-note" role="status">正在载入对话…</p>:!data?.messages.length?(noModels?<div className="fm-chat-empty fm-chat-empty-unavailable" role="status"><MessageSquare size={28} strokeWidth={1.5}/><h2>暂无可用对话模型</h2><p>{canConfigure?'当前空间暂无可用对话模型，请前往设置完成配置或开通模型权限。':'当前空间暂无可用对话模型，请联系管理员开通。'}</p>{canConfigure&&<div className="fm-chat-empty-actions">{renderConfigureAction(true)}</div>}</div>:<div className="fm-chat-empty"><MessageSquare size={28} strokeWidth={1.5}/><h2>{props.stage?'让想象在导演台成形':props.onCanvasRevision?'想在画布上做些什么？':compact?'想怎样修改这段文字？':'从一个想法开始'}</h2><p>{props.onCanvasRevision?'可以调整节点和连线、修改镜头，或生成视频。':compact?'回复完成后更新节点文字，可撤销。':'构思故事、打磨文案，或整理下一支视频的提示词。'}</p><div className="fm-chat-starters">{(props.onCanvasRevision?['帮我整理画布布局','用当前镜头生成视频']:compact?['润色这段文字','改写成视频提示词']:['帮我构思一段视频脚本','把灵感整理成拍摄提纲']).map(s=><button type="button" key={s} onClick={()=>applyPresetDraft(s)}>{s}<ArrowUp size={14}/></button>)}</div></div>):data.messages.map((m,index)=><article key={m.id} className={'fm-chat-message '+m.role}>
@@ -338,8 +360,9 @@ export function ChatWorkspace(props:Props){
     {draftConfirmBanner}
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
      {props.onCanvasRevision && model && config?.models[model]?.canvas_tools === false && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
-     <textarea ref={input} aria-label="发送消息" placeholder={model?(props.stage?'描述场景、角色走位和运镜…':compact?'说说你的修改想法…':'发送消息…'):'暂无可用模型'} value={draft} maxLength={DRAFT_LIMIT} rows={2} onChange={e=>updateDraft(e.target.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste')} onPaste={measurePaste} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}}}/>
-     {(model||running)&&<div className="fm-chat-composer-bottom">{props.composerLeading}{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
+     {refs&&model?<CanvasMentionInput key={cid} references={refs} mentions={mentions} inputRef={input} field={field}
+       onEdit={(text,caret,picked)=>updateDraft(text,false,caret,picked)}/>:<textarea {...field} ref={input}/>}
+     {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
     </form>
     {draftLimit}
     {confirmSend}{!waiting&&creditNotice}

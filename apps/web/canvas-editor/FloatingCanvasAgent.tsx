@@ -1,13 +1,11 @@
 import {createPortal} from "react-dom";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AtSign, FileText, Layers, MessageSquare, Grip, X, Plus, Maximize2, Minimize2 } from "lucide-react";
+import { MessageSquare, Grip, X, Maximize2, Minimize2 } from "lucide-react";
 import {
   ChatWorkspace,
   type ApplyOptions,
   type Message,
 } from "./chat/ChatWorkspace";
-import { scriptApi } from "./script-api";
-import type { ScriptDocumentSummary } from "@fumiao/web-compat/script-documents.js";
 import type { CanvasNode, Job } from "./types";
 
 type WindowRect = { left: number; top: number; width: number; height: number };
@@ -54,7 +52,6 @@ export function FloatingCanvasAgent({
   onCanvasSend,
   onCanvasRevision,
   onApplyChatToCanvas,
-  onNotify,
 }: {
   draftSuggestion?:{id:string;text:string};
   portalHost?:HTMLElement|null;
@@ -83,14 +80,13 @@ export function FloatingCanvasAgent({
     mode: "new" | "replace",
     options?: ApplyOptions,
   ) => Promise<void>;
-  onNotify: (msg: string) => void;
 }) {
   const selectedNode =
     selectedNodes.length === 1 ? selectedNodes[0] : undefined;
   const [canvasRect, setCanvasRect] = useState(() => fitWindow());
   const [stageRect, setStageRect] = useState(() => fitWindow());
-  const [stageHeader,setStageHeader]=useState<HTMLDivElement|null>(null);
-  const [conversationTitle,setConversationTitle]=useState("新会话");
+  const [headerActions,setHeaderActions]=useState<HTMLDivElement|null>(null);
+  const [conversationTitle,setConversationTitle]=useState("");
   const [stageExpanded, setStageExpanded] = useState(false);
   const stageMoved = useRef(false);
   const rect = portalHost ? stageRect : canvasRect;
@@ -126,28 +122,6 @@ export function FloatingCanvasAgent({
   useEffect(() => {
     if (visible) closeBtn.current?.focus({ preventScroll: true });
   }, [visible]);
-
-  const [mentionOpen, setMentionOpen] = useState(false);
-  const [scriptList, setScriptList] = useState<ScriptDocumentSummary[]>([]);
-  const [pinnedMentions, setPinnedMentions] = useState<
-    {
-      key: string;
-      kind: "script" | "node";
-      id: string;
-      label: string;
-      snippet: string;
-    }[]
-  >([]);
-
-  useEffect(() => {
-    if (!mentionOpen) return;
-    void scriptApi
-      .list()
-      .then((r) =>
-        setScriptList(r.items.filter((i) => i.entry_type === "file")),
-      )
-      .catch(() => {});
-  }, [mentionOpen]);
 
   const windowHandle = (resize: boolean) => ({
     onPointerDown(e: React.PointerEvent<HTMLElement>) {
@@ -190,140 +164,25 @@ export function FloatingCanvasAgent({
       );
     },
   });
-  const addMention = (
-    kind: "script" | "node",
-    id: string,
-    label: string,
-    snippet: string,
-  ) => {
-    const key = `${kind}:${id}`;
-    setPinnedMentions((prev) =>
-      prev.some((m) => m.key === key)
-        ? prev
-        : [...prev.slice(-4), { key, kind, id, label, snippet }],
-    );
-    setMentionOpen(false);
-    onNotify(`已挂载 @${label} 正文至对话上下文（提问时将由服务端授权注入）`);
-  };
-
-  const contextStrip = (<div className="fm-agent-context-strip">
-          {activeScript && (
-            <span
-              className="fm-agent-ctx-chip"
-              title={`当前打开剧本：${activeScript.path}`}
-            >
-              <FileText size={12} />
-              {activeScript.path.split("/").at(-1)}
-            </span>
-          )}
-          {selectedNodes.length > 0 && (
-            <span
-              className="fm-agent-ctx-chip"
-              title={selectedNodes.map((n) => n.title).join("、")}
-            >
-              <Layers size={12} />
-              {selectedNode?.title || `已选 ${selectedNodes.length} 个节点`}
-            </span>
-          )}
-          {pinnedMentions.map((m) => {
-            const missingNode =
-              m.kind === "node" && !canvasNodes.some((n) => n.id === m.id);
-            return (
-              <span
-                key={m.key}
-                className="fm-agent-ctx-chip pinned"
-                title={
-                  missingNode
-                    ? `节点「${m.label}」已从当前画布移除，发送时会自动忽略`
-                    : `@${m.label}`
-                }
-              >
-                @{m.label}
-                {missingNode ? "（已移除）" : ""}
-                <button
-                  type="button"
-                  aria-label={`移除引用 ${m.label}`}
-                  onClick={() =>
-                    setPinnedMentions((prev) =>
-                      prev.filter((item) => item.key !== m.key),
-                    )
-                  }
-                >
-                  <X size={10} />
-                </button>
-              </span>
-            );
-          })}
-
-          <div className="fm-agent-mention-wrap">
-            <button
-              type="button"
-              hidden={!!portalHost}
-              className="fm-agent-mention-btn"
-              onClick={() => setMentionOpen((v) => !v)}
-            >
-              <AtSign size={12} />
-              引用剧本/节点
-            </button>
-            {mentionOpen && (
-              <div className="fm-agent-mention-popover">
-                <div className="fm-mention-group-label">工作区剧本文档</div>
-                {scriptList.length === 0 ? (
-                  <div className="fm-mention-empty">暂无剧本文档</div>
-                ) : (
-                  scriptList.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() =>
-                        addMention("script", s.id, s.name, s.preview)
-                      }
-                    >
-                      <FileText size={13} />
-                      <span>{s.path}</span>
-                    </button>
-                  ))
-                )}
-                <div className="fm-mention-group-label">当前画布节点</div>
-                {canvasNodes.length === 0 ? (
-                  <div className="fm-mention-empty">画布暂无节点</div>
-                ) : (
-                  canvasNodes.map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() =>
-                        addMention("node", n.id, n.title, n.text || n.prompt)
-                      }
-                    >
-                      <Layers size={13} />
-                      <span>{n.title}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-        </div>);
-
   const panel = (
     <aside
       className="fm-floating-agent"
       data-stage={portalHost ? true : undefined}
       aria-label="AI 创作助手"
       hidden={!visible}
-      style={rect}
+      style={{ ...rect, "--agent-height": rect.height + "px" } as React.CSSProperties}
     >
       <header className="fm-floating-agent-head">
         <button
           type="button"
           className="fm-agent-drag"
           aria-label="移动 AI 创作助手"
+          title={conversationTitle || "AI 创作助手"}
           {...windowHandle(false)}
         >
-          {portalHost ? conversationTitle : <><MessageSquare size={16}/> AI 创作助手</>}
+          {portalHost ? conversationTitle || "新会话" : <><MessageSquare size={16}/><strong>AI 创作助手</strong></>}
         </button>
-        {portalHost && <div className="wb-stage-chat-actions" ref={setStageHeader}/>}
+        <div className="fm-agent-header-actions" ref={setHeaderActions}/>
         {portalHost && <button className="icon-button" aria-label={stageExpanded?"还原导演台对话尺寸":"放大导演台对话"} onClick={()=>{stageMoved.current=false;setStageExpanded(v=>!v);}}>
           {stageExpanded?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
         </button>}
@@ -338,16 +197,14 @@ export function FloatingCanvasAgent({
         </button>
       </header>
       <div className="fm-floating-agent-chat">
-        {!portalHost && contextStrip}
-
         <div className="fm-agent-chat-host">
           <ChatWorkspace
             compact
             draftSuggestion={draftSuggestion}
             stage={Boolean(portalHost)}
-            stageHeader={portalHost ? stageHeader : null}
-            onConversationTitle={portalHost ? setConversationTitle : undefined}
-            composerLeading={portalHost && <div className="wb-stage-context" onKeyDown={e=>{if(e.key==="Escape" && mentionOpen){e.stopPropagation();setMentionOpen(false);}}}><button type="button" className="fm-chat-icon wb-stage-add-context" aria-label="引用剧本或画布节点" aria-expanded={mentionOpen} onClick={()=>setMentionOpen(v=>!v)}><Plus size={17}/></button>{mentionOpen && contextStrip}</div>}
+            headerActionsHost={headerActions}
+            onConversationTitle={setConversationTitle}
+            references={{ nodes: canvasNodes, selected: selectedNodes, script: activeScript }}
             canvasRuns={runs}
             onCanvasSend={onCanvasSend}
             onCanvasRevision={onCanvasRevision}
@@ -358,16 +215,10 @@ export function FloatingCanvasAgent({
             onConfigureModels={onConfigureModels}
             onRecharge={onRecharge}
             project={projectId}
-            nodeTitle={
-              selectedNode?.title ||
-              (activeScript
-                ? `剧本 · ${activeScript.path.split("/").at(-1)}`
-                : "画布与剧本助手")
-            }
-            getContext={async () => {
+            getContext={async mentions => {
               const scriptIds = [
                 ...(activeScript ? [activeScript.id] : []),
-                ...pinnedMentions
+                ...mentions
                   .filter((m) => m.kind === "script")
                   .map((m) => m.id),
               ]
@@ -378,7 +229,7 @@ export function FloatingCanvasAgent({
               }
               const nodeIds = [
                 ...(selectedNode ? [selectedNode.id] : []),
-                ...pinnedMentions
+                ...mentions
                   .filter((m) => m.kind === "node")
                   .map((m) => m.id),
               ]
