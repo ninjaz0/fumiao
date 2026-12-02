@@ -20,6 +20,7 @@ export async function recordCanvas(
   signal: AbortSignal,
   audio?: MediaStreamTrack,
   fps = 30,
+  startPlayback?: () => Promise<void>,
 ) {
   const mimeType = recordingFormat(!!audio);
   if (!mimeType || !canvas.captureStream)
@@ -43,6 +44,7 @@ export async function recordCanvas(
         signal.removeEventListener("abort", abort);
         document.removeEventListener("visibilitychange", visibilityChanged);
         cancelAnimationFrame(frame);
+        recorder.onstart = null;
         recorder.ondataavailable = null;
         recorder.onerror = null;
         recorder.onstop = null;
@@ -66,9 +68,17 @@ export async function recordCanvas(
       };
       signal.addEventListener("abort", abort, { once: true });
       document.addEventListener("visibilitychange", visibilityChanged);
-      const start = performance.now();
+      // The encoder may need the first drawn frame before it starts recording.
+      let start: number | undefined;
+      recorder.onstart = () => {
+        if (startPlayback) {
+          void startPlayback().then(() => { start = performance.now(); }, fail);
+        } else {
+          start = performance.now();
+        }
+      };
       const tick = () => {
-        const t = Math.min(seconds, (performance.now() - start) / 1000);
+        const t = start === undefined ? 0 : Math.min(seconds, (performance.now() - start) / 1000);
         try {
           if (document.hidden) throw new Error(visibilityError);
           draw(t);
@@ -76,7 +86,7 @@ export async function recordCanvas(
           fail(e);
           return;
         }
-        if (t >= seconds) stop();
+        if (t >= seconds) frame = requestAnimationFrame(stop);
         else frame = requestAnimationFrame(tick);
       };
       try {

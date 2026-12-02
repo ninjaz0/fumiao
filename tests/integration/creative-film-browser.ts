@@ -121,6 +121,49 @@ test("局部重拍保留原片前后画面、时长与音轨，关键帧可以�
   }
 });
 
+test("静音短片的时长从首帧进入编码器后起算", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "creative-duration-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: `
+        import {recordCanvas} from './apps/web/canvas-editor/workbench/record-canvas';
+        window.recordShortFilm = async () => {
+          const cv = document.createElement('canvas');
+          const ctx = cv.getContext('2d');
+          let first = true;
+          const blob = await recordCanvas(cv, 1.5, (time) => {
+            if (first) {
+              first = false;
+              const end = performance.now() + 420;
+              while (performance.now() < end) ctx.fillRect(0, 0, 1, 1);
+            }
+            ctx.fillStyle = 'rgb(' + Math.min(255, time * 130) + ',60,40)';
+            ctx.fillRect(0, 0, cv.width, cv.height);
+          }, new AbortController().signal);
+          return Array.from(new Uint8Array(await blob.arrayBuffer()));
+        };
+      `,
+    },
+    bundle: true,
+    write: false,
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const bytes = await page.evaluate(
+    () => (window as unknown as { recordShortFilm(): Promise<number[]> }).recordShortFilm(),
+  );
+  const output = join(dir, "clip");
+  await writeFile(output, Buffer.from(bytes));
+  const duration = Number(execFileSync("ffprobe", [
+    "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", output,
+  ], { encoding: "utf8" }).trim());
+  assert.ok(Math.abs(duration - 1.5) < 0.22, `duration ${duration}`);
+});
+
 test("相邻关键帧的内容位移能被补间，并在原时间点还原关键帧", async (t) => {
   const browser = await chromium.launch({
     args: ["--enable-unsafe-swiftshader"],
