@@ -410,6 +410,9 @@ async function dragPastImage(page: Page) {
 
   const original = await fixed.elementHandle();
   assert.ok(original);
+  // Right after navigating, the cross-document fade still takes the pointer; wait
+  // until the image itself would receive it before pressing there.
+  await moving.click({ trial: true });
   const box = await moving.boundingBox();
   const viewport = page.viewportSize();
   assert.ok(box && viewport);

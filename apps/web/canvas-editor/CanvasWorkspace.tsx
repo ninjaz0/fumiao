@@ -224,13 +224,16 @@ function assetNodeTitle(name: string) {
   return [...name].slice(0, 80).join("");
 }
 
+let mediaEditSessions = 0;
 function useMediaEditSession<T>() {
   const [value, setValue] = useState<T | null>(null);
-  const current = useRef<{ value: T; controller: AbortController } | null>(null);
+  // `id` keys the session's dialog, so one opened while the last is fading out is
+  // a fresh dialog that the old one's pending close cannot shut.
+  const current = useRef<{ value: T; controller: AbortController; id: number } | null>(null);
   useEffect(() => () => current.current?.controller.abort(), []);
   function show(next: T | null) {
     current.current?.controller.abort();
-    current.current = next === null ? null : { value: next, controller: new AbortController() };
+    current.current = next === null ? null : { value: next, controller: new AbortController(), id: ++mediaEditSessions };
     setValue(next);
   }
   return [value, show, current] as const;
@@ -6176,7 +6179,7 @@ export function CanvasWorkspace({
           <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} preserveRepaintSize save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
       </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
-      {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
+      {cutout && <Modal key={activeCutout.current?.id} title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
         <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {

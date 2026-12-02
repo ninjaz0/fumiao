@@ -654,6 +654,8 @@ async function checkNoOverflowAndNoCover(page: Page) {
         await page.getByRole("button", { name: "多选", exact: true }).tap();
         const bulk = page.locator(".bulk-toolbar");
         await expect(bulk).toBeVisible();
+        // The bar slides up into place (app/motion.css); measure where it lands.
+        await bulk.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
         const bulkBox = (await bulk.boundingBox())!;
         assert.ok(
           Math.abs(bulkBox.y + bulkBox.height - (667 - 56 - 8)) <= 1.5,
