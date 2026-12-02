@@ -3,15 +3,12 @@ import test from "node:test";
 import {
   applyMatchSpansReplacement,
   buildCanvasLocalBackup,
-  buildPersistedScriptDraftForSession,
   createCanvasRunsTracker,
   detectAmbiguousShotMatches,
   detachScriptShotClaim,
   extractScriptAnchorsMap,
   nodeHasOutputOrActiveRun,
   parseScriptBreakdown,
-  reconcileLoadedScriptDraft,
-  reconcileRenamedOpenScriptSession,
   replaceCanvasNodeText,
   resolveChatReplaceTarget,
   resolvePreferredShotIdLines,
@@ -20,6 +17,14 @@ import {
   syncScriptBreakdownToCanvas,
   scriptSourceJump,
 } from "../../apps/web/canvas-editor/script-fusion.js";
+import {
+  buildPersistedScriptDraftForSession,
+  loadScriptDraft,
+  readScriptDraft,
+  storeScriptDraft,
+  reconcileLoadedScriptDraft,
+  reconcileRenamedOpenScriptSession,
+} from "../../apps/web/canvas-editor/script-drafts.js";
 import { newNode, type Doc, type Job } from "../../apps/web/canvas-editor/types.js";
 import { draftEquals } from "../../apps/web/canvas-editor/performance.js";
 import { canvasesFixture } from "../helpers/canvases.js";
@@ -1855,4 +1860,40 @@ test("runsKnown=false preserves existing grid->video edge when shot references >
     return src?.type === "image";
   }).length;
   assert.equal(totalVideoImageRefs, 9);
+});
+
+test("script drafts restore the previous tab key, retain conflicts and report failed writes", (t) => {
+  const key = "fm-script-draft:11:22:script-1:old-tab";
+  const record = { draftBody: "local", savedBody: "base", baseRevision: 1, updatedAt: 100 };
+  const items = new Map([[key, JSON.stringify(record)]]);
+  let allowWrite = true;
+  const local = {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem(name: string, value: string) {
+      if (!allowWrite) throw new Error("quota");
+      items.set(name, value);
+    },
+    removeItem: (name: string) => items.delete(name),
+  };
+  const session = { getItem: (name: string) => name === "fm-canvas-editor" ? "old-tab" : null };
+  for (const [name, value] of Object.entries({ localStorage: local, sessionStorage: session })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  assert.equal(readScriptDraft(11, 23, "script-1"), null);
+  assert.equal(loadScriptDraft(11, 22, "script-1", { body_md: "base", revision: 1 }).status, "dirty");
+  const conflict = loadScriptDraft(11, 22, "script-1", { body_md: "remote", revision: 2 });
+  assert.equal(conflict.status, "conflict");
+  assert.equal(conflict.draftBody, "local");
+  assert.equal(conflict.baseRevision, 1);
+  assert.equal(readScriptDraft(11, 22, "script-1")?.conflicted, true);
+  allowWrite = false;
+  assert.equal(storeScriptDraft(11, 22, "script-1", record), false);
+  assert.equal(readScriptDraft(11, 22, "script-1")?.conflicted, true);
+  assert.equal(storeScriptDraft(11, 22, "script-1", null), true);
+  assert.equal(items.has(key), false);
 });

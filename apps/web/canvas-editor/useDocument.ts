@@ -1,3 +1,4 @@
+import { editorSessionId } from "./editor-session";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
 import { ApiError } from "../workspace-api";
@@ -25,11 +26,7 @@ const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => 
     (guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision)),
 );
 export function useDocument(project: Project, userId: number) {
-  const [editorId] = useState(() => {
-    let id = sessionStorage.getItem("fm-canvas-editor");
-    if (!id) { id = crypto.randomUUID(); sessionStorage.setItem("fm-canvas-editor", id); }
-    return id;
-  });
+  const [editorId] = useState(editorSessionId);
   const key = `fm-canvas-${userId}-${project.id}-${editorId}`;
   const initial = useRef<{
     draft: Draft;
