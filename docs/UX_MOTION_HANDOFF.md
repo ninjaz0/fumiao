@@ -1,14 +1,19 @@
 # 弗淼 Studio 体验与动效优化交接
 
-**2026-12-02 13:50 UTC 监督记录。** 开发已交给本机 Devin Desktop 会话 `opaque-newspaper`，模型为 Claude Opus 5.5 Max。继续使用[原功能 worktree][worktree] 的 `aninjaz/polish-ux-and-motion` 分支。已提交到 `f4a95067458a81ee9e73c8886d4fe94a56579c19`，侧栏样式另有本地改动。接手时用 `git status --short --branch` 和 `git log -3 --oneline` 确认进展。
+**2026-12-02 13:58 UTC 监督记录。** 开发由本机 Devin Desktop 会话 `opaque-newspaper` 继续，模型为 Claude Opus 5.5 Max。功能分支是[原功能 worktree][worktree] 的 `aninjaz/polish-ux-and-motion`。本轮核对到 `744d211c7605478ba6a83d725d3922f8dc5a5b13`，当时工作树干净。下列六项回归已交给原会话，修复后需要在候选提交上复测。接手时用 `git status --short --branch` 和 `git log -3 --oneline` 确认进展。
 
 ## Devin 接手后的进展
 
 - `5673d95c` 修正桌面侧栏和手机抽屉的回归测试，覆盖中途反向、弹层锚点和遮罩点击。`63736735` 将当时的 `origin/main` 整合到功能分支。
 - `f4a95067` 提交了聊天提示与历史遮罩动效、模型能力标识、手机工作区箭头和「清除筛选」。监督线程在该提交独立串行运行 `pnpm exec tsx --test --test-concurrency=1 tests/integration/chat-motion-browser.ts tests/integration/sidebar-motion-browser.ts`，两项均通过。完整 Studio 套件仍待核对。
+- `744d211c` 把折叠宽度的 CSS 变量限定在侧栏及跟随它的界面上，并隔离资产管理面板列表内继承的宽度变量。监督线程在该提交重跑上述两项 Chromium 测试，两项通过。拖动数据见下方。[侧栏样式][polish]、[资产管理面板样式][manager-css]
 - 实际浏览器验证覆盖了 375×667 手机工作区菜单的快速开合、点外部关闭及减少动态效果，以及画布模型选择器的键盘选择。资产筛选测试使用 300 个节点、366 个素材，清除筛选后搜索词、素材 ID、节点 ID 和画布版本均按预期保留。[筛选复测脚本][filter-probe]
-- 聊天和视频封面的两项回归已交给 Devin。隔离 Studio 的聊天页中，对话 A 断线重连时删除对话 B，关闭删除提示并恢复连接后，页面仍有三个「对话已删除」。聊天提示使用的 React key 会重复。素材库的视频封面加载后仍保留占位元素，时长文字继续使用占位态的灰色且无阴影。聊天问题已用两个合成对话复现，封面修复后需覆盖成功、失败及慢加载。[聊天复测脚本][chat-overlap-probe]、[视频封面组件][media]
+
+### 已复现、待复核的六项问题
+
+- **聊天提示和视频封面。** 对话 A 断线重连时删除对话 B，关闭提示并恢复连接后，页面仍有三个「对话已删除」，控制台报告 React key 重复。视频卡片在等待封面和封面失败时能显示占位；直接加载成功和自动重试成功后，时长都仍是灰色 `rgb(140, 140, 140)`，没有原本用于封面上方文字的阴影。复测视频脚本时分别使用默认参数和 `--recovery`。[聊天复测脚本][chat-overlap-probe]、[视频复测脚本][poster-probe]、[视频封面组件][media]
 - 画布批量预检又复现两项，已排入同一会话。从 Studio 进入画布，选中两个节点，打开「更多选区操作」里的「预检并批量生成」。草稿已保存、远端从版本 3 升到 4 时，点击「同步并重新检查」没有立即读取远端或重新预检，两次分别等了 2464 ms 和 2471 ms 才由定时轮询恢复。另一次操作中，提交尚在等回执，底部「取消」已禁用，但 Esc 和右上角「关闭」均可把弹窗关掉。修复后需验证主动同步、脏草稿保护、提交期间的三种关闭入口，以及成功和失败的反馈。在功能 worktree 里用 Node 24 运行 `node --import tsx /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs`，加 `--header` 可复测右上角。脚本只模拟预检与提交回执，两轮都没有真实任务或扣费。[预检复测脚本][precheck-probe]、[预检组件][precheck]、[画布弹窗与同步入口][canvas]、[文档状态与轮询][document-state]
+- **设置里的危险操作确认。** 从 Studio 设置依次走「API 与 MCP → 吊销」「兑换码 → 停用」「运营大盘 → 人工核对退款」。首次打开时焦点落在「取消」。完成一次模拟成功操作，再打开后两个确认框，焦点落在对话框本身，按 Enter 无法取消。另一项出现在退款收到模拟 503 时，错误只短暂提示，确认框关闭，重试要重新找到原任务。吊销和停用遇到同一错误都会保留弹窗、错误原因和重试按钮。三种操作在等待回执时都能挡住 Esc，点击取消后没有业务写入。监督线程在常规动效和减少动态效果下均复现，所有变更请求都由浏览器拦截。用 Node 24 的 `--import tsx` 运行脚本，再加 `--reduced` 复测。[设置复测脚本][settings-confirm-probe]、[两组复测结果][settings-confirm-data]、[确认框][asset-dialog]、[退款回执处理][observability]
 
 ### 已保存的长列表测量
 
@@ -24,7 +29,9 @@
 
 Devin 另外构建了包含本地侧栏样式的生产模式测试实例，构建退出码为 0。监督线程核对了 365 张图片下的四份测量。1280×800 和 1920×1080 各做 12 次操作，原速下两种视口首帧中位数均为 16.7 ms，最慢 16.8 ms。模拟四倍 CPU 降速时，两种视口的后续帧间隔 P95 均为 33.4 ms，首帧最慢分别为 50.0 ms 和 33.4 ms。四份原始 JSON 已另存，便于最终提交使用相同条件复测。[生产模式测量记录][rail-prod]
 
-接下来优先复核上述四项修复，再核对面板和助手拖动、聊天滚动保持、其余浏览器路径及整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
+资产管理面板中有 300 项，1280×800 下连续拖动 60 步，最终宽度和无障碍数值均为预期的 260 px。Devin 比较四倍 CPU 降速下的两种样式，拖动帧间隔 P95 从 33.4 ms 降到 16.7 ms。另在原速和四倍降速下把助手向左移动 300 px、向上移动 120 px，再加宽 120 px、加高 80 px。位置和尺寸均符合预期，聊天滚动位置始终为 1761 px。监督线程已核对会话产生的测量数据。[拖动测量脚本][drag-probe]、[逐次测量记录][drag-data]
+
+接下来优先复核上述六项修复，再核对其余浏览器路径及整套检查。候选提交通过独立代码审查和抽测后，用最终干净 SHA 更新固定验收实例，交负责人验收。下面保留最初交接时的代码清单、文件地址和验收步骤。
 
 ## 最初交接快照（`0f8998f6`）
 
@@ -121,6 +128,12 @@ pnpm exec tsx --test tests/integration/sidebar-motion-browser.ts
 [worktree]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69
 [filter-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/asset-filter.sh
 [chat-overlap-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/chat-notice-overlap.sh
+[poster-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/video-poster.mjs
+[settings-confirm-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/settings-confirmations.mjs
+[settings-confirm-data]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/confirmations-l523l1eu.json
+[drag-probe]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/.runtime/devin/perf-drag.ts
+[drag-data]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/drag-observations-z2cgfu69.json
+[manager-css]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/workbench/workbench.css
 [precheck-probe]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/precheck-state.mjs
 [document-state]: /Users/oliverwu/.t3/worktrees/fumiao/aninjaz-985d5413-818dc8a6f122dd69/apps/web/canvas-editor/useDocument.ts
 [rail-prod]: /tmp/fumiao-supervisor-opaque-newspaper.jLjCAH/production-rail-kkvnciau
