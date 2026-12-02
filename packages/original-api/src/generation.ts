@@ -1,3 +1,4 @@
+import { requirePackInputCapacity } from "@fumiao/platform/packs.js";
 import { resolvePublishedRoute } from "@fumiao/platform/model-access/publication.js";
 import { creditUnits, formatCredits } from "@fumiao/platform/credit-amount.js";
 import { acceptNativeMedia, prepareNativeMedia } from "./native-media.js";
@@ -477,11 +478,7 @@ export class OriginalGeneration {
         draft.prompt = expanded.prompt;
         draft.refs = expanded.refs;
         draft.asset_packs = [];
-        requireValue(
-          draft.refs.length <= 9 && [...draft.prompt].length <= 12000,
-          400,
-          "参考图片合计最多 9 张，提示词和素材说明合计最多 12000 字",
-        );
+        requirePackInputCapacity(draft.refs, draft.prompt);
         adapter?.validate(draft, "before-retry");
       }
       if (native) {

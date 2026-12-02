@@ -1,7 +1,7 @@
 import { pythonStrip } from "@fumiao/plugin-sdk/python-text.js";
 import type { OriginalTask } from "@fumiao/plugin-sdk/index.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
-import { packPurposes, type PackSelection } from "@fumiao/platform/packs.js";
+import { appendPackReferences, requirePackInputCapacity, selectedPackIds, type PackSelection } from "@fumiao/platform/packs.js";
 import { ordinaryFlowSource } from "@fumiao/platform/retired-jobs.js";
 import { requireValue } from "@fumiao/platform/security.js";
 
@@ -80,8 +80,7 @@ export async function expandOriginalPacks(
   }[] = [];
   if (!input.asset_packs.length) return { refs, prompt: input.prompt, texts, snapshots };
 
-  const ids = input.asset_packs.map(({ id }) => id);
-  requireValue(new Set(ids).size === ids.length, 400, "请勿重复引用素材包");
+  const ids = selectedPackIds(input.asset_packs);
   const { rows } = await sql.query<{
     id: string;
     title: string;
@@ -112,17 +111,11 @@ export async function expandOriginalPacks(
     requireValue(Number(pack.revision) === revision, 409, `素材包“${name}”已更新，请重新选择后生成`);
     const media = pack.media.filter((id): id is string => Boolean(id));
     requireValue(media.length === pack.media.length, 409, `素材包“${name}”缺少可用图片`);
-    for (const mediaId of media) if (!refs.includes(mediaId)) refs.push(mediaId);
     const purpose = pack.body.purpose || "subject";
-    const indexes = media.map((mediaId) => `<Picture ${refs.indexOf(mediaId) + 1}>`).join(", ");
-    texts.push({ id, text: `${name}（${packPurposes[purpose as keyof typeof packPurposes]}，${indexes}）：${description}` });
+    texts.push({ id, text: appendPackReferences(refs, media, { name, purpose, description }) });
     snapshots.push({ id, revision, name, purpose, description, media });
   }
   const prompt = [pythonStrip(input.prompt), ...texts.map(({ text }) => text)].join("\n\n");
-  requireValue(
-    refs.length <= 9 && [...prompt].length <= 12000,
-    400,
-    "参考图片合计最多 9 张，提示词和素材说明合计最多 12000 字",
-  );
+  requirePackInputCapacity(refs, prompt);
   return { refs, prompt, texts, snapshots };
 }
