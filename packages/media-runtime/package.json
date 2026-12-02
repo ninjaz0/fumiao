@@ -4,9 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
+    "./provider-output.js": "./src/provider-output.ts",
     "./references.js": "./src/references.ts"
   },
   "dependencies": {
+    "@fumiao/image-import": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*"
   }
 }

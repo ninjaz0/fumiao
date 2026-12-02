@@ -3,7 +3,7 @@ import { ArtifactValidationError } from "@fumiao/plugin-sdk/preparation.js";
 import { one, type Sql } from "../db.js";
 import type { Platform } from "../platform.js";
 import { generationTransport, requirePublicHttps } from "../plugin-host.js";
-import { inspectProviderOutput } from "../provider-output.js";
+import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
 import { ensureFastStartMp4 } from "../media.js";
 import { DomainError, requireValue } from "../security.js";
 import { wakeTailFrameChildren } from "../tail-frame.js";

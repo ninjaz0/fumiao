@@ -27,7 +27,7 @@ import {
   type Receipt,
 } from "@fumiao/plugin-sdk/index.js";
 import { requireValue } from "./security.js";
-import { inspectProviderOutput } from "./provider-output.js";
+import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
 import { ensureFastStartMp4, fitCanvasImage, inspectMedia } from "./media.js";
 import { artifactCapacity } from "./capacity.js";
 import { JobTiming } from "./timing.js";

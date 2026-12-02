@@ -44,6 +44,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "catalog:",
     "@fumiao/image-import": "workspace:*",
+    "@fumiao/media-runtime": "workspace:*",
     "@fumiao/original-api": "workspace:*",
     "@fumiao/platform": "workspace:*",
     "@fumiao/plugin-chat": "workspace:*",

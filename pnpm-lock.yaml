@@ -154,6 +154,9 @@ importers:
       '@fumiao/image-import':
         specifier: workspace:*
         version: link:packages/image-import
+      '@fumiao/media-runtime':
+        specifier: workspace:*
+        version: link:packages/media-runtime
       '@fumiao/original-api':
         specifier: workspace:*
         version: link:packages/original-api
@@ -369,6 +372,9 @@ importers:
 
   packages/media-runtime:
     dependencies:
+      '@fumiao/image-import':
+        specifier: workspace:*
+        version: link:../image-import
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
@@ -485,9 +491,9 @@ importers:
 
   plugins/flow:
     dependencies:
-      '@fumiao/plugin-muse':
+      '@fumiao/media-runtime':
         specifier: workspace:*
-        version: link:../muse
+        version: link:../../packages/media-runtime
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
@@ -515,9 +521,9 @@ importers:
 
   plugins/muse:
     dependencies:
-      '@fumiao/image-import':
+      '@fumiao/media-runtime':
         specifier: workspace:*
-        version: link:../../packages/image-import
+        version: link:../../packages/media-runtime
       '@fumiao/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk

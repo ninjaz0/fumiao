@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { databaseFixture } from "../helpers/database.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
-import { inspectProviderOutput } from "@fumiao/platform/provider-output.js";
+import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
 import { Executor } from "@fumiao/platform/executor.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";

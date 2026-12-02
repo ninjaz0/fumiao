@@ -20,8 +20,9 @@
 | --- | --- |
 | `@fumiao/plugin-sdk`、`@fumiao/web-compat` | 不引用其他 workspace 包 |
 | `@fumiao/image-import` | 不引用其他 workspace 包 |
-| `plugins/*` | 只引用 `@fumiao/plugin-sdk`、`@fumiao/image-import` |
-| `@fumiao/platform` | `plugin-sdk`、`image-import` |
+| `@fumiao/media-runtime` | `plugin-sdk`、`image-import`；负责音视频运行时与成品校验 |
+| `plugins/*` | `plugin-sdk`、`image-import`、`media-runtime` |
+| `@fumiao/platform` | `plugin-sdk`、`image-import`、`media-runtime` |
 | `@fumiao/original-api` | 以上各层，通过注册表访问插件 |
 | `apps/api`、`apps/worker` | 以上各层 |
 | `apps/web` | 只共享契约：`plugin-sdk`、`web-compat`、`original-api/asset-limits` |

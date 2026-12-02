@@ -8,7 +8,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@fumiao/plugin-muse": "workspace:*",
+    "@fumiao/media-runtime": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*"
   }
 }
