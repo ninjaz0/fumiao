@@ -45,6 +45,8 @@ node --env-file=.env.studio-nest --import tsx scripts/bootstrap.ts
 
 完成生产前端构建后，将 `FUMIAO_APPLE_FIXTURE` 设为临时目录中尚不存在的 JSON 文件，以 `pnpm exec tsx tests/integration/smoke-studio-nest.ts --serve` 启动独立工作台。使用文件中的本机地址和临时账号进入 `/studio`，生成一条视频。测试启动时已准备一张参考图。
 
+同一份测试配置提供两个回环地址。`origin` 指向 Web 工作台，`apiOrigin` 直连 Nest，访问其 `/studio` 会返回 404。Mac 和 iPhone 的 UI 测试使用 `apiOrigin`，从原生控件登录、恢复草稿、提交任务、播放并保存视频。验收脚本用服务端私有原片的字节校验保存结果。临时账号配置只保存在测试机器上。
+
 ```sh
 pnpm exec playwright install chromium webkit
 pnpm exec tsx tests/integration/benchmark-studio-library-motion.ts "$FUMIAO_APPLE_FIXTURE"

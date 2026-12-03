@@ -950,6 +950,7 @@ async function start() {
     STUDIO_PORT: String(webPort),
     LEGACY_API_PORT: String(apiPort),
     ...(https ? {} : { STUDIO_PUBLIC_URL: webOrigin }),
+    ...(appleFixture ? { STUDIO_ADDITIONAL_ORIGINS: apiOrigin } : {}),
     STUDIO_RUNTIME_DIRECTORY: previewRuntime,
     FUMIAO_NEXT_DIST: nextDist,
   };
@@ -1259,8 +1260,12 @@ async function start() {
     if (appleFixture) {
       assert.ok(modelProvider);
       await prepareAppleVideo(webOrigin, user, modelProvider);
+      // Apple UI tests connect to the API listener. It cannot serve the Studio HTML.
+      const studioPage = await fetch(apiOrigin + "/studio");
+      await studioPage.body?.cancel();
+      assert.equal(studioPage.status, 404);
       await writeFile(appleFixture, JSON.stringify({
-        origin: webOrigin, username: user.name, password: user.password,
+        origin: webOrigin, apiOrigin, username: user.name, password: user.password,
         prompt: "Apple video " + randomUUID().slice(0, 8),
       }), { mode: 0o600, flag: "wx" });
     } else {
