@@ -96,6 +96,35 @@ final class StudioLaunchTests: XCTestCase {
         add(attachment)
     }
 
+    @MainActor private func signIn(to app: XCUIApplication, name: String, password: String) {
+        checkNativeLogin(app)
+        let field = app.textFields["login.username"]
+        activate(field)
+        field.typeText(name)
+        let secret = app.secureTextFields["login.password"]
+        activate(secret)
+        secret.typeText(password)
+        activate(app.buttons["login.submit"])
+    }
+
+    @MainActor private func openSection(_ id: String, title: String, in app: XCUIApplication) {
+        #if os(iOS)
+        let tab = app.tabBars.buttons[title]
+        if tab.waitForExistence(timeout: 2) {
+            activate(tab)
+            return
+        }
+        #endif
+        let items = app.descendants(matching: .any)
+        let navigation = items.matching(identifier: "nav." + id).firstMatch
+        if navigation.exists {
+            activate(navigation)
+        } else {
+            // On macOS the sidebar exposes the selectable row under its visible title.
+            activate(items.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch)
+        }
+    }
+
     @MainActor func testGuestCanSignInWithoutAWebsite() throws {
         let site = try GuestSite()
         defer { site.stop() }
@@ -105,33 +134,34 @@ final class StudioLaunchTests: XCTestCase {
     }
 
     #if FUMIAO_LOCAL_STUDIO
-    @MainActor func testCreatePlayAndSavePrivateVideo() throws {
-        struct Fixture: Decodable {
-            let apiOrigin: URL
-            let username, password, prompt: String
-        }
+    private struct Fixture: Decodable {
+        let apiOrigin, libraryOrigin: URL
+        let username, password, prompt: String
+    }
+
+    private func localFixture() throws -> Fixture {
         let resource = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "StudioFixture", withExtension: "json"))
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: resource))
-        guard fixture.apiOrigin.scheme == "http", fixture.apiOrigin.host == "127.0.0.1" else {
-            return XCTFail("Generation requires a disposable loopback API.")
+        for url in [fixture.apiOrigin, fixture.libraryOrigin] {
+            guard url.scheme == "http", url.host == "127.0.0.1" else {
+                throw NSError(domain: "Expected a disposable loopback API", code: 1)
+            }
         }
+        return fixture
+    }
+
+    @MainActor func testCreatePlayAndSavePrivateVideo() throws {
+        let fixture = try localFixture()
         let app = XCUIApplication()
         launch(app, at: fixture.apiOrigin)
-        checkNativeLogin(app)
-        let username = app.textFields["login.username"]
-        activate(username)
-        username.typeText(fixture.username)
-        let password = app.secureTextFields["login.password"]
-        activate(password)
-        password.typeText(fixture.password)
-        activate(app.buttons["login.submit"])
+        signIn(to: app, name: fixture.username, password: fixture.password)
 
         func control(_ id: String) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier: id).firstMatch
         }
         func openComposer() -> XCUIElement {
             let input = control("composer.prompt")
-            if !input.waitForExistence(timeout: 4) { activate(control("nav.create")) }
+            if !input.waitForExistence(timeout: 4) { openSection("create", title: "创作", in: app) }
             XCTAssertTrue(input.waitForExistence(timeout: 20))
             XCTAssertEqual(app.webViews.count, 0, "The composer must accept input natively.")
             return input
@@ -158,8 +188,10 @@ final class StudioLaunchTests: XCTestCase {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: generate)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 25), .completed)
         activate(generate)
-        let job = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", fixture.prompt)).firstMatch
-        if !job.waitForExistence(timeout: 4) { activate(control("nav.tasks")) }
+        let job = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'job.' AND label CONTAINS %@", fixture.prompt)
+        ).firstMatch
+        if !job.waitForExistence(timeout: 4) { openSection("tasks", title: "任务", in: app) }
         XCTAssertTrue(job.waitForExistence(timeout: 45))
         activate(job)
         XCTAssertEqual(app.webViews.count, 0, "The result must open in a native detail view.")
@@ -171,6 +203,47 @@ final class StudioLaunchTests: XCTestCase {
         activate(app.buttons["result.save"])
         let saved = control("result.saved")
         XCTAssertTrue(saved.waitForExistence(timeout: 45))
+        let favorite = app.buttons["result.favorite"]
+        for label in ["已收藏", "收藏"] {
+            activate(favorite)
+            let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: favorite)
+            XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed)
+        }
+    }
+
+    @MainActor func testScrollThrough360NativeVideoResults() throws {
+        let app = XCUIApplication()
+        launch(app, at: try localFixture().libraryOrigin)
+        signIn(to: app, name: "motion", password: "motion-fixture")
+        openSection("library", title: "资产库", in: app)
+        let firstID = "result.sample-0.mp4"
+        let first = app.descendants(matching: .any).matching(identifier: firstID).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 25))
+        // Keep an index-bound scroll view after its first tile leaves the accessibility tree.
+        let viewport = try XCTUnwrap(app.scrollViews.allElementsBoundByIndex.first {
+            $0.descendants(matching: .any).matching(identifier: firstID).firstMatch.exists
+        })
+        XCTAssertEqual(app.webViews.count, 0)
+        var metrics: [XCTMetric] = [XCTCPUMetric(application: app)]
+        #if os(iOS)
+        metrics.append(XCTOSSignpostMetric.scrollingAndDecelerationMetric)
+        #endif
+        #if compiler(>=6.2)
+        if #available(iOS 26, macOS 26, *) {
+            metrics.append(XCTHitchMetric(application: app))
+        }
+        #endif
+        let options = XCTMeasureOptions()
+        options.iterationCount = 4
+        measure(metrics: metrics, options: options) {
+            #if os(macOS)
+            viewport.scroll(byDeltaX: 0, deltaY: -650)
+            #else
+            viewport.swipeUp(velocity: .fast)
+            #endif
+        }
+        XCTAssertFalse(first.isHittable, "The measured gestures must move the native results grid.")
+        capture("Native-library-after-scroll", in: app)
     }
     #endif
 

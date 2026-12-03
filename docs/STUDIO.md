@@ -45,7 +45,9 @@ node --env-file=.env.studio-nest --import tsx scripts/bootstrap.ts
 
 完成生产前端构建后，将 `FUMIAO_APPLE_FIXTURE` 设为临时目录中尚不存在的 JSON 文件，以 `pnpm exec tsx tests/integration/smoke-studio-nest.ts --serve` 启动独立工作台。使用文件中的本机地址和临时账号进入 `/studio`，生成一条视频。测试启动时已准备一张参考图。
 
-同一份测试配置提供两个回环地址。`origin` 指向 Web 工作台，`apiOrigin` 直连 Nest，访问其 `/studio` 会返回 404。Mac 和 iPhone 的 UI 测试使用 `apiOrigin`，从原生控件登录、恢复草稿、提交任务、播放并保存视频。验收脚本用服务端私有原片的字节校验保存结果。临时账号配置只保存在测试机器上。
+创作流程验收使用测试配置中的两个回环地址。`origin` 指向 Web 工作台，`apiOrigin` 直连 Nest，访问其 `/studio` 会返回 404。Mac 和 iPhone 的 UI 测试使用 `apiOrigin`，从原生控件登录、恢复草稿、提交任务、播放并保存视频。验收脚本用服务端私有原片的字节校验保存结果。临时账号配置只保存在测试机器上。
+
+原生滚动测试另用 `libraryOrigin`。这个只读测试站提供 360 条有独立媒体标识的视频和缩略图。XCTest 在实际资产网格中连续滚动，GitHub Actions 将逐次测量保存在 `native-metrics-macOS` 与 `native-metrics-iOS`。
 
 ```sh
 pnpm exec playwright install chromium webkit

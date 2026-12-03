@@ -65,7 +65,7 @@ jobs:
           }
           trap cleanup EXIT
           for ((i=0; i<180; i++)); do
-            if jq -e '.apiOrigin and .prompt' "$FUMIAO_APPLE_FIXTURE" >/dev/null 2>&1; then break; fi
+            if jq -e '.apiOrigin and .libraryOrigin and .prompt' "$FUMIAO_APPLE_FIXTURE" >/dev/null 2>&1; then break; fi
             kill -0 "$fixture_pid"
             sleep 1
           done
@@ -93,6 +93,15 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Fumiao-ui.xcresult" --output-path "$RUNNER_TEMP/native-screens"
           test "$(find "$RUNNER_TEMP/native-screens" -type f -iname '*.png' | wc -l)" -ge 2
+      - name: Export native scrolling measurements
+        run: |
+          xcrun xcresulttool get test-results metrics --path "$RUNNER_TEMP/Fumiao-ui.xcresult" > "$RUNNER_TEMP/native-metrics.json"
+          jq -e 'length > 0' "$RUNNER_TEMP/native-metrics.json" >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-metrics-${{ matrix.platform }}
+          path: ${{ runner.temp }}/native-metrics.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: native-screens-${{ matrix.platform }}

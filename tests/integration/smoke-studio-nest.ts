@@ -39,6 +39,7 @@ import { museText } from "@fumiao/plugin-muse/text.js";
 import { chatProviderFixture } from "../helpers/chat-provider.js";
 import { prepareAppleVideo, prepareModelAccess } from "./studio-model-access.js";
 import { modelProviderFixture, type ModelProvider } from "./studio-model-access-provider.js";
+import { appleLibraryFixture } from "./apple-library-fixture.js";
 import { studioBrowser } from "./studio-nest-browser.js";
 import { verifyStudioHTTPS } from "./studio-nest-https.js";
 import { studioPayment } from "./studio-nest-payment.js";
@@ -82,6 +83,7 @@ const shutdown = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => shutdown.abort());
 let modelProvider: ModelProvider | undefined;
+let nativeLibrary: Awaited<ReturnType<typeof appleLibraryFixture>> | undefined;
 let logs = "";
 let p: Platform | undefined;
 let provider: Awaited<ReturnType<typeof chatProviderFixture>> | undefined;
@@ -1264,8 +1266,9 @@ async function start() {
       const studioPage = await fetch(apiOrigin + "/studio");
       await studioPage.body?.cancel();
       assert.equal(studioPage.status, 404);
+      nativeLibrary = await appleLibraryFixture(modelProvider);
       await writeFile(appleFixture, JSON.stringify({
-        origin: webOrigin, apiOrigin, username: user.name, password: user.password,
+        origin: webOrigin, apiOrigin, libraryOrigin: nativeLibrary.origin, username: user.name, password: user.password,
         prompt: "Apple video " + randomUUID().slice(0, 8),
       }), { mode: 0o600, flag: "wx" });
     } else {
@@ -1364,6 +1367,7 @@ try {
   } finally {
     try {
       for (const child of children.reverse()) await stop(child);
+      await nativeLibrary?.close();
       await provider?.cleanup();
       await mediaProvider?.close();
       await modelProvider?.close();
