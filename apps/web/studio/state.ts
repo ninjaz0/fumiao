@@ -1927,6 +1927,54 @@ export function generationRequest(
     },
   };
 }
+type RetryRecord = { uid: string; fingerprint: string };
+type RetryStorage = Pick<Storage, "getItem" | "setItem">;
+const retryKey = (state: Pick<StudioState, "me" | "workspace_id">) =>
+  `fm-retry-${state.me.id}-workspace-${state.workspace_id}`;
+function readRetries(storage: RetryStorage, state: Pick<StudioState, "me" | "workspace_id">) {
+  try {
+    const value = JSON.parse(storage.getItem(retryKey(state)) ?? "{}");
+    return value && typeof value === "object" ? (value as Record<string, RetryRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+function writeRetries(storage: RetryStorage, state: Pick<StudioState, "me" | "workspace_id">, value: Record<string, RetryRecord>) {
+  try {
+    storage.setItem(retryKey(state), JSON.stringify(value));
+  } catch {
+    // Storage can be full or disabled; the retry then only lasts for this page.
+  }
+}
+/** What a retry sends apart from its uid and the price it was quoted at. */
+export function retryFingerprint(body: object) {
+  const { uid: _uid, price_revision: _price, route_revision: _route, price_revision_id: _id, max_charge: _max, ...rest } =
+    body as Record<string, unknown>;
+  return JSON.stringify(rest);
+}
+/** Generating a version again keeps one uid per user, workspace, version and request until
+ * the server confirms the job, across reloads, so a lost response cannot charge twice. */
+export function retryUid(
+  storage: RetryStorage,
+  state: Pick<StudioState, "me" | "workspace_id">,
+  job: number,
+  fingerprint: string,
+  create: () => string = () => crypto.randomUUID(),
+) {
+  const saved = readRetries(storage, state);
+  const current = saved[job];
+  if (current?.fingerprint === fingerprint && typeof current.uid === "string" && current.uid) return current.uid;
+  const uid = create();
+  writeRetries(storage, state, { ...saved, [job]: { uid, fingerprint } });
+  return uid;
+}
+/** The server accepted the retry; the next one is a new submission. */
+export function settleRetry(storage: RetryStorage, state: Pick<StudioState, "me" | "workspace_id">, job: number) {
+  const saved = readRetries(storage, state);
+  if (!(job in saved)) return;
+  delete saved[job];
+  writeRetries(storage, state, saved);
+}
 export const resultTab = (kind: Job["kind"]) =>
   kind === "image" ? "images" : kind === "audio" ? "audio" : "videos";
 

@@ -91,7 +91,10 @@ import {
   referenceType,
   removeDraftPack,
   resultTab,
+  retryFingerprint,
+  retryUid,
   selectedModel,
+  settleRetry,
   submittedDraft,
   syncDraftReferences,
   readDraft,
@@ -180,7 +183,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const flowSourceContents = useRef<FlowSourceDisplay>(null);
   const composerMenuAria = useRef<string>(undefined);
   const seenComposerMenus = useRef(new Set<ComposerMenu>());
-  const retryIds = useRef(new Map<number, string>());
   const focusEditor = () =>
     view.current?.querySelector<HTMLElement>("#prompt")?.focus();
   const active = useRef<StudioState | null>(null);
@@ -1509,8 +1511,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       try {
         let retryId: string | undefined;
         if (job) {
-          retryId = retryIds.current.get(job.id) || crypto.randomUUID();
-          retryIds.current.set(job.id, retryId);
+          const fingerprint = retryFingerprint(generationRequest(space, session, job, "").body);
+          retryId = retryUid(localStorage, space, job.id, fingerprint);
         }
         let offered = quoteFromEstimate(estimate);
         if (job) {
@@ -1600,7 +1602,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         );
         if (!Number.isSafeInteger(id) || id < 1)
           throw new Error("提交结果尚未确认，请重试");
-        if (job) retryIds.current.delete(job.id);
+        if (job) settleRetry(localStorage, space, job.id);
         if (!sameSpace(space, active.current) || leaving.current) return;
         const latest = currentDraft.current!;
         const draftUnchanged = latest.submitId === session.submitId;
