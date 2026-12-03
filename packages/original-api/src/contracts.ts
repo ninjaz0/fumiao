@@ -24,6 +24,8 @@ import {
   canvasGridSplitFields,
   canvasPluginRunFields,
   canvasNewFields,
+  creativeCanvasFields,
+  isCreativeLaunch,
   canvasRunFields,
   canvasSaveFields,
   storyboardExportFields,
@@ -532,7 +534,7 @@ export function validateIdentityRequest(
     attempt(() =>
       parseBody(
         body,
-        identityBodies[contract.body!],
+        contract.body === "canvasNew" && isCreativeLaunch(body) ? creativeCanvasFields : identityBodies[contract.body!],
         [
           "createInvite",
           "updateInvite",

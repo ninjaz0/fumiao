@@ -1,3 +1,6 @@
+import { one } from "@fumiao/platform/db.js";
+import { chatImagePreview } from "@fumiao/platform/media.js";
+import { officialNativeRoute } from "@fumiao/platform/official-openai.js";
 import { chatContext } from "@fumiao/platform/chat-context.js";
 import { chatText } from "@fumiao/platform/chat-values.js";
 import { pythonStrip, pythonTruthy } from "@fumiao/plugin-sdk/python-values.js";
@@ -123,11 +126,21 @@ export class ChatRuntime {
         this.options.timeoutMs ?? 600000,
       );
       timer.unref();
+      const source = JSON.parse(turn.user_context || "{}");
+      let image: string | undefined;
+      if (source.official_openai && source.visual_asset) {
+        const asset = await one(this.store.p.db,
+          "SELECT object_key FROM assets WHERE public_id=$1 AND workspace_id=$2 AND state='ready' AND mime LIKE 'image/%' AND size<=67108864",
+          [source.visual_asset, turn.workspace_id]);
+        if (!asset) throw new ChatReplyError("参考画面已不可用，请重新选择");
+        image = await chatImagePreview(Buffer.from(await this.store.p.storage.read(asset.object_key)));
+      }
       let adapter: Pick<ProviderPlugin, "chatStream" | "chatTitle">;
       let useTools: boolean, config: Record<string, unknown>;
       let validateToolOutput: ((value: unknown) => void) | undefined;
       if (snapshot) {
         const route = snapshot.route;
+        if (image && !await officialNativeRoute(this.store.p.db,this.store.p,route)) throw new ChatReplyError("视觉输入需要 OpenAI 官方对话线路");
         const client = await resolveConnectionRevision(
           this.store.p.db,
           this.store.p,
@@ -159,6 +172,7 @@ export class ChatRuntime {
               request.tools ?? [],
               creditUnits(snapshot.max_charge) - creditUnits(spent),
               snapshot.max_output_tokens,
+              Boolean(image),
             );
             if (!max_output_tokens)
               throw new ChatReplyError(
@@ -174,6 +188,7 @@ export class ChatRuntime {
               request.signal,
               (usage) => calls.push(usage),
               output,
+              image,
             );
           },
           async chatTitle(request) {
@@ -219,8 +234,8 @@ export class ChatRuntime {
       }
       if (!adapter.chatStream) throw new Error("Missing frozen chat adapter");
       signal.throwIfAborted();
-      const request = { model: turn.model, messages, config, signal };
-      const stream = useTools
+      const request = { model: turn.model, messages, config, signal, ...(image && {image}) };
+      const stream = useTools && !image
         ? chatToolStream(
             this.store,
             id,

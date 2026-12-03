@@ -1,3 +1,4 @@
+import { withChatImage } from "@fumiao/plugin-sdk/chat.js";
 import { chatStudio } from "./studio.js";
 import { chatHttp, chatLines, ChatTransportError } from "./transport.js";
 import {
@@ -157,11 +158,15 @@ export const chatStreaming: ProviderPlugin = {
     return { state: "failed", error: "对话需要通过会话接口发送" };
   },
   async *chatStream(e) {
-    const config = configFor(e),
-      response = await chatHttp(new URL("chat/completions", config.baseUrl), {
+    const config = configFor(e);
+    const endpoint = new URL("chat/completions", config.baseUrl);
+    if (e.image && (config.name !== "openai" || endpoint.href !== "https://api.openai.com/v1/chat/completions"))
+      throw new ChatReplyError("视觉输入需要 OpenAI 官方对话线路");
+    const payload = chatPayload(e);
+    const response = await chatHttp(endpoint, {
         method: "POST",
         body: {
-          ...chatPayload(e),
+          ...(e.image ? withChatImage(payload, e.image) : payload),
           ...(e.tools?.length ? { tools: e.tools } : {}),
         },
         key: config.key,

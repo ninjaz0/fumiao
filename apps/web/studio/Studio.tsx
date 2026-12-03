@@ -747,6 +747,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       value === "tools" || value === "chat" || value.startsWith("plugin:");
     if (hasPageParam(destination) || hasPageParam(page)) {
       const url = new URL(location.href);
+      url.searchParams.delete("tool");
+      url.searchParams.delete("source");
       if (hasPageParam(destination))
         url.searchParams.set("page", destination);
       else url.searchParams.delete("page");
@@ -1835,7 +1837,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     </section>
                   </div>
                 ) : page === "tools" ? (
-                  <ToolCatalog openChat={() => navigate("chat")} />
+                  <ToolCatalog state={state} openCanvas={openCanvas} openChat={() => navigate("chat")} />
                 ) : page === "chat" ? (
                   <div id="chat-root">
                     <ChatWorkspace

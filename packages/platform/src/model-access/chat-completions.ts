@@ -2,6 +2,7 @@ import { chatOutputParameter } from "./discovery.js";
 import type { FrozenModelRoute } from "./publication.js";
 import {
   ChatReplyError,
+  withChatImage,
   type ChatChunk,
   type ChatMessage,
 } from "@fumiao/plugin-sdk/chat.js";
@@ -73,6 +74,7 @@ export async function* chatCompletion(
   signal: AbortSignal,
   record?: (usage: ChatCallUsage) => void,
   output = client.createOutputGuard(),
+  image?: string,
 ): AsyncGenerator<ChatChunk> {
   const model = route.upstreamId;
   const res = await client.request(
@@ -83,7 +85,7 @@ export async function* chatCompletion(
       model,
       body: JSON.stringify({
         model,
-        messages,
+        ...(image ? withChatImage({messages},image) : {messages}),
         [chatOutputParameter(route.capabilities)]: maxTokens,
         stream,
         ...(stream ? { stream_options: { include_usage: true } } : {}),
