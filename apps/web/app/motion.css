@@ -13,6 +13,19 @@
   --motion-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
 }
 
+/* Offsets belong to the element that moves. Not inherited, so a panel's
+   entrance never leaks into the menus and notices it contains. */
+@property --motion-from-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --motion-from-y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 @keyframes fm-reveal {
   from {
     opacity: 0;
@@ -164,8 +177,11 @@ html .canvas-toast[data-leaving] {
   animation: fm-conceal var(--motion-exit) var(--motion-ease) forwards;
 }
 
-html dialog[open] {
+/* Set on the closed dialog too: the exit below travels back to it. */
+html dialog {
   --motion-from-y: 6px;
+}
+html dialog[open] {
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
 html dialog[open]::backdrop {
@@ -269,11 +285,120 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
   }
 }
 
+/* Content that replaces other content in place. Opacity only: it never moves
+   or re-anchors anything inside it. */
+@keyframes fm-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---- Views ----------------------------------------------------------------
+   Studio's main column records how its content last changed (Studio.tsx):
+   #view[data-motion] = page | forward | back | swap | select.
+   Pages fade where they stand. They never travel: on phones they hold fixed
+   bars (the composer dock, the bulk toolbar) and moving an ancestor would
+   re-anchor those bars for the length of the animation.
+   Polling never remounts these children, so nothing replays on its own. */
+html #view > * {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+/* A detail is its own full-screen layer, so it can travel: it opens from the
+   right, the way the list drills in. */
+html #view[data-motion="forward"] > .detail-view {
+  --motion-from-x: 16px;
+  animation-name: fm-reveal;
+}
+/* Closing it brings the list back from the left. Wide layouts only, where no
+   fixed bar rides inside the list. */
+@media (min-width: 761px) {
+  html #view[data-motion="back"] > :not(.detail-view, .floating-composer) {
+    --motion-from-x: -16px;
+    animation-name: fm-reveal;
+  }
+}
+/* A tab or scope swaps only the content under it; a mode swaps the toolbar.
+   Arriving on the page animates the page alone, never both. */
+html #view[data-motion="swap"] :is(#library-grid, .settings-content),
+html #view[data-motion="select"] #selection-toolbar > * {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+
+/* Canvas list: the results under the tabs fade in once they are ready. The
+   loading line waits before it shows, so a quick switch never flashes it. */
+html .project-list #canvas-list-results > :is(.project-grid, .project-empty) {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+html .project-list #canvas-list-results > .empty[role="status"] {
+  animation: fm-fade var(--motion-enter) var(--motion-ease) 400ms backwards;
+}
+
+/* Select mode: the checks fade in where the card actions were. */
+@starting-style {
+  html .is-selecting .asset-checkbox {
+    opacity: 0;
+  }
+}
+
+/* Errors and notices appear where they apply instead of popping in. */
+html :where([role="alert"]):not(:empty),
+html :is(.fm-chat-notice, .fm-chat-error, .run-list-error-banner) {
+  --motion-from-y: -2px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+
+/* ---- Canvas ----------------------------------------------------------------
+   Selection tools grow out of the selection; the composer rises from the
+   edge it docks to. Changing which node is selected keeps them mounted. */
+html .canvas-workspace :is(.selection-toolbar, .multi-toolbar) {
+  --motion-from-y: 4px;
+  animation: fm-reveal var(--motion-feedback) var(--motion-ease);
+}
+html .canvas-workspace .node-composer {
+  --motion-from-y: 8px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+/* A node that was just created, pasted or restored settles into place with
+   the enter timing: settleIn() in motion.ts, started when its element mounts,
+   so loading or panning a virtualised canvas never replays it. */
+/* Canvas | Document is a segmented switch: the surface you pick fades in
+   where the other one was. Opacity only, so the floating assistant and other
+   fixed layers inside keep their place. */
+html .canvas-workspace .fm-doc-workspace:not([hidden]),
+html
+  .canvas-workspace[data-surface-returned]
+  :is(.react-flow, .insert-toolbar, .viewport-dock) {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+
+/* A busy action keeps its width: both labels share one cell and crossfade. */
+.fm-swap {
+  display: inline-grid;
+}
+.fm-swap > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--motion-feedback) var(--motion-ease),
+    visibility var(--motion-feedback);
+}
+.fm-swap[data-busy="true"] > :first-child,
+.fm-swap:not([data-busy="true"]) > :last-child {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@keyframes fm-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-feedback: 0s;
     --motion-enter: 0s;
     --motion-exit: 0s;
+    --motion-move: 0s;
   }
   html,
   html *,
@@ -283,5 +408,20 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
+  }
+  /* Progress must still read as progress. Spinning in place is not the kind
+     of motion Reduce Motion removes; the sliding bar becomes a pulse. */
+  html .spin {
+    animation: cv-spin 1.6s linear infinite !important;
+  }
+  html .fm-chat-spinner {
+    animation: fm-chat-spin 1.6s linear infinite !important;
+  }
+  html .wb-pending-audio svg {
+    animation: wb-audio-spin 1.6s linear infinite !important;
+  }
+  html .loading-track span {
+    transform: none;
+    animation: fm-pulse 1.6s ease-in-out infinite !important;
   }
 }

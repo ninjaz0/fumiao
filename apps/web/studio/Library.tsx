@@ -44,6 +44,19 @@ const filters = [
   ["images", "图片"],
   ["audio", "语音"],
 ] as const;
+
+/** The tab that holds the newest work: the latest job, else the first upload. */
+function newestTab(state: StudioState): LibraryTab {
+  const kind = state.jobs[0]?.kind;
+  if (kind) return filters.find(([tab]) => jobKind[tab] === kind)?.[0] ?? "videos";
+  const results = new Set(state.jobs.map((job) => job.result));
+  const upload = state.assets.find((asset) => !results.has(asset.id));
+  if (!upload) return "videos";
+  return (
+    filters.find(([tab]) => uploadKind[tab] === (upload.kind || "ref"))?.[0] ??
+    "videos"
+  );
+}
 const scopes = [
   ["history", "生成历史"],
   ["favorites", "收藏夹"],
@@ -86,6 +99,8 @@ export function useLibrary(
   });
   const [selecting, setSelecting] = useState(false);
   const [redraw, setRedraw] = useState(0);
+  // Until some tab has been shown, arriving opens the one with the newest work.
+  const tabShown = useRef(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [highlight, setHighlight] = useState<number | null>(null);
   const [activity, setActivity] = useState<"favorite" | "download" | null>(
@@ -149,6 +164,7 @@ export function useLibrary(
     setSelected([]);
   }
   function choose(next: LibraryFilter, result: number | null = null) {
+    tabShown.current = true;
     reset();
     setRedraw((value) => value + 1);
     setFilter(next);
@@ -175,6 +191,13 @@ export function useLibrary(
     choose,
     redraw,
     redrawLibrary: () => setRedraw((value) => value + 1),
+    /** Arriving from navigation: redraw, and pick a tab nobody has picked yet. */
+    arrive: () => {
+      setRedraw((value) => value + 1);
+      if (tabShown.current || !state) return;
+      tabShown.current = true;
+      setFilter({ tab: newestTab(state), scope: "history" });
+    },
     selecting,
     start: () => setSelecting(true),
     reset,

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowLeft,
   Archive,
@@ -14,6 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { canvasRequest as api, ApiError, workspaceURL } from "../workspace-api";
+import { useDialogExit } from "../app/motion";
 import { VideoThumb } from "../canvas-editor/VideoThumb";
 
 // Original canvas wire contract. Workspace selection comes from /api/state and
@@ -226,26 +234,46 @@ function ProjectActions({
     </div>
   );
 }
+/** Lets a Cancel button inside a Modal leave the way X and Escape do. */
+const DismissModal = createContext<(() => void) | null>(null);
+function DismissButton({
+  onClick,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  const dismiss = useContext(DismissModal);
+  return (
+    <button
+      type="button"
+      {...props}
+      onClick={(event) => (dismiss ? dismiss() : onClick?.(event))}
+    />
+  );
+}
 function Modal({
   title,
   children,
   onClose,
+  locked = false,
 }: {
   title: string;
   children: React.ReactNode;
   onClose: () => void;
+  /** Work in flight: X, Escape and the backdrop leave it open. */
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { dismiss, kept } = useDialogExit(ref, onClose, locked);
   useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+    if (!ref.current?.open) ref.current?.showModal();
+  }, [kept]);
   return (
     <dialog
       ref={ref}
+      data-motion-exit=""
       className="cv-dialog "
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       onClick={(e) => {
         if (e.target === ref.current) {
@@ -256,16 +284,16 @@ function Modal({
             e.clientY < r.top ||
             e.clientY > r.bottom
           )
-            onClose();
+            dismiss();
         }
       }}
       aria-label={title}
     >
       <div className="dialog-head">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} />
+        <IconButton icon={X} label="关闭" disabled={locked} onClick={dismiss} />
       </div>
-      {children}
+      <DismissModal.Provider value={dismiss}>{children}</DismissModal.Provider>
     </dialog>
   );
 }
@@ -577,12 +605,13 @@ export default function ProjectList({
               </button>
             </div>
           )}
+          {/* Keyed so each state mounts fresh and fades in (motion.css). */}
           {loading ? (
-            <div className="empty" role="status">
+            <div key="loading" className="empty" role="status">
               正在加载画布…
             </div>
           ) : loadError ? (
-            <div className="project-empty">
+            <div key="error" className="project-empty">
               <h2>画布列表暂时无法加载</h2>
               <p className="error" role="alert">
                 {loadError}
@@ -592,7 +621,7 @@ export default function ProjectList({
               </button>
             </div>
           ) : !projects.length ? (
-            <div className="project-empty">
+            <div key="empty" className="project-empty">
               {archivedView ? <Archive size={40} /> : <LayoutGrid size={40} />}
               <h2>{archivedView ? "暂无已归档画布" : "暂无画布"}</h2>
               {archivedView && (
@@ -600,7 +629,7 @@ export default function ProjectList({
               )}
             </div>
           ) : !visibleProjects.length ? (
-            <div className="project-empty">
+            <div key="no-match" className="project-empty">
               <Search size={40} />
               <h2>
                 {archivedView ? "已归档中没有匹配的画布" : "没有找到匹配的画布"}
@@ -610,7 +639,7 @@ export default function ProjectList({
               </button>
             </div>
           ) : (
-            <div className="project-grid">
+            <div key="grid" className="project-grid">
               {visibleProjects.map((p) => (
                 <article
                   className="project-card"
@@ -709,7 +738,11 @@ export default function ProjectList({
         </div>
       )}
       {deleting && (
-        <Modal title={"删除“" + deleting.title + "”？"} onClose={closeDelete}>
+        <Modal
+          title={"删除“" + deleting.title + "”？"}
+          locked={deleteBusy}
+          onClose={closeDelete}
+        >
           <p>素材和已经提交的任务会保留。</p>
           {deleteError && (
             <p className="error" role="alert">
@@ -717,13 +750,9 @@ export default function ProjectList({
             </p>
           )}
           <div className="dialog-actions">
-            <button
-              className="secondary"
-              disabled={deleteBusy}
-              onClick={closeDelete}
-            >
+            <DismissButton className="secondary" disabled={deleteBusy}>
               取消
-            </button>
+            </DismissButton>
             <button
               className="primary danger"
               disabled={deleteBusy}
@@ -752,7 +781,10 @@ export default function ProjectList({
                 }
               }}
             >
-              {deleteBusy ? "正在删除…" : "删除画布"}
+              <span className="fm-swap" data-busy={deleteBusy}>
+                <span>删除画布</span>
+                <span aria-hidden="true">正在删除…</span>
+              </span>
             </button>
           </div>
         </Modal>

@@ -13,7 +13,7 @@ import {ChatBill,type TurnBill} from './ChatBill';
 import {ModelSelect} from './ModelSelect';
 import {ConversationList,type Conversation} from './ConversationList';
 import {chatFreshness} from './freshness';
-import {scrollMotion} from '../../app/motion';
+import {noticeDuration,scrollMotion} from '../../app/motion';
 import {chatSettingsHref,hasAvailableChatModels} from './guidance';
 
 export type Message={id:number;role:'user'|'assistant';content:string;state:string;model:string;author_name:string;error?:string;turn?:string|null;context:string;reply_to:number|null};
@@ -104,7 +104,7 @@ export function ChatWorkspace(props:Props){
   return()=>{closed=true;events.close()};
  },[cid,workspace]);
  useEffect(()=>{if(follow.current&&scroll.current){scroll.current.scrollTop=scroll.current.scrollHeight;setNewBelow(false)}else if(data?.conversation.active_turn)setNewBelow(true)},[data?.messages]);
- useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),4000);return()=>clearTimeout(t)},[notice]);
+ useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),noticeDuration);return()=>clearTimeout(t)},[notice]);
  useEffect(()=>{
   if(!data||!props.onApply||writing.current!==null)return;
   const message=data.messages.find(m=>m.role==='assistant'&&m.state!=='running'&&writes[m.id]?.cid===data.conversation.id);

@@ -277,6 +277,7 @@ export function Invites({
                               );
                             },
                             event.currentTarget,
+                            { label: item.enabled ? "停用" : "启用" },
                           )
                         }
                       >

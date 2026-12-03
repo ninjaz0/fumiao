@@ -296,6 +296,11 @@
   color: var(--danger);
   font-size: 13px;
 }
+/* A question that loses data is answered with a red verb, never "确定". */
+html #modal .buttons .primary.danger {
+  background: var(--danger);
+  color: var(--on-button);
+}
 
 /* 对话无可用模型空态引导 */
 .fm-chat-empty-actions {

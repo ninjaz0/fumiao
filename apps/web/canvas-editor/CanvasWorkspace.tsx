@@ -157,7 +157,13 @@ import { chatRequest } from "./chat/api";
 import {ChatWorkspace} from "./chat/ChatWorkspace";
 import { chatSettingsPath } from "./chat/guidance";
 import { VideoVersions } from "./VideoVersions";
-import { cameraMotion, usePresence } from "../app/motion";
+import {
+  cameraMotion,
+  noticeDuration,
+  settleIn,
+  useDialogExit,
+  usePresence,
+} from "../app/motion";
 import { AiStoryboard } from "./AiStoryboard";
 import type { Pack } from "../studio/state";
 import { CinematographyPanel } from "./CinematographyPanel";
@@ -422,6 +428,23 @@ function RailButton({ caption, label, ...props }: Parameters<typeof IconButton>[
     <span className="wb-rail-label" aria-hidden="true">{caption ?? label}</span>
   </IconButton>;
 }
+/** How long after a node appears its element may still settle in on mount. */
+const NODE_ENTER_MS = 400;
+/** Lets a Cancel button inside a Modal leave the way X and Escape do. */
+const DismissModal = createContext<(() => void) | null>(null);
+function DismissButton({
+  onClick,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  const dismiss = useContext(DismissModal);
+  return (
+    <button
+      type="button"
+      {...props}
+      onClick={(event) => (dismiss ? dismiss() : onClick?.(event))}
+    />
+  );
+}
 function Modal({
   title,
   children,
@@ -429,6 +452,7 @@ function Modal({
   wide = false,
   onCanvas = false,
   suspended = false,
+  locked = false,
 }: {
   title: string;
   children: React.ReactNode;
@@ -436,20 +460,24 @@ function Modal({
   wide?: boolean;
   onCanvas?: boolean;
   suspended?: boolean;
+  /** Work in flight: X, Escape and the backdrop leave it open. */
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { dismiss, kept } = useDialogExit(ref, onClose, locked);
   useEffect(() => {
     if (suspended) ref.current?.close();
     else if (!ref.current?.open) ref.current?.showModal();
-  }, [suspended]);
+  }, [suspended, kept]);
   return (
     <dialog
       ref={ref}
+      data-motion-exit=""
       className={"cv-dialog " + (wide ? "wide " : "") + (onCanvas ? "wb-oncanvas" : "")}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       onClick={(e) => {
         if (e.target === ref.current) {
@@ -460,16 +488,16 @@ function Modal({
             e.clientY < r.top ||
             e.clientY > r.bottom
           )
-            onClose();
+            dismiss();
         }
       }}
       aria-label={title}
     >
       <div className="dialog-head">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} />
+        <IconButton icon={X} label="关闭" disabled={locked} onClick={dismiss} />
       </div>
-      {children}
+      <DismissModal.Provider value={dismiss}>{children}</DismissModal.Provider>
     </dialog>
   );
 }
@@ -685,6 +713,8 @@ type NodeData = {
   run?: Job;
   childCount?: number;
   cover?: string;
+  /** Set when the node appeared after load: settle in if mounted before then. */
+  enterUntil?: number;
 };
 type RFNode = FlowNode<NodeData, "content">;
 const ContentNode = memo(function ContentNode({
@@ -697,7 +727,12 @@ const ContentNode = memo(function ContentNode({
     Icon = n.workbench ? toolIcons[n.workbench.kind] : icons[n.type],
     isText = n.type === "text" || n.type === "sticky",
     isGroup = n.type === "group";
-  if (isGroup && n.stack_collapsed) return <div className="content-node wb-stack" onDoubleClick={() => ctx.openStack(n.id)}>
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (data.enterUntil && performance.now() < data.enterUntil)
+      settleIn(root.current);
+  }, []);
+  if (isGroup && n.stack_collapsed) return <div ref={root} className="content-node wb-stack" onDoubleClick={() => ctx.openStack(n.id)}>
     <div className="node-title"><Images size={14}/>{n.title}</div>
     <div className="wb-stack-cover">{data.cover ? <img src={mediaURL(data.cover)} alt="堆叠封面" draggable={false}/> : <Images size={36}/>}</div>
     <button className="nodrag wb-stack-open" aria-label="打开堆叠图库" onClick={() => ctx.openStack(n.id)}><Images size={15}/>堆叠 · {childCount ?? 0} 节点</button>
@@ -707,6 +742,7 @@ const ContentNode = memo(function ContentNode({
   if (isGroup) {
     return (
       <div
+        ref={root}
         className={
           "content-node kind-group fm-group-node" +
           (selected ? " selected" : "") +
@@ -765,6 +801,7 @@ const ContentNode = memo(function ContentNode({
   }
   return (
     <div
+      ref={root}
       className={
         "content-node kind-" +
         n.type +
@@ -1059,6 +1096,14 @@ export function CanvasWorkspace({
   const [cinePanelNodeId, setCinePanelNodeId] = useState<string | null>(null);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
   const [surface, setSurface] = useState<"canvas" | "document">("canvas");
+  // Coming back from the document fades the canvas in (motion.css); the first
+  // visit just shows it.
+  const [surfaceShown, setSurfaceShown] = useState({
+    surface,
+    returned: false,
+  });
+  if (surfaceShown.surface !== surface)
+    setSurfaceShown({ surface, returned: surface === "canvas" });
   const [scriptWorkspaceMounted, setScriptWorkspaceMounted] = useState(false);
   const [activeScript, setActiveScript] = useState<{
     id: string;
@@ -1445,7 +1490,7 @@ export function CanvasWorkspace({
   };
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 4500);
+    const timer = setTimeout(() => setToast(""), noticeDuration);
     return () => clearTimeout(timer);
   }, [toast]);
   const loadRuns = useCallback(
@@ -1743,9 +1788,23 @@ export function CanvasWorkspace({
   }, [doc, selected]);
   const videoPort = true; // Timelines always accept video inputs.
   const stackOwners = useMemo(() => collapsedStackOwners(doc.value.document.nodes), [doc.value.document.nodes]);
+  const nodesSeededRef = useRef(false);
+  const nodesEnteringRef = useRef(new Map<string, number>());
   const { nodes, hasLoadedImage } = useMemo(() => {
     const prevCache = rfNodeCacheRef.current;
     const nextCache = new Map<string, RFNode>();
+    // A node that appears after the canvas loaded (created, pasted, restored,
+    // or added by a teammate) settles in when its element mounts (ContentNode).
+    // Bulk arrivals just appear.
+    const now = performance.now();
+    const entering = nodesEnteringRef.current;
+    for (const [id, until] of entering) if (until <= now) entering.delete(id);
+    if (nodesSeededRef.current) {
+      const fresh = doc.value.document.nodes.filter((n) => !prevCache.has(n.id));
+      if (fresh.length <= 24)
+        for (const n of fresh) entering.set(n.id, now + NODE_ENTER_MS);
+    }
+    nodesSeededRef.current = true;
     let loadedImage = false;
     const childCounts = new Map<string, number>();
     const covers = new Map<string,string>();
@@ -1767,8 +1826,10 @@ export function CanvasWorkspace({
       const isEditing = editing === n.id;
       const childCount = n.type === "group" ? (childCounts.get(n.id) ?? 0) : undefined;
       const prev = prevCache.get(n.id);
+      const enterUntil = entering.get(n.id) ?? prev?.data.enterUntil;
       if (
         prev &&
+        prev.data.enterUntil === enterUntil &&
         prev.data.item === n &&
         prev.data.media === resolved.media &&
         prev.data.audioPreviewRate === previewRate &&
@@ -1800,6 +1861,7 @@ export function CanvasWorkspace({
           audioPreviewRate: previewRate,
           run: resolved.run,
           childCount, cover:covers.get(n.id),
+          enterUntil,
         },
         handles: buildNodeHandles(collapsed ? {...n,...size,type:"image"} : n, videoPort),
         measured: size, ...size, style:size,
@@ -3810,11 +3872,13 @@ export function CanvasWorkspace({
       const mod = e.metaKey || e.ctrlKey;
       const viewportShortcut = matchViewportFocusShortcut(e);
       if (e.key === "Escape") {
-        setExpandedComposer(false);setMenu(null);
-        setContext(null);
-        setDownstream(null);
-        setPanel(null);
-        setSelected([]);
+        // One layer per press: whatever is open closes first, the selection last.
+        if (expandedComposer || menu || context || downstream || panel) {
+          setExpandedComposer(false);setMenu(null);
+          setContext(null);
+          setDownstream(null);
+          setPanel(null);
+        } else setSelected([]);
         return;
       }
       if (mod && e.key.toLowerCase() === "z") {
@@ -3868,6 +3932,7 @@ export function CanvasWorkspace({
     menu,
     closeProjectMenu,
     graphVisible, workbenchId, gradePicker,
+    expandedComposer, context, downstream, panel,
   ]);
   useEffect(() => {
     const click = (e: PointerEvent) => {
@@ -4713,6 +4778,7 @@ export function CanvasWorkspace({
       ref={workspaceRef}
       className="canvas-workspace"
       data-surface={surface}
+      data-surface-returned={surfaceShown.returned || undefined}
       data-manager-open={managerInset > 0 || undefined}
       data-image-editing={fusionNode || (guided && !gradePicker && guided.tool!=="多角度" && guided.tool!=="全景") ? "" : undefined}
       data-grade-picking={gradePicker ? "" : undefined}
@@ -6697,7 +6763,7 @@ export function CanvasWorkspace({
       </Modal>}
       {confirmCandidates && single && <Modal title="生成两个候选" onClose={() => setConfirmCandidates(false)}>
         <p>为“{single.title}”生成 2 个候选，共 {candidateCost} 积分。各候选独立完成，失败或取消的候选会退回积分。</p>
-        <div className="dialog-actions"><button className="secondary" onClick={() => setConfirmCandidates(false)}>取消</button>
+        <div className="dialog-actions"><DismissButton className="secondary">取消</DismissButton>
           <button className="primary" disabled={!canGenerate} onClick={() => void submit()}>确认生成 · {candidateCost}</button></div>
       </Modal>}
       {showCrop && firstFrame && (
@@ -6751,7 +6817,7 @@ export function CanvasWorkspace({
             ? resolveNodeTailContinuation(preview.node, preview.run)
             : null;
         return (
-        <Modal title={preview.node.title} wide onClose={() => {
+        <Modal title={preview.node.title} wide locked={extracting} onClose={() => {
           if (!extracting) { setPreview(null); setFrameError(""); }
         }}>
           <div className="media-preview">
@@ -6815,9 +6881,7 @@ export function CanvasWorkspace({
         <Modal title="重新载入画布？" onClose={() => setConfirm(null)}>
           <p>将载入团队最新版本。请先下载需要保留的本地修改。</p>
           <div className="dialog-actions">
-            <button className="secondary" onClick={() => setConfirm(null)}>
-              取消
-            </button>
+            <DismissButton className="secondary">取消</DismissButton>
             <button className="primary" onClick={() => confirm()}>
               重新载入
             </button>
@@ -7141,6 +7205,7 @@ export function CanvasWorkspace({
       {leaveFailure && (
         <Modal
           title="保存失败，仍要离开？"
+          locked={retryingLeave}
           onClose={() => {
             if (!leaveInFlight.current) setLeaveFailure(null);
           }}
@@ -7150,9 +7215,9 @@ export function CanvasWorkspace({
             ? "本地草稿已保留。画布或剧本文档仍可访问时，重新打开即可继续编辑。"
             : "浏览器无法保留本地草稿，离开后未保存的修改将丢失。"}</p>
           <div className="dialog-actions" style={{ flexWrap: "wrap" }}>
-            <button className="secondary" disabled={retryingLeave} onClick={() => setLeaveFailure(null)}>
+            <DismissButton className="secondary" disabled={retryingLeave}>
               取消
-            </button>
+            </DismissButton>
             <button
               className="secondary"
               disabled={retryingLeave}

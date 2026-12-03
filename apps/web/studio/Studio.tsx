@@ -29,6 +29,7 @@ import { ToolCatalog } from "./ToolCatalog";
 import { Library, isOwner, useLibrary, type LibraryFilter } from "./Library";
 import { deleteAssetPrompt } from "./media-metadata";
 import type {
+  AdminConfirm,
   AdminOpen,
   AdminRequest,
   SettingsDialogPresentation,
@@ -105,7 +106,7 @@ import {
   type Space,
   type StudioState,
 } from "./state";
-import { reducedMotion, scrollMotion } from "../app/motion";
+import { exitDuration, noticeDuration, scrollMotion } from "../app/motion";
 import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
@@ -192,13 +193,30 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const viewVersion = useRef(0);
   const onLibraryRead = useRef<((before: StudioState, after: StudioState) => void) | null>(null);
   const scrollAfterRender = useRef<(() => void) | null>(null);
+  const pendingAsk = useRef<{
+    content: DialogContent;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
     setToastVisible(true);
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastVisible(false), 4200);
+    toastTimer.current = window.setTimeout(
+      () => setToastVisible(false),
+      noticeDuration,
+    );
   }, []);
+
+  // A question closed by Escape, the backdrop, X, Cancel or another dialog
+  // was answered "no", so whatever awaited it moves on.
+  useEffect(() => {
+    const pending = pendingAsk.current;
+    if (pending && dialog?.content !== pending.content) {
+      pendingAsk.current = null;
+      pending.resolve(false);
+    }
+  }, [dialog]);
 
   const library = useLibrary(state, notify);
   const job =
@@ -209,6 +227,32 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     detail && "image" in detail
       ? state?.assets.find(({ id }) => id === detail.image)
       : undefined;
+  // How #view last changed, for motion.css. Derived from what is on screen so
+  // every route there (sidebar, back, locate, picking) tells the same story.
+  // Broadest first: the first part that differs names the change.
+  const viewParts = [
+    page,
+    !!(job || image),
+    `${library.filter.tab}/${library.filter.scope}/${settingsTab}`,
+    `${library.selecting}/${!!referencePicking}`,
+  ] as const;
+  const [viewMotion, setViewMotion] = useState({
+    parts: viewParts,
+    motion: "page",
+  });
+  const viewChange = viewParts.findIndex(
+    (part, index) => part !== viewMotion.parts[index],
+  );
+  if (viewChange !== -1)
+    setViewMotion({
+      parts: viewParts,
+      motion: [
+        "page",
+        viewParts[1] ? "forward" : "back",
+        "swap",
+        "select",
+      ][viewChange],
+    });
 
   const studioPage = state?.studio_pages?.find((entry) => entry.key === page);
   const plugin = studioPage?.plugin;
@@ -330,8 +374,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     menuFocusTarget.current = null;
     setMenuShown(false);
     clearTimeout(menuTimer.current);
-    if (reducedMotion()) setMenuHidden(true);
-    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), 150);
+    // Unmount once the popover's exit transition has played.
+    const exit = exitDuration();
+    if (!exit) setMenuHidden(true);
+    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), exit);
   }, []);
 
   const refresh = useCallback(
@@ -740,7 +786,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
     if (page === "library") assetScroll.current = scrollY;
     library.reset();
-    if (destination === "library") library.redrawLibrary();
+    if (destination === "library") library.arrive();
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
     const hasPageParam = (value: Page) =>
@@ -832,6 +878,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     summary: string,
     run: () => Promise<void>,
     opener: HTMLElement,
+    action?: Parameters<AdminConfirm>[4],
   ) {
     if (active.current?.me.role !== "admin") return;
     showDialog(
@@ -839,6 +886,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
+        action: action?.label,
+        danger: action?.tone === "danger",
         run: async () => {
           await run();
           void refresh();
@@ -1054,6 +1103,30 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     closeMenu();
     setMenuHidden(true);
     setDialog({ content, opener, adminOnly });
+  }
+
+  /** Asks in the app's own dialog; any way out other than the action is a no. */
+  function ask(
+    title: string,
+    summary: string,
+    action: string,
+    opener = document.activeElement as HTMLElement | null,
+  ) {
+    pendingAsk.current?.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const content: DialogContent = {
+        kind: "confirm",
+        title,
+        summary,
+        action,
+        run: async () => {
+          pendingAsk.current = null;
+          resolve(true);
+        },
+      };
+      pendingAsk.current = { content, resolve };
+      showDialog(content, opener);
+    });
   }
 
   function actionButtons(jobId?: number, assetId?: string) {
@@ -1287,6 +1360,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
+        action: "删除",
+        danger: true,
         onCancel,
         run: async () => {
           try {
@@ -1437,6 +1512,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function submit(jobId?: number) {
     const space = active.current;
     const session = currentDraft.current;
+    const opener = document.activeElement as HTMLElement | null;
     if (
       !space ||
       !session ||
@@ -1486,7 +1562,16 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           if (space.pricing.published?.some(p => p.model === job.model)) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
             if (!offered) throw new Error("未取得当前报价，请重试");
-            if (!window.confirm(`重新生成最高使用 ${offered.max_charge} 积分？`)) return;
+            setSubmitting(false);
+            const confirmed = await ask(
+              `重新生成该${kindLabel(job)}？`,
+              `最高使用 ${offered.max_charge} 积分。`,
+              "重新生成",
+              opener,
+            );
+            if (!confirmed || !sameSpace(space, active.current) || leaving.current)
+              return;
+            setSubmitting(true);
           }
         }
         const request = generationRequest(space, session, job, retryId, offered);
@@ -1771,7 +1856,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                   open={openMenu}
                 />
               )}
-              <main id="view" ref={view}>
+              <main id="view" ref={view} data-motion={viewMotion.motion}>
                 {job ? (
                   <JobDetail
                     state={state}
@@ -1813,7 +1898,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     remove={deleteAsset}
                   />
                 ) : page === "home" && !detail ? (
-                  <div className="home-view">
+                  // Keyed: pages that share a tag must still mount fresh to fade in.
+                  <div key="home" className="home-view">
                     <h1>
                       你好，今天想要<span>创作</span>什么？
                     </h1>
@@ -1839,7 +1925,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                 ) : page === "tools" ? (
                   <ToolCatalog state={state} openCanvas={openCanvas} openChat={() => navigate("chat")} />
                 ) : page === "chat" ? (
-                  <div id="chat-root">
+                  <div key="chat" id="chat-root">
                     <ChatWorkspace
                       key={`${state.me.id}:${state.workspace_id}`}
                       userId={state.me.id}
