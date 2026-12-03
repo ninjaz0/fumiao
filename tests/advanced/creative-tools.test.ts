@@ -174,7 +174,7 @@ test("官方短片按已受理的设置生成动画，帧序和计费随私有�
   assert.deepEqual([...sheet.data.subarray(0, 3)], [255, 0, 0]);
   assert.deepEqual([...sheet.data.subarray(-3)], [0, 0, 255]);
 });
-test("目录的 31 种工具构建可保存的画布，分开参考与主体，保留视频原片", () => {
+test("兼容全部 31 种工具的画布工作流，分开参考与主体，保留视频原片", () => {
   assert.equal(Object.keys(creativeTools).length, 31);
   for (const id of Object.keys(creativeTools) as CreativeToolId[]) {
     const tool: ToolDefinition = creativeTools[id];
