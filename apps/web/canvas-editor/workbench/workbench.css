@@ -72,6 +72,9 @@
   --wb-rail-reveal: 1;
   --wb-rail-layer: 19;
 }
+.insert-toolbar:has(.icon-button:focus-visible) .wb-rail-label {
+  pointer-events: auto;
+}
 @media (hover: hover) {
   .insert-toolbar:hover {
     --wb-rail-reveal: 1;

@@ -216,6 +216,17 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await page.keyboard.press("Tab");
   await expect(rail.getByRole("button", { name: "添加图片", exact: true })).toBeFocused();
   await expect(directorCaption).toHaveCSS("opacity", "1");
+  const imageCaption = rail.getByText("图片", { exact: true });
+  await expect(imageCaption).toHaveCSS("pointer-events", "auto");
+  const imageCaptionPoint = await imageCaption.evaluate((label) => {
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const { left, top, width, height } = range.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  });
+  assert.ok(await page.evaluate(({ x, y }) =>
+    Boolean(document.elementFromPoint(x, y)?.closest('[aria-label="添加图片"]')), imageCaptionPoint),
+    "聚焦时点击工具名落在左栏工具上，而不是下方的节点操作条");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(textCaption).toHaveCSS("transition-duration", "0s");
   await page.emulateMedia({ reducedMotion: "no-preference" });
