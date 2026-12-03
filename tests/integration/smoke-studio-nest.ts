@@ -78,7 +78,8 @@ const user = {
 const media = join(directory, "objects");
 const node = process.execPath;
 const typescript = ["--import", "tsx"];
-const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, TMPDIR: directory };
+// Homebrew PostgreSQL needs an explicit locale to start single-threaded on macOS.
+const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, TMPDIR: directory, LC_ALL: "C" };
 const shutdown = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => shutdown.abort());
