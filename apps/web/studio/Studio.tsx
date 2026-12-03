@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import Auth from "../auth/Auth";
+import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { ApiError, workspaceURL } from "../workspace-api";
 import { ChatWorkspace } from "../canvas-editor/chat/ChatWorkspace";
 import { positionStudioPopover } from "../canvas-editor/choice-menu-position";
@@ -100,6 +101,7 @@ import {
   type Asset,
   type DraftSession,
   type FrameSlot,
+  type MediaQuote,
   type Pack,
   type Job,
   type Member,
@@ -1338,7 +1340,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (!keys.length || library.activity) return;
     confirmDelete(
       `删除所选 ${keys.length} 项内容？`,
-      "删除后将从团队资产和收藏夹中移除，无法恢复。",
+      `删除后将从${active.current?.workspaces.find((w) => w.id === active.current?.workspace_id)?.kind === "personal" ? "个人空间" : "团队空间"}的资产和收藏夹中移除，无法恢复。`,
       async () => {
         const { deleted } = await api<{ deleted: number }>(
           workspaceId.current,
@@ -1499,6 +1501,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         return;
       }
     }
+    const opener = document.activeElement as HTMLElement | null;
     void mutate("submit", async () => {
       const originalView = viewVersion.current;
       const keepCreating = page === "home" && !detail && !job;
@@ -1514,11 +1517,80 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           offered = undefined;
           if (space.pricing.published?.some(p => p.model === job.model)) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
+            // A quote that arrives after leaving the version or the workspace asks nothing.
             if (leaving.current || !sameSpace(space, active.current) || originalView !== viewVersion.current) return;
             if (!offered) throw new Error("未取得当前报价，请重试");
-            if (!window.confirm(`重新生成最高使用 ${offered.max_charge} 积分？`)) return;
+            confirmRetry(space, session, job, retryId!, offered, originalView, opener);
+            return;
           }
         }
+        await send(space, session, job, retryId, offered, originalView, keepCreating);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) await refresh();
+        throw error;
+      } finally {
+        setSubmitting(false);
+      }
+    });
+  }
+
+  /** Asks in the page, not with window.confirm, before generating a version again at the quoted maximum. */
+  function confirmRetry(
+    space: StudioState,
+    session: DraftSession,
+    job: Job,
+    retryId: string,
+    offered: MediaQuote,
+    originalView: number,
+    opener: HTMLElement | null,
+  ) {
+    const available = space.credits.exact?.available ?? String(space.credits.available ?? 0);
+    const short = creditUnits(available) < creditUnits(offered.max_charge);
+    const name = space.workspaces.find((w) => w.id === space.workspace_id)?.name || "当前空间";
+    showDialog(
+      {
+        kind: "confirm",
+        title: "确认再次生成",
+        summary:
+          `本次最高冻结 ${offered.max_charge} 积分，“${name}”可用 ${available} 积分。` +
+          (short
+            ? "当前积分不足，请先充值。"
+            : "实际扣费以完成时为准，失败或取消会退回冻结的积分。"),
+        run: async () => {
+          if (leaving.current || !sameSpace(space, active.current))
+            throw new Error("工作区已经切换，请回到原版本重新发起");
+          if (busy.current.has("submit")) return;
+          busy.current.add("submit");
+          setSubmitting(true);
+          try {
+            await send(space, session, job, retryId, offered, originalView, false);
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 409) {
+              await refresh();
+              throw new Error("价格已经更新，请关闭后重新点击“再次生成”确认新的报价");
+            }
+            throw error;
+          } finally {
+            busy.current.delete("submit");
+            setSubmitting(false);
+          }
+        },
+      },
+      opener,
+    );
+  }
+
+  async function send(
+    space: StudioState,
+    session: DraftSession,
+    job: Job | undefined,
+    retryId: string | undefined,
+    offered: MediaQuote | undefined,
+    originalView: number,
+    keepCreating: boolean,
+  ) {
+    {
+      {
         const request = generationRequest(space, session, job, retryId, offered);
         if (!job) writeDraft(space, session);
         const { id } = await api<{ id: number }>(
@@ -1555,13 +1627,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           !leaving.current
         )
           showResult(id, resultTab(request.kind));
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 409) await refresh();
-        throw error;
-      } finally {
-        setSubmitting(false);
       }
-    });
+    }
   }
 
   function upload(files: FileList, frame?: FrameSlot) {

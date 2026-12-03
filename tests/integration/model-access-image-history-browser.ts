@@ -228,19 +228,20 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
   assert.equal(restored.draft.prompt, input.prompt);
   await detail(originalId);
   const again = page.getByRole("button", { name: "再次生成" });
+  // Generating again asks in the page, with the quoted maximum and the balance.
   const confirm = async (accept: boolean) => {
-    const dialog = page.waitForEvent("dialog", { timeout: 5000 });
-    const click = again.click();
-    const box = await dialog.catch(async (error) => {
+    await again.click();
+    const box = page.locator("#modal");
+    await expect(box.getByRole("heading", { name: "确认再次生成" })).toBeVisible({ timeout: 5000 }).catch(async (error) => {
       throw new Error(
         "未弹出积分确认：" + (await page.locator("#toast").textContent()),
         { cause: error },
       );
     });
-    assert.match(box.message(), /最高使用 0\.25 积分/);
-    if (accept) await box.accept();
-    else await box.dismiss();
-    await click;
+    await expect(box).toContainText(/最高冻结 0\.25 积分/);
+    await expect(box).toContainText(/可用 \S+ 积分/);
+    await box.getByRole("button", { name: accept ? "确定" : "取消" }).click();
+    if (!accept) await expect(box.getByRole("heading", { name: "确认再次生成" })).toBeHidden();
   };
   await confirm(false);
   assert.deepEqual(await credits(), opening);
