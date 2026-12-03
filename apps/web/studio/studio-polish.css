@@ -330,7 +330,7 @@
 
 @media (min-width: 761px) {
   .shell {
-    --rail-duration: 240ms;
+    --rail-duration: var(--motion-move);
     --rail-ease: cubic-bezier(0.28, 0.42, 0.28, 1);
     --rail-motion: var(--rail-duration) var(--rail-ease);
     --rail-label-duration: 150ms;
@@ -430,11 +430,7 @@ html #toast.visible {
 .asset-card.new-result {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
-  animation: fm-result-located 900ms var(--motion-ease) forwards;
-}
-@keyframes fm-result-located {
-  30% { outline-color: var(--blue); }
-  to { outline-color: transparent; }
+  animation: fm-located var(--motion-locate) var(--motion-ease) forwards;
 }
 .model-switch > span {
   transition: background-color var(--motion-feedback) var(--motion-ease);

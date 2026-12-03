@@ -183,7 +183,7 @@ body:has(.not-found-shell) {
   letter-spacing: -0.01em;
   white-space: nowrap;
   touch-action: manipulation;
-  transition: background-color 0.15s;
+  transition: background-color var(--motion-feedback) var(--motion-ease);
 }
 
 .nf-brand:hover {
@@ -317,9 +317,9 @@ body:has(.not-found-shell) {
   white-space: nowrap;
   touch-action: manipulation;
   transition:
-    opacity 0.15s,
-    background-color 0.15s,
-    transform 0.15s;
+    opacity var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease),
+    transform var(--motion-feedback) var(--motion-ease);
 }
 
 .nf-button-primary {
@@ -353,7 +353,7 @@ body:has(.not-found-shell) {
   stroke-linecap: round;
   stroke-linejoin: round;
   flex-shrink: 0;
-  transition: transform 0.15s;
+  transition: transform var(--motion-feedback) var(--motion-ease);
 }
 
 .nf-button-primary:hover .nf-icon {

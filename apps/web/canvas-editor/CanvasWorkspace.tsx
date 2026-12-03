@@ -157,7 +157,7 @@ import { chatRequest } from "./chat/api";
 import {ChatWorkspace} from "./chat/ChatWorkspace";
 import { chatSettingsPath } from "./chat/guidance";
 import { VideoVersions } from "./VideoVersions";
-import { cameraMotion } from "../app/motion";
+import { cameraMotion, usePresence } from "../app/motion";
 import { AiStoryboard } from "./AiStoryboard";
 import type { Pack } from "../studio/state";
 import { CinematographyPanel } from "./CinematographyPanel";
@@ -949,6 +949,7 @@ export function CanvasWorkspace({
     [minimap, setMinimap] = useState(false),
     [showEdges, setShowEdges] = useState(true),
     [toast, setToast] = useState("");
+  const toastPresence = usePresence(toast);
   const [searchKind,setSearchKind]=useState("all"),[historyKind,setHistoryKind]=useState("all");
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
   const [expandedComposer,setExpandedComposer]=useState(false);
@@ -6324,9 +6325,9 @@ export function CanvasWorkspace({
           正在上传 {progress}%
         </div>
       )}
-      {toast && (
-        <div className="canvas-toast" role="status">
-          {toast}
+      {toastPresence.shown && (
+        <div className="canvas-toast" role="status" data-leaving={toastPresence.leaving || undefined}>
+          {toastPresence.shown}
         </div>
       )}
       {[...new Set([...activeTextNodes,...(single?.type==='text'?[single.id]:[])])].map(id=>{

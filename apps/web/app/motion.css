@@ -1,12 +1,28 @@
 :root {
+  /* One motion language. Pick by the kind of change, never by component:
+     feedback  hover, press, colour, icon swap, chevron flip, toggles
+     enter     something appears: menus, panels, dialogs, toasts
+     exit      something leaves; always quicker than it arrived
+     move      something travels or resizes across the layout
+     locate    "this is where it went": a one-off outline that fades away */
   --motion-feedback: 120ms;
   --motion-enter: 180ms;
   --motion-exit: 110ms;
+  --motion-move: 240ms;
+  --motion-locate: 1200ms;
   --motion-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
 }
 
 @keyframes fm-reveal {
   from {
+    opacity: 0;
+    translate: var(--motion-from-x, 0) var(--motion-from-y, 0);
+  }
+}
+
+/* The exit mirrors the entrance: same offset, quicker, so it reads as "went back". */
+@keyframes fm-conceal {
+  to {
     opacity: 0;
     translate: var(--motion-from-x, 0) var(--motion-from-y, 0);
   }
@@ -27,6 +43,23 @@
 }
 .fm-number {
   font-variant-numeric: tabular-nums;
+}
+
+/* Marks the item a jump or a finished job landed on, then gets out of the way.
+   With Reduce Motion the outline simply stays until the class is removed. */
+@keyframes fm-located {
+  0%,
+  35% {
+    outline-color: var(--motion-locate-color, var(--blue, #3b82f6));
+  }
+  to {
+    outline-color: transparent;
+  }
+}
+.fm-located {
+  outline: 2px solid var(--motion-locate-color, var(--blue, #3b82f6));
+  outline-offset: 3px;
+  animation: fm-located var(--motion-locate) var(--motion-ease) forwards;
 }
 
 html .stage .links path {
@@ -62,6 +95,38 @@ html :is(.top-row .text-link, .top-row .icon-button, .cta-row .button) {
     border-color var(--motion-feedback) var(--motion-ease),
     color var(--motion-feedback) var(--motion-ease);
 }
+/* Baseline styles that still carry their own 100–160ms linear/ease timings.
+   Same kind of change, same timing: hover reveals and icon swaps are feedback. */
+html :where(.canvas-workspace, .project-list) a,
+html[data-session] :is(.nav a, .text-link) {
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
+}
+html[data-session] .button {
+  transition:
+    opacity var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease),
+    transform var(--motion-feedback) var(--motion-ease);
+}
+html
+  :is(
+    .asset-checkbox,
+    .collapse-glyph,
+    .side-head .brand img,
+    .reference-handle.react-flow__handle
+  ) {
+  transition: opacity var(--motion-feedback) var(--motion-ease);
+}
+html .asset-checkbox {
+  transition:
+    opacity var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease);
+}
+html .cv-fast-switch span {
+  transition: transform var(--motion-feedback) var(--motion-ease);
+}
+
 /* Active feedback is immediate. Hit areas and focus outlines stay in place. */
 html
   :where(#app, .canvas-workspace, .project-list, dialog, .fm-chat)
@@ -92,6 +157,11 @@ html :is(.fm-chat-model-menu, .cv-menu) {
 html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner) {
   --motion-from-y: 4px;
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+
+html .canvas-toast[data-leaving] {
+  pointer-events: none;
+  animation: fm-conceal var(--motion-exit) var(--motion-ease) forwards;
 }
 
 html dialog[open] {
