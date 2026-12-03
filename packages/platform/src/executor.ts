@@ -1307,7 +1307,7 @@ export class Executor {
       } else
         metadata = await inspectMedia(bytes, job.kind, Boolean(outputPolicy));
       if (job.kind === "image" && job.input.canvasImageSize) {
-        ({ bytes, metadata } = await fitCanvasImage(bytes, metadata, job.input.canvasImageSize));
+        ({ bytes, metadata } = await fitCanvasImage(bytes, metadata, job.input.canvasImageSize, job.input.canvasSourceLayout === true));
       }
       metadata.outputIndex = index;
       if (job.kind === "video") {

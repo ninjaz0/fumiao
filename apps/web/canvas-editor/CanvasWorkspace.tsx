@@ -1,3 +1,4 @@
+import { creativeTools, type ToolDefinition } from "@fumiao/web-compat/creative-tools";
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
 import {emptyStage,outputKinds,truncateCanvasLabel,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
@@ -251,6 +252,7 @@ const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
   商品替换: ".wb-commerce-source",
   动态海报: ".wb-poster-source",
 };
+const CreativeFilmExport = dynamic(() => import("./workbench/CreativeFilmExport").then(m => m.CreativeFilmExport), { ssr: false });
 const VideoTrim=dynamic(()=>import("./workbench/VideoTrim").then(m=>m.VideoTrim),{ssr:false});
 const AudioEditControls=dynamic(()=>import("./workbench/AudioEditControls").then(m=>m.AudioEditControls),{ssr:false});
 const MediaCropEdit=dynamic(()=>import("./workbench/MediaCropEdit").then(m=>m.MediaCropEdit),{ssr:false});
@@ -921,13 +923,17 @@ export function CanvasWorkspace({
   project: Project;
   studio: Studio;
 }) {
+  const session = project.creative_tool;
+  const entry: ToolDefinition | undefined = session && creativeTools[session.id];
+  const launchTool = useRef(Boolean(entry && typeof location !== "undefined" && new URLSearchParams(location.search).has("openTool")));
+  const launchNode = project.document.nodes.find(n=>n.id==="tool-output")?.id ?? "source-1-1";
   const doc = useDocument(project, initial.me.id),
     [studio, setStudio] = useState(initial),
     [runs, setRuns] = useState<Job[]>([]),
     [runsLoaded, setRunsLoaded] = useState(false),
     [runsLoading, setRunsLoading] = useState(true),
     [runsError, setRunsError] = useState(""),
-    [selected, setSelected] = useState<string[]>([]),
+    [selected, setSelected] = useState<string[]>(()=>launchTool.current ? [launchNode] : []),
     [selectedEdges, setSelectedEdges] = useState<string[]>([]);
   const aliveRef = useRef(true),
     runsLoadedRef = useRef(false),
@@ -1226,20 +1232,35 @@ export function CanvasWorkspace({
   const current = single ? resolveNodeFromIndex(single, runsByNode) : null;
   const finishedKind=current?.media && single && !single.workbench && (single.type==="image"||single.type==="video"||single.type==="audio") ? single.type : null;
   const editTemplate=finishedKind==="image" && single ? doc.value.document.nodes.find(n=>n.edit_template&&n.media_id&&doc.value.document.edges.some(e=>e.source===n.id&&e.target===single.id)):undefined;
+  const keyframes = session?.film ? nodeById.get("tool-output") : undefined;
+  const speechLine = session?.id === "avatar" ? nodeById.get("tool-speaker")?.dialogue_lines?.[0] : undefined;
+  const speechModel = speechLine?.model;
+  const speechAvailable = !!speechModel && !!project.tool_models?.speech?.includes(speechModel);
+  const speechQuote = speechAvailable ? studio.pricing.items.find(row=>row.key.startsWith(speechModel + "|"))?.amount : null;
+  const speechRun = speechLine && runs.filter(r=> r.canvas_node === "dialogue:tool-speaker:speech" && r.inputs?.text===speechLine.text && r.inputs?.voice_id===speechLine.voice_id && r.inputs?.model===speechModel).sort((a,b)=>b.id-a.id)[0];
+  function toolMedia(id: string, kind: Kind) {
+    const node = nodeById.get(id);
+    return node?.type === kind ? resolveNodeFromIndex(node, runsByNode).media : null;
+  }
+  const creativeGrid = keyframes ? toolMedia(keyframes.id, "image") : null;
+  const creativeGridSide = creativeGrid && runs.some(r => r.result === creativeGrid && r.animation_frames === 16) ? 4 : 2;
   const completedVersions = current?.list.filter((job) => job.status === "done" && job.result) ?? [];
   const shotIds = doc.value.document.shots ?? [];
   const availableModel = useCallback(
     (model: string) =>
+      (!session || !!project.tool_models?.image.includes(model)) &&
       !!studio.model_forms?.[model]?.canvas &&
       (studio.model_access || studio.model_policy?.enabled)?.[model] === true &&
-      (model !== "gpt-image-2.6-sunburst" || studio.images.configured) &&
+      (model !== "gpt-image-2.6-sunburst" || studio.images.configured || !!studio.pricing?.published?.some(p => p.model === model && p.price.kind !== "chat")) &&
       (studio.model_catalog?.[model]?.provider !== "flow" ||
         Boolean(studio.flow?.configured)),
     [
+      session, project.tool_models,
       studio.model_forms,
       studio.model_access,
       studio.model_policy,
       studio.images.configured,
+      studio.pricing?.published,
       studio.model_catalog,
       studio.flow?.configured,
     ],
@@ -1295,7 +1316,7 @@ export function CanvasWorkspace({
   const rawModelChoices = Object.entries(single?.type==='image' ? studio.images.models || {} : studio.video_models || {}).filter(([model])=>availableModel(model));
   const requestedModel = single?.params.model || (single?.type === 'image' ? (defaultImageModel || 'gpt-image-2.6-sunburst') : defaultVideoModel);
   const published = (model: string) => Boolean(studio.pricing?.published?.some(entry => entry.model === model && entry.price.kind !== "chat"));
-  const selectedModel = published(requestedModel) || rawModelChoices.some(([id])=>id===requestedModel) ? requestedModel : FlowPicker.resolve(studio.model_catalog,requestedModel,availableModel,single?.params) || rawModelChoices[0]?.[0] || '';
+  const selectedModel = (!session && published(requestedModel)) || rawModelChoices.some(([id])=>id===requestedModel) ? requestedModel : FlowPicker.resolve(studio.model_catalog,requestedModel,availableModel,single?.params) || rawModelChoices[0]?.[0] || '';
   const modelChoices = FlowPicker.grouped(Object.fromEntries(rawModelChoices),studio.model_catalog,availableModel,selectedModel,single?.params);
   const flowModel=studio.model_catalog?.[selectedModel]?.provider==='flow'?studio.model_catalog[selectedModel]:null;
   const flowParameters=flowModel?.family?FlowPicker.options(studio.model_catalog,selectedModel,availableModel):null;
@@ -2409,7 +2430,7 @@ export function CanvasWorkspace({
   const visualReading=useRef<AbortController|null>(null);
   useEffect(()=>()=>visualReading.current?.abort(),[project.id,single?.id]);
   const mediaActionBusy=useRef(false);
-  const [cutout, setCutout, activeCutout] = useMediaEditSession<{source:CanvasNode;media:string;layers:boolean}>();
+  const [cutout, setCutout, activeCutout] = useMediaEditSession<{source:CanvasNode;media:string;layers:boolean;matte?:string}>();
   function openCutout(layers:boolean) {
     if(single && current?.media)setCutout({source:single,media:current.media,layers});
     setMenu(null);
@@ -3334,10 +3355,9 @@ export function CanvasWorkspace({
       }
     }
   }
-  function savePose(stage: Stage) {
-    if (!poseInput) return;
-    const g = ensureDerivedRoom(poseInput.source.id, 1, 1),
-      source = poseInput.source;
+  function savePose(stage: Stage, source = poseInput?.source) {
+    if (!source) return;
+    const g = ensureDerivedRoom(source.id, 1, 1);
     const spot = freePosition(
         g.nodes,
         source.x + source.width + 110,
@@ -3456,6 +3476,12 @@ export function CanvasWorkspace({
       setPreview({ node: source, media, run: current.run, tail: true });
       return;
     }
+    if (label === "深度动作捕捉" && session?.id === "pose") {
+      const {posePrompt}=await import("../studio/creative/pose");
+      setAssistantMounted(true);setAssistantOpen(true);
+      setSuggestion({id:crypto.randomUUID(),text:posePrompt});
+      return;
+    }
     if (label === "深度动作捕捉") {
       setPoseInput({ source, media });
       return;
@@ -3517,7 +3543,11 @@ export function CanvasWorkspace({
       setAssistantMounted(true);
       setAssistantOpen(true);
       let text = prompts[label];
-      if (source.type === "image" || source.type === "video") {
+      if (session?.id === "describe") {
+        text += source.type === "video"
+          ? "\n附图从左上到右下是按时间排列的四个原片采样。依据可见的画面描述变化，注明无法从采样判断的部分。"
+          : "\n请直接观察随消息提供的参考图，输出一份可复制的中文创作提示词。";
+      } else if (source.type === "image" || source.type === "video") {
         notify("正在分析选中素材…");
         try {
           const { describeCanvasMedia } =
@@ -3555,7 +3585,7 @@ export function CanvasWorkspace({
       return;
     }
     if (
-      Object.hasOwn(sourcePreviews, label) || ["智能改图", "消除笔", "扩图", "多角度", "全景"].includes(label)
+      Object.hasOwn(sourcePreviews, label) || ["智能改图", "局部重绘", "消除笔", "扩图", "多角度", "全景"].includes(label)
     ) {
       setGuided({
         source,
@@ -3593,6 +3623,20 @@ export function CanvasWorkspace({
         );
     }
   }
+  useEffect(() => {
+    if (!launchTool.current || !entry || !single || single.id !== launchNode || !runsLoaded) return;
+    launchTool.current = false;
+    const url = new URL(location.href);
+    url.searchParams.delete("openTool");
+    history.replaceState(history.state,"",url);
+    if (single.workbench?.kind === "director") setWorkbenchId(single.id);
+    else if (single.id === "tool-output") requestAnimationFrame(()=>reveal(single));
+    else {
+      const action = single.type === "video" ? entry.videoAction : entry.imageAction;
+      if (action) void finishedAction(action).catch(e=>notify((e as Error).message));
+    }
+  }, [entry, single, launchNode, runsLoaded]);
+
   async function splitImageGrid(rows: number, cols: number) {
     if (!single || !current?.media || splittingGrid.current) return;
     splittingGrid.current = true;
@@ -4868,6 +4912,8 @@ export function CanvasWorkspace({
           )}
         </ReactFlow>
       </NodeContext.Provider>
+      {entry && single?.id === "tool-output" && !single.workbench && !imagesEnabled &&
+        <div role="status" className="cv-tool-model-status">当前空间尚未启用 OpenAI 官方图片模型。可先保存创作内容，启用模型后再生成。</div>}
       <header className="canvas-header">
         <div className="project-heading">
           <a
@@ -4945,6 +4991,23 @@ export function CanvasWorkspace({
           </button>
         </div>
         <div className="global-tools">
+          {(session?.id === "cutout" || session?.id === "layers") && <div className="cv-tool-film"><button type="button"
+            disabled={!toolMedia("tool-output","image") || !toolMedia("source-1-1","image")}
+            title="先生成主体蒙版，然后调整选区并保存透明 PNG"
+            onClick={() => setCutout({source:nodeById.get("source-1-1")!,media:toolMedia("source-1-1","image")!,
+              matte:toolMedia("tool-output","image")!,layers:session.id === "layers"})}><Layers size={16}/>应用主体蒙版</button></div>}
+          {session?.film && keyframes && <CreativeFilmExport session={session}
+            grid={creativeGrid} gridSide={creativeGridSide} video={session.id === "video-generate" ? null : toolMedia("source-1-1", "video")}
+            portrait={toolMedia("source-1-1", "image")} audio={toolMedia("source-2-1", "audio") || (speechRun?.status === "done" ? speechRun.result : null)}
+            speech={speechLine ? { price:speechQuote ?? null, status:speechRun?.status,
+              error:speechRun?.status === "failed" ? speechRun.note : undefined,
+              key:JSON.stringify([speechLine.text,speechLine.voice_id,speechModel,studio.pricing.revision]),
+              submit:async uid=>{
+                await doc.flush();
+                await api(`/api/canvases/${project.id}/nodes/tool-speaker/dialogue`,{uid,line_id:"speech",expected_revision:doc.revision.current,price_revision:studio.pricing.revision});
+                await fetchRuns();
+              }} : undefined}
+            save={(file, signal) => publishWorkbenchFile(keyframes, file, signal)} />}
           <span className="wb-utility-group">
           <IconButton
             icon={Search}
@@ -6147,7 +6210,7 @@ export function CanvasWorkspace({
       </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
       {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
-        <CutoutEditor media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
+        <CutoutEditor matte={cutout.matte} media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {
         return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
@@ -6271,7 +6334,7 @@ export function CanvasWorkspace({
         if(!textNode||textNode.workbench)return null;
         const visible=single?.id===id&&!editing;
         return <section key={id} ref={visible?textPanelRef:undefined} className="node-composer text-node-composer" style={{...COMPOSER_POSITION_STYLE,display:visible?undefined:'none'}} hidden={!visible} aria-label="文本生成器" onKeyDown={e=>e.stopPropagation()}>
-          <ChatWorkspace inline compact workspace={project.workspace} userId={initial.me.id} isAdmin={studio.me.role === "admin"}
+          <ChatWorkspace allowedModels={project.tool_models?.chat} inline compact workspace={project.workspace} userId={initial.me.id} isAdmin={studio.me.role === "admin"}
             configureHref={studio.me.role === "admin" ? workspaceURL(chatSettingsPath(studio)) : undefined}
             onConfigureModels={studio.me.role === "admin" ? (e => {
               if (e.button === 0 && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -6964,7 +7027,16 @@ export function CanvasWorkspace({
           <span className="fm-agent-orb-label">AI 创作助手</span>
         </button>
       )}
-      {assistantMounted && <FloatingCanvasAgent portalHost={stageChatHost}
+      {assistantMounted && <FloatingCanvasAgent allowedModels={project.tool_models?.chat}
+        onPose={session?.id === "pose" ? async reply => {
+          const src=nodeById.get("source-1-1"),media=toolMedia("source-1-1","video");
+          if (!src || !media) throw new Error("原视频已移除，请重新创建动作捕捉画布");
+          const {poseStage}=await import("../studio/creative/film-frames");
+          const stage=await poseStage(reply,media);
+          if (!aliveRef.current) return;
+          checkEditSource(src.id,media,1,1);
+          savePose(stage,src);setAssistantOpen(false);await doc.flush();
+        } : undefined} portalHost={stageChatHost}
         visible={assistantOpen}
         draftSuggestion={suggestion}
         runs={runById}
