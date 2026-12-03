@@ -33,16 +33,31 @@ jobs:
         with:
           name: mac-test-result
           path: ${{ runner.temp }}/Fumiao-mac.xcresult
-      - name: Package the universal app and Xcode project
+      - name: Archive and extract the Xcode project
         run: |
-          xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/FumiaoBuild" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- build
+          mkdir -p "$RUNNER_TEMP/apple-clients" "$RUNNER_TEMP/source-package"
+          archive="$RUNNER_TEMP/apple-clients/Fumiao-Xcode.zip"
+          git archive --format=zip --prefix=Fumiao/ --output="$archive" HEAD -- .
+          ditto -x -k "$archive" "$RUNNER_TEMP/source-package"
+      - name: Build the packaged project for iOS
+        run: |
+          project="$RUNNER_TEMP/source-package/Fumiao/Fumiao.xcodeproj"
+          xcodebuild -project "$project" -scheme Fumiao -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DeviceBuild" CODE_SIGNING_ALLOWED=NO build
+          plist="$RUNNER_TEMP/DeviceBuild/Build/Products/Release-iphoneos/Fumiao.app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$plist")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$plist")" = true
+      - name: Build and verify the universal Mac download
+        run: |
+          project="$RUNNER_TEMP/source-package/Fumiao/Fumiao.xcodeproj"
+          xcodebuild -project "$project" -scheme Fumiao -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/FumiaoBuild" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- build
           app="$RUNNER_TEMP/FumiaoBuild/Build/Products/Release/Fumiao.app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Fumiao"
-          codesign --verify --strict --deep "$app"
-          mkdir -p "$RUNNER_TEMP/apple-clients"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/apple-clients/Fumiao-macOS.zip"
-          git -C ../.. archive --format=zip --prefix=Fumiao/ --output="$RUNNER_TEMP/apple-clients/Fumiao-Xcode.zip" "HEAD:clients/apple"
-          unzip -Z1 "$RUNNER_TEMP/apple-clients/Fumiao-Xcode.zip" | grep -Fx Fumiao/Fumiao.xcodeproj/project.pbxproj
+          ditto -x -k "$RUNNER_TEMP/apple-clients/Fumiao-macOS.zip" "$RUNNER_TEMP/mac-package"
+          extracted="$RUNNER_TEMP/mac-package/Fumiao.app"
+          for cpu in arm64 x86_64; do
+            lipo "$extracted/Contents/MacOS/Fumiao" -verify_arch "$cpu"
+          done
+          codesign --verify --strict --deep "$extracted"
           cd "$RUNNER_TEMP/apple-clients"
           shasum -a 256 *.zip > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -81,12 +96,6 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm images:prepare
           pnpm build
-      - name: Build the device app
-        run: |
-          xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DeviceBuild" CODE_SIGNING_ALLOWED=NO build
-          plist="$RUNNER_TEMP/DeviceBuild/Build/Products/Release-iphoneos/Fumiao.app/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$plist")" = true
-          test "$(/usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$plist")" = true
       - name: Exercise the iPhone app
         env:
           VERIFY_LOCAL: ${{ github.event_name == 'pull_request' || inputs.verify_live_studio }}
