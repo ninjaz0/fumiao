@@ -170,6 +170,8 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
     }),
   );
   // The member uses the fixture's browser origin while Nest listens on an ephemeral port.
+  let disconnectAfterAcceptance = false;
+  const acceptedBeforeDisconnect: Array<{ id: number; uid: string }> = [];
   await page.route("**/api/**", async (route) => {
     const response = await route.fetch({
       headers: {
@@ -177,6 +179,13 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
         origin: "http://localhost:3000",
       },
     });
+    if (disconnectAfterAcceptance && route.request().method() === "POST" && route.request().url().endsWith("/api/image-jobs")) {
+      disconnectAfterAcceptance = false;
+      assert.equal(response.status(), 200);
+      acceptedBeforeDisconnect.push({ id: (await response.json()).id, uid: route.request().postDataJSON().uid });
+      await route.abort("connectionreset");
+      return;
+    }
     await route.fulfill({ response });
   });
   const detail = async (id: number) => {
@@ -246,6 +255,16 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
   await confirm(false);
   assert.deepEqual(await credits(), opening);
   assert.equal((await f.db.query("SELECT id FROM jobs")).rows.length, 1);
+  // Nest accepts the request, then the connection closes before Studio can read its receipt.
+  disconnectAfterAcceptance = true;
+  await Promise.all([
+    page.waitForEvent("requestfailed", (r) => r.method() === "POST" && r.url().endsWith("/api/image-jobs")),
+    confirm(true),
+  ]);
+  assert.equal(acceptedBeforeDisconnect.length, 1);
+  const afterDisconnect = await credits();
+  assert.equal(afterDisconnect.wallet.exact.reserved, "0.25");
+  await detail(originalId);
   const repeat = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/image-jobs") && r.request().method() === "POST",
@@ -255,6 +274,8 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
   assert.equal(response.status(), 200, await response.text());
   const repeatId = (await response.json()).id;
   const request = response.request().postDataJSON();
+  assert.deepEqual(acceptedBeforeDisconnect, [{ id: repeatId, uid: request.uid }]);
+  assert.deepEqual(await credits(), afterDisconnect);
   assert.notEqual(repeatId, originalId);
   assert.notEqual(request.uid, order.uid);
   assert.equal(request.parent, originalId);
