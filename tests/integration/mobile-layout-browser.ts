@@ -24,10 +24,10 @@ async function checkTabBar(page: Page) {
   await tools.tap();
   const catalog = page.getByRole("region", { name: "AI工具" });
   await expect(catalog.locator(".tool-card strong")).toHaveText([
-    "视频复刻", "数字人", "视频扩画幅", "图片复刻", "妆造焕新", "图片翻译", "商品广告短片", "广告海报复刻",
+    "AI 对话", "视频复刻", "数字人", "视频改画幅", "图片复刻", "妆造焕新", "图片翻译", "广告海报复刻",
   ]);
   const groups = catalog.getByRole("navigation", { name: "工具分类" });
-  await expect(groups.getByRole("button")).toHaveText(["全部", "视频", "图片", "营销与商品"]);
+  await expect(groups.getByRole("button")).toHaveText(["全部", "精选", "视频", "图片", "营销与商品"]);
   await groups.getByRole("button", { name: "图片", exact: true }).tap();
   await expect(catalog.locator(".tool-card strong")).toHaveText(["图片复刻", "妆造焕新", "图片翻译"]);
   const translate = catalog.getByRole("button", { name: "图片翻译", exact: true });
@@ -38,10 +38,10 @@ async function checkTabBar(page: Page) {
   await page.goForward();
   await page.locator(".creative-back").tap();
   await expect(translate).toBeFocused();
-  await tabs.locator('[data-tab="home"]').tap();
-  await page.getByRole("button", { name: "AI 对话", exact: true }).tap();
+  await groups.getByRole("button", { name: "全部", exact: true }).tap();
+  await catalog.getByRole("button", { name: "AI 对话", exact: true }).tap();
   await expect(page.locator("#chat-root")).toBeVisible();
-  await expect(tabs.locator('[data-tab="home"]')).toHaveAttribute("aria-current", "page");
+  await expect(tools).toHaveAttribute("aria-current", "page");
   await tools.tap();
   await expect(catalog).toBeVisible();
   const renderLink = new URL(page.url());
@@ -623,7 +623,7 @@ async function checkNoOverflowAndNoCover(page: Page) {
   const createdId = await ensureLibraryImage(page);
   try {
     for (const tab of ["home", "chat", "library", "queue"] as const) {
-      const destination = tab === "chat" ? "home" : tab;
+      const destination = tab === "chat" ? "tools" : tab;
       await page.locator(`.mobile-tabbar [data-tab="${destination}"]`).tap();
       if (tab === "chat") {
         await page.getByRole("button", { name: "AI 对话", exact: true }).tap();

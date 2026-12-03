@@ -3,65 +3,56 @@ import dynamic from "next/dynamic";
 import {
   ArrowUpRight,
   Copy,
-  Expand,
+  Crop,
   Images,
   Languages,
+  MessageSquare,
   Mic,
   Palette,
   Shirt,
-  Video,
   type LucideIcon,
 } from "lucide-react";
 import {
   creativeTools,
   isCreativeTool,
+  toolGroups,
   type CreativeToolId,
+  type ToolGroup,
 } from "@fumiao/web-compat/creative-tools";
 import type { StudioState } from "./state";
 import "./tool-catalog.css";
 import { StudioIntegrations } from "./creative/StudioIntegrations";
 
 const ToolLauncher = dynamic(() => import("./creative/ToolLauncher"));
-// Saved canvases and render imports use the full workflow registry. The catalog
-// lists only workflows without an equivalent entry in the regular canvas.
-const sections = [
-  {
-    label: "视频",
-    cards: [
-      { id: "video-remake", icon: Copy },
-      { id: "avatar", icon: Mic },
-      { id: "reframe", icon: Expand },
-    ],
-  },
-  {
-    label: "图片",
-    cards: [
-      { id: "image-remake", icon: Images },
-      { id: "styling", icon: Shirt },
-      { id: "translate", icon: Languages },
-    ],
-  },
-  {
-    label: "营销与商品",
-    cards: [
-      { id: "product-ad", icon: Video },
-      { id: "poster-remake", icon: Palette },
-    ],
-  },
-] as const satisfies ReadonlyArray<{
-  label: string;
-  cards: ReadonlyArray<{ id: CreativeToolId; icon: LucideIcon }>;
-}>;
-type Group = "全部" | (typeof sections)[number]["label"];
-
+// Only independent workflows get a card. The full registry is also used by
+// saved canvases, bookmarked launchers and render imports.
+const catalogIcons = {
+  "video-remake": Copy,
+  avatar: Mic,
+  reframe: Crop,
+  "image-remake": Images,
+  styling: Shirt,
+  translate: Languages,
+  "poster-remake": Palette,
+} satisfies Partial<Record<CreativeToolId, LucideIcon>>;
+type CatalogId = keyof typeof catalogIcons;
+const catalogIds = Object.keys(catalogIcons) as CatalogId[];
+const catalogGroups = toolGroups.filter(
+  (group) => group === "精选" || catalogIds.some((id) => creativeTools[id].group === group),
+);
+const featuredCovers: Partial<Record<CatalogId, string>> = {
+  "video-remake": "/director-preview/over-shoulder.webp",
+};
 export function ToolCatalog({
   state,
+  openChat,
   openCanvas,
 }: {
   state: StudioState;
+  openChat(): void;
   openCanvas(path: string): void;
 }) {
-  const [group, setGroup] = useState<Group>("全部"),
+  const [group, setGroup] = useState<"全部" | ToolGroup>("全部"),
     [tool, setTool] = useState<CreativeToolId>();
   const lastTool = useRef<CreativeToolId | undefined>(undefined);
   useEffect(() => {
@@ -77,8 +68,7 @@ export function ToolCatalog({
     if (tool) {
       lastTool.current = tool;
     } else if (lastTool.current) {
-      const target =
-        document.getElementById("card-" + lastTool.current) ??
+      const target = document.getElementById("card-" + lastTool.current) ??
         document.getElementById("tool-catalog-heading");
       target?.focus({ preventScroll: true });
       lastTool.current = undefined;
@@ -112,11 +102,9 @@ export function ToolCatalog({
     );
   return (
     <section className="tool-catalog" aria-labelledby="tool-catalog-heading">
-      <h1 id="tool-catalog-heading" tabIndex={-1}>
-        AI工具
-      </h1>
+      <h1 id="tool-catalog-heading" tabIndex={-1}>AI工具</h1>
       <nav className="creative-groups" aria-label="工具分类">
-        {(["全部", ...sections.map((s) => s.label)] as const).map((label) => (
+        {(["全部", ...catalogGroups] as const).map((label) => (
           <button
             type="button"
             key={label}
@@ -127,38 +115,71 @@ export function ToolCatalog({
           </button>
         ))}
       </nav>
-      {sections
-        .filter((s) => s.label === group || group === "全部")
-        .map(({ label, cards }) => (
-          <section className="creative-group" key={label}>
-            <h2>{label}</h2>
+      {catalogGroups
+        .filter((g) => g === group || group === "全部")
+        .map((g) => (
+          <section className="creative-group" key={g}>
+            <h2>{g}</h2>
             <div className="creative-grid">
-              {cards.map(({ id, icon: Icon }) => {
-                const t = creativeTools[id];
-                return (
-                  <button
-                    className="tool-card"
-                    key={id}
-                    id={"card-" + id}
-                    data-tool={id}
-                    type="button"
-                    aria-label={t.title}
-                    aria-describedby={"copy-" + id}
-                    onClick={() => choose(id)}
-                  >
-                    <span className="tool-card-info">
-                      <span className="tool-card-icon">
-                        <Icon size={19} />
-                      </span>
-                      <span className="tool-card-copy">
-                        <strong>{t.title}</strong>
-                        <span id={"copy-" + id}>{t.description}</span>
-                      </span>
-                      <ArrowUpRight size={16} />
+              {g === "精选" && (
+                <button
+                  type="button"
+                  className="tool-card"
+                  aria-label="AI 对话"
+                  onClick={openChat}
+                >
+                  <img
+                    className="tool-card-cover"
+                    src="/tool-covers/chat.webp"
+                    alt=""
+                  />
+                  <span className="tool-card-info">
+                    <MessageSquare size={19} />
+                    <span className="tool-card-copy">
+                      <strong>AI 对话</strong>
+                      <span>讨论创意、写作和修改提示词</span>
                     </span>
-                  </button>
-                );
-              })}
+                    <ArrowUpRight size={16} />
+                  </span>
+                </button>
+              )}
+              {catalogIds
+                .filter((k) => creativeTools[k].group === g)
+                .map((id) => {
+                  const t = creativeTools[id],
+                    Icon = catalogIcons[id];
+                  return (
+                    <button
+                      className="tool-card"
+                      key={id}
+                      id={"card-" + id}
+                      data-tool={id}
+                      type="button"
+                      aria-label={t.title}
+                      aria-describedby={"copy-" + id}
+                      onClick={() => choose(id)}
+                    >
+                      {featuredCovers[id] && (
+                        <img
+                          className={"tool-card-cover cover-" + id}
+                          src={featuredCovers[id]}
+                          alt=""
+                          loading="lazy"
+                        />
+                      )}
+                      <span className="tool-card-info">
+                        <span className="tool-card-icon">
+                          <Icon size={19} />
+                        </span>
+                        <span className="tool-card-copy">
+                          <strong>{t.title}</strong>
+                          <span id={"copy-" + id}>{t.description}</span>
+                        </span>
+                        <ArrowUpRight size={16} />
+                      </span>
+                    </button>
+                  );
+                })}
             </div>
           </section>
         ))}

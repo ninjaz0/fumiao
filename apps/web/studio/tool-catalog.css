@@ -27,6 +27,15 @@
     box-shadow var(--motion-feedback) var(--motion-ease);
 }
 
+.tool-card-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+  background: var(--hover);
+  object-fit: cover;
+}
+
 .tool-card-info {
   display: flex;
   flex: 1;
@@ -64,6 +73,18 @@
 .tool-card-copy > span {
   color: var(--secondary);
   font-size: 13px;
+}
+
+.tool-card-arrow {
+  display: flex;
+  flex: none;
+  color: var(--secondary);
+  transform: rotate(180deg);
+}
+
+.tool-card-arrow .icon {
+  width: 16px;
+  height: 16px;
 }
 
 @media (hover: hover) {
@@ -135,6 +156,15 @@
 .creative-grid .tool-card-info > svg {
   flex-shrink: 0;
   color: var(--secondary);
+}
+.creative-grid .tool-card-cover {
+  aspect-ratio: 2.8;
+  object-fit: cover;
+}
+.cover-upscale {
+  object-position: 75% 40%;
+  object-fit: cover;
+  filter: contrast(1.14);
 }
 .creative-launch {
   max-width: 880px;

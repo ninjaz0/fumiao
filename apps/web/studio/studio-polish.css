@@ -44,10 +44,6 @@
 .home-composer {
   margin-bottom: 56px;
 }
-.home-chat {
-  min-height: 44px;
-  margin-block: 8px;
-}
 .composer {
   border: 1px solid var(--line);
   box-shadow:

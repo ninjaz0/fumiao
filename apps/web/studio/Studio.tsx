@@ -1739,7 +1739,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     </ComposerDock>
   );
   const favorite = (key: string, saved: boolean) => saveFavorites([key], saved);
-  const navigationPage = page === "chat" ? "home" : page;
+  const navigationPage = page === "chat" ? "tools" : page;
 
   if (expired) return <Auth loadingLogo={loadingLogo} expired />;
   return (
@@ -1819,9 +1819,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     </h1>
                     <div id="home-composer" className="home-composer">
                       {dockedComposer}
-                      <button type="button" className="quiet-button home-chat" onClick={() => navigate("chat")}>
-                        <Icon name="chat" /> AI 对话
-                      </button>
                     </div>
                     <section className="recent-section">
                       <HistoryHeading open={state.jobs.length ? () => {
@@ -1840,7 +1837,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     </section>
                   </div>
                 ) : page === "tools" ? (
-                  <ToolCatalog state={state} openCanvas={openCanvas} />
+                  <ToolCatalog state={state} openCanvas={openCanvas} openChat={() => navigate("chat")} />
                 ) : page === "chat" ? (
                   <div id="chat-root">
                     <ChatWorkspace
