@@ -30,6 +30,13 @@ jobs:
         working-directory: clients/apple
     steps:
       - uses: actions/checkout@v4
+      - name: Compile the native application
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          destination='platform=macOS'
+          if [[ "$PLATFORM" = iOS ]]; then destination='generic/platform=iOS Simulator'; fi
+          xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -configuration Debug -destination "$destination" CODE_SIGN_IDENTITY=- build
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -56,19 +63,28 @@ jobs:
         run: |
           umask 077
           export FUMIAO_APPLE_FIXTURE="$RUNNER_TEMP/studio-fixture.json"
+          fixture_tmp=$(mktemp -d /tmp/fumiao-apple.XXXXXXXX)
+          export TMPDIR="$fixture_tmp"
           (cd "$GITHUB_WORKSPACE" && exec node --import tsx tests/integration/smoke-studio-nest.ts --serve) > "$RUNNER_TEMP/studio.log" 2>&1 &
           fixture_pid=$!
           cleanup() {
             kill "$fixture_pid" 2>/dev/null || true
             wait "$fixture_pid" 2>/dev/null || true
             rm -f FumiaoUITests/StudioFixture.json "$FUMIAO_APPLE_FIXTURE"
+            rm -rf "$fixture_tmp"
           }
           trap cleanup EXIT
           for ((i=0; i<180; i++)); do
             if jq -e '.apiOrigin and .libraryOrigin and .prompt' "$FUMIAO_APPLE_FIXTURE" >/dev/null 2>&1; then break; fi
-            kill -0 "$fixture_pid"
+            if ! kill -0 "$fixture_pid" 2>/dev/null; then break; fi
             sleep 1
           done
+          if ! jq -e '.apiOrigin and .libraryOrigin and .prompt' "$FUMIAO_APPLE_FIXTURE" >/dev/null 2>&1; then
+            echo "::error::The isolated Studio did not produce the Apple test fixture."
+            # Report stack locations and known service errors without exposing private fixture data.
+            grep -Eo '((tests|scripts|packages|apps)/[a-zA-Z0-9_./-]+\.(ts|js|mjs):[0-9]+:[0-9]+|[a-zA-Z0-9_/@.-]+ (exited with [0-9]+|did not become ready)|EACCES|ENOENT|ENOSPC|ENAMETOOLONG|EADDRINUSE|ECONNREFUSED|ERR_[A-Z_]+|FATAL:  [a-zA-Z ]+|Unknown encoder|dyld\[[0-9]+\]: Library not loaded)' "$RUNNER_TEMP/studio.log" | tail -40 || true
+            exit 1
+          fi
           install -m 600 "$FUMIAO_APPLE_FIXTURE" FumiaoUITests/StudioFixture.json
           jq -r '"::add-mask::" + .username, "::add-mask::" + .password' "$FUMIAO_APPLE_FIXTURE"
           destination='platform=macOS'
