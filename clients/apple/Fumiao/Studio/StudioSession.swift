@@ -1,3 +1,4 @@
+import Accessibility
 import AVFoundation
 import Foundation
 import Observation
@@ -725,6 +726,7 @@ final class StudioSession {
         notices.removeAll { $0.title == notice.title }
         notices.append(notice)
         if notices.count > 3 { notices.removeFirst(notices.count - 3) }
+        AccessibilityNotification.Announcement(notice.message.map { "\(notice.title)，\($0)" } ?? notice.title).post()
         guard let lifetime = notice.lifetime else { return }
         let id = notice.id
         Task { [weak self] in
