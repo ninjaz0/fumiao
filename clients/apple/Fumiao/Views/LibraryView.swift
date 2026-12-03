@@ -195,7 +195,7 @@ struct MediaThumbnail: View {
         }
         .clipped()
         .accessibilityHidden(true)
-        .task(id: key) {
+        .task(id: "\(key ?? "")|\(media.revision)") {
             guard let key, kind != .audio || variant != .original else { image = nil; return }
             if let cached = media.cachedImage(key, variant: variant) { image = cached; return }
             image = await media.image(key, variant: variant)

@@ -116,6 +116,9 @@ struct ComposerView: View {
             photoItems = []
             importPhotos(items)
         }
+        .onChange(of: navigation.promptFocusRequest) { _, request in
+            if request != nil { promptFocused = true }
+        }
         .onChange(of: framePhotos) { _, items in
             guard let item = items.first else { return }
             framePhotos = []
@@ -266,6 +269,8 @@ struct ComposerView: View {
     }
 
     private func importPhotos(_ items: [PhotosPickerItem], frame: FrameSlot? = nil) {
+        // Photos from iCloud can take a while; they belong to where they were picked.
+        let context = session.importContext()
         for item in items {
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self) else {
@@ -274,12 +279,13 @@ struct ComposerView: View {
                 let type = item.supportedContentTypes.first { $0.conforms(to: .image) || $0.conforms(to: .movie) } ?? .jpeg
                 let ext = type.preferredFilenameExtension ?? "jpg"
                 await session.upload(data, filename: "photo-\(UUID().uuidString.prefix(6)).\(ext)",
-                                     mime: type.preferredMIMEType ?? "image/jpeg", frame: frame)
+                                     mime: type.preferredMIMEType ?? "image/jpeg", frame: frame, context: context)
             }
         }
     }
 
     private func importFiles(_ urls: [URL]) {
+        let context = session.importContext()
         for url in urls {
             Task {
                 let scoped = url.startAccessingSecurityScopedResource()
@@ -288,7 +294,8 @@ struct ComposerView: View {
                     return session.post(Notice(style: .failure, title: "无法读取 \(url.lastPathComponent)", lifetime: 5))
                 }
                 let type = UTType(filenameExtension: url.pathExtension) ?? .data
-                await session.upload(data, filename: url.lastPathComponent, mime: type.preferredMIMEType ?? "application/octet-stream")
+                await session.upload(data, filename: url.lastPathComponent, mime: type.preferredMIMEType ?? "application/octet-stream",
+                                     context: context)
             }
         }
     }

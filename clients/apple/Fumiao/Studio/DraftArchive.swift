@@ -29,7 +29,14 @@ enum DraftArchive {
     }
 
     static func load(_ key: String) -> Draft? {
-        guard let url = file(key), let data = try? Data(contentsOf: url), let json = try? JSON.parse(data) else {
+        guard let url = file(key) else { return nil }
+        if !FileManager.default.fileExists(atPath: url.path), let earlier = UserDefaults.standard.string(forKey: key) {
+            // Earlier builds kept drafts in user defaults: move them over without loss.
+            if (try? Data(earlier.utf8).write(to: url, options: .atomic)) != nil {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        guard let data = try? Data(contentsOf: url), let json = try? JSON.parse(data) else {
             return nil
         }
         var draft = Draft()

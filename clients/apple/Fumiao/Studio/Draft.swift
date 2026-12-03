@@ -159,7 +159,7 @@ enum DraftRules {
     static func switching(_ state: StudioSnapshot, _ draft: Draft, to kind: CreationKind) -> Draft {
         var next = draft
         next.kind = kind
-        next.refs = kind == .audio ? [] : draft.refs
+        // References stay with the draft while it is speech, which never sends them.
         let available = state.openingModels(for: kind)
         if !available.contains(next.model) {
             if available.isEmpty { return opening(state, kind: kind).with(prompt: draft.prompt) }
@@ -397,13 +397,16 @@ enum DraftRules {
     }
 
     /// The `POST /api/jobs`, `/api/image-jobs` or `/api/audio-jobs` body.
-    static func request(_ state: StudioSnapshot, _ draft: Draft, quote: MediaQuote?, uid: UUID? = nil) -> JSON {
+    /// `priceRevision` pins the price list a person confirmed; the server refuses the job when
+    /// prices changed since.
+    static func request(_ state: StudioSnapshot, _ draft: Draft, quote: MediaQuote?, uid: UUID? = nil,
+                        priceRevision: Int? = nil) -> JSON {
         let model = draft.model
         var body = JSONObject([
             ("prompt", .string(draft.prompt)),
             ("parent", JSON(draft.parent)),
             ("uid", .string((uid ?? draft.submitID).uuidString.lowercased())),
-            ("price_revision", JSON(state.pricing.revision)),
+            ("price_revision", JSON(priceRevision ?? state.pricing.revision)),
             ("model", .string(model)),
         ])
         if let quote {
@@ -443,6 +446,16 @@ enum DraftRules {
             if state.forms[model]?.referenceModes.isEmpty == false { body["h3"] = h3Inputs(draft) }
         }
         return .object(body)
+    }
+
+    /// Whether replacing the draft would lose a choice: text, references, or a model or
+    /// parameter that differs from a fresh draft.
+    static func isMeaningful(_ state: StudioSnapshot, _ draft: Draft) -> Bool {
+        if draft.hasContent { return true }
+        let fresh = opening(state, kind: draft.kind)
+        return draft.kind != .video || draft.model != fresh.model || draft.params != fresh.params
+            || draft.legacyValues != fresh.legacyValues || draft.samplingSteps != fresh.samplingSteps
+            || draft.fastMode != fresh.fastMode || draft.h3Mode != fresh.h3Mode
     }
 
     /// A draft that generates `job` again with its original inputs.

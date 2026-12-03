@@ -14,6 +14,8 @@ struct GenerationConfirmation: Identifiable, Equatable {
     let available: Decimal
     let uid: UUID
     let workspace: Int
+    /// The price list the confirmation shows; the job is refused if it changed since.
+    let priceRevision: Int?
 
     var message: String {
         let charge = quote.map { "本次最高冻结 \($0.maxChargeText) 积分" }
@@ -29,6 +31,14 @@ struct GenerationConfirmation: Identifiable, Equatable {
 
 enum FrameSlot {
     case first, last
+}
+
+/// Where an import was started. Photos and files can take a while to load (iCloud); an import
+/// only lands in the workspace and draft it was started from.
+struct ImportContext: Equatable {
+    let user: Int
+    let workspace: Int
+    let draftKey: String
 }
 
 /// A reference file on its way to the server.
@@ -68,6 +78,9 @@ final class StudioSession {
     private(set) var focus: FocusRequest?
     /// The draft that a history version or image-to-video replaced, restorable in one step.
     private(set) var draftBackup: Draft?
+    /// Set when a history version or an image is loaded into the composer, so the window
+    /// shows the editor.
+    private(set) var composeRequest: UUID?
     var confirmation: GenerationConfirmation?
 
     /// The server no longer accepts the session.
@@ -76,7 +89,6 @@ final class StudioSession {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var quoteTask: Task<Void, Never>?
     @ObservationIgnored private var quoteKey: String?
-    @ObservationIgnored private var retryIDs: [Int: UUID] = [:]
     @ObservationIgnored private var refreshGeneration = 0
     @ObservationIgnored private var confirmationGeneration = 0
 
@@ -169,6 +181,12 @@ final class StudioSession {
 
     private func apply(_ next: StudioSnapshot) {
         let previous = snapshot
+        if let previous, previous.workspaceID != next.workspaceID || previous.me.id != next.me.id {
+            // Notices and confirmations belong to the workspace they were raised in.
+            notices = []
+            confirmation = nil
+            confirmationGeneration += 1
+        }
         snapshot = next
         switchingWorkspace = nil
         if preferredWorkspace != next.workspaceID { preferredWorkspace = next.workspaceID }
@@ -178,6 +196,17 @@ final class StudioSession {
             scheduleQuote(immediately: true)
         }
         if let previous { announceTransitions(from: previous, to: next) }
+        media.retryDue()
+    }
+
+    /// Wraps a notice action so it only runs in the workspace that raised it.
+    private func bound(_ action: @escaping @MainActor (StudioSession) -> Void) -> @MainActor () -> Void {
+        let workspace = snapshot?.workspaceID
+        let user = snapshot?.me.id
+        return { [weak self] in
+            guard let self, self.snapshot?.workspaceID == workspace, self.snapshot?.me.id == user else { return }
+            action(self)
+        }
     }
 
     private func announceTransitions(from previous: StudioSnapshot, to next: StudioSnapshot) {
@@ -185,15 +214,14 @@ final class StudioSession {
             guard let old = previous.job(job.id), old.status.isActive, !job.status.isActive else { continue }
             switch job.status {
             case .done:
+                if let result = job.result { media.forgetMissing(result) }
                 post(Notice(style: .success, title: "\(job.kind.title)已生成", message: Self.excerpt(job.prompt),
-                            actions: [Notice.Action(title: "查看", identifier: "show-job-\(job.id)") { [weak self] in
-                                self?.focus = FocusRequest(job: job.id)
-                            }], lifetime: 8))
+                            actions: [Notice.Action(title: "查看", identifier: "show-job-\(job.id)",
+                                                    perform: bound { $0.focus = FocusRequest(job: job.id) })], lifetime: 8))
             case .failed:
                 post(Notice(style: .failure, title: "生成失败", message: job.note.nonEmpty ?? "冻结的积分已退回，可以修改后重试。",
-                            actions: [Notice.Action(title: "查看", identifier: "show-job-\(job.id)") { [weak self] in
-                                self?.focus = FocusRequest(job: job.id)
-                            }], lifetime: 10))
+                            actions: [Notice.Action(title: "查看", identifier: "show-job-\(job.id)",
+                                                    perform: bound { $0.focus = FocusRequest(job: job.id) })], lifetime: 10))
             default:
                 break
             }
@@ -326,12 +354,12 @@ final class StudioSession {
             post(Notice(style: .warning, title: isSubmitting ? "正在提交，请稍后再载入" : "参考素材上传中，请稍后再载入", lifetime: 4))
             return false
         }
-        if draft.hasContent { storeBackup(draft) }
+        if let snapshot, DraftRules.isMeaningful(snapshot, draft) { storeBackup(draft) }
         update { $0 = next }
+        composeRequest = UUID()
         post(Notice(style: .info, title: title, message: draftBackup == nil ? nil : "原来的草稿已暂存。",
-                    actions: draftBackup == nil ? [] : [Notice.Action(title: "恢复刚才草稿", identifier: "draft.restore") { [weak self] in
-                        self?.restoreBackup()
-                    }], lifetime: 8))
+                    actions: draftBackup == nil ? [] : [Notice.Action(title: "恢复刚才草稿", identifier: "draft.restore",
+                                                                       perform: bound { $0.restoreBackup() })], lifetime: 8))
         return true
     }
 
@@ -487,9 +515,8 @@ final class StudioSession {
             }
             post(Notice(style: .success, title: restored ? "已加入生成队列，原草稿已恢复" : "已加入生成队列",
                         message: "可以继续创作，完成后会提醒你。",
-                        actions: [Notice.Action(title: "查看任务", identifier: "show-job-\(id)") { [weak self] in
-                            self?.focus = FocusRequest(job: id)
-                        }], lifetime: 5))
+                        actions: [Notice.Action(title: "查看任务", identifier: "show-job-\(id)",
+                                                perform: bound { $0.focus = FocusRequest(job: id) })], lifetime: 5))
             await refresh()
         } catch let error as StudioError {
             switch error.kind {
@@ -518,9 +545,10 @@ final class StudioSession {
         do {
             try await client.send("POST", "/api/jobs/\(job.id)/cancel", workspace: snapshot.workspaceID, json: [:])
             post(Notice(style: .info, title: "已撤回排队", message: "冻结的积分已退回。",
-                        actions: [Notice.Action(title: "重新编辑", identifier: "edit-job-\(job.id)") { [weak self] in
-                            self?.edit(job)
-                        }], lifetime: 6))
+                        actions: [Notice.Action(title: "重新编辑", identifier: "edit-job-\(job.id)",
+                                                perform: bound { session in
+                                                    if let current = session.snapshot?.job(job.id) { session.edit(current) }
+                                                })], lifetime: 6))
         } catch let error as StudioError where error.kind == .conflict {
             post(Notice(style: .info, title: "已开始生成，无法撤回", message: "完成后会提醒你；失败时冻结的积分会退回。", lifetime: 6))
         } catch {
@@ -549,8 +577,9 @@ final class StudioSession {
         confirmationGeneration += 1
         let generation = confirmationGeneration
         let draft = DraftRules.repeating(snapshot, job)
-        let uid = retryIDs[job.id] ?? UUID()
-        retryIDs[job.id] = uid
+        let fingerprint = RetryLedger.fingerprint(DraftRules.request(snapshot, draft, quote: nil))
+        let uid = RetryLedger.uid(site: site, user: snapshot.me.id, workspace: snapshot.workspaceID, job: job.id,
+                                  fingerprint: fingerprint)
         busyJobs.insert(job.id)
         defer { busyJobs.remove(job.id) }
         var quote: MediaQuote?
@@ -570,7 +599,8 @@ final class StudioSession {
         }
         confirmation = GenerationConfirmation(
             job: job, draft: draft, quote: quote, amount: DraftRules.legacyPrice(snapshot, draft),
-            available: snapshot.credits.available, uid: uid, workspace: snapshot.workspaceID)
+            available: snapshot.credits.available, uid: uid, workspace: snapshot.workspaceID,
+            priceRevision: quote?.priceRevision ?? snapshot.pricing.revision)
     }
 
     func dismissConfirmation() {
@@ -588,17 +618,18 @@ final class StudioSession {
         do {
             let response = try await client.send(
                 "POST", request.draft.kind.submitPath, workspace: request.workspace,
-                json: DraftRules.request(snapshot, request.draft, quote: request.quote, uid: request.uid))
+                json: DraftRules.request(snapshot, request.draft, quote: request.quote, uid: request.uid,
+                                         priceRevision: request.priceRevision))
             guard let id = response.json["id"]?.int, id > 0 else {
                 throw StudioError(kind: .unexpected, message: "提交结果尚未确认，请重试")
             }
-            retryIDs[request.job.id] = nil
+            RetryLedger.settle(site: site, user: snapshot.me.id, workspace: request.workspace, job: request.job.id)
             post(Notice(style: .success, title: "已重新加入生成队列",
-                        actions: [Notice.Action(title: "查看任务", identifier: "show-job-\(id)") { [weak self] in
-                            self?.focus = FocusRequest(job: id)
-                        }], lifetime: 5))
+                        actions: [Notice.Action(title: "查看任务", identifier: "show-job-\(id)",
+                                                perform: bound { $0.focus = FocusRequest(job: id) })], lifetime: 5))
         } catch let error as StudioError where error.kind == .conflict {
-            post(Notice(style: .warning, title: "价格已经更新", message: "请再次确认新的报价。", lifetime: 6))
+            // Never resubmit on its own: the person confirms the new price.
+            post(Notice(style: .warning, title: "价格已经更新", message: "没有按新价格生成，请重新点“再次生成”确认。", lifetime: 8))
         } catch {
             report(error, title: "没有重新生成")
         }
@@ -639,15 +670,24 @@ final class StudioSession {
             return
         }
         post(Notice(style: .success, title: favorite ? "已收藏" : "已取消收藏",
-                    actions: [Notice.Action(title: "撤销", identifier: "favorite.undo") { [weak self] in
-                        Task { await self?.setFavorite(item, !favorite) }
-                    }], lifetime: 4))
+                    actions: [Notice.Action(title: "撤销", identifier: "favorite.undo",
+                                            perform: bound { session in Task { await session.setFavorite(item, !favorite) } })],
+                    lifetime: 4))
     }
 
     // MARK: - References
 
     /// Uploads a reference picked from Photos, Files or a drop, then adds it to the draft.
-    func upload(_ data: Data, filename: String, mime: String, frame: FrameSlot? = nil) async {
+    /// Captured when someone picks or drops files, before anything loads.
+    func importContext() -> ImportContext? {
+        guard let snapshot, let draftKey, switchingWorkspace == nil else { return nil }
+        return ImportContext(user: snapshot.me.id, workspace: snapshot.workspaceID, draftKey: draftKey)
+    }
+
+    func upload(_ data: Data, filename: String, mime: String, frame: FrameSlot? = nil, context: ImportContext?) async {
+        guard let context, context == importContext() else {
+            return post(Notice(style: .info, title: "已切换工作区，没有导入 \(filename)", lifetime: 5))
+        }
         guard let snapshot, draft.kind != .audio else {
             return post(Notice(style: .info, title: "语音生成不使用参考素材", lifetime: 4))
         }
@@ -667,13 +707,13 @@ final class StudioSession {
         defer { uploads.removeAll { $0.id == upload.id } }
         do {
             let response = try await client.send(
-                "POST", path, workspace: snapshot.workspaceID, rawBody: data, contentType: mime,
+                "POST", path, workspace: context.workspace, rawBody: data, contentType: mime,
                 headers: ["X-File-Name": Self.encodeURIComponent(filename)], timeout: 300)
             guard let id = response.json["id"]?.string else {
                 throw StudioError(kind: .unexpected, message: "服务器没有返回素材编号")
             }
             await refresh()
-            guard key == draftKey else { return }
+            guard key == draftKey, context == importContext() else { return }
             if let frame {
                 assignFrame(id, last: frame == .last)
             } else if draft.usesFrames {

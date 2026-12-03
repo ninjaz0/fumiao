@@ -46,6 +46,8 @@ final class StudioNavigation {
     var tasksPath: [MediaRoute] = []
     var libraryPath: [MediaRoute] = []
     var library = LibraryFilter()
+    /// Asks the composer to focus its prompt.
+    var promptFocusRequest: UUID?
 
     /// Shows a section's main list or composer, closing any detail open in it.
     func show(_ section: StudioSection) {
@@ -100,6 +102,12 @@ struct StudioRootView: View {
             }
             .onChange(of: app.network.isOnline) { _, online in
                 if online { Task { await session.refresh() } }
+            }
+            .onChange(of: session.composeRequest) { _, request in
+                // A history version or image was loaded: show the editor.
+                guard request != nil else { return }
+                navigation.show(.create)
+                navigation.promptFocusRequest = UUID()
             }
             .onChange(of: session.snapshot?.workspaceID) { old, new in
                 // Details of the previous workspace close; filters stay.

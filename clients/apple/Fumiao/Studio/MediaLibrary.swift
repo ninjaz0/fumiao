@@ -16,6 +16,7 @@ typealias PlatformImage = UIImage
 /// Everything is per session, so signing out or switching sites leaves nothing behind for
 /// the next account.
 @MainActor
+@Observable
 final class MediaLibrary {
     enum Variant: String {
         case original
@@ -23,12 +24,17 @@ final class MediaLibrary {
         case poster
     }
 
-    private let client: StudioClient
-    private let loader: PrivateMediaLoader
-    private let images = NSCache<NSString, PlatformImage>()
-    private var missing: Set<String> = []
-    private var loading: [String: Task<PlatformImage?, Never>] = [:]
-    private var exports: [String: URL] = [:]
+    /// Bumped when failed thumbnails may be fetched again; views use it as a task identity.
+    private(set) var revision = 0
+
+    @ObservationIgnored private let client: StudioClient
+    @ObservationIgnored private let loader: PrivateMediaLoader
+    @ObservationIgnored private let images = NSCache<NSString, PlatformImage>()
+    /// Failed fetches wait before the next try: 15 s, doubling to at most 5 minutes. Posters
+    /// that are still being prepared answer 404 for a while.
+    @ObservationIgnored private var failures: [String: (attempts: Int, until: Date)] = [:]
+    @ObservationIgnored private var loading: [String: Task<PlatformImage?, Never>] = [:]
+    @ObservationIgnored private var exports: [String: URL] = [:]
 
     init(client: StudioClient) {
         self.client = client
@@ -52,7 +58,7 @@ final class MediaLibrary {
     func image(_ key: String, variant: Variant, maxPixel: CGFloat = 640) async -> PlatformImage? {
         let cacheKey = "\(variant.rawValue):\(key)"
         if let image = images.object(forKey: cacheKey as NSString) { return image }
-        if missing.contains(cacheKey) { return nil }
+        if let failure = failures[cacheKey], failure.until > Date() { return nil }
         if let task = loading[cacheKey] { return await task.value }
         let client = client
         let task = Task<PlatformImage?, Never> {
@@ -63,16 +69,28 @@ final class MediaLibrary {
         let image = await task.value
         loading[cacheKey] = nil
         if let image {
+            failures[cacheKey] = nil
             images.setObject(image, forKey: cacheKey as NSString, cost: Int(image.size.width * image.size.height * 4))
         } else {
-            missing.insert(cacheKey)
+            let attempts = (failures[cacheKey]?.attempts ?? 0) + 1
+            let delay = min(15 * pow(2, Double(attempts - 1)), 300)
+            failures[cacheKey] = (attempts, Date().addingTimeInterval(delay))
         }
         return image
     }
 
-    /// Lets a poster that was still being prepared be fetched again.
+    /// Lets a poster that was still being prepared be fetched again now.
     func forgetMissing(_ key: String) {
-        missing = missing.filter { !$0.hasSuffix(":" + key) }
+        let before = failures.count
+        failures = failures.filter { !$0.key.hasSuffix(":" + key) }
+        if failures.count != before { revision += 1 }
+    }
+
+    /// Called after the studio state refreshes (also after reconnecting): failed thumbnails
+    /// whose wait is over are tried again, without a busy loop.
+    func retryDue() {
+        let now = Date()
+        if failures.values.contains(where: { $0.until <= now }) { revision += 1 }
     }
 
     nonisolated static func decode(_ data: Data, maxPixel: CGFloat) -> PlatformImage? {
@@ -120,7 +138,7 @@ final class MediaLibrary {
         for url in exports.values { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         exports = [:]
         images.removeAllObjects()
-        missing = []
+        failures = [:]
         for task in loading.values { task.cancel() }
         loading = [:]
         loader.invalidate()
