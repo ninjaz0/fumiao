@@ -1883,6 +1883,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     cancel={cancel}
                     cancelling={cancelling.has(job.id)}
                     pageTo={(id) => showDetail({ job: id })}
+                    sequence={page === "library" ? library.visibleJobs.map(({ id }) => id) : undefined}
                     locate={(job) =>
                       showResult(job.id, resultTab(job.kind), true)
                     }

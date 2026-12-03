@@ -189,6 +189,7 @@ export function JobDetail({
   cancel,
   cancelling,
   pageTo,
+  sequence,
   locate,
   preview,
   imageToVideo,
@@ -209,6 +210,8 @@ export function JobDetail({
   cancel: (id: number) => void;
   cancelling: boolean;
   pageTo: (id: number) => void;
+  /** Job ids in the order of the list the detail was opened from, e.g. a filtered library. */
+  sequence?: number[];
   locate: (job: Job) => void;
   preview: (id: string, button: HTMLButtonElement) => void;
   imageToVideo: (id: number) => void;
@@ -225,7 +228,9 @@ export function JobDetail({
   const image = job.kind === "image";
   const muse = isMuse(job);
   const storyboard = job.model === "storyboard";
-  const index = state.jobs.indexOf(job);
+  // Paging stays inside the filter the detail was opened from.
+  const order = sequence?.includes(job.id) ? sequence : state.jobs.map(({ id }) => id);
+  const index = order.indexOf(job.id);
   const id = "job:" + job.id;
   const canvas = job.actual?.canvas_project;
   const pending = (
@@ -287,8 +292,8 @@ export function JobDetail({
                 className="icon-button"
                 data-act="previous"
                 aria-label="上一个"
-                disabled={index === 0}
-                onClick={() => pageTo(state.jobs[index - 1].id)}
+                disabled={index <= 0}
+                onClick={() => pageTo(order[index - 1])}
               >
                 <Icon name="chevron" />
               </button>
@@ -296,8 +301,8 @@ export function JobDetail({
                 className="icon-button"
                 data-act="next"
                 aria-label="下一个"
-                disabled={index === state.jobs.length - 1}
-                onClick={() => pageTo(state.jobs[index + 1].id)}
+                disabled={index < 0 || index >= order.length - 1}
+                onClick={() => pageTo(order[index + 1])}
               >
                 <Icon name="chevron" />
               </button>
