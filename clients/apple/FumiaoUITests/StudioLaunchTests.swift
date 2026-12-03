@@ -8,9 +8,11 @@ private final class StudioSite {
 
     private let cookieName: String
     private let sessionID = UUID().uuidString
+    private let checkoutGateway: URL?
 
-    init(port: NWEndpoint.Port = .any, cookieName: String = UUID().uuidString) throws {
+    init(port: NWEndpoint.Port = .any, cookieName: String = UUID().uuidString, checkoutGateway: URL? = nil) throws {
         self.cookieName = cookieName
+        self.checkoutGateway = checkoutGateway
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
         parameters.allowLocalEndpointReuse = true
@@ -27,9 +29,10 @@ private final class StudioSite {
                 break
             }
         }
-        listener.newConnectionHandler = { [queue, cookieName, sessionID] connection in
+        listener.newConnectionHandler = { [weak self, queue] connection in
+            guard let self else { connection.cancel(); return }
             connection.start(queue: queue)
-            Self.readRequest(connection, bytes: Data(), cookieName: cookieName, sessionID: sessionID)
+            readRequest(connection, bytes: Data())
         }
         listener.start(queue: queue)
         guard XCTWaiter.wait(for: [ready], timeout: 5) == .completed, let port = listener.port else {
@@ -42,8 +45,8 @@ private final class StudioSite {
         listener.cancel()
     }
 
-    private static func readRequest(_ connection: NWConnection, bytes: Data, cookieName: String, sessionID: String) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, done, error in
+    private func readRequest(_ connection: NWConnection, bytes: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] data, _, done, error in
             let request = bytes + (data ?? Data())
             guard error == nil, request.count <= 16384 else {
                 connection.cancel()
@@ -51,15 +54,21 @@ private final class StudioSite {
             }
             let header = String(decoding: request, as: UTF8.self)
             guard header.contains("\r\n\r\n") else {
-                if done { connection.cancel() } else { readRequest(connection, bytes: request, cookieName: cookieName, sessionID: sessionID) }
+                if done { connection.cancel() } else { readRequest(connection, bytes: request) }
                 return
             }
             let path = header.split(separator: " ").dropFirst().first
+            let cookies = header.components(separatedBy: "\r\n")
+                .first(where: { $0.lowercased().hasPrefix("cookie:") }) ?? ""
+            if path == "/test-checkout", let checkoutGateway, let port = listener.port {
+                let location = checkoutGateway.appendingPathComponent("test-gateway").absoluteString + "?port=\(port.rawValue)"
+                let response = "HTTP/1.1 303 See Other\r\nLocation: \(location)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                return
+            }
             let content: String
             switch path {
             case "/studio":
-                let cookies = header.components(separatedBy: "\r\n")
-                    .first(where: { $0.lowercased().hasPrefix("cookie:") }) ?? ""
                 let label: String
                 if cookies.contains("\(cookieName)=\(sessionID)") {
                     label = "打开上次的作品"
@@ -68,7 +77,22 @@ private final class StudioSite {
                 } else {
                     label = "打开测试作品"
                 }
-                content = "<a href='/studio?workspace=42'>\(label)</a>"
+                if checkoutGateway != nil {
+                    content = """
+                        <script>sessionStorage.setItem('studio-checkout', 'open')</script>
+                        <a href='/test-checkout' target='_blank' rel='noopener'>前往测试收银台</a>
+                        """
+                } else {
+                    content = "<a href='/studio?workspace=42'>\(label)</a>"
+                }
+            case let path? where path.hasPrefix("/test-gateway?port="):
+                guard let port = UInt16(path.dropFirst("/test-gateway?port=".count)), port > 0 else { connection.cancel(); return }
+                content = "<a href='http://127.0.0.1:\(port)/payments/return?out_trade_no=apple-test'>返回弗淼订单</a>"
+            case "/payments/return?out_trade_no=apple-test" where cookies.contains("\(cookieName)=\(sessionID)"):
+                content = """
+                    <p id='receipt'></p>
+                    <script>document.getElementById('receipt').textContent = sessionStorage.getItem('studio-checkout') === 'open' ? '原工作台已收到回执' : '回执仍在支付窗口'</script>
+                    """
             case "/studio?workspace=42":
                 content = """
                     <button onclick="history.back()">返回测试工作台</button>
@@ -217,6 +241,26 @@ final class StudioLaunchTests: XCTestCase {
         XCTAssertTrue(login.waitForExistence(timeout: 10))
     }
     #endif
+
+    @MainActor
+    func testPaymentWindowReturnsToOriginalStudioSession() throws {
+        let gateway = try StudioSite()
+        defer { gateway.stop() }
+        let merchant = try StudioSite(checkoutGateway: try gateway.start())
+        defer { merchant.stop() }
+        let app = XCUIApplication()
+        app.launchArguments = ["-FumiaoServerOrigin", try merchant.start().absoluteString]
+        app.launch()
+        let checkout = app.webViews.links["前往测试收银台"].firstMatch
+        XCTAssertTrue(checkout.waitForExistence(timeout: 20))
+        activate(checkout)
+        let returnToStudio = app.webViews.links["返回弗淼订单"].firstMatch
+        XCTAssertTrue(returnToStudio.waitForExistence(timeout: 15))
+        activate(returnToStudio)
+        XCTAssertTrue(app.webViews.staticTexts["原工作台已收到回执"].firstMatch.waitForExistence(timeout: 15))
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: returnToStudio)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+    }
 
     @MainActor
     func testTwoSitesOnTheSameHostKeepTheirOwnSessions() throws {

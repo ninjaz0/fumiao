@@ -23,6 +23,6 @@ xcodebuild -project Fumiao.xcodeproj -scheme Fumiao -configuration Release -dest
 
 自部署站点使用 HTTPS 和有效证书。Debug 构建支持本机回环地址，便于连接开发环境。工作台界面随所连实例更新，原生导航和文件处理随客户端版本更新。
 
-CI 在回环站点验证导航、确认对话框和会话隔离。Apple 客户端的拉取请求还会启动独立工作台，让 iPhone 模拟器登录、生成视频、播放并下载，再逐字节核对私有视频。
+CI 在回环站点验证导航、确认对话框和会话隔离，还会打开模拟收银台，检查回执能否回到原工作台。Apple 客户端的拉取请求还会启动独立工作台，让 iPhone 模拟器登录、生成视频、播放并下载，再逐字节核对私有视频。
 
 发布后手动运行 GitHub Actions 的 Apple clients，勾选生产入口检查，可以另外验证默认站点的登录页与注册回跳。模拟器截图保存在 `studio-iphone` 构建产物中。
