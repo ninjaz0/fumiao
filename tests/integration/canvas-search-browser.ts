@@ -165,11 +165,16 @@ test("canvas list can recover from a failed request", async () => {
 });
 
 test("the canvas loading message still waits 400 ms with reduced motion", async () => {
-  const probe = await page.context().newPage();
+  const probeContext = await browser!.newContext({
+    baseURL: studioLogin.origin,
+    storageState: await page.context().storageState(),
+    viewport,
+    reducedMotion: "reduce",
+  });
+  const probe = await probeContext.newPage();
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
   try {
-    await probe.emulateMedia({ reducedMotion: "reduce" });
     await probe.goto(page.url());
     await expect(probe.getByRole("link", { name: "打开画布 " + title, exact: true })).toBeVisible();
     await probe.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
@@ -192,7 +197,7 @@ test("the canvas loading message still waits 400 ms with reduced motion", async 
     await expect(loading).toHaveCount(0);
   } finally {
     release();
-    await probe.close();
+    await probeContext.close();
   }
 });
 
