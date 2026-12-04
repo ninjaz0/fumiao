@@ -1019,34 +1019,107 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     assert.equal((await scripts.get(f.admin, script.id, workspace)).revision, script.revision + 1);
     assert.equal((await canvases.get(f.admin, project.id)).revision, seeded.revision);
 
-    // Retry after a collaborator frees space, then changes the graph while the shot IDs are being saved.
+    // There is room at submit time. Hold the write while a collaborator fills it again.
     const trimmed = await canvases.save(f.admin, project.id, {
       title: project.title, expected_revision: seeded.revision, document: { nodes: [nodes[0]], edges: [] },
     });
     const nodeCount = page.locator(".canvas-header .node-count");
     await expect(nodeCount).toHaveText("节点 1");
-    const scriptPath = "/api/workspace/scripts/" + script.id;
-    let release!: () => void;
-    const held = new Promise<void>(resolve => { release = resolve; });
-    await page.route("**" + scriptPath, async route => {
-      if (route.request().method() === "PUT") await held;
-      await route.fallback();
-    });
-    const writing = page.waitForRequest(req => req.method() === "PUT" && new URL(req.url()).pathname === scriptPath);
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
-    try {
-      await writing;
-      await canvases.save(f.admin, project.id, {
-        title: project.title, expected_revision: trimmed.revision, document: { nodes: nodes.slice(0, 2), edges: [] },
+    const submitDuringEdit = async (edit: () => Promise<void>) => {
+      const path = "/api/canvases/" + project.id + "/document";
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route("**" + path, async route => {
+        await held;
+        await route.fallback();
       });
-      await expect(nodeCount).toHaveText("节点 2");
-    } finally {
-      release();
-    }
+      try {
+        const writing = page.waitForRequest("**" + path);
+        await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+        await writing;
+        await edit();
+      } finally {
+        release();
+        await page.unroute("**" + path);
+      }
+    };
+    const sourceBeforeRace = await scripts.get(f.admin, script.id, workspace);
+    await submitDuringEdit(async () => {
+      await canvases.save(f.admin, project.id, {
+        title: project.title, expected_revision: trimmed.revision, document: { nodes, edges: [] },
+      });
+    });
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    assert.deepEqual(await scripts.get(f.admin, script.id, workspace), sourceBeforeRace);
+    const full = await canvases.get(f.admin, project.id);
+    assert.equal(full.revision, trimmed.revision + 1);
+    assert.deepEqual(full.document, seeded.document);
+    await expect(editor).toHaveValue(edited);
+    await expect(dialog.getByRole("alert")).toContainText("400");
+
+    // Retry with room and include another collaborator edit in the committed graph and undo baseline.
+    const available = await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: full.revision, document: { nodes: [nodes[0]], edges: [] },
+    });
+    await expect(nodeCount).toHaveText("节点 1");
+    await submitDuringEdit(async () => {
+      await canvases.save(f.admin, project.id, {
+        title: project.title, expected_revision: available.revision, document: { nodes: nodes.slice(0, 2), edges: [] },
+      });
+    });
     await expect(dialog).toBeHidden();
     const synced = await canvases.get(f.admin, project.id);
     assert.ok(synced.document.nodes.some((n: CanvasNode) => n.id === nodes[1].id));
-    assert.ok(synced.document.nodes.some((n: CanvasNode) => n.extra_params?.script_doc_id === script.id));
+    const marked = await scripts.get(f.admin, script.id, workspace);
+    assert.equal(marked.revision, sourceBeforeRace.revision + 1);
+    const markers = [...marked.body_md.matchAll(/<!-- fm-shot:([\w-]+) -->/g)];
+    assert.equal(markers.length, 1);
+    assert.ok(synced.document.nodes.some((n: CanvasNode) => n.extra_params?.script_shot_id === markers[0][1]));
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Control+z");
+    await expect(nodeCount).toHaveText("节点 2");
+    await expect.poll(async () => (await canvases.get(f.admin, project.id)).document.nodes.map((n: CanvasNode) => n.id))
+      .toEqual(nodes.slice(0, 2).map(n => n.id));
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(async () => (await canvases.get(f.admin, project.id)).document).toEqual(synced.document);
+
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await expect(editor).toHaveValue(marked.body_md);
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog).toBeHidden();
+    assert.deepEqual(await scripts.get(f.admin, script.id, workspace), marked);
+    const repeated = await canvases.get(f.admin, project.id);
+    assert.deepEqual(repeated.document.nodes.map((n: CanvasNode) => n.id), synced.document.nodes.map((n: CanvasNode) => n.id));
+
+    await page.reload();
+    const undo = page.getByRole("button", { name: "撤销画布操作" });
+    await expect(undo).toBeDisabled();
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog).toBeHidden();
+    const stable = await canvases.get(f.admin, project.id);
+    assert.deepEqual(stable.document, repeated.document);
+    await expect(undo).toBeDisabled();
+
+    // A reviewed source node itself changed. Replaying the sync would replace the collaborator's text.
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    const changedNodes = repeated.document.nodes.map((n: CanvasNode) =>
+      n.type === "text" && n.extra_params?.script_doc_id === script.id ? { ...n, text: "协作者的分镜提示词" } : n);
+    assert.ok(changedNodes.some((n: CanvasNode) => n.text === "协作者的分镜提示词"));
+    await submitDuringEdit(async () => {
+      await canvases.save(f.admin, project.id, {
+        title: project.title, expected_revision: stable.revision, document: { ...stable.document, nodes: changedNodes },
+      });
+    });
+    await expect(dialog.getByRole("alert")).toContainText("重新检查同步预览");
+    const kept = await canvases.get(f.admin, project.id);
+    assert.equal(kept.revision, stable.revision + 1);
+    assert.deepEqual(kept.document.nodes, changedNodes);
+    assert.deepEqual(await scripts.get(f.admin, script.id, workspace), marked);
   });
 
   await t.test("320px 宽视口使用折叠后的封面尺寸取景", async () => {

@@ -893,6 +893,23 @@ function syncDialogueLines(previous: DialogueLine[], dialogue: ScriptExtractedSh
   });
 }
 
+// A moved/deleted connection or shot may change a binding the artist reviewed. A changed node
+// can coexist with the sync if the generated graph keeps the collaborator's version intact.
+export function preservesReviewedCanvasEdits(reviewed: Doc, current: Doc, candidate: Doc): boolean {
+  if (reviewed === current) return true;
+  if (JSON.stringify(reviewed.edges) !== JSON.stringify(current.edges) ||
+      JSON.stringify(reviewed.shots ?? []) !== JSON.stringify(current.shots ?? [])) return false;
+  const previous = new Map(reviewed.nodes.map(node => [node.id, node]));
+  const proposed = new Map(candidate.nodes.map(node => [node.id, node]));
+  for (const node of current.nodes) {
+    const body = JSON.stringify(node);
+    if (body !== JSON.stringify(previous.get(node.id)) && body !== JSON.stringify(proposed.get(node.id))) return false;
+    previous.delete(node.id);
+  }
+  // Re-running the breakdown could recreate a deleted node under a new ID.
+  return previous.size === 0;
+}
+
 export function syncScriptBreakdownToCanvas(
   doc: Doc,
   breakdown: ScriptBreakdown,
