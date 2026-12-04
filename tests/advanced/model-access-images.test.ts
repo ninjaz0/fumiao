@@ -1981,3 +1981,61 @@ test("融合画板继续编辑时，在途生成仍使用已报价的私有合�
   );
   assert.equal(debit.n, 1);
 });
+
+test("图片翻译只接受官方线路，原图画幅和引用在接单时冻结，重复请求只结算一次", async (t) => {
+  const f = await fixture(t);
+  const src = await sharp({create:{width:117,height:63,channels:3,background:"#ef402a"}}).png().toBuffer();
+  const upload=await f.p.upload(f.member,f.memberSpace.id,src,"image/png");
+  const source=(await one(f.db,"SELECT public_id FROM assets WHERE id=$1",[upload.id])).public_id;
+  const c=await f.request("/api/canvases",{uid:randomUUID(),tool:"translate",document:{nodes:[
+    {id:"source-1-1",type:"image",x:0,y:0,media_id:source,use_media:true},
+    {id:"tool-output",type:"image",x:450,y:0,prompt:"翻译图中文字为法语",params:{model:f.model}},
+  ],edges:[{id:"ref",source:"source-1-1",target:"tool-output"}]}});
+  assert.equal(c.status,200,JSON.stringify(c.body));
+  const path="/api/canvases/"+c.body.id;
+  const quote=await f.request("/api/quotes/batch",{items:[{kind:"image",model:f.model,params:{},count:1,refs:[source]}]});
+  const item=quote.body.items[0];
+  const args={uid:randomUUID(),count:1,expected_revision:c.body.revision,price_revision:quote.body.price_revision,
+    route_revision:item.route_revision,price_revision_id:item.price_revision_id,max_charge:item.exact_credits,expected_refs:[source]};
+  const candidates=path+"/nodes/tool-output/candidates";
+  assert.ok(!(await f.request(path)).body.tool_models.image.includes(f.model));
+  assert.equal((await f.request(candidates,args)).status,409);
+  assert.equal(Number((await one(f.db,"SELECT held FROM wallets WHERE workspace_id=$1",[f.memberSpace.id])).held),0);
+
+  const official=await f.c.create({base_url:"https://api.openai.com/v1",api_key:"synthetic-official-image"});
+  await f.c.discover(official.id,{expected_revision:1});
+  const draft_id=randomUUID();
+  await f.c.saveDraft(draft_id,{expected_revision:0,connection_id:official.id,connection_revision:1,
+    upstream_id:"upstream-image",purpose:"image",price:"0.25"});
+  await new OriginalModelAccess(f.identity).publish(f.admin,{uid:randomUUID(),items:[
+    {action:"activate",catalog_id:f.model,expected_revision:1,draft_id,draft_revision:1},
+  ]});
+  const refreshed=await f.request("/api/quotes/batch",{items:[{kind:"image",model:f.model,params:{},count:1,refs:[source]}]});
+  Object.assign(args,{price_revision:refreshed.body.price_revision,route_revision:refreshed.body.items[0].route_revision});
+  assert.ok((await f.request(path)).body.tool_models.image.includes(f.model));
+  const prepared = await f.request("/api/canvases", {uid:randomUUID(), tool:"translate",document:{
+    nodes:[{id:"source-1-1",type:"image",x:0,y:0,media_id:source,use_media:true},
+      {id:"tool-output",type:"image",x:450,y:0,prompt:"翻译图中文字为法语",params:{ratio:"16:9"}}],
+    edges:[{id:"ref",source:"source-1-1",target:"tool-output"}]}});
+  assert.equal(prepared.status,200);
+  assert.equal(prepared.body.document.nodes.find((n:{id:string})=>n.id==="tool-output").params.model,f.model);
+  const accepted=await f.request(candidates,args);
+  assert.equal(accepted.status,200,JSON.stringify(accepted.body));
+  assert.deepEqual((await f.request(candidates,args)).body,accepted.body);
+  const job=await one(f.db,"SELECT id,input FROM jobs WHERE catalog_id=$1",[f.model]);
+  assert.deepEqual(job.input.canvasImageSize,{width:117,height:63});
+  const upstream=await sharp({create:{width:96,height:96,channels:3,background:"white"}}).png().toBuffer();
+  let count=0;
+  await new Executor(f.p,async(url,init)=>{
+    count++;
+    assert.equal(url.href,"https://api.openai.com/v1/images/edits");
+    const data=await new Response(Buffer.from(init.body!),{headers:init.headers}).formData();
+    assert.ok(Buffer.from(await (data.get("image") as File).arrayBuffer()).equals(src));
+    return imageResponse(upstream);
+  }).execute(job.id);
+  assert.equal(count,1);
+  const output=await one(f.db,"SELECT a.object_key FROM job_assets j JOIN assets a ON a.id=j.asset_id WHERE j.job_id=$1 AND j.role='output'",[job.id]);
+  const {width,height}=await sharp(await f.p.storage.read(output.object_key)).metadata();
+  assert.deepEqual([width,height],[117,63]);
+  assert.equal((await one(f.db,"SELECT count(*)::int AS n FROM ledger WHERE job_id=$1 AND action='spend'",[job.id])).n,1);
+});

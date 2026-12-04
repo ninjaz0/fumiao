@@ -208,3 +208,24 @@ test("Responses 未完成时不执行半截工具，官方工具模型不会向�
   );
   assert.equal(wire.calls.length, 1);
 });
+
+test("私有参考图只注入官方 Responses 和 Chat Completions 的最后一条用户消息", async () => {
+  const image = "data:image/jpeg;base64,eA==";
+  const messages = [{ role: "user" as const, content: "之前的文字" }, { role: "user" as const, content: "观察参考图" }];
+  const wire = fixture("data: [DONE]\n\n");
+  const plugin = await sandboxChat(await published(), wire.send);
+  for (const [model, responses] of [["gpt-6.2-sol",true],["gpt-4.1",false]] as const) {
+    const request = {model, messages, image, signal, config: {provider:"openai", apiKey:"synthetic"}};
+    await collect(plugin.chatStream!(request));
+    const call = wire.calls.at(-1)!;
+    assert.equal(call.url.href, "https://api.openai.com/v1/" + (responses ? "responses" : "chat/completions"));
+    const body = call.init.body as Record<string, { role: string; content: unknown }[]>;
+    const turns = body[responses ? "input" : "messages"];
+    assert.equal(turns[0].content, "之前的文字");
+    assert.deepEqual(turns.at(-1)?.content, responses
+      ? [{type:"input_text",text:"观察参考图"},{type:"input_image",image_url:image,detail:"low"}]
+      : [{type:"text",text:"观察参考图"},{type:"image_url",image_url:{url:image,detail:"low"}}]);
+  }
+  await assert.rejects(collect(plugin.chatStream!({ model, messages, image, signal, config })), /官方/);
+  assert.equal(wire.calls.length, 2);
+});
