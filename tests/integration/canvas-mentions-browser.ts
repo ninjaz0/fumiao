@@ -42,7 +42,12 @@ const bundle = await build({
 
 type Posted = { uid: string; text: string; model: string; context: Omit<NonNullable<ChatContextInput>, "writeback"> };
 
-async function composer(t: test.TestContext, onPost?: (route: Route, count: number) => Promise<"lost" | void>, onCreate?: (id: string) => Promise<void>, canvas?: { id: string; revision: number }) {
+async function composer(
+  t: test.TestContext,
+  onPost?: (route: Route, count: number) => Promise<"lost" | void>,
+  onCreate?: (id: string, route: Route) => Promise<"lost" | void>,
+  canvas?: { id: string; revision: number },
+) {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -68,7 +73,7 @@ async function composer(t: test.TestContext, onPost?: (route: Route, count: numb
       if (route.request().method() === "GET") return route.fulfill({ json: { conversations: ids.map(conversation) } });
       const created = crypto.randomUUID().replaceAll("-", "");
       ids.unshift(created);
-      await onCreate?.(created);
+      if (await onCreate?.(created, route) === "lost") return;
       return route.fulfill({ json: { conversation: conversation(created), messages: [] } });
     }
     if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: ": live\n\n" });
@@ -259,6 +264,124 @@ test("新会话创建期间编辑同名引用，回执后重开能发送新草�
   await expect.poll(() => posted.length).toBe(2);
   assert.deepEqual(posted[1].context.node_ids, ["B"]);
 });
+
+async function enterDirectorDuringFirstSend({page, send, pick}: Awaited<ReturnType<typeof composer>>) {
+  await page.getByTitle("新对话", { exact: true }).click();
+  await pick(0);
+  const started = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/chats");
+  await send.click();
+  await started;
+  await page.getByRole("button", { name: "进入导演台" }).click();
+  await expect(page.locator(".fm-floating-agent[data-stage]")).toBeVisible();
+}
+
+for (const outcome of ["发送成功", "发送回执丢失", "创建回执丢失", "创建失败"] as const) {
+  test(`被动进入导演台接续首条消息，${outcome}后当前输入框及刷新均可恢复`, async t => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    t.after(() => release());
+    const created: string[] = [];
+    const chat = await composer(t, async (route, n) => {
+      if (outcome === "发送回执丢失" && n === 1) {
+        await route.abort("failed");
+        return "lost";
+      }
+    }, async (id, route) => {
+      created.push(id);
+      await gate;
+      if (outcome === "创建回执丢失" && created.length === 1) {
+        await route.abort("failed");
+        return "lost";
+      }
+    });
+    const { page, input, send, posted } = chat;
+    if (outcome === "创建失败") {
+      await page.route("**/api/chats", async route => {
+        await gate;
+        await route.fulfill({ status: 503, json: { detail: "创建暂时失败" } });
+      }, { times: 1 });
+    }
+    await enterDirectorDuringFirstSend(chat);
+    await expect(input).toHaveValue(label);
+    await expect(send).toBeDisabled();
+    release();
+    if (outcome === "创建失败" || outcome === "创建回执丢失") {
+      const alert = page.getByRole("alert");
+      if (outcome === "创建失败") await expect(alert).toContainText("创建暂时失败");
+      else await expect(alert).toBeVisible();
+      await expect(send).toBeEnabled();
+      assert.equal(posted.length, 0);
+      await page.reload();
+      await expect(input).toHaveValue(label);
+      await send.click();
+    } else if (outcome === "发送回执丢失") {
+      const confirm = page.getByRole("button", { name: "确认上次发送" });
+      await expect(confirm).toBeVisible();
+      await expect(send).toBeDisabled();
+      await page.reload();
+      await confirm.click();
+    }
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(input).toHaveValue("");
+      await expect(send).toBeDisabled();
+      await page.getByRole("button", { name: "对话历史", exact: true }).click();
+      await expect(page.locator(`[data-conversation="${created.at(-1)}"] .fm-chat-conversation-open`)).toHaveAttribute("aria-current", "page");
+    }
+    assert.equal(created.length, outcome === "创建回执丢失" ? 2 : 1);
+    assert.deepEqual(posted[0].context.node_ids, ["A"]);
+    assert.equal(posted.length, outcome === "发送回执丢失" ? 2 : 1);
+    if (outcome === "发送回执丢失") assert.deepEqual(posted[1], posted[0]);
+  });
+}
+
+for (const action of ["改选同名引用", "打开新对话", "切换历史对话", "切换历史后新建对话"] as const) {
+  test(`导演台${action}后，旧创建回执保留当前选择`, async t => {
+    let release!: () => void;
+    const creating = new Promise<void>(resolve => { release = resolve; });
+    t.after(() => release());
+    const chat = await composer(t, undefined, () => creating);
+    const { page, input, send, pick, switchTo, posted } = chat;
+    const newChat = page.getByTitle("新对话", { exact: true });
+    await enterDirectorDuringFirstSend(chat);
+    if (action === "改选同名引用") {
+      await input.fill("");
+      await pick(1);
+      await expect(send).toBeEnabled();
+    } else if (action === "打开新对话") {
+      await newChat.click();
+    } else {
+      await switchTo("另一段对话");
+      if (action === "切换历史后新建对话") {
+        await newChat.click();
+        await expect(input).toHaveValue("");
+      }
+    }
+    const received = page.waitForResponse("**/messages");
+    release();
+    await received;
+    assert.deepEqual(posted[0].context.node_ids, ["A"]);
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(input).toHaveValue(action === "改选同名引用" ? label : "");
+      await page.getByRole("button", { name: "对话历史", exact: true }).click();
+      const selected = page.locator(".fm-chat-conversation-open[aria-current=page]");
+      if (action === "切换历史对话") await expect(selected).toHaveText("另一段对话");
+      else await expect(selected).toHaveCount(0);
+      await page.getByRole("button", { name: "关闭对话历史" }).click();
+    }
+    if (action === "改选同名引用") {
+      await send.click();
+      await expect(input).toHaveValue("");
+      assert.deepEqual(posted[1].context.node_ids, ["B"]);
+      assert.notEqual(posted[0].uid, posted[1].uid);
+    } else {
+      await newChat.click();
+      await expect(input).toHaveValue("");
+      assert.equal(posted.length, 1);
+    }
+  });
+}
 
 for (const order of [[0, 1], [1, 0]]) {
   test(`画布和导演台分别创建对话，${order[0] ? "导演台" : "画布"}先收到创建回执时仍能恢复各自的引用草稿`, async t => {

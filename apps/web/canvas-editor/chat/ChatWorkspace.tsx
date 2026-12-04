@@ -20,9 +20,12 @@ import {chatSettingsHref,hasAvailableChatModels} from './guidance';
 
 export type Message={id:number;role:'user'|'assistant';content:string;state:string;model:string;author_name:string;error?:string;turn?:string|null;context:string;reply_to:number|null};
 type Snapshot={conversation:Conversation;messages:Message[];accepted_turn?:string};
-type ConversationCreation = { draft: ChatDraft };
-// The unassigned draft and active selection are shared by editors in one tab.
-// A creation can finish after unmount, until a replacement editor claims its scope.
+type ConversationCreation = {
+ draft: ChatDraft;
+ snapshot?: Snapshot;
+ notify?: (finished: boolean, error?: string) => void;
+};
+// Moving the assistant into the director remounts the editor while its first send can still be in flight.
 const pendingCreations = new Map<string, ConversationCreation>();
 type PendingSend={cid:string;draftVersion?:string|null;body:{uid:string;model:string;text:string;expected_revision:number;price_revision:string|number;retry:number|null;context?:ChatContext;max_charge?:string}};
 type Config={default_model?:string;models:Record<string,{label:string;provider:string;billing?:"token";canvas_tools?:boolean}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
@@ -68,7 +71,7 @@ export function ChatWorkspace(props:Props){
  const deletedWasCurrent=useRef(false);
  const operationPending=useRef(false);
  const creatingConversation=useRef<ConversationCreation|null>(null);
- useLayoutEffect(()=>{pendingCreations.delete(scope)},[scope]);
+ const [inheritedCreation,setInheritedCreation]=useState<ConversationCreation|null>(null);
  const initialHistory=useRef(true), cfgRef=useRef<Config|null>(null);
  const scroll=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),follow=useRef(true),alive=useRef(true),current=useRef(cid),pending=useRef<{signature:string;uid:string}|null>(null);
  const [pendingVersion,refreshPending]=useState(0);
@@ -84,15 +87,65 @@ export function ChatWorkspace(props:Props){
   refreshPending(v=>v+1);
  };
  const req=<T=any,>(path:string,body?:unknown,method?:string)=>chatRequest<T>(workspace,path,body,method);
- const loadList=async()=>{const started=acceptConversation.startList();try{const r=await req<{conversations:Conversation[]}>('/api/chats'+(project?'?project='+encodeURIComponent(project)+'&node='+encodeURIComponent(node||''):''));if(alive.current){setList(items=>acceptConversation.reconcile(r.conversations,items,started));setListError('');if(initialHistory.current&&compact&&!current.current&&sessionStorage.getItem(draftKey(''))===null&&r.conversations.length){const id=r.conversations[0].id;current.current=id;setCid(id);setDraft(readChatDraft(draftKey(id)));sessionStorage.setItem(scope+'-active',id)}initialHistory.current=false}}catch(e){if(alive.current)setListError((e as Error).message);throw e}finally{if(alive.current)setListLoading(false)}};
+ const loadList=async()=>{
+  const started = acceptConversation.startList();
+  try {
+   const {conversations} = await req<{conversations:Conversation[]}>('/api/chats'+(project?'?project='+encodeURIComponent(project)+'&node='+encodeURIComponent(node||''):''));
+   if (!alive.current) return;
+   setList(items=>acceptConversation.reconcile(conversations,items,started));
+   setListError('');
+   if (initialHistory.current && compact && conversations.length && !pendingCreations.has(scope) &&
+       sessionStorage.getItem(scope+'-active') === null && sessionStorage.getItem(draftKey('')) === null) {
+    const id = conversations[0].id;
+    current.current = id;
+    setCid(id);
+    setDraft(readChatDraft(draftKey(id)));
+    sessionStorage.setItem(scope+'-active',id);
+   }
+   initialHistory.current = false;
+  } catch(e) { if(alive.current)setListError((e as Error).message); throw e; }
+  finally { if(alive.current)setListLoading(false); }
+ };
  const loadConfig=async()=>{const c=await req<Config>('/api/chat/config');if(alive.current){
   if (props.allowedModels) c.models=Object.fromEntries(Object.entries(c.models).filter(([id])=>props.allowedModels!.includes(id)));
   const preferred=c.default_model && c.default_model in c.models ? c.default_model : Object.keys(c.models)[0] || "";
   cfgRef.current=c;setConfig(c);setModel(m=>m in c.models?m:preferred);
  }};
  const update=(s:Snapshot)=>{if(!alive.current||!acceptConversation(s.conversation))return;if(s.conversation.id===current.current)setData(s);setList(items=>[s.conversation,...items.filter(c=>c.id!==s.conversation.id)].sort((a,b)=>b.updated-a.updated));};
+ useLayoutEffect(()=>{
+  const creation = pendingCreations.get(scope);
+  if (!creation || current.current !== (creation.snapshot?.conversation.id ?? '')) return;
+  setInheritedCreation(creation);
+  const notify = (finished: boolean, error?: string) => {
+   if (creation.snapshot && sessionStorage.getItem(scope+'-active') === creation.snapshot.conversation.id) {
+    const id = creation.snapshot.conversation.id;
+    current.current = id;
+    setCid(id);
+    update(creation.snapshot);
+    const saved = readChatDraft(draftKey(id));
+    setDraft(previous => previous.version && previous.version === saved.version && previous.text === saved.text ? previous : saved);
+    refreshPending(v => v + 1);
+   }
+   if (finished) {
+    setInheritedCreation(null);
+    if (error) setError(error);
+   }
+  };
+  creation.notify = notify;
+  if (creation.snapshot) notify(false);
+  return () => { if (creation.notify === notify) delete creation.notify; };
+ },[scope]);
+ const detachInheritedCreation=()=>{
+  if (!inheritedCreation) return;
+  delete inheritedCreation.notify;
+  setInheritedCreation(null);
+ };
  const saveDraft=(next:ChatDraft,pasted=false)=>{
   if(creatingConversation.current)creatingConversation.current.draft=next;
+  else if(!current.current&&next!==chatDraft){
+   pendingCreations.delete(scope);
+   detachInheritedCreation();
+  }
   setDraft(next);storeChatDraft(draftKey(current.current),next);setPendingDraft(null);
   if(!pasted&&next.text.length<DRAFT_LIMIT)setClipped(0);
  };
@@ -106,7 +159,15 @@ export function ChatWorkspace(props:Props){
  const choose=(id:string)=>{setDraft(readChatDraft(draftKey(id)));setPendingDraft(null);setClipped(0);const found=list.find(c=>c.id===id);if(found&&config?.models[found.model])setModel(found.model);current.current=id;setCid(id);setData(null);setError('');setRename(null);setPicker(null);setHistory(false);pending.current=null;setLoading(!!id);follow.current=true;setNewBelow(false);sessionStorage.setItem(scope+'-active',id)};
  const switchConversation=(id:string)=>{
   if(creatingConversation.current)return;
-  if(id===current.current){setHistory(false);return}
+  const creation = pendingCreations.get(scope);
+  if(!id&&creation&&!creation.snapshot){
+   pendingCreations.delete(scope);
+   storeChatDraft(draftKey(''),{text:'',mentions:[]});
+  } else if(id===current.current){
+   setHistory(false);
+   return;
+  }
+  detachInheritedCreation();
   choose(id);
  };
  useEffect(()=>{alive.current=true;setListLoading(true);setListError('');void Promise.all([loadConfig(),inline?loadList():loadList().catch(()=>{})]).catch(e=>setError(e.message)).finally(()=>setLoading(false));const timer=setInterval(()=>{void loadConfig().catch(()=>{});void loadList().catch(()=>{})},10000);return()=>{alive.current=false;clearInterval(timer)}},[workspace,project,node]);
@@ -161,7 +222,7 @@ export function ChatWorkspace(props:Props){
   if (editedRevision) void receiveRevision.current?.(firstEditedRevision, editedRevision).catch(e => { if(alive.current) setError(e.message); });
  }, [firstEditedRevision, editedRevision, project]);
  const running=!!data?.conversation.active_turn;
- const activeWork=busy||running||applying||Object.keys(writes).length>0;
+ const activeWork=busy||!!inheritedCreation||running||applying||Object.keys(writes).length>0;
  useEffect(()=>{props.onConversationTitle?.(data?.conversation.title || "")},[data?.conversation.title,props.onConversationTitle]);
  const activityCallback=useRef(props.onActivityChange);activityCallback.current=props.onActivityChange;
  useEffect(()=>{activityCallback.current?.(activeWork)},[activeWork]);
@@ -187,7 +248,7 @@ export function ChatWorkspace(props:Props){
   ? (offered.error||retryOffer.error)&&<p className="fm-chat-balance" role="status">{offered.error||retryOffer.error}<button type="button" onClick={()=>{offered.refresh();retryOffer.refresh()}}>重新报价</button>{props.onRecharge&&<button type="button" onClick={props.onRecharge}>去充值</button>}</p>
   : price==null?<p className="fm-chat-balance" role="status">当前对话模型尚未定价</p>
   : !funds(price)&&<p className="fm-chat-balance" role="status">当前空间积分不足{props.onRecharge&&<button type="button" onClick={props.onRecharge}>去充值</button>}</p>);
- const ready=!!model&&!waiting&&!busy&&!applying&&!running&&!loading&&(!cid||!!data);
+ const ready=!!model&&!waiting&&!busy&&!inheritedCreation&&!applying&&!running&&!loading&&(!cid||!!data);
  const canSend=ready&&funds(price);
  const canRetry=ready&&funds(native?retryOffer.quote?.max_charge:fixedPrice);
  const showBills=!refs;
@@ -221,7 +282,7 @@ export function ChatWorkspace(props:Props){
    {canConfigure&&renderConfigureAction(false)}
   </div>
  );
- const safely=async(fn:()=>Promise<void>)=>{
+ const safely=async(fn:()=>Promise<unknown>)=>{
   if(operationPending.current)return;
   operationPending.current=true;setError('');setBusy(true);
   try{await fn()}catch(e){if(alive.current)setError((e as Error).message)}
@@ -264,45 +325,55 @@ export function ChatWorkspace(props:Props){
     }
   }
   pending.current=null;follow.current=true;await loadConfig();
+  return result;
  };
- const confirmSend=waiting&&!busy&&<button className="fm-chat-primary" type="button" onClick={()=>void safely(()=>transmit(waiting,true))}>确认上次发送</button>;
+ const confirmSend=waiting&&!busy&&!inheritedCreation&&<button className="fm-chat-primary" type="button" onClick={()=>void safely(()=>transmit(waiting,true))}>确认上次发送</button>;
  const send=async(retry?:number)=>safely(async()=>{
   const quote=retry?retryOffer.quote:offered.quote;
   if(waiting||!model||(!retry&&!draft.trim())||(native&&!quote))return;
   setPendingDraft(null);
   const draftVersion=chatDraft.version??null;
   const getContext = () => props.getContext?.(retry ? [] : contextMentions);
-  let active = data, context: ChatContext | undefined;
-  if (active) {
-   context = await getContext();
-  } else {
-   const creation = { draft: chatDraft };
-   creatingConversation.current = creation;
-   pendingCreations.set(scope, creation);
-   try {
-    context = await getContext();
-    active = await req<Snapshot>('/api/chats', {model, context});
-    const id = active.conversation.id;
-    // History can expose the new ID before this editor receives the create response.
-    if (sessionStorage.getItem(draftKey(id)) === null) storeChatDraft(draftKey(id), creation.draft);
-    if (pendingCreations.get(scope) === creation && !current.current) {
-     storeChatDraft(draftKey(''), {text:'', mentions:[]});
-     sessionStorage.setItem(scope+'-active', id);
-     if (alive.current) {
-      current.current = id;
-      setCid(id);
-      setData(active);
-     }
+  const sendMessage = (active: Snapshot, context: ChatContext | undefined) => {
+   const signature=JSON.stringify([active.conversation.id,model,draft,draftVersion,retry]);
+   if(pending.current?.signature!==signature)pending.current={signature,uid:crypto.randomUUID()};
+   const request={cid:active.conversation.id,draftVersion,body:{uid:pending.current.uid,model,text:retry?'':draft,expected_revision:active.conversation.revision,price_revision:config!.pricing.revision,...quote,retry:retry||null,context}};
+   savePending(request);
+   return transmit(request);
+  };
+  if (data) return sendMessage(data, await getContext());
+  const creation: ConversationCreation = { draft: chatDraft };
+  creatingConversation.current = creation;
+  pendingCreations.set(scope, creation);
+  let error: string | undefined;
+  try {
+   const context = await getContext();
+   const active = await req<Snapshot>('/api/chats', {model, context});
+   creation.snapshot = active;
+   const id = active.conversation.id;
+   // History can expose the new ID before this editor receives the create response.
+   if (sessionStorage.getItem(draftKey(id)) === null) storeChatDraft(draftKey(id), creation.draft);
+   const ownsDraft = pendingCreations.get(scope) === creation;
+   if (ownsDraft) storeChatDraft(draftKey(''), {text:'', mentions:[]});
+   if (ownsDraft && !sessionStorage.getItem(scope+'-active')) {
+    sessionStorage.setItem(scope+'-active', id);
+    if (alive.current) {
+     current.current = id;
+     setCid(id);
+     setData(active);
     }
-   } finally {
-    if (pendingCreations.get(scope) === creation) pendingCreations.delete(scope);
-    creatingConversation.current = null;
+    creation.notify?.(false);
    }
+   creatingConversation.current = null;
+   creation.snapshot = await sendMessage(active, context);
+  } catch (e) {
+   error = (e as Error).message;
+   throw e;
+  } finally {
+   creatingConversation.current = null;
+   if (pendingCreations.get(scope) === creation) pendingCreations.delete(scope);
+   creation.notify?.(true, error);
   }
-  const signature=JSON.stringify([active.conversation.id,model,draft,draftVersion,retry]);
-  if(pending.current?.signature!==signature)pending.current={signature,uid:crypto.randomUUID()};
-  const request={cid:active.conversation.id,draftVersion,body:{uid:pending.current.uid,model,text:retry?'':draft,expected_revision:active.conversation.revision,price_revision:config!.pricing.revision,...quote,retry:retry||null,context}};
-  savePending(request);await transmit(request);
  });
  const stop=()=>safely(async()=>{update(await req('/api/chats/'+cid+'/stop',{}));await loadConfig()});
  const removeConversation=async(item:Conversation)=>{const r=await req<{conversation:Pick<Conversation,'id'|'revision'>}>('/api/chats/'+item.id,undefined,'DELETE');acceptConversation.remove(r.conversation);deletedWasCurrent.current=item.id===current.current;setDeleted(item.id);setList(items=>items.filter(c=>c.id!==item.id));if(deletedWasCurrent.current)choose('');setHistory(false)};
