@@ -403,10 +403,11 @@ test("state-enabled image results enter original references without changing old
     assert.equal(task.width, 16);
     assert.equal(task.height, 24);
     assert.deepEqual(task.actual, {});
-    assert.equal(
-      state.assets.find((a: any) => a.id === task.result).kind,
-      "ref",
-    );
+    const result = state.assets.find((a: any) => a.id === task.result);
+    assert.equal(result.kind, "ref");
+    // The library weighs uploads against jobs by when each was made.
+    assert.ok(Number.isSafeInteger(result.created));
+    assert.ok(Math.abs(result.created - task.created) < 60);
     assert.ok(!JSON.stringify(task).includes("hiddenInternal"));
     const oldPlugin = { ...imagesEstimate, submit: image.submit };
     f.p.registry = new PluginRegistry([...f.plugins, gpuEstimate, oldPlugin]);

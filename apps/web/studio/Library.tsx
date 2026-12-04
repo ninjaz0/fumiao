@@ -45,17 +45,26 @@ const filters = [
   ["audio", "语音"],
 ] as const;
 
-/** The tab that holds the newest work: the latest job, else the first upload. */
+/**
+ * The tab that holds the newest work, whether a job or an upload made it.
+ * A tie goes to the first one seen (jobs, then uploads, each newest first);
+ * an upload without a time (from an older server) never outranks a job.
+ */
 function newestTab(state: StudioState): LibraryTab {
-  const kind = state.jobs[0]?.kind;
-  if (kind) return filters.find(([tab]) => jobKind[tab] === kind)?.[0] ?? "videos";
   const results = new Set(state.jobs.map((job) => job.result));
-  const upload = state.assets.find((asset) => !results.has(asset.id));
-  if (!upload) return "videos";
-  return (
-    filters.find(([tab]) => uploadKind[tab] === (upload.kind || "ref"))?.[0] ??
-    "videos"
-  );
+  let newest: { tab: LibraryTab; created: number } | undefined;
+  const consider = (tab: LibraryTab | undefined, created: number) => {
+    if (tab && (!newest || created > newest.created)) newest = { tab, created };
+  };
+  for (const job of state.jobs)
+    consider(filters.find(([tab]) => jobKind[tab] === job.kind)?.[0], job.created);
+  for (const asset of state.assets)
+    if (!results.has(asset.id))
+      consider(
+        filters.find(([tab]) => uploadKind[tab] === (asset.kind || "ref"))?.[0],
+        asset.created ?? Number.NEGATIVE_INFINITY,
+      );
+  return newest?.tab ?? "videos";
 }
 const scopes = [
   ["history", "生成历史"],

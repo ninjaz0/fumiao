@@ -79,6 +79,8 @@ export type Asset = {
   h: number;
   seconds?: number;
   has_audio?: boolean | number;
+  /** Unix seconds when the file was added; older servers leave it out. */
+  created?: number;
 };
 export type GpuNode = {
   id: number;
