@@ -567,6 +567,81 @@ for (const [availability, failFrom, retry] of [
   });
 }
 
+for (const [saveAction, reportAction] of [
+  ["重试保存", "留在当前画布"], ["重试保存", "打开已创建的画布"],
+  ["仍要离开", "留在当前画布"], ["仍要离开", "打开已创建的画布"],
+] as const) {
+  test(`a 503 before duplication consumes ${saveAction} when the user chooses ${reportAction}`, async t => {
+    const { context, headers, page, create, read } = await canvasSession(t);
+    const source = await create(saveAction + reportAction);
+    await openFromStudio(page, source);
+    const title = page.getByRole("textbox", { name: "画布名称" });
+    await expect(title).toHaveValue(source.title);
+    await page.route(`**/api/canvases/${source.id}/document`, route =>
+      route.fulfill({ status: 503, json: { detail: "本次保存暂时不可用" } }), { times: 1 });
+
+    const copyIds: string[] = [];
+    let release!: () => void;
+    const clickedTwice = new Promise<void>(resolve => { release = resolve; });
+    await page.route(`**/api/canvases/${source.id}/duplicate`, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      copyIds.push((await response.json()).id);
+      if (copyIds.length === 1) {
+        await page.evaluate(() => {
+          // Fill the real quota after the server creates the copy, before its response reaches the editor.
+          for (let block = 1024 * 1024; block > 0;) {
+            try {
+              const used = sessionStorage.getItem("test-late-quota") ?? "";
+              sessionStorage.setItem("test-late-quota", used + "x".repeat(block));
+            } catch (error) {
+              if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+              block = Math.floor(block / 2);
+            }
+          }
+        });
+      }
+      await clickedTwice;
+      await route.fulfill({ response });
+    });
+    await whileUploading(page, 1, [
+      { name: "场景图.png", type: "image/png", bytes: [...await pngFile()] },
+      { name: "失败说明.txt", type: "text/plain", bytes: [] },
+    ], async () => {
+      await page.getByRole("button", { name: "项目菜单" }).click();
+      await page.getByRole("button", { name: "复制画布", exact: true }).click();
+    });
+    const failure = page.getByRole("dialog", { name: "保存失败，仍要离开？" });
+    try {
+      await expect(failure).toBeVisible();
+      assert.equal(copyIds.length, 0);
+      await failure.getByRole("button", { name: saveAction }).dblclick();
+    } finally {
+      release();
+    }
+    const report = page.getByRole("dialog", { name: "素材导入结果" });
+    await expect(report).toContainText("目标画布已创建");
+    await expect(report).toContainText(source.title);
+    await expect(report.getByRole("listitem")).toHaveText(/失败说明\.txt：不支持/);
+    await report.getByRole("button", { name: reportAction }).click();
+    await expect(report).toHaveCount(0);
+    await page.evaluate(() => sessionStorage.removeItem("test-late-quota"));
+    const copyTitle = source.title + " 副本";
+    const stay = reportAction === "留在当前画布";
+    await expect(title).toHaveValue(stay ? source.title : copyTitle);
+    await expect(failure).toHaveCount(0);
+    assert.equal(new URL(page.url()).pathname, "/canvas/" + (stay ? source.id : copyIds[0]));
+    const projects = await context.request.get("/api/canvases", { headers });
+    assert.ok(projects.ok());
+    const copies = (await projects.json()).projects.filter((p: Project) => p.title === copyTitle);
+    assert.equal(copyIds.length, 1);
+    assert.deepEqual(copies.map((p: Project) => p.id), copyIds);
+    const savedNames = saveAction === "重试保存" ? ["场景图.png"] : [];
+    assert.deepEqual((await read(source)).document.nodes.map(n => n.title), savedNames);
+    assert.deepEqual((await read({ id: copyIds[0] })).document.nodes.map(n => n.title), savedNames);
+  });
+}
+
 test("switching projects waits for the final upload and saves the whole batch in the source", async t => {
   const { page, create, open, read } = await canvasSession(t);
   const source = await create("批量上传来源");
