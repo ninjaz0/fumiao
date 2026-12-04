@@ -4,9 +4,12 @@ export function initializeHomepage({
   syncThemeColor = false,
 } = {}) {
   const storageKey = "fumiao-appearance";
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
   const themeColor = syncThemeColor ? document.createElement("meta") : null;
+  // Until someone picks an appearance, follow the system's, as the error
+  // pages already do.
   const apply = (value: string | null) => {
-    const dark = value === "dark";
+    const dark = value === "dark" || (value !== "light" && system.matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     if (themeColor) themeColor.content = dark ? "#171918" : "#f8f9fa";
   };
@@ -29,6 +32,15 @@ export function initializeHomepage({
   };
   window.addEventListener("storage", (e) => {
     if (e.key === storageKey || e.key === null) apply(e.newValue);
+  });
+  system.addEventListener("change", () => {
+    let current: string | null = null;
+    try {
+      current = localStorage.getItem(storageKey);
+    } catch {}
+    if (current === "dark" || current === "light") return;
+    apply(current);
+    window.dispatchEvent(new Event("fumiao-theme"));
   });
   if (!homepage) return;
   const forward = () => {

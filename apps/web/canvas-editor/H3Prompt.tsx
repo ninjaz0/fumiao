@@ -53,7 +53,7 @@ export function H3Prompt({value,ids,assets,frames,onChange,onFocus,onBlur,onKeyD
    if(e.key==='ArrowDown'){e.preventDefault();setActiveIdx(i=>(i+1)%candidates.length)}
    else if(e.key==='ArrowUp'){e.preventDefault();setActiveIdx(i=>(i-1+candidates.length)%candidates.length)}
    else if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();applyCandidate(candidates[activeIdx]??candidates[0])}
-   else if(e.key==='Escape'){setMentionQuery(null)}
+   else if(e.key==='Escape'){e.preventDefault();setMentionQuery(null)}
   }} onPaste={e=>{
    e.preventDefault();const text=e.clipboardData.getData('text/plain'),selection=getSelection();if(!selection?.rangeCount)return;const range=selection.getRangeAt(0);range.deleteContents();const node=document.createTextNode(text);range.insertNode(node);range.setStartAfter(node);range.collapse(true);selection.removeAllRanges();selection.addRange(range);const next=read().slice(0,canvasNodeTextLimit);onChange(next);detectMention(next);
   }}/>

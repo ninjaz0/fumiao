@@ -41,6 +41,10 @@ export type DialogContent =
       summary: string;
       run: () => Promise<void>;
       onCancel?: () => void;
+      /** Names the button ("删除", "重新生成"); defaults to 确定. */
+      action?: string;
+      /** Loses data: the button turns red and Cancel takes the first focus. */
+      danger?: boolean;
     };
 export type AssetDialogState = {
   content: DialogContent;
@@ -136,14 +140,21 @@ export function AssetDialog({
       setPrevious(dialog);
       setConfirming(false);
       setDialogError("");
+      const danger =
+        dialog.content.kind === "confirm" && dialog.content.danger;
       if (!element!.open) element!.showModal();
-      else if (!element!.contains(document.activeElement)) {
+      else if (!danger && !element!.contains(document.activeElement)) {
         element!
           .querySelector<HTMLElement>(
             'button:not(:disabled), input:not(:disabled), [href], [tabindex="0"]',
           )
           ?.focus({ preventScroll: true });
       }
+      // Enter on a question that loses data must not answer it.
+      if (danger)
+        element!
+          .querySelector<HTMLElement>("#back")
+          ?.focus({ preventScroll: true });
     } else {
       stopDialogMedia(element);
       if (element!.open) element!.close();
@@ -382,7 +393,10 @@ export function AssetDialog({
             ))}
             <div className="buttons">
               <button className="primary" disabled={confirming} aria-label="执行" aria-busy={confirming}>
-                {confirming ? "处理中…" : "执行"}
+                <span className="fm-swap" data-busy={confirming}>
+                  <span>执行</span>
+                  <span aria-hidden="true">处理中…</span>
+                </span>
               </button>
               <button
                 type="button"
@@ -407,13 +421,16 @@ export function AssetDialog({
             <div className="buttons">
               <button
                 id="confirm"
-                className="primary"
+                className={content.danger ? "primary danger" : "primary"}
                 disabled={confirming}
-                aria-label="确定"
+                aria-label={content.action ?? "确定"}
                 aria-busy={confirming}
                 onClick={() => void confirm()}
               >
-                {confirming ? "处理中…" : "确定"}
+                <span className="fm-swap" data-busy={confirming}>
+                  <span>{content.action ?? "确定"}</span>
+                  <span aria-hidden="true">处理中…</span>
+                </span>
               </button>
               <button
                 id="back"

@@ -10,7 +10,7 @@ import {
   type ToolMedia,
 } from "@fumiao/web-compat/creative-tools";
 import { api } from "../api";
-import type { StudioState } from "../state";
+import type { AssetUploadReceipt, StudioState } from "../state";
 import { MediaImage } from "../AssetMedia";
 import {
   creativeDocument,
@@ -20,32 +20,6 @@ import {
   type Source,
 } from "./tool-draft";
 
-async function uploadSource(
-  workspace: number,
-  file: File,
-  kinds: ToolMedia[],
-  signal: AbortSignal,
-): Promise<Source> {
-  const kind = file.type.startsWith("audio/")
-    ? "audio"
-    : file.type.startsWith("video/")
-      ? "video"
-      : "image";
-  if (!kinds.includes(kind)) throw new Error("请选择符合此栏要求的素材类型");
-  const result = await api<{
-    id: string;
-    w: number;
-    h: number;
-    seconds?: number;
-  }>(
-    String(workspace),
-    "/api/assets" + (kind === "image" ? "" : "?kind=" + kind),
-    file,
-    "POST",
-    signal,
-  );
-  return { ...result, kind, title: file.name };
-}
 function SourceSlot({
   slot,
   values,
@@ -169,11 +143,13 @@ function SourceSlot({
 export default function ToolLauncher({
   id,
   state,
+  onUploaded,
   back,
   openCanvas,
 }: {
   id: CreativeToolId;
   state: StudioState;
+  onUploaded(asset: AssetUploadReceipt): void;
   back(): void;
   openCanvas(path: string): void;
 }) {
@@ -289,6 +265,28 @@ export default function ToolLauncher({
       setMeasured(undefined);
     }
   }
+  async function uploadSource(
+    file: File,
+    kinds: ToolMedia[],
+    signal: AbortSignal,
+  ): Promise<Source> {
+    const kind = file.type.startsWith("audio/")
+      ? "audio"
+      : file.type.startsWith("video/")
+        ? "video"
+        : "image";
+    if (!kinds.includes(kind)) throw new Error("请选择符合此栏要求的素材类型");
+    const result = await api<AssetUploadReceipt>(
+      String(state.workspace_id),
+      "/api/assets" + (kind === "image" ? "" : "?kind=" + kind),
+      file,
+      "POST",
+      signal,
+    );
+    onUploaded(result);
+    return { ...result, kind, title: file.name };
+  }
+
   async function upload(i: number, files: File[]) {
     if (!files.length || operation.current) return;
     const spec = tool.slots[i],
@@ -305,7 +303,6 @@ export default function ToolLauncher({
     try {
       for (const f of files) {
         const a = await uploadSource(
-          state.workspace_id,
           f,
           spec.kinds,
           controller.signal,
@@ -366,7 +363,6 @@ export default function ToolLauncher({
             id === "pose" ? 3 : 2,
           );
           samples = await uploadSource(
-            state.workspace_id,
             file,
             ["image"],
             controller.signal,
@@ -383,7 +379,6 @@ export default function ToolLauncher({
         ) {
           setStatus("正在整理视觉参考与视频采样…");
           samples = await uploadSource(
-            state.workspace_id,
             await makeSubjectSheet(inputs[0], controller.signal),
             ["image"],
             controller.signal,
@@ -398,7 +393,6 @@ export default function ToolLauncher({
           setStatus("正在排列主体参考图…");
           const file = await makeSubjectSheet(inputs[1], controller.signal);
           subjectSheet = await uploadSource(
-            state.workspace_id,
             file,
             ["image"],
             controller.signal,

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   Check, ChevronDown, ImagePlus, LayoutGrid, Link, Link2Off, Pencil,
   Plus, Sparkles, Upload, X,
 } from "lucide-react";
 import { canvasSizeMax, canvasSizeMin, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import type { Studio } from "../types";
+import { DismissModal } from "../dismiss-modal";
 import type { WorkAsset } from "./CompositionEditor";
 import { useCommerceQuote, type CommerceRequest, type CommerceTool } from "./commerce";
 import { constrainSize, fitCustomSize } from "./multi-size";
@@ -125,6 +126,7 @@ function ChoiceSelect({ label, value, options, change }: {
 }
 
 export function CommerceEdit({ tool, media, assets, upload, studio, models, save, close }: Props) {
+  const dismiss = useContext(DismissModal) ?? close;
   const suite = tool === "商品套图";
   const replace = tool === "商品替换";
   const [extraRefs, setExtraRefs] = useState<WorkAsset[]>([]);
@@ -368,7 +370,7 @@ export function CommerceEdit({ tool, media, assets, upload, studio, models, save
               onClick={e => toggle("quality", e)}>{qualities[quality]}<ChevronDown size={12} /></button></div>
           </div>
         </>}
-        <footer className="wb-commerce-submit"><button type="button" className="wb-commerce-cancel" onClick={close}>取消</button>{actions}</footer>
+        <footer className="wb-commerce-submit"><button type="button" className="wb-commerce-cancel" onClick={dismiss}>取消</button>{actions}</footer>
       </>}
       {error && <p className="wb-commerce-error" role="alert">{error}</p>}
       {menu && <div className={"wb-commerce-popover is-" + menu} ref={popover}>

@@ -6,7 +6,6 @@
 
 .canvas-workspace .canvas-header {
   right: 0;
-  transition: right 0.16s ease;
 }
 
 /* Top-center pill switcher: [ 画布 | 文档 ] */
@@ -40,7 +39,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
 }
 
 .fm-surface-switcher > button:hover:not(.active) {
@@ -148,7 +149,7 @@
   cursor: col-resize;
   flex: none;
   background: transparent;
-  transition: background 0.12s;
+  transition: background-color var(--motion-feedback) var(--motion-ease);
 }
 
 .fm-doc-resizer:hover {
@@ -837,10 +838,10 @@
   font-size: 11px;
   color: var(--cv-muted);
   opacity: 0;
-  transition: opacity 0.12s;
+  transition: opacity var(--motion-feedback) var(--motion-ease);
 }
 
-.fm-rich-scene-banner:hover .fm-block-edit-hint {
+.fm-rich-scene-banner:is(:hover, :focus-within) .fm-block-edit-hint {
   opacity: 1;
 }
 
@@ -1760,10 +1761,12 @@
 }
 
 .fm-rich-jump-highlight {
-  outline: 2px solid var(--cv-accent, #3b82f6);
+  --motion-locate-color: var(--cv-accent, #3b82f6);
+  outline: 2px solid var(--motion-locate-color);
   outline-offset: 3px;
   border-radius: 10px;
-  transition: outline-color 0.25s ease;
+  /* Starts after the smooth scroll settles so the user sees it land. */
+  animation: fm-located var(--motion-locate) var(--motion-ease) 160ms forwards;
 }
 
 @media (max-width: 1320px) {

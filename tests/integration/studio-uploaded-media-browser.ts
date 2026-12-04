@@ -239,11 +239,13 @@ export async function checkUploadedMediaPreview(
     }
 
     // 2. Verify Library -> 视频 cards, metadata, favorite, cancel-delete, Escape focus.
+    // The library opens on the tab with the newest work, and the newest here
+    // are an image, a video and an audio file uploaded together, so pick 视频.
+    // library-initial-tab-browser.ts covers which tab it opens on.
     await page.locator('nav [data-nav="library"]').click();
-    await expect(page.getByRole("tab", { name: "视频", exact: true })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    const videoTab = page.getByRole("tab", { name: "视频", exact: true });
+    await videoTab.click();
+    await expect(videoTab).toHaveAttribute("aria-selected", "true");
 
     const soundVideoCard = page.locator(
       `article[data-asset-key="asset:${videoWithAudioAsset.id}"]`,
@@ -414,6 +416,9 @@ export async function checkUploadedMediaPreview(
     const memberPage = await memberContext.newPage();
     await memberPage.goto(`/studio?workspace=${team.id}`);
     await memberPage.locator('nav [data-nav="library"]').click();
+    const memberVideoTab = memberPage.getByRole("tab", { name: "视频", exact: true });
+    await memberVideoTab.click();
+    await expect(memberVideoTab).toHaveAttribute("aria-selected", "true");
     const memberViewOfAdminVideo = memberPage.locator(
       `article[data-asset-key="asset:${videoWithAudioAsset.id}"]`,
     );
