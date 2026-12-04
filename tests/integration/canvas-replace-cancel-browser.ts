@@ -643,6 +643,37 @@ for (const [saveAction, reportAction] of [
   });
 }
 
+test("a pending canvas save is reachable by Tab and saves the title with Enter", async t => {
+  const { page, create, open, read } = await canvasSession(t);
+  const project = await create("键盘保存");
+  await open(project);
+  const status = page.locator(".save-state");
+  const title = page.getByRole("textbox", { name: "画布名称" });
+  await expect(status).toHaveText("已保存");
+  await expect(status).toBeDisabled();
+  await expect(status).toHaveJSProperty("tabIndex", -1);
+  // Keep the autosave deadline pending while the keyboard activates the button.
+  const now = Date.now();
+  await page.clock.install({ time: new Date(now) });
+  await page.clock.pauseAt(new Date(now + 1000));
+  await title.fill("使用键盘保存的画布");
+  await expect(status).toHaveText("待保存");
+  await expect(status).toBeEnabled();
+  await expect(status).toHaveJSProperty("tabIndex", 0);
+  await status.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(status).not.toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(status).toBeFocused();
+  const saving = page.waitForResponse(response =>
+    response.request().method() === "PUT" && new URL(response.url()).pathname === `/api/canvases/${project.id}/document`);
+  await page.keyboard.press("Enter");
+  assert.ok((await saving).ok());
+  await expect(status).toHaveText("已保存");
+  await expect(status).toBeDisabled();
+  assert.equal((await read(project)).title, "使用键盘保存的画布");
+});
+
 test("switching projects waits for the final upload and saves the whole batch in the source", async t => {
   const { page, create, open, read } = await canvasSession(t);
   const source = await create("批量上传来源");

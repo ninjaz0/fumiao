@@ -1000,6 +1000,7 @@ export function CanvasWorkspace({
     [runsError, setRunsError] = useState(""),
     [selected, setSelected] = useState<string[]>(()=>launchTool.current ? [launchNode] : []),
     [selectedEdges, setSelectedEdges] = useState<string[]>([]);
+  const canSaveNow = doc.status === "dirty" || doc.status === "error";
   const aliveRef = useRef(true),
     runsLoadedRef = useRef(false),
     bootStudioRef = useRef({ projectId: project.id, studio: initial }),
@@ -5281,11 +5282,10 @@ export function CanvasWorkspace({
               "save-state " +
               (["error", "conflict"].includes(doc.status) ? "save-error" : "")
             }
-            // Only a failed save is something to press; otherwise it is a status.
-            aria-disabled={doc.status !== "error" || undefined}
-            tabIndex={doc.status === "error" ? undefined : -1}
+            aria-disabled={!canSaveNow || undefined}
+            tabIndex={canSaveNow ? undefined : -1}
             onClick={() => {
-              if (doc.status === "error" || doc.status === "dirty")
+              if (canSaveNow)
                 void doc.flush().catch((e) => notify(e.message));
             }}
             title={doc.error || (doc.status === "error" ? "点击重试保存" : "自动保存 · Ctrl / ⌘ S 立即保存")}
