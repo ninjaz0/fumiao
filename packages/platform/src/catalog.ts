@@ -18,6 +18,12 @@ import {
 } from "./model-access/published-routes.js";
 import { matcher } from "@fumiao/plugin-sdk/json-schema.js";
 
+export class PriceRevisionChangedError extends DomainError {
+  constructor() {
+    super(409, "积分价格已更新，请确认新价格后重新提交");
+  }
+}
+
 /** Registers public UI and billing data only from immutable, versioned plugin manifests. */
 export async function registerStudioModels(
   sql: Sql,
@@ -501,11 +507,7 @@ export class StudioCatalog {
       403,
       "当前空间未开放该模型，请选择其他模型",
     );
-    requireValue(
-      expected === undefined || expected === global.price_revision,
-      409,
-      "积分价格已更新，请确认新价格后重新提交",
-    );
+    if (expected !== undefined && expected !== global.price_revision) throw new PriceRevisionChangedError();
     const tiers = (
       await sql.query("SELECT * FROM studio_prices WHERE model_id=$1", [
         model.catalog_id,

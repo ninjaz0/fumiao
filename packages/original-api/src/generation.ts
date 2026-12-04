@@ -11,7 +11,7 @@ import { one, type Sql } from "@fumiao/platform/db.js";
 import { requireValue, DomainError, hash } from "@fumiao/platform/security.js";
 import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { canonical } from "@fumiao/platform/plugins.js";
-import { StudioCatalog } from "@fumiao/platform/catalog.js";
+import { PriceRevisionChangedError, StudioCatalog } from "@fumiao/platform/catalog.js";
 import { capacity, JOB_RESERVE } from "@fumiao/platform/capacity.js";
 import { executableJob } from "@fumiao/platform/retired-jobs.js";
 import { expandOriginalPacks, originalTask } from "./generation-inputs.js";
@@ -542,12 +542,8 @@ export class OriginalGeneration {
           draft.price_revision_id = director.quote.priceRevisionId ?? route.priceRevisionId;
           draft.max_charge = prepared.amount;
         }
-        requireValue(
-          priceRevision != null &&
-            BigInt(priceRevision) === BigInt(policy.price_revision),
-          409,
-          "积分价格已更新，请确认新价格后重新提交",
-        );
+        if (priceRevision == null || BigInt(priceRevision) !== BigInt(policy.price_revision))
+          throw new PriceRevisionChangedError();
         return acceptNativeMedia(
           this.p,
           sql,
@@ -987,6 +983,7 @@ export class OriginalGeneration {
           nodeId: meta?.nodeId ?? null,
           executionKey: meta?.executionKey ?? uid,
           canvasImageSize: meta?.canvasImageSize,
+          confirmedQuote: meta?.confirmedQuote,
         },
       );
       const row = await one(
@@ -1010,6 +1007,8 @@ export class OriginalGeneration {
       await saveSubmissionForecast(this.p, sql, accepted.id);
       return { id: Number(row.public_id) };
     } catch (error) {
+      if (error instanceof PriceRevisionChangedError && meta?.confirmedQuote !== undefined)
+        throw new DomainError(error.status, error.message, "batch_receipt_incomplete");
       if (error instanceof OriginalSubmissionError)
         throw new DomainError(error.status, error.message);
       if (error instanceof InputPreparationError)

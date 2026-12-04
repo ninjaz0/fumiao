@@ -406,8 +406,10 @@ export function PluginPanel({
                         },
                         e.currentTarget,
                         {
-                          label: a.label,
-                          tone: a.op === "remove" ? "danger" : undefined,
+                          confirmLabel: a.label,
+                          tone: ["stop", "remove", "drain"].includes(a.op)
+                            ? "danger"
+                            : undefined,
                         },
                       )
                     }

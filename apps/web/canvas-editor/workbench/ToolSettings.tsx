@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { workbenchNames } from "@fumiao/web-compat/canvas-workbench";
-import { useDialogExit } from "../../app/motion";
+import { useDialogExit } from "../../app/dialog-motion";
 import type { CanvasNode } from "../types";
 import type { WorkAsset } from "./CompositionEditor";
 export const toolIcons = {

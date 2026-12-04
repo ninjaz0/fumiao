@@ -292,7 +292,9 @@ async function checkMobileSidebar(page: Page) {
   await expect(backdrop).toBeHidden();
 
   await expand.click();
-  await backdrop.click();
+  // The open drawer covers the left of the full-screen backdrop; tap the dimmed strip.
+  const phone = page.viewportSize()!;
+  await backdrop.click({ position: { x: phone.width - 16, y: phone.height / 2 } });
   await expect(expand).toBeFocused();
   await expect(workspace).toHaveJSProperty("inert", false);
   await page.setViewportSize(viewport);
@@ -410,6 +412,9 @@ async function dragPastImage(page: Page) {
 
   const original = await fixed.elementHandle();
   assert.ok(original);
+  // Right after navigating, the cross-document fade still takes the pointer; wait
+  // until the image itself would receive it before pressing there.
+  await moving.click({ trial: true });
   const box = await moving.boundingBox();
   const viewport = page.viewportSize();
   assert.ok(box && viewport);

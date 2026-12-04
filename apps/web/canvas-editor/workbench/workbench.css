@@ -168,8 +168,6 @@
 .wb-dialog[open] {
   display: flex;
   flex-direction: column;
-  --motion-from-y: 6px;
-  animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
 .wb-dialog::backdrop {
   background: #1115;
@@ -481,15 +479,10 @@
     width: 60px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .wb-dialog[open] {
-    animation: none;
-  }
-}
 .reference-handle:has(.wb-port-button) {overflow:visible;opacity:1;pointer-events:auto;}
 .wb-port-button {
   position:absolute;top:50%;display:grid;place-items:center;min-width:22px;width:22px;height:22px;
-  transform:translateY(-50%);padding:0;border:0;border-radius:50%;background:var(--cv-surface);color:var(--cv-text);
+  translate:0 -50%;padding:0;border:0;border-radius:50%;background:var(--cv-surface);color:var(--cv-text);
   touch-action:none;cursor:crosshair;
 }
 .source .wb-port-button {left:calc(100% + 7px);}
@@ -499,7 +492,7 @@
   position: absolute;
   bottom: 12px;
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0;
   border: none;
   border-radius: 9px;
   padding: 6px 12px;
@@ -899,6 +892,12 @@
 .wb-capture-bar button {
   white-space: nowrap;
 }
+.wb-capture-bar .wb-capture-status {
+  padding: 0 8px;
+  color: #bdbdbd;
+  font-size: 12px;
+  white-space: nowrap;
+}
 @media (max-width: 680px) {
   .wb-capture-bar {
     flex-wrap: wrap;
@@ -983,7 +982,7 @@
   height: 20px;
   min-height: 20px;
   padding: 1px;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
   touch-action: none;
   cursor: ew-resize;
 }
@@ -1311,9 +1310,14 @@
   border-radius: 14px;
   box-shadow: var(--cv-shadow);
   font-size: 13px;
-  /* Opens from the rail button on its left. */
-  --motion-from-x: -8px;
+  --motion-from-x: -12px;
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+/* The toolbars beside the manager follow its width through --wb-manager-width on
+   .canvas-workspace. Nothing inside the manager reads it, so pinning it here keeps
+   a width drag from restyling every asset card on each frame. */
+.canvas-workspace .wb-manager {
+  --wb-manager-width: 0px;
 }
 .wb-manager header,
 .wb-manager-tools,
@@ -1478,9 +1482,36 @@
   border-top: 1px solid var(--cv-line);
   justify-content: space-between;
 }
+/* With nothing to list, the message sits under the tools instead of the bottom edge. */
+.wb-manager-items:empty {
+  display: none;
+}
 .wb-manager-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
   margin: 8px auto auto;
   color: var(--cv-muted);
+}
+.wb-manager-empty button {
+  color: var(--cv-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* An active type or colour filter keeps a dot on its button. */
+.wb-manager-tools button[data-filtered] {
+  position: relative;
+}
+.wb-manager-tools button[data-filtered]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cv-accent, #4386aa);
+  box-shadow: 0 0 0 2px var(--cv-surface);
 }
 .wb-manager-split {
   position: absolute;
@@ -1686,7 +1717,7 @@
   pointer-events: auto;
   cursor: pointer;
 }
-.wb-selection-connect {top: 50%; right: -27px; transform: translateY(-50%);}
+.wb-selection-connect {top: 50%; right: -27px; translate: 0 -50%;}
 .wb-tag-trigger, .wb-node-tag {right: 0; top: -28px; background: transparent;}
 .wb-selection-overlay .multi-toolbar {
   --bar-width: min(355px, calc(100% - 16px));
@@ -1729,12 +1760,9 @@
 .wb-multi-menu.cv-menu {position:absolute;right:0;top:calc(100% + 5px);max-height:min(340px,45dvh);overflow:auto;}
 .wb-tag-menu {display:flex;gap:4px;padding:8px;}
 .canvas-workspace .react-flow__nodesselection-rect {border: none; background: none;}
-.canvas-workspace[data-arranging] .react-flow__node:not(.dragging) {transition:transform var(--motion-move) var(--motion-ease);}
+/* Auto-arrange glides every node to its new place on the layout beat. */
+.canvas-workspace[data-arranging] .react-flow__node:not(.dragging) {transition:transform var(--motion-layout) var(--motion-ease-move), opacity var(--motion-enter) var(--motion-ease);}
 .canvas-workspace .context-menu {max-height:calc(100dvh - 16px); overflow:auto;}
-/* Canvas menus use the shared menu entrance from app/motion.css. */
-@media (prefers-reduced-motion: reduce) {
-  .canvas-workspace[data-arranging] .react-flow__node {transition:none;}
-}
 .wb-stack {
   position:relative;
   background:var(--cv-surface);
@@ -1744,7 +1772,7 @@
 }
 .wb-stack-cover {position:absolute;inset:0;display:grid;place-items:center;color:var(--cv-muted);overflow:hidden;border-radius:inherit;}
 .wb-stack-cover img {width:100%;height:100%;object-fit:contain;}
-.wb-stack-open {position:absolute;bottom:12px;left:50%;transform:translateX(-50%);white-space:nowrap;border-radius:15px;padding:5px 12px;background:var(--cv-surface);border:1px solid var(--cv-line);}
+.wb-stack-open {position:absolute;bottom:12px;left:50%;translate:-50% 0;white-space:nowrap;border-radius:15px;padding:5px 12px;background:var(--cv-surface);border:1px solid var(--cv-line);}
 .wb-stack-handle {opacity:0;}
 .wb-stack-open {display:inline-flex;align-items:center;gap:6px;}
 .wb-stack-gallery {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(180px,100%),1fr));gap:14px;overflow:auto;max-height:65dvh;padding:8px 0;}
@@ -1863,15 +1891,14 @@ span.fm-grid-cell {pointer-events:none;}
 .wb-stage-colour input[type=color]::-webkit-color-swatch-wrapper {padding:0;}
 .wb-stage-colour input[type=color]::-webkit-color-swatch {border:1px solid #393939;border-radius:5px;}
 .wb-stage-environment .wb-stage-switch {display:flex;align-items:center;justify-content:space-between;min-height:26px;}
-.wb-stage-switch input[type=checkbox] {appearance:none;flex:none;width:34px;height:18px;margin:0;padding:0;border:0;border-radius:16px;background:#484848;cursor:pointer;}
-.wb-stage-switch input::before {content:"";display:block;box-sizing:border-box;width:14px;height:14px;margin:2px;background:#eee;border-radius:50%;transition:transform .12s;}
+.wb-stage-switch input[type=checkbox] {appearance:none;flex:none;width:34px;height:18px;margin:0;padding:0;border:0;border-radius:16px;background:#484848;cursor:pointer;transition:background-color var(--motion-feedback) var(--motion-ease);}
+.wb-stage-switch input::before {content:"";display:block;box-sizing:border-box;width:14px;height:14px;margin:2px;background:#eee;border-radius:50%;transition:transform var(--motion-feedback) var(--motion-ease),background-color var(--motion-feedback) var(--motion-ease);}
 .wb-stage-switch input:checked {background:#eee;}
 .wb-stage-switch input:checked::before {transform:translateX(16px);background:#151515;}
 .wb-stage-environment .wb-stage-number {display:flex;gap:6px;align-items:center;padding:0 8px;background:#282828;border-radius:6px;min-height:30px;}
 .wb-stage-environment .wb-stage-number input {min-width:0;flex:1;background:transparent;border:0;padding:3px;}
 .wb-stage-environment h4 {font-weight:600;font-size:12px;margin:3px 0 0;padding-top:12px;border-top:1px solid #343434;}
 .wb-stage-camera-options {margin-top:10px;}
-@media(prefers-reduced-motion:reduce){.wb-stage-switch input::before{transition:none;}}
 .wb-clip-row[data-type=captions] .wb-timeline-clip {background:#86651e;}
 .wb-captions {padding-bottom:8px;border-bottom:1px solid #383838;}
 .wb-captions h3 {display:flex;align-items:center;gap:6px;}
@@ -1907,7 +1934,7 @@ span.fm-grid-cell {pointer-events:none;}
 .wb-guided-edit label {display:inline-flex;align-items:center;gap:5px;}
 .wb-guided-edit input[type=number] {width:6em;}
 .wb-guided-edit .dialog-actions {align-items:center;justify-content:space-between;}
-.wb-expand-handle {position:absolute;touch-action:none;background:white!important;border:1px solid #438dd1!important;border-radius:2px!important;padding:0!important;width:9px!important;height:9px!important;min-width:0!important;z-index:1;transform:translate(-50%,-50%);}
+.wb-expand-handle {position:absolute;touch-action:none;background:white!important;border:1px solid #438dd1!important;border-radius:2px!important;padding:0!important;width:9px!important;height:9px!important;min-width:0!important;z-index:1;translate:-50% -50%;}
 .wb-expand-handle.at-n,.wb-expand-handle.at-s{left:50%;cursor:ns-resize;}
 .wb-expand-handle.at-n,.wb-expand-handle.at-nw,.wb-expand-handle.at-ne{top:0;}
 .wb-expand-handle.at-s,.wb-expand-handle.at-sw,.wb-expand-handle.at-se{top:100%;}
@@ -1919,9 +1946,9 @@ span.fm-grid-cell {pointer-events:none;}
 .canvas-workspace[data-image-editing] .react-flow__node.selected {opacity:0;pointer-events:none;}
 .canvas-workspace[data-image-editing] .react-flow__node:not(.selected) {opacity:.34;}
 .canvas-workspace[data-image-editing] .react-flow__edges {opacity:.48;}
-@media(prefers-reduced-motion:no-preference){
-  .canvas-workspace[data-image-editing] :is(.react-flow__node,.react-flow__edges) {transition:opacity 160ms ease-out;}
-}
+/* Dimming for an on-canvas editor eases in and back out (the transition lives on
+   the resting state so leaving the editor fades too). Dragging changes only transform. */
+.canvas-workspace :is(.react-flow__node,.react-flow__edges) {transition:opacity var(--motion-enter) var(--motion-ease);}
 .cv-dialog.wb-oncanvas {
   width:min(850px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 64px);
   padding:12px;border:0;background:transparent;box-shadow:none;overflow-y:auto;
@@ -1951,7 +1978,6 @@ span.fm-grid-cell {pointer-events:none;}
 .wb-asset-peek {position:fixed;z-index:45;pointer-events:none;margin:0;padding:5px;width:216px;border:1px solid var(--cv-line);border-radius:11px;background:var(--cv-surface,#fff);color:var(--cv-text);box-shadow:0 5px 22px #0002;--motion-from-x:-4px;animation:fm-reveal var(--motion-feedback) var(--motion-ease);}
 .wb-asset-peek :is(img,video) {display:block;width:100%;height:126px;object-fit:contain;border-radius:7px;background:var(--cv-soft);}
 .wb-asset-peek figcaption {padding:6px 3px 2px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:12px;}
-@media(prefers-reduced-motion:reduce){.wb-asset-peek{animation:none;}}
 .wb-oncanvas .wb-guided-prompt select {flex:0 1 auto;min-width:0;max-width:min(140px,24vw);border:0;border-radius:7px;background:var(--cv-soft);color:inherit;padding:5px;font:inherit;}
 .wb-oncanvas .wb-guided-size {max-width:25%;overflow:hidden;text-overflow:ellipsis;}
 
@@ -1975,8 +2001,8 @@ span.fm-grid-cell {pointer-events:none;}
 .wb-orbit-globe canvas:active {cursor:grabbing;}
 .wb-orbit-globe button {position:absolute;display:grid;place-items:center;padding:2px;min-width:24px;height:24px;opacity:.58;border-radius:6px;}
 .wb-orbit-globe button:hover {opacity:1;background:var(--cv-hover);}
-.wb-orbit-globe .at-up {left:50%;top:1%;transform:translateX(-50%);}.wb-orbit-globe .at-down {left:50%;bottom:1%;transform:translateX(-50%);}
-.wb-orbit-globe .at-left {left:1%;top:50%;transform:translateY(-50%);}.wb-orbit-globe .at-right {right:1%;top:50%;transform:translateY(-50%);}
+.wb-orbit-globe .at-up {left:50%;top:1%;translate:-50% 0;}.wb-orbit-globe .at-down {left:50%;bottom:1%;translate:-50% 0;}
+.wb-orbit-globe .at-left {left:1%;top:50%;translate:0 -50%;}.wb-orbit-globe .at-right {right:1%;top:50%;translate:0 -50%;}
 .wb-angle-controls {display:flex;flex-direction:column;min-width:0;justify-content:space-between;gap:18px;padding-top:2px;}
 .wb-angle-directions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
 .wb-angle-directions button {position:relative;min-width:0;border:1px solid var(--cv-line);border-radius:7px;height:32px;font-size:13px;background:var(--cv-surface);color:var(--cv-muted);}
@@ -1999,7 +2025,7 @@ span.fm-grid-cell {pointer-events:none;}
   .wb-angle-controls{gap:10px;}.wb-angle-directions{gap:4px;}.wb-angle-directions button{height:28px;}
 }
 @media (min-width:761px) {
-  .canvas-workspace[data-manager-open] .wb-manager {z-index:14;top:0;bottom:0;left:0;padding-top:60px;background:var(--cv-surface);border:0;border-right:1px solid var(--cv-line);border-radius:0;box-shadow:none;--motion-from-x:-8px;--motion-from-y:0;animation:fm-reveal var(--motion-enter) var(--motion-ease);}
+  .canvas-workspace[data-manager-open] .wb-manager {z-index:14;top:0;bottom:0;left:0;padding-top:60px;background:var(--cv-surface);border:0;border-right:1px solid var(--cv-line);border-radius:0;box-shadow:none;--motion-from-x:-12px;animation:fm-reveal var(--motion-sheet) var(--motion-ease-sheet);}
   .canvas-workspace[data-manager-open] :is(.insert-toolbar,.viewport-dock) {left:calc(var(--wb-manager-width) + 12px);}
   .canvas-workspace[data-manager-open] .insert-toolbar {z-index:var(--wb-rail-layer, 16);}
   .canvas-workspace[data-manager-open] .selection-toolbar[data-media-tools] {max-width:calc(100% - var(--wb-manager-width) - 20px);flex-wrap:wrap;justify-content:center;left:clamp(calc(var(--wb-manager-width) + 8px),calc(var(--cv-toolbar-center,50vw) - var(--cv-tools-half,170px)),calc(100% - var(--cv-tools-width,340px) - 8px))!important;}
@@ -2009,10 +2035,9 @@ span.fm-grid-cell {pointer-events:none;}
   .canvas-workspace[data-manager-open] .wb-assets-link {margin-left:auto;}
   .canvas-workspace[data-manager-open] .wb-manager header {border:0;}
   .canvas-workspace[data-manager-open] .wb-manager-tools {padding-top:0;}
-  @media(prefers-reduced-motion:reduce){.canvas-workspace[data-manager-open] .wb-manager{animation:none;}}
 }
 @media(min-width:761px){.cv-dialog.wb-oncanvas:has(.wb-angle-editor){transform:translateY(clamp(0px,calc((100dvh - 620px) / 2),76px));}}
-.wb-angle-editor {--motion-from-y:4px;animation:fm-reveal var(--motion-enter) var(--motion-ease);}
+/* On-canvas editors enter with their dialog (app/motion.css); no second entrance. */
 .wb-orbit-stage {background:color-mix(in srgb,var(--cv-surface) 55%,var(--cv-hover));}
 .wb-angle-slider input[type=range] {background:linear-gradient(to right,color-mix(in srgb,var(--cv-muted) 42%,var(--cv-surface)) var(--filled),var(--cv-hover) var(--filled));}
 .wb-panorama-mode,.wb-pano-options,.wb-pano-shots {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
@@ -2102,6 +2127,3 @@ span.fm-grid-cell {pointer-events:none;}
 }
 .wb-pending-audio-edge {position:absolute;overflow:visible;pointer-events:none;fill:none;stroke:var(--cv-line);stroke-width:2;}
 .wb-pending-audio {position:absolute;display:grid;place-content:center;justify-items:center;gap:12px;border-radius:14px;background:var(--cv-surface);color:var(--cv-muted);pointer-events:none;}
-.wb-pending-audio svg {animation:wb-audio-spin 1s linear infinite;}
-@keyframes wb-audio-spin {to {transform:rotate(1turn);}}
-@media(prefers-reduced-motion:reduce){.wb-pending-audio svg {animation:none;}}

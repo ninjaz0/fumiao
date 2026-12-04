@@ -11,7 +11,7 @@ import {
 export const primaryDestinations = [
   ["home", "创作", "create"],
   ["canvas", "画布", "canvas"],
-  ["tools", "AI工具", "tools"],
+  ["tools", "AI 工具", "tools"],
   ["library", "资产", "library"],
   ["queue", "任务队列", "queue"],
 ] as const;

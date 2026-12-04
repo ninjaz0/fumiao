@@ -78,11 +78,12 @@ try {
     const manager = page.getByRole("complementary", { name: "资产管理" });
     await page.getByRole("button", { name: "资产管理", exact: true }).click();
     await expect(manager).toBeVisible();
-    await page.getByRole("button", { name: "更多", exact: true }).click();
-    const more = page.getByRole("menu", { name: "更多" });
-    await expect(more).toBeVisible();
+    const projectMenu = page.getByRole("button", { name: "项目菜单", exact: true });
+    const projectSearch = page.getByRole("textbox", { name: "搜索工作区画布" });
+    await projectMenu.click();
+    await expect(projectSearch).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(more).toHaveCount(0);
+    await expect(projectSearch).toHaveCount(0);
     await expect(manager).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(manager).toHaveCount(0);

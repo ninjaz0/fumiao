@@ -285,12 +285,11 @@ export function Composer({
       ? "选择图片质量"
       : "选择视频生成时长";
   const duration = estimate?.duration;
+  // No estimate yet means nothing to say; the label appears once there is one.
   const estimateLabel = duration?.high
     ? (duration.source === "legacy" ? "历史参考总耗时约 " : "约 ") +
       estimateTime(duration.median ?? duration.high)
-    : estimate && !estimate.quoteError
-      ? "观测中"
-      : "";
+    : "";
   const hint = duration?.samples
     ? `参考 ${duration.samples} 条相近记录${duration.source === "legacy" ? "，历史记录包含排队时间" : ""}`
     : "";

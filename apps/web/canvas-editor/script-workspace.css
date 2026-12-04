@@ -30,6 +30,8 @@
 }
 
 .fm-surface-switcher > button {
+  position: relative;
+  z-index: 1;
   min-height: 28px;
   padding: 4px 13px;
   border-radius: 999px;
@@ -38,7 +40,9 @@
   color: var(--cv-muted);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  flex: 1 1 0;
   transition:
     background-color var(--motion-feedback) var(--motion-ease),
     color var(--motion-feedback) var(--motion-ease);
@@ -49,8 +53,25 @@
   background: var(--cv-hover);
 }
 
-.fm-surface-switcher > button.active {
+/* The selected pill slides between 画布 and 文档 instead of jumping. Both
+   segments share the width equally, so half the track is one segment. */
+.fm-surface-switcher::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 4px);
+  border-radius: 999px;
   background: var(--cv-button);
+  transition: translate var(--motion-layout) var(--motion-ease-move);
+}
+.canvas-workspace[data-surface="document"] .fm-surface-switcher::before {
+  translate: calc(100% + 2px) 0;
+}
+.fm-surface-switcher > button.active,
+.fm-surface-switcher > button.active:hover {
+  background: transparent;
   color: var(--cv-on-button);
 }
 
@@ -128,8 +149,23 @@
   overflow: hidden;
 }
 
+/* The document dissolves in over the canvas and back out, never a hard cut. */
+.fm-doc-workspace {
+  transition:
+    opacity var(--motion-exit) var(--motion-ease),
+    display var(--motion-exit) allow-discrete;
+}
+.fm-doc-workspace:not([hidden]) {
+  transition-duration: var(--motion-enter);
+}
 .fm-doc-workspace[hidden] {
   display: none;
+  opacity: 0;
+}
+@starting-style {
+  .fm-doc-workspace:not([hidden]) {
+    opacity: 0;
+  }
 }
 
 /* Left Workspace File & Node Tree */
@@ -1187,6 +1223,15 @@
   display: grid;
   place-items: center;
   padding: 16px;
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+/* The card rises with its backdrop, like the shared <dialog> entrance. */
+.fm-modal-backdrop > * {
+  --motion-from-y: 8px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+.fm-modal-backdrop > :focus {
+  outline: none;
 }
 
 .fm-script-sync-dialog,
@@ -1591,7 +1636,33 @@
   background: var(--cv-surface);
   box-shadow: var(--cv-shadow);
 }
-.fm-floating-agent[hidden] { display: none; }
+/* Grows out of the assistant button in the corner and folds back into it. */
+.fm-floating-agent {
+  transform-origin: bottom right;
+  transition:
+    opacity var(--motion-exit) var(--motion-ease),
+    scale var(--motion-exit) var(--motion-ease),
+    translate var(--motion-exit) var(--motion-ease),
+    display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+.fm-floating-agent:not([hidden]) {
+  transition-duration: var(--motion-sheet);
+  transition-timing-function: var(--motion-ease-sheet);
+}
+.fm-floating-agent[hidden] {
+  display: none;
+  opacity: 0;
+  scale: 0.96;
+  translate: 0 8px;
+}
+@starting-style {
+  .fm-floating-agent:not([hidden]) {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 8px;
+  }
+}
 .fm-floating-agent-head {
   display: flex;
   align-items: center;
@@ -1779,6 +1850,7 @@
   box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.65);
 }
 
+/* A jump target is ringed, then the ring fades, like a located result in Studio. */
 .fm-rich-jump-highlight {
   --motion-locate-color: var(--cv-accent, #3b82f6);
   outline: 2px solid var(--motion-locate-color);

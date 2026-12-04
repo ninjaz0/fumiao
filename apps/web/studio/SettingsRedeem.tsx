@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
+import type { AdminConfirm } from "./settings-admin";
 
 type RedeemCodeRow = {
   id: string;
@@ -24,8 +25,10 @@ type BatchResult = {
 
 export function SettingsRedeem({
   notify,
+  confirm,
 }: {
   notify: (msg: string) => void;
+  confirm: AdminConfirm;
 }) {
   const [codes, setCodes] = useState<RedeemCodeRow[]>([]);
   const [name, setName] = useState("活动赠礼兑换码");
@@ -78,14 +81,18 @@ export function SettingsRedeem({
     }
   }
 
-  async function disableCode(id: string) {
-    try {
-      await api(null, `/api/admin/redeem-codes/${encodeURIComponent(id)}/disable`, {}, "POST");
-      notify("兑换码已停用");
-      await load();
-    } catch (err) {
-      notify((err as Error).message || "停用失败");
-    }
+  function disableCode(code: RedeemCodeRow, opener: HTMLElement) {
+    confirm(
+      `停用兑换码「${code.code_prefix}」？`,
+      "停用后该兑换码立即失效，已兑换的积分不受影响，且无法重新启用。",
+      async () => {
+        await api(null, `/api/admin/redeem-codes/${encodeURIComponent(code.id)}/disable`, {}, "POST");
+        notify("兑换码已停用");
+        await load();
+      },
+      opener,
+      { confirmLabel: "停用", tone: "danger" },
+    );
   }
 
   return (
@@ -210,7 +217,7 @@ export function SettingsRedeem({
                 <button
                   type="button"
                   className="secondary"
-                  onClick={() => void disableCode(c.id)}
+                  onClick={(event) => disableCode(c, event.currentTarget)}
                 >
                   停用
                 </button>

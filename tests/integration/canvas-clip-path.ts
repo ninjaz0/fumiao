@@ -296,7 +296,7 @@ export async function verifyCanvasClip(
     if (await reshootButton.isEnabled()) {
       await reshootButton.click();
       const retake = page.getByRole("dialog", {
-        name: "片段重拍",
+        name: "局部重拍",
         exact: true,
       });
       await retake.getByLabel("开始（秒）").fill("0.4");
