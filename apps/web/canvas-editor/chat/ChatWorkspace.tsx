@@ -12,7 +12,7 @@ import {useChatQuote,quoteFunded,type ChatQuote} from './useChatQuote';
 import {ChatBill,type TurnBill} from './ChatBill';
 import {ModelSelect} from './ModelSelect';
 import {CanvasMentionInput, type CanvasReferences, type ChatTextField} from './CanvasMentionInput';
-import {editChatDraft, readChatDraft, storeChatDraft, type ChatReference, type DraftMention} from './mentions';
+import {editChatDraft, readChatDraft, storeChatDraft, type ChatDraft, type ChatReference} from './mentions';
 import {ConversationList,type Conversation} from './ConversationList';
 import {chatFreshness} from './freshness';
 import {scrollMotion} from '../../app/motion';
@@ -20,7 +20,7 @@ import {chatSettingsHref,hasAvailableChatModels} from './guidance';
 
 export type Message={id:number;role:'user'|'assistant';content:string;state:string;model:string;author_name:string;error?:string;turn?:string|null;context:string;reply_to:number|null};
 type Snapshot={conversation:Conversation;messages:Message[];accepted_turn?:string};
-type PendingSend={cid:string;body:{uid:string;model:string;text:string;expected_revision:number;price_revision:string|number;retry:number|null;context?:ChatContext;max_charge?:string}};
+type PendingSend={cid:string;draftVersion?:string|null;body:{uid:string;model:string;text:string;expected_revision:number;price_revision:string|number;retry:number|null;context?:ChatContext;max_charge?:string}};
 type Config={default_model?:string;models:Record<string,{label:string;provider:string;billing?:"token";canvas_tools?:boolean}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
 export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
 export type ApplyOptions={automatic?:boolean;expectedRevision?:number;expectedText?:string;targetNode?:string;targetProject?:string;uid?:string};
@@ -68,27 +68,29 @@ export function ChatWorkspace(props:Props){
  const scroll=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),follow=useRef(true),alive=useRef(true),current=useRef(cid),pending=useRef<{signature:string;uid:string}|null>(null);
  const [pendingVersion,refreshPending]=useState(0);
  const pendingKey=(id:string)=>scope+'-pending-send-'+id;
- const waiting=useMemo(()=>{
-  if(!cid)return null;
-  try{const value=JSON.parse(sessionStorage.getItem(pendingKey(cid))||'null') as PendingSend|null;return value?.cid===cid&&value.body?.uid?value:null}catch{return null}
- },[scope,cid,pendingVersion]);
+ const readPending=(id:string)=>{
+  try{const value=JSON.parse(sessionStorage.getItem(pendingKey(id))||'null') as PendingSend|null;return value?.cid===id&&value.body?.uid?value:null}catch{return null}
+ };
+ const waiting=useMemo(()=>cid?readPending(cid):null,[scope,cid,pendingVersion]);
  const savePending=(p:PendingSend,done=false)=>{
-  if(done)sessionStorage.removeItem(pendingKey(p.cid));else sessionStorage.setItem(pendingKey(p.cid),JSON.stringify(p));
+  if(done){
+   if(readPending(p.cid)?.body.uid===p.body.uid)sessionStorage.removeItem(pendingKey(p.cid));
+  }else sessionStorage.setItem(pendingKey(p.cid),JSON.stringify(p));
   refreshPending(v=>v+1);
  };
  const req=<T=any,>(path:string,body?:unknown,method?:string)=>chatRequest<T>(workspace,path,body,method);
- const loadList=async()=>{const started=acceptConversation.startList();try{const r=await req<{conversations:Conversation[]}>('/api/chats'+(project?'?project='+encodeURIComponent(project)+'&node='+encodeURIComponent(node||''):''));if(alive.current){setList(items=>acceptConversation.reconcile(r.conversations,items,started));setListError('');if(initialHistory.current&&compact&&!current.current&&!sessionStorage.getItem(draftKey(''))&&r.conversations.length){const id=r.conversations[0].id;current.current=id;setCid(id);setDraft(readChatDraft(draftKey(id)));sessionStorage.setItem(scope+'-active',id)}initialHistory.current=false}}catch(e){if(alive.current)setListError((e as Error).message);throw e}finally{if(alive.current)setListLoading(false)}};
+ const loadList=async()=>{const started=acceptConversation.startList();try{const r=await req<{conversations:Conversation[]}>('/api/chats'+(project?'?project='+encodeURIComponent(project)+'&node='+encodeURIComponent(node||''):''));if(alive.current){setList(items=>acceptConversation.reconcile(r.conversations,items,started));setListError('');if(initialHistory.current&&compact&&!current.current&&sessionStorage.getItem(draftKey(''))===null&&r.conversations.length){const id=r.conversations[0].id;current.current=id;setCid(id);setDraft(readChatDraft(draftKey(id)));sessionStorage.setItem(scope+'-active',id)}initialHistory.current=false}}catch(e){if(alive.current)setListError((e as Error).message);throw e}finally{if(alive.current)setListLoading(false)}};
  const loadConfig=async()=>{const c=await req<Config>('/api/chat/config');if(alive.current){
   if (props.allowedModels) c.models=Object.fromEntries(Object.entries(c.models).filter(([id])=>props.allowedModels!.includes(id)));
   const preferred=c.default_model && c.default_model in c.models ? c.default_model : Object.keys(c.models)[0] || "";
   cfgRef.current=c;setConfig(c);setModel(m=>m in c.models?m:preferred);
  }};
  const update=(s:Snapshot)=>{if(!alive.current||!acceptConversation(s.conversation))return;if(s.conversation.id===current.current)setData(s);setList(items=>[s.conversation,...items.filter(c=>c.id!==s.conversation.id)].sort((a,b)=>b.updated-a.updated));};
- const updateDraft=(value:string,pasted=false,caret=value.length,picked?:DraftMention)=>{
-  const next=editChatDraft(chatDraft,value,caret,picked);
+ const saveDraft=(next:ChatDraft,pasted=false)=>{
   setDraft(next);storeChatDraft(draftKey(current.current),next);setPendingDraft(null);
-  if(!pasted&&value.length<DRAFT_LIMIT)setClipped(0);
+  if(!pasted&&next.text.length<DRAFT_LIMIT)setClipped(0);
  };
+ const updateDraft=(value:string,pasted=false,caret=value.length)=>saveDraft(editChatDraft(chatDraft,value,caret),pasted);
  const measurePaste=(e:ClipboardEvent<HTMLTextAreaElement>)=>{const field=e.currentTarget,text=e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n');let room=DRAFT_LIMIT-field.value.length+field.selectionEnd-field.selectionStart;if(/[\uD800-\uDBFF]/.test(text[room-1]??''))room--;setClipped(room<text.length?[...text.slice(room)].length:0)};
  const applyPresetDraft=(value:string)=>{if(!draft.trim()||draft===value){updateDraft(value);input.current?.focus();return}setPendingDraft(value)};
  const confirmPendingDraft=()=>{if(pendingDraft===null)return;updateDraft(pendingDraft);input.current?.focus()};
@@ -163,9 +165,13 @@ export function ChatWorkspace(props:Props){
  const latest=data?.messages.at(-1);
  const retryId=latest && ['failed','stopped','interrupted'].includes(latest.state)?latest.id:undefined;
  const refs=props.references;
+ const nodeIds=useMemo(()=>new Set(refs?.nodes.map(n=>n.id)),[refs?.nodes]);
+ const missingNode=(m:ChatReference)=>!!refs&&m.kind==='node'&&!nodeIds.has(m.id);
+ const missingLabels=[...new Set(mentions.filter(missingNode).map(m=>m.label))];
+ const contextMentions=mentions.filter(m=>!missingNode(m));
  const quoteKey=JSON.stringify([workspace,model,cid,revision,project,node,config?.pricing.revision,balance,
-  refs?.script?.id,refs?.selected.map(n=>n.id),mentions.map(m=>[m.kind,m.id])]);
- const quoteFor=async(text:string,retry?:number)=>req<ChatQuote>('/api/chat/quote',{cid:cid||null,model,text,retry,context:await props.getContext?.(retry?[]:mentions)});
+  refs?.script?.id,refs?.selected.map(n=>n.id),contextMentions.map(m=>[m.kind,m.id])]);
+ const quoteFor=async(text:string,retry?:number)=>req<ChatQuote>('/api/chat/quote',{cid:cid||null,model,text,retry,context:await props.getContext?.(retry?[]:contextMentions)});
  const offered=useChatQuote(native&&!waiting&&!running&&draft.trim()?JSON.stringify([quoteKey,draft]):null,()=>quoteFor(draft));
  const retryOffer=useChatQuote(native&&!waiting&&!running&&retryId?JSON.stringify([quoteKey,retryId]):null,()=>quoteFor('',retryId));
  const fixedPrice=config?.pricing.items.find(p=>p.key===model+'|reply')?.amount;
@@ -237,13 +243,20 @@ export function ChatWorkspace(props:Props){
    if(reply)saveWrites(current=>({...current,[reply.id]:{cid:result.conversation.id,uid:current[reply.id]?.uid||crypto.randomUUID(),expectedRevision:replay?body.context?.expected_revision:undefined}}));
   }
   update(result);
-  if(!body.retry)setDraft(latest=>{
+  if(!body.retry){
     const key=draftKey(sentId);
-    const empty={text:'',mentions:[]};
-    if(current.current!==sentId){if(sessionStorage.getItem(key)===body.text)storeChatDraft(key,empty);return latest}
-    if(latest.text===body.text){storeChatDraft(key,empty);return empty}
-    return latest;
-  });
+    const saved=readChatDraft(key);
+    // Old receipts have no draft identity. Only reconcile an unedited,
+    // plain-text draft when the old request has no ambiguous references.
+    const matches=p.draftVersion===undefined
+      ? !saved.version&&!saved.mentions.length&&!body.context?.node_ids?.length&&!body.context?.script_ids?.length
+      : p.draftVersion===(saved.version??null);
+    if(matches&&saved.text===body.text){
+      const empty={text:'',mentions:[]};
+      storeChatDraft(key,empty);
+      if(alive.current&&current.current===sentId)setDraft(empty);
+    }
+  }
   pending.current=null;follow.current=true;await loadConfig();
  };
  const confirmSend=waiting&&!busy&&<button className="fm-chat-primary" type="button" onClick={()=>void safely(()=>transmit(waiting,true))}>确认上次发送</button>;
@@ -253,12 +266,13 @@ export function ChatWorkspace(props:Props){
   setPendingDraft(null);
   let active=data;
   creatingConversation.current=!active;
-  const context=await props.getContext?.(retry?[]:mentions);
+  const draftVersion=chatDraft.version??null;
+  const context=await props.getContext?.(retry?[]:contextMentions);
   if(!active){active=await req<Snapshot>('/api/chats',{model,context});const saved=readChatDraft(draftKey(''));storeChatDraft(draftKey(active.conversation.id),saved);storeChatDraft(draftKey(''),{text:'',mentions:[]});current.current=active.conversation.id;setCid(active.conversation.id);sessionStorage.setItem(scope+'-active',active.conversation.id);setData(active)}
   creatingConversation.current=false;
-  const signature=JSON.stringify([active.conversation.id,model,draft,retry]);
+  const signature=JSON.stringify([active.conversation.id,model,draft,draftVersion,retry]);
   if(pending.current?.signature!==signature)pending.current={signature,uid:crypto.randomUUID()};
-  const request={cid:active.conversation.id,body:{uid:pending.current.uid,model,text:retry?'':draft,expected_revision:active.conversation.revision,price_revision:config!.pricing.revision,...quote,retry:retry||null,context}};
+  const request={cid:active.conversation.id,draftVersion,body:{uid:pending.current.uid,model,text:retry?'':draft,expected_revision:active.conversation.revision,price_revision:config!.pricing.revision,...quote,retry:retry||null,context}};
   savePending(request);await transmit(request);
  });
  const stop=()=>safely(async()=>{update(await req('/api/chats/'+cid+'/stop',{}));await loadConfig()});
@@ -363,9 +377,9 @@ export function ChatWorkspace(props:Props){
     {error&&<div className="fm-chat-error" role="alert"><span>{error}</span><button type="button" className="fm-chat-icon" aria-label="关闭错误提示" onClick={()=>setError('')}><X size={16}/></button></div>}
     {draftConfirmBanner}
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
+     {missingLabels.length>0&&<p className="fm-chat-balance" role="status">节点「{missingLabels.join('」、「')}」已从当前画布移除，发送时会忽略。</p>}
      {props.onCanvasRevision && model && config?.models[model]?.canvas_tools === false && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
-     {refs&&!noModels?<CanvasMentionInput key={cid} references={refs} mentions={mentions} inputRef={input} field={field}
-       onEdit={(text,caret,picked)=>updateDraft(text,false,caret,picked)}/>:<textarea {...field} ref={input}/>}
+     {refs&&!noModels?<CanvasMentionInput key={draftKey(cid)} references={refs} draft={chatDraft} inputRef={input} field={field} onDraft={saveDraft}/>:<textarea {...field} ref={input}/>}
      {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
     </form>
     {draftLimit}

@@ -2,7 +2,7 @@ import { AtSign, FileText, Layers } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
 import type { ScriptDocumentSummary } from "@fumiao/web-compat/script-documents.js";
 import { scriptApi } from "../script-api";
-import type { ChatReference, DraftMention } from "./mentions";
+import { editChatDraft, restoreDraftSnapshot, type ChatDraft, type ChatReference, type DraftRange, type HistoryCommand } from "./mentions";
 
 type NodeSummary = { id: string; title: string };
 export type CanvasReferences = {
@@ -14,16 +14,26 @@ export type ChatTextField = Omit<ComponentProps<"textarea">, "value"> & { value:
 
 type Props = {
   references: CanvasReferences;
-  mentions: DraftMention[];
+  draft: ChatDraft;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   field: ChatTextField;
-  onEdit: (text: string, caret: number, picked?: DraftMention) => void;
+  onDraft: (draft: ChatDraft, pasted?: boolean) => void;
 };
 
-export function CanvasMentionInput({ references, mentions, inputRef, field, onEdit }: Props) {
+function selectionOf(el: HTMLTextAreaElement): DraftRange {
+  return { start: el.selectionStart, end: el.selectionEnd };
+}
+
+export function CanvasMentionInput({ references, draft, inputRef, field, onDraft }: Props) {
+  const { mentions } = draft;
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
-  const nextCaret = useRef<number | null>(null);
+  const nextSelection = useRef<DraftRange | null>(null);
+  const selectionBeforeInput = useRef<DraftRange | undefined>(undefined);
+  const lastTyping = useRef<{ text: string; caret: number } | null>(null);
+  // The browser owns commands for edits made in this live textarea. Restored
+  // drafts and programmatic picks have the same snapshots but no native stack.
+  const nativeSteps = useRef(new WeakSet<object>());
   const [range, setRange] = useState<{ start: number; end: number } | null>(null);
   const [active, setActive] = useState(0);
   const [scripts, setScripts] = useState<ScriptDocumentSummary[]>([]);
@@ -42,11 +52,17 @@ export function CanvasMentionInput({ references, mentions, inputRef, field, onEd
     return () => { current = false; };
   }, [open]);
   useLayoutEffect(() => {
-    if (nextCaret.current !== null) {
-      inputRef.current?.setSelectionRange(nextCaret.current, nextCaret.current);
-      nextCaret.current = null;
+    if (nextSelection.current) {
+      inputRef.current?.setSelectionRange(nextSelection.current.start, nextSelection.current.end);
+      nextSelection.current = null;
     }
-  }, [field.value, open, inputRef]);
+  }, [draft, open, inputRef]);
+  useLayoutEffect(() => {
+    const el = inputRef.current!;
+    const capture = () => { selectionBeforeInput.current = selectionOf(el); };
+    el.addEventListener("beforeinput", capture);
+    return () => el.removeEventListener("beforeinput", capture);
+  }, [inputRef]);
 
   const query = range ? field.value.slice(range.start + 1, range.end).toLowerCase() : "";
   const options: (ChatReference & { name: string })[] = open ? [
@@ -65,12 +81,17 @@ export function CanvasMentionInput({ references, mentions, inputRef, field, onEd
     if (open) list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [open, index, query]);
 
-  const detect = (el: HTMLTextAreaElement) => {
+  const detect = (el: HTMLTextAreaElement, event: InputEvent) => {
     const end = el.selectionStart;
-    const match = el.value.slice(0, end).match(/[@＠]([^\s@＠]*)$/u);
+    const match = el.value.slice(0, end).match(/[@＠][^\n\r\t@＠]*$/u);
     const start = match ? end - match[0].length : -1;
-    // A mention may immediately follow Chinese text, but not an email username.
-    if (!match || el.selectionEnd !== end || (range?.start !== start && /[\w.+-]/.test(el.value[start - 1] || ""))) {
+    // Continue an open query across spaces. After dismissal, only a newly
+    // inserted @ can start another query, including when pasting a name.
+    const insertedTrigger = event.inputType.startsWith("insert") && (event.data != null
+      ? start >= end - event.data.length
+      : field.value.slice(0, start + 1) !== el.value.slice(0, start + 1));
+    if (!match || el.selectionEnd !== end ||
+        (range?.start !== start && (!insertedTrigger || /[\w.+-]/.test(el.value[start - 1] || "")))) {
       setRange(null);
       return;
     }
@@ -82,8 +103,11 @@ export function CanvasMentionInput({ references, mentions, inputRef, field, onEd
     const token = "@" + option.label + " ";
     const text = field.value.slice(0, range.start) + token + field.value.slice(range.end);
     const caret = range.start + token.length;
-    nextCaret.current = caret;
-    onEdit(text, caret, { kind: option.kind, id: option.id, label: option.label, start: range.start });
+    nextSelection.current = { start: caret, end: caret };
+    lastTyping.current = null;
+    onDraft(editChatDraft(draft, text, caret, {
+      selection: range, picked: { kind: option.kind, id: option.id, label: option.label, start: range.start },
+    }));
     setRange(null);
     inputRef.current?.focus();
   };
@@ -95,10 +119,33 @@ export function CanvasMentionInput({ references, mentions, inputRef, field, onEd
     const start = el.selectionStart;
     const text = field.value.slice(0, start) + "@" + field.value.slice(el.selectionEnd);
     if (text.length > field.maxLength) return;
-    nextCaret.current = start + 1;
-    onEdit(text, start + 1);
+    nextSelection.current = { start: start + 1, end: start + 1 };
+    lastTyping.current = null;
+    onDraft(editChatDraft(draft, text, start + 1, { selection: selectionOf(el) }));
     setRange({ start, end: start + 1 });
     setActive(0);
+  };
+  const restore = (command: HistoryCommand, selection: DraftRange, nativeText?: string) => {
+    const steps = draft.history?.[command] || [];
+    let index = steps.length - 1;
+    // Native editors can group several inputs into one undo transaction.
+    // Only traverse contiguous native edits, stopping at any explicit pick.
+    if (nativeText !== undefined) {
+      for (let i = index; i >= 0 && nativeSteps.current.has(steps[i]); i--) {
+        if (steps[i].text === nativeText) { index = i; break; }
+      }
+    }
+    const restored = restoreDraftSnapshot(draft, command, selection, index);
+    if (restored) {
+      const inverse = command === "undo" ? "redo" : "undo";
+      const step = restored.draft.history[inverse].at(-1);
+      if (step && nativeText === restored.draft.text) nativeSteps.current.add(step);
+      else nativeSteps.current = new WeakSet();
+      nextSelection.current = restored.selection;
+      onDraft(restored.draft);
+    }
+    lastTyping.current = null;
+    setRange(null);
   };
   return (
     <div className="fm-agent-prompt">
@@ -112,14 +159,43 @@ export function CanvasMentionInput({ references, mentions, inputRef, field, onEd
         <textarea {...field} ref={inputRef}
           aria-autocomplete="list" aria-controls={open ? listId : undefined}
           aria-activedescendant={open && index >= 0 ? listId + "-" + index : undefined}
-          onChange={e => { field.onChange?.(e); detect(e.currentTarget); }}
-          onBlur={() => setRange(null)}
+          onChange={undefined}
+          onInput={e => {
+            const el = e.currentTarget, event = e.nativeEvent as InputEvent;
+            const selection = selectionBeforeInput.current;
+            selectionBeforeInput.current = undefined;
+            if (draft.history && (event.inputType === "historyUndo" || event.inputType === "historyRedo")) {
+              restore(event.inputType === "historyUndo" ? "undo" : "redo", selection || selectionOf(el), el.value);
+              return;
+            }
+            const typing = event.inputType === "insertText" && event.data?.length === 1 && selection?.start === selection?.end;
+            const coalesce = !!(typing && lastTyping.current?.text === draft.text && lastTyping.current.caret === selection?.start);
+            lastTyping.current = typing ? { text: el.value, caret: el.selectionStart } : null;
+            const next = editChatDraft(draft, el.value, el.selectionStart, { selection, coalesce });
+            const step = next.history?.undo.at(-1);
+            if (step) nativeSteps.current.add(step);
+            onDraft(next, event.inputType === "insertFromPaste");
+            detect(el, event);
+          }}
+          onBlur={() => { setRange(null); lastTyping.current = null; }}
           onSelect={e => {
             const el = e.currentTarget;
             if (range && (el.selectionStart !== range.end || el.selectionEnd !== range.end)) setRange(null);
           }}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+            if (draft.history && (e.metaKey || e.ctrlKey) && !e.altKey) {
+              const key = e.key.toLowerCase();
+              if (key === "z" || (e.ctrlKey && key === "y")) {
+                e.stopPropagation();
+                const command = key === "y" || e.shiftKey ? "redo" : "undo";
+                const step = draft.history[command].at(-1);
+                if (step && nativeSteps.current.has(step) && document.queryCommandEnabled(command)) return;
+                e.preventDefault();
+                restore(command, selectionOf(e.currentTarget));
+                return;
+              }
+            }
             if (range) {
               if (e.key === "Escape") {
                 e.preventDefault(); e.stopPropagation(); setRange(null); return;
