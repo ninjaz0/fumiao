@@ -184,21 +184,26 @@ async function verifyLargeGroup(page: Page, platform: Platform, session: StudioC
     },
   }, "PUT");
   await page.goto("/canvas/" + project.id);
-  const prechecked = page.waitForResponse(r => r.url().endsWith("/batch-precheck"));
-  await page.getByRole("button", { name: "局部重跑", exact: true }).click();
-  const quote = await (await prechecked).json();
+  const nextQuote = async () => {
+    const res = await page.waitForResponse(r => new URL(r.url()).pathname === path + "/batch-precheck");
+    assert.equal(res.status(), 200, await res.text());
+    return res.json();
+  };
+  const [quote] = await Promise.all([nextQuote(), page.getByRole("button", { name: "局部重跑", exact: true }).click()]);
   assert.equal(quote.executable_keys.length, 483, JSON.stringify(quote.items.slice(0, 3)));
   const confirm = page.getByRole("button", { name: /确认冻结.*483 项/ });
   await expect(confirm).toBeEnabled();
   // Expire the ticket so admission exercises the real request schema without dispatching 483 jobs.
   await platform.db.query("DELETE FROM canvas_precheck_tickets WHERE token=$1", [quote.precheck_token]);
-  const response = page.waitForResponse(r => r.url().endsWith("/batch-runs"));
-  await confirm.click();
-  const rejected = await response;
+  const [rejected, requoted] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/batch-runs")), nextQuote(), confirm.click(),
+  ]);
   assert.equal(rejected.status(), 409, "A valid group selection must reach the ticket check");
   assert.equal((await rejected.json()).code, "batch_precheck_required");
   const original = rejected.request().postDataJSON();
   assert.ok(!Object.hasOwn(original, "executable_keys"));
+  assert.ok(requoted.precheck_token);
+  assert.equal(requoted.executable_keys.length, 483);
   await expect(confirm).toBeEnabled();
 
   // Upgrade a stored body from the version that echoed the entire server-owned key list.
@@ -209,14 +214,16 @@ async function verifyLargeGroup(page: Page, platform: Platform, session: StudioC
   await page.getByRole("button", { name: "局部重跑", exact: true }).click();
   const retry = page.getByRole("button", { name: "重试原提交" });
   await expect(retry).toBeEnabled();
-  const invalid = page.waitForResponse(r => r.url().endsWith("/batch-runs"));
-  await retry.click();
-  const invalidResponse = await invalid;
+  const [invalidResponse, replacementQuote] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/batch-runs")), nextQuote(), retry.click(),
+  ]);
   assert.equal(invalidResponse.status(), 422);
   assert.deepEqual(invalidResponse.request().postDataJSON(), old);
+  assert.ok(replacementQuote.precheck_token);
+  assert.equal(replacementQuote.executable_keys.length, 483);
   await expect(confirm).toBeEnabled();
   assert.equal((await platform.db.query("SELECT uid FROM canvas_batch_runs WHERE uid=$1", [old.uid])).rows.length, 0);
-  await platform.db.query("DELETE FROM canvas_precheck_tickets WHERE token=$1", [quote.precheck_token]);
+  await platform.db.query("DELETE FROM canvas_precheck_tickets WHERE token=$1", [replacementQuote.precheck_token]);
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function(key, value) {
