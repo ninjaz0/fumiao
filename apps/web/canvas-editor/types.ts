@@ -2,6 +2,7 @@ import { canvasEdgeLimit } from "@fumiao/plugin-sdk/canvas-limits";
 import type { Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import type { CanvasExtension, CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import {acceptsCanvasEdge,canvasSourceKind} from "@fumiao/plugin-sdk/canvas-ports";
+import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   mediaDownloadFilename,
   normalizeMediaMime,
@@ -173,7 +174,7 @@ export type Job = {
   audio_settings?: import("@fumiao/web-compat/director.js").DirectorVoiceSettings;
   model_label?: string;
   batch?:{uid:string;index:number;count:number}|null;
-  inputs?: {director_basis?:string;text?:string;instruction?:string;model?:string;voice_id?:string|null;pack_id?:string|null;prompt?:string;refs?:string[];params?:Params;asset_packs?:{id:string;revision:number}[]};
+  inputs?: {director_basis?:string;speaker?:string;text?:string;instruction?:string;model?:string;voice_id?:string|null;pack_id?:string|null;prompt?:string;refs?:string[];params?:Params;asset_packs?:{id:string;revision:number}[]};
   actual?: {width:number;height:number;duration?:number;flow_media_id?:string;flow_source_job?:number};
   id: number;
   canvas_node?: string;
@@ -565,7 +566,10 @@ export function resolveHistoryModalState(input: {
   return { kind: "empty", items: [], error: "" };
 }
 
-export function historyNodeId(job: Pick<Job, "kind" | "canvas_node">, nodes: ReadonlyMap<string, CanvasNode>) {
+export function historyNodeId(
+  job: Pick<Job, "kind" | "canvas_node" | "inputs"> & { prompt?: string },
+  nodes: ReadonlyMap<string, CanvasNode>,
+) {
   const link = job.canvas_node;
   if (!link) return;
   if (nodes.has(link)) return link;
@@ -573,8 +577,15 @@ export function historyNodeId(job: Pick<Job, "kind" | "canvas_node">, nodes: Rea
   const [, shotId] = link.split(":");
   const shot = nodes.get(shotId);
   if (shot?.type !== "video") return;
-  if (link === `voice:${shotId}` || shot.dialogue_lines?.some(line => link === `dialogue:${shotId}:${line.id}`))
-    return shotId;
+  if (link === `voice:${shotId}`) return shotId;
+  // Older script syncs could assign a deleted line's ID to the next speaker or utterance.
+  const speaker = job.inputs?.speaker;
+  const text = job.inputs?.text || job.prompt;
+  if (shot.dialogue_lines?.some(line =>
+    link === `dialogue:${shotId}:${line.id}` &&
+    (typeof speaker !== "string" || speaker.trim() === line.speaker.trim()) &&
+    (!text || pythonStrip(text) === pythonStrip(line.text))
+  )) return shotId;
 }
 
 export function resolveFocusTargets(

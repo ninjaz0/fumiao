@@ -1,6 +1,7 @@
 import { editorSessionId } from "./editor-session";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { canvasConflict, directorScriptConflict } from "@fumiao/web-compat/director.js";
+import type { ScriptDocumentDetail } from "@fumiao/web-compat/script-documents.js";
 import { ApiError } from "../workspace-api";
 import { api } from "./api";
 import { draftEquals } from "./performance";
@@ -18,13 +19,42 @@ function draftForPersistence(draft: Draft): Draft {
   });
   return changed ? { ...draft, document: { ...draft.document, nodes } } : draft;
 }
-export type ScriptSyncSource = { id: string; revision: number; name: string };
+export type ScriptSyncSource = {
+  id: string;
+  revision: number;
+  name: string;
+  markdown?: string;
+  onSaved: (detail: ScriptDocumentDetail) => void;
+};
 type ScriptSaveGuard = { script_id: string; script_revision: number; script_name?: string };
 type AssistantUndo = { baseRevision: number; confirmedRevision: number; priorUndo: Draft[]; before?: Draft };
 const guardMatchesDraft = (guard: ScriptSaveGuard | undefined, draft: Draft) => Boolean(guard &&
   (guard.script_name !== undefined ||
     (guard.script_id === draft.document.director?.script_id && guard.script_revision === draft.document.director.script_revision)),
 );
+function saveDocument(projectId: string, draft: Draft, revision: number, source?: ScriptSaveGuard, markdown?: string) {
+  return api<Draft & { revision: number; script?: ScriptDocumentDetail }>(
+    `/api/canvases/${projectId}/document`,
+    {
+      ...draftForPersistence(draft),
+      expected_revision: revision,
+      ...(source && {
+        expected_script_revision: source.script_revision,
+        ...(source.script_name !== undefined && { expected_script_id: source.script_id }),
+      }),
+      ...(markdown !== undefined && { script_body_md: markdown }),
+    },
+    "PUT",
+  );
+}
+function saveConflict(error: unknown, source?: ScriptSaveGuard) {
+  if (!(error instanceof ApiError) || error.status !== 409) return;
+  if (error.message === canvasConflict) return new ApiError("画布已被其他成员修改，请先处理保存冲突。", error.status);
+  if (source && error.message === directorScriptConflict) {
+    const name = source.script_name ? `源剧本「${source.script_name}」` : "源剧本";
+    return new ApiError(name + "已更新，旧画布草稿保存在本机。可先下载本地副本，再重新载入画布。", error.status);
+  }
+}
 export function useDocument(project: Project, userId: number) {
   const [editorId] = useState(editorSessionId);
   const key = `fm-canvas-${userId}-${project.id}-${editorId}`;
@@ -126,17 +156,22 @@ export function useDocument(project: Project, userId: number) {
       remember();
     }, 300);
   }, [remember]);
+  const recordUndo = useCallback((before: Draft, after: Draft) => {
+    // A standalone edit can finish while a text field or drag gesture is still active.
+    if (gesture.current) {
+      if (!draftEquals(gesture.current, before)) undo.current.push(gesture.current);
+      gesture.current = clone({ title: after.title, document: after.document });
+    }
+    undo.current = [...undo.current.slice(-79), clone(before)];
+    redo.current = [];
+    setHistoryTick(n => n + 1);
+  }, []);
   const apply = useCallback(
     (next: Draft, history = true, guard?: ScriptSaveGuard) => {
       const changed = !draftEquals(ref.current, next);
       if (!changed && !guard) return;
       pendingAssistantUndo.current = null;
-      if (changed && history) {
-        undo.current.push(clone(ref.current));
-        undo.current = undo.current.slice(-80);
-        redo.current = [];
-        setHistoryTick((n) => n + 1);
-      }
+      if (changed && history) recordUndo(ref.current, next);
       if (guard) scriptGuard.current = guard;
       ref.current = next;
       serial.current++;
@@ -145,7 +180,7 @@ export function useDocument(project: Project, userId: number) {
       if (history) remember();
       else scheduleRemember();
     },
-    [remember, scheduleRemember],
+    [recordUndo, remember, scheduleRemember],
   );
   const change = useCallback(
     (fn: (v: Draft) => Draft, history = true) =>
@@ -185,24 +220,13 @@ export function useDocument(project: Project, userId: number) {
       return flush();
     }
     if (serial.current === ack.current) return revision.current;
-    const snapshot = clone(draftForPersistence(ref.current)),
+    const snapshot = clone(ref.current),
       seq = serial.current,
       guard = scriptGuard.current;
     const source = guardMatchesDraft(guard, snapshot) ? guard : undefined;
     setStatus("saving");
     setError("");
-    const work = api<Draft & { revision: number }>(
-      `/api/canvases/${project.id}/document`,
-      {
-        ...snapshot,
-        expected_revision: revision.current,
-        ...(source && {
-          expected_script_revision: source.script_revision,
-          ...(source.script_name !== undefined && { expected_script_id: source.script_id }),
-        }),
-      },
-      "PUT",
-    )
+    const work = saveDocument(project.id, snapshot, revision.current, source)
       .then((result) => {
         revision.current = result.revision;
         ack.current = seq;
@@ -224,18 +248,8 @@ export function useDocument(project: Project, userId: number) {
         return revision.current;
       })
       .catch((e) => {
-        let saveError = e;
-        let conflict = false;
-        if (e instanceof ApiError && e.status === 409) {
-          if (e.message === canvasConflict) {
-            conflict = true;
-            saveError = new ApiError("画布已被其他成员修改，请先处理保存冲突。", e.status);
-          } else if (source && e.message === directorScriptConflict) {
-            conflict = true;
-            const script = source.script_name ? `源剧本「${source.script_name}」` : "源剧本";
-            saveError = new ApiError(script + "已更新，旧画布草稿保存在本机。可先下载本地副本，再重新载入画布。", e.status);
-          }
-        }
+        const conflict = saveConflict(e, source);
+        const saveError = conflict ?? e;
         if (alive.current) {
           if (conflict) {
             blocked.current = true;
@@ -253,23 +267,6 @@ export function useDocument(project: Project, userId: number) {
     if (serial.current !== ack.current) return flush();
     return revision.current;
   }, [project.id, remember]);
-  const syncScript = useCallback(async (update: (document: Doc) => Doc, saveSource: () => Promise<ScriptSyncSource>) => {
-    if (blocked.current) throw new Error("请先处理保存冲突");
-    if (scriptGuard.current) await flush();
-    // Validate the candidate before writing generated shot IDs to the source script.
-    const base = ref.current.document;
-    const candidate = update(base);
-    const source = await saveSource();
-    if (blocked.current) throw new Error("请先处理保存冲突");
-    const current = ref.current;
-    const document = current.document === base ? candidate : update(current.document);
-    apply({ ...current, document }, true, {
-      script_id: source.id,
-      script_revision: source.revision,
-      script_name: source.name,
-    });
-    return flush();
-  }, [apply, flush]);
   useEffect(() => {
     if (status !== "dirty") return;
     const timer = setTimeout(() => {
@@ -359,13 +356,27 @@ export function useDocument(project: Project, userId: number) {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [remember]);
+  const keepLocalConflict = (message: string) => {
+    if (serial.current === ack.current) serial.current++;
+    blocked.current = true;
+    setStatus("conflict");
+    setError(message);
+    remember();
+  };
+  const acknowledgeRemote = (result: Draft & {revision: number}) => {
+    revision.current = result.revision;
+    ref.current = { title: result.title, document: result.document };
+    setValue(ref.current);
+    serial.current++;
+    ack.current = serial.current;
+    setStatus("saved");
+    remember();
+  };
   const acceptRemote = (result: Project, expectedDraft: string, operation = "采用回答", assistant?: AssistantUndo) => {
     if (result.revision <= revision.current) return;
     if (JSON.stringify(ref.current) !== expectedDraft) {
-      if (serial.current === ack.current) serial.current++;
-      blocked.current = true; setStatus("conflict");
-      setError(operation + "期间画布发生了修改，请先处理保存冲突。");
-      remember(); throw new Error("画布有新的本地修改，请先处理保存冲突");
+      keepLocalConflict(operation + "期间画布发生了修改，请先处理保存冲突。");
+      throw new Error("画布有新的本地修改，请先处理保存冲突");
     }
     if (assistant) {
       assistant.before ??= clone(ref.current);
@@ -375,8 +386,68 @@ export function useDocument(project: Project, userId: number) {
       undo.current.push(clone(ref.current));
     }
     redo.current = []; setHistoryTick(n => n + 1);
-    revision.current = result.revision; ref.current = {title: result.title, document: result.document};
-    setValue(ref.current); serial.current++; ack.current = serial.current; setStatus("saved"); remember();
+    acknowledgeRemote(result);
+  };
+  const syncScript = async (update: (document: Doc) => Doc, getSource: () => ScriptSyncSource) => {
+    if (scriptGuard.current) await flush();
+    while (busy.current) await busy.current;
+    if (blocked.current) throw new Error("请先处理保存冲突");
+
+    const attempt = async (retry: boolean): Promise<number> => {
+      const before = ref.current, seq = serial.current, version = revision.current;
+      const baseline = JSON.stringify(before);
+      const next = { ...before, document: update(before.document) };
+      const source = getSource();
+      const guard = { script_id: source.id, script_revision: source.revision, script_name: source.name };
+      const canRebase = () => alive.current && !blocked.current && !gesture.current && !localInteractions.current &&
+        serial.current === seq && ack.current === seq && revision.current === version;
+      setStatus("saving");
+      setError("");
+      let result;
+      try {
+        result = await saveDocument(project.id, next, version, guard, source.markdown);
+      } catch (error) {
+        const conflict = saveConflict(error, guard);
+        if (!conflict) throw error;
+        if (error instanceof ApiError && error.message === canvasConflict && canRebase()) {
+          // Only the generated candidate was pending. Recompute it against the collaborator's committed graph.
+          const latest = await api<Project>(`/api/canvases/${project.id}`);
+          if (canRebase()) {
+            applyRemoteRefresh(latest);
+            if (retry) return attempt(false);
+            throw new Error("画布已再次更新，请重新检查同步预览");
+          }
+        }
+        // Keep the reviewed graph on a source conflict, or the artist's newer draft if they edited meanwhile.
+        if (ref.current === before && seq === ack.current && !gesture.current && !localInteractions.current)
+          apply(next, true, guard);
+        keepLocalConflict(conflict.message);
+        throw conflict;
+      }
+      if (result.script) source.onSaved(result.script);
+      if (result.revision > revision.current) {
+        if (JSON.stringify(ref.current) !== baseline) {
+          const message = "剧本和画布已同步，提交期间的本地画布修改已保留，请先处理保存冲突。";
+          keepLocalConflict(message);
+          throw new Error(message);
+        }
+        pendingAssistantUndo.current = null;
+        if (!draftEquals(before, result)) recordUndo(before, result);
+        acknowledgeRemote(result);
+      }
+      return result.revision;
+    };
+
+    const work = attempt(true);
+    busy.current = work;
+    try {
+      return await work;
+    } catch (error) {
+      if (!blocked.current) setStatus(hasUnsavedChanges() ? "dirty" : "saved");
+      throw error;
+    } finally {
+      busy.current = null;
+    }
   };
   const reload = () => {
     ack.current = serial.current;

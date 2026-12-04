@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { chromium, expect, type Route } from "@playwright/test";
+import { chromium, expect, type Locator, type Route } from "@playwright/test";
 import { build } from "esbuild";
 
 const first = "1".repeat(32);
 const other = "2".repeat(32);
-const created = "3".repeat(32);
 const label = "@视频 2 ";
 const bundle = await build({
   stdin: {
@@ -17,13 +16,18 @@ const bundle = await build({
       const nodes = ["A","B"].map(id => ({id, title:"视频 2"}));
       function Canvas() {
         const [items, setItems] = useState(nodes);
-        const [instance, setInstance] = useState(0);
+        const [instance, setInstance] = useState<number|null>(0);
+        const [director, setDirector] = useState(false);
+        const [stageHost, setStageHost] = useState(null);
         return <><button onClick={()=>setItems(nodes.slice(1))}>删除节点 A</button>
-          <button onClick={()=>setInstance(n=>n+1)}>重开助手</button>
-          <FloatingCanvasAgent key={instance} visible isAdmin workspace={1} userId={1} projectId="canvas"
+          <button onClick={()=>setInstance(null)}>离开画布</button>
+          <button onClick={()=>setInstance(n=>(n??0)+1)}>重开助手</button>
+          <button onClick={()=>setDirector(true)}>进入导演台</button>
+          {director && <div ref={setStageHost}/>}
+          {instance!==null && <FloatingCanvasAgent key={instance} portalHost={stageHost} visible isAdmin workspace={1} userId={1} projectId="canvas"
             allowedModels={["fixed"]} canvasNodes={items} selectedNodes={[]} activeScript={null}
             runs={new Map()} getCanvasRevision={async()=>7} onCanvasRevision={async()=>{}}
-            onCanvasSend={()=>{}} onClose={()=>{}} onRecharge={()=>{}} onApplyChatToCanvas={async()=>{}} /></>;
+            onCanvasSend={()=>{}} onClose={()=>{}} onRecharge={()=>{}} onApplyChatToCanvas={async()=>{}} />}</>;
       }
       createRoot(document.getElementById("root")).render(<Canvas/>);
     `,
@@ -34,7 +38,7 @@ const bundle = await build({
 
 type Posted = { uid: string; text: string; model: string; context: { node_ids?: string[] } };
 
-async function composer(t: test.TestContext, onPost?: (route: Route, count: number) => Promise<"lost" | void>) {
+async function composer(t: test.TestContext, onPost?: (route: Route, count: number) => Promise<"lost" | void>, onCreate?: (id: string) => Promise<void>) {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -57,7 +61,9 @@ async function composer(t: test.TestContext, onPost?: (route: Route, count: numb
     if (path === "/api/workspace/scripts") return route.fulfill({ json: { items: [] } });
     if (path === "/api/chats") {
       if (route.request().method() === "GET") return route.fulfill({ json: { conversations: ids.map(conversation) } });
+      const created = crypto.randomUUID().replaceAll("-", "");
       ids.unshift(created);
+      await onCreate?.(created);
       return route.fulfill({ json: { conversation: conversation(created), messages: [] } });
     }
     if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: ": live\n\n" });
@@ -249,6 +255,100 @@ test("新会话创建期间编辑同名引用，回执后重开能发送新草�
   assert.deepEqual(posted[1].context.node_ids, ["B"]);
 });
 
+for (const order of [[0, 1], [1, 0]]) {
+  test(`画布和导演台分别创建对话，${order[0] ? "导演台" : "画布"}先收到创建回执时仍能恢复各自的引用草稿`, async t => {
+    const creations: { id: string; release: () => void }[] = [];
+    const destinations: string[] = [];
+    const { page, input, send, pick, posted } = await composer(t, async route => {
+      destinations.push(new URL(route.request().url()).pathname.split("/")[3]);
+    }, id => new Promise<void>(release => { creations.push({ id, release }); }));
+    t.after(() => creations.forEach(c => c.release()));
+    const newChat = page.getByTitle("新对话", { exact: true });
+    const history = page.getByRole("button", { name: "对话历史", exact: true });
+    const edits = ["画布草稿", "导演台草稿"];
+    for (const i of [0, 1]) {
+      if (i === 1) {
+        await page.getByRole("button", { name: "进入导演台" }).click();
+        await expect(page.locator(".fm-floating-agent[data-stage]")).toBeVisible();
+      }
+      await newChat.click();
+      await input.fill("");
+      await pick(i);
+      await send.click();
+      await expect.poll(() => creations.length).toBe(i + 1);
+      await input.press("End");
+      await page.keyboard.insertText(edits[i]);
+    }
+    for (const i of order) {
+      const receipt = page.waitForResponse("**/api/chats/" + creations[i].id + "/messages");
+      creations[i].release();
+      await receipt;
+    }
+    const ids = creations.map(c => c.id);
+    assert.deepEqual(destinations, order.map(i => ids[i]));
+    assert.deepEqual(posted.map(p => [p.text, p.context.node_ids]), order.map(i => [label, [i ? "B" : "A"]]));
+    assert.notEqual(posted[0].uid, posted[1].uid);
+
+    await page.reload();
+    const row = (i: number) => page.locator(`[data-conversation="${ids[i]}"] .fm-chat-conversation-open`);
+    await history.click();
+    await expect(row(1)).toHaveAttribute("aria-current", "page");
+    for (const i of [1, 0]) {
+      if (i === 0) await history.click();
+      await row(i).click();
+      await expect(input).toHaveValue(label + edits[i]);
+      await input.press("ControlOrMeta+z");
+      await expect(input).toHaveValue(label);
+      await send.click();
+      await expect(input).toHaveValue("");
+      assert.equal(destinations.at(-1), ids[i]);
+      assert.deepEqual(posted.at(-1)?.context.node_ids, [i ? "B" : "A"]);
+    }
+    assert.equal(posted.length, 4);
+    assert.equal(new Set(posted.map(p => p.uid)).size, 4);
+  });
+}
+
+for (const editFromHistory of [false, true]) {
+  test(`创建回执返回前${editFromHistory ? "从历史打开新对话并改稿" : "离开画布"}，重开仍能确认原请求并找回后续草稿`, async t => {
+    let release!: () => void;
+    const creation = new Promise<void>(resolve => { release = resolve; });
+    t.after(() => release());
+    const { page, input, send, pick, switchTo, posted } = await composer(t, async (route, n) => {
+      if (n === 1) {
+        await route.abort("failed");
+        return "lost";
+      }
+    }, () => creation);
+    await page.getByTitle("新对话", { exact: true }).click();
+    await pick(0);
+    const started = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/chats");
+    await send.click();
+    await started;
+    await input.fill("");
+    await pick(1);
+    await page.getByRole("button", { name: "离开画布" }).click();
+    await expect(input).toHaveCount(0);
+    if (editFromHistory) {
+      await page.getByRole("button", { name: "重开助手" }).click();
+      await switchTo("新建的对话");
+      await pick(0);
+    }
+    const lost = page.waitForEvent("requestfailed", r => r.url().endsWith("/messages"));
+    release();
+    await lost;
+    await page.reload();
+    await page.getByRole("button", { name: "确认上次发送" }).click();
+    await expect(send).toBeEnabled();
+    assert.deepEqual(posted[1], posted[0]);
+    assert.deepEqual(posted[0].context.node_ids, ["A"]);
+    await expect(input).toHaveValue(label);
+    await send.click();
+    await expect(input).toHaveValue("");
+    assert.deepEqual(posted[2].context.node_ids, [editFromHistory ? "A" : "B"]);
+  });
+}
+
 test("重开助手并确认 A 后，迟到的原回执仍保留 B 的待确认请求", async t => {
   let release!: () => void;
   const original = new Promise<void>(resolve => { release = resolve; });
@@ -328,4 +428,194 @@ test("所选节点被移除时提示名称，发送时仅携带仍存在的同�
   await expect.poll(() => posted.length).toBe(1);
   assert.deepEqual(posted[0].context.node_ids, ["B"]);
   assert.equal(posted[0].text, label + label);
+});
+
+async function splitNativeTyping(input: Locator) {
+  // Chromium closes the undo unit even when selectionchange only reports the final caret.
+  await input.evaluate((el: HTMLTextAreaElement) => {
+    const end = el.selectionStart;
+    el.setSelectionRange(end - 1, end);
+    el.setSelectionRange(end, end);
+  });
+}
+
+for (const reload of [false, true]) {
+  test(`光标移回原位后，${reload ? "刷新后键盘" : "编辑菜单"}撤销只删除最后输入的字母`, async t => {
+    const { page, input, send, pick, posted } = await composer(t);
+    await pick(1);
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 2));
+    await input.press("x");
+    await input.press("ArrowLeft");
+    await input.press("ArrowRight");
+    await input.press("y");
+    await expect(input).toHaveValue("@视xy频 2 ");
+    if (reload) {
+      await page.reload();
+      await input.press("ControlOrMeta+z");
+    } else {
+      assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    }
+    await expect(input).toHaveValue("@视x频 2 ");
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.equal(posted[0].text, "@视x频 2 ");
+    assert.deepEqual(posted[0].context.node_ids || [], []);
+  });
+}
+
+for (const reload of [false, true]) {
+  test(`${reload ? "刷新后" : "在原编辑框中"}撤销引用后仍可用键盘撤销之前的输入，再重做同名节点 B`, async t => {
+    const { page, input, send, posted } = await composer(t);
+    await input.pressSequentially("hello @");
+    await page.getByRole("option", { name: /视频 2/ }).nth(1).click();
+    if (reload) await page.reload();
+    await input.press("ControlOrMeta+z");
+    await expect(input).toHaveValue("hello @");
+    if (!reload) assert.ok(await input.evaluate(() => document.queryCommandEnabled("undo")));
+    let prefix = "hello @";
+    let undos = 0;
+    while (prefix) {
+      await input.press("ControlOrMeta+z");
+      const restored = await input.inputValue();
+      assert.ok(restored.length < prefix.length && prefix.startsWith(restored), "键盘撤销应继续移除之前的输入");
+      prefix = restored;
+      undos++;
+    }
+    for (let i = 0; i < undos; i++) await input.press("ControlOrMeta+Shift+z");
+    await expect(input).toHaveValue("hello @");
+    await input.press("ControlOrMeta+Shift+z");
+    await expect(input).toHaveValue("hello " + label);
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.deepEqual(posted[0].context.node_ids, ["B"]);
+  });
+}
+
+test("从空草稿点击 @ 和同名节点 B 后，原生编辑菜单可以撤销与重做两次", async t => {
+  const { input, send, pick, posted } = await composer(t);
+  await pick(1);
+  for (const [command, value] of [["undo", "@"], ["undo", ""], ["redo", "@"], ["redo", label]]) {
+    assert.ok(await input.evaluate((_, cmd) => document.queryCommandEnabled(cmd), command), command);
+    assert.ok(await input.evaluate((_, cmd) => document.execCommand(cmd), command));
+    await expect(input).toHaveValue(value);
+  }
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.equal(posted[0].text, label);
+  assert.deepEqual(posted[0].context.node_ids, ["B"]);
+});
+
+test("替换同名引用后继续输入，编辑菜单可逐步撤销回原节点", async t => {
+  const { input, send, pick, posted } = await composer(t);
+  await pick(0);
+  await input.press("ControlOrMeta+a");
+  await pick(1);
+  await input.press("x");
+  for (const value of [label, "@", label]) {
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    await expect(input).toHaveValue(value);
+  }
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.deepEqual(posted[0].context.node_ids, ["A"]);
+});
+
+for (const committed of ["试", "视"]) {
+  test(`输入法多次更新为「${committed}」，一次撤销恢复被修改的同名引用`, async t => {
+    const { page, input, send, pick, posted } = await composer(t);
+    await pick(1);
+    await pick(0);
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 2));
+    const ime = await page.context().newCDPSession(page);
+    await ime.send("Input.imeSetComposition", { text: "shi", selectionStart: 3, selectionEnd: 3 });
+    await ime.send("Input.imeSetComposition", { text: committed, selectionStart: 1, selectionEnd: 1 });
+    await ime.send("Input.insertText", { text: committed });
+    await expect(input).toHaveValue("@" + committed + "频 2 " + label);
+    if (committed === "试") await page.reload();
+    await input.press("ControlOrMeta+z");
+    await expect(input).toHaveValue(label + label);
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.deepEqual(posted[0].context.node_ids, ["B", "A"]);
+  });
+}
+
+test("超长粘贴替换一个同名引用，菜单撤销后刷新重做只发送保留的引用", async t => {
+  const { page, input, send, pick, posted } = await composer(t);
+  await pick(1);
+  await pick(0);
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 6));
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("x".repeat(12_000)));
+  await input.press("ControlOrMeta+v");
+  const clipped = "x".repeat(11_994) + label;
+  await expect(input).toHaveValue(clipped);
+  await expect(page.getByRole("alert")).toContainText("粘贴内容末尾 6 字未保留");
+  assert.ok(await input.evaluate(() => document.execCommand("undo")));
+  await expect(input).toHaveValue(label + label);
+  await page.reload();
+  await input.press("ControlOrMeta+Shift+z");
+  await expect(input).toHaveValue(clipped);
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.equal(posted[0].text, clipped);
+  assert.deepEqual(posted[0].context.node_ids, ["A"]);
+});
+
+test("浏览器在两次输入之间独立结束输入组时，撤销保留中间文本再恢复原节点", async t => {
+  const { input, send, pick, posted } = await composer(t);
+  await pick(1);
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 2));
+  await input.press("x");
+  await splitNativeTyping(input);
+  await input.press("y");
+  for (const value of ["@视x频 2 ", label]) {
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    await expect(input).toHaveValue(value);
+  }
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.deepEqual(posted[0].context.node_ids, ["B"]);
+});
+
+for (const retyped of [false, true]) {
+  test(`原生撤销到同名的中间文本时，${retyped ? "手动重输的标签保持普通文本" : "保留未修改的引用"}`, async t => {
+    const { page, input, send, pick, posted } = await composer(t);
+    await pick(1);
+    if (retyped) {
+      await input.press("ControlOrMeta+a");
+      await page.keyboard.insertText("@视频 ");
+      await input.press("2");
+      await input.press("Space");
+    } else {
+      await input.press("a");
+    }
+    await splitNativeTyping(input);
+    await input.press("x");
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    await expect(input).toHaveValue(retyped ? label : label + "a");
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.deepEqual(posted[0].context.node_ids || [], retyped ? [] : ["B"]);
+  });
+}
+
+test("长草稿的中间快照已淘汰时，浏览器撤销保留原文且不会重绑更早的同名节点", async t => {
+  const { page, input, send, pick, posted } = await composer(t);
+  const prefix = "p".repeat(11_900) + " ";
+  await input.fill(prefix);
+  await pick(1);
+  await input.evaluate((el: HTMLTextAreaElement, start) => el.setSelectionRange(start, el.value.length), prefix.length);
+  await page.keyboard.insertText("@视频 ");
+  await input.press("2");
+  await input.press("Space");
+  await splitNativeTyping(input);
+  await input.pressSequentially("xxxxxxxx");
+  for (let i = 0; i < 8 && await input.inputValue() !== prefix + label; i++) {
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+  }
+  await expect(input).toHaveValue(prefix + label);
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.deepEqual(posted[0].context.node_ids || [], []);
 });
