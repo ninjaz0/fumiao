@@ -4740,19 +4740,17 @@ export function CanvasWorkspace({
     doc.leave(url);
   };
 
-  const guardedTransition = async (target: LeaveTarget, report?: UploadReport) => {
+  const guardedTransition = async (target: LeaveTarget, report?: UploadReport, { save = true } = {}) => {
     if (leaveInFlight.current) return;
     leaveInFlight.current = true;
     setRetryingLeave(true);
     setMenu(null);
     try {
       report = await pendingImport.current || report;
-      if (target.kind === "reload") {
-        await (scriptWorkspaceRef.current?.flushAll() ?? Promise.resolve());
-      } else {
+      if (save) {
         await Promise.all([
-          doc.flush(),
-          scriptWorkspaceRef.current?.flushAll() ?? Promise.resolve(),
+          target.kind === "reload" ? undefined : doc.flush(),
+          scriptWorkspaceRef.current?.flushAll(),
         ]);
       }
     } catch (e) {
@@ -4770,6 +4768,7 @@ export function CanvasWorkspace({
       setRetryingLeave(false);
       return;
     }
+    setLeaveFailure(null);
     try {
       await executeLeaveTarget(target, report);
     } catch (e) {
@@ -7550,9 +7549,7 @@ export function CanvasWorkspace({
                   setLeaveFailure({ ...leaveFailure, retained: false });
                   return;
                 }
-                void executeLeaveTarget(leaveFailure.target, leaveFailure.report).catch((e) =>
-                  notify((e as Error).message),
-                );
+                void guardedTransition(leaveFailure.target, leaveFailure.report, { save: false });
               }}
             >
               仍要离开
