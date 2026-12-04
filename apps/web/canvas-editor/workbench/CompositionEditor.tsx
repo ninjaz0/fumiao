@@ -366,6 +366,8 @@ export default function CompositionEditor({
       if (!controller.signal.aborted) {
         setError((e as Error).message);
         controller.abort();
+      } else if (recorder.current === controller) {
+        setError("已停止导出，画布没有变化");
       }
     } finally {
       for (const { element: src } of sources.current.values())
@@ -418,11 +420,20 @@ export default function CompositionEditor({
             disabled={busy || (!items.some((i) => !i.hidden) && !data.subtitles?.length)}
             onClick={() => void publish()}
           >
-            {busy ? "正在导出…" : "发送到画布"}
+            {busy
+              ? layers || !duration
+                ? "正在导出…"
+                : `正在导出 ${Math.min(100, Math.round((time / duration) * 100))}%`
+              : "发送到画布"}
           </button>
-          <button disabled={busy} onClick={close} aria-label="返回画布">
-            <X />
-          </button>
+          {busy && !layers ? (
+            // A long timeline can be stopped instead of waited out.
+            <button onClick={() => recorder.current?.abort()}>停止导出</button>
+          ) : (
+            <button disabled={busy} onClick={close} aria-label="返回画布">
+              <X />
+            </button>
+          )}
         </div>
       </header>
       <div className="wb-stage-layout">

@@ -36,6 +36,7 @@ export async function canvasRequest<T>(
     throw new ApiError(
       typeof value.detail === "string" ? value.detail : "请求未完成，请重试",
       response.status,
+      typeof value.code === "string" ? value.code : undefined,
     );
   return value;
 }

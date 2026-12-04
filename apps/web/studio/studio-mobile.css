@@ -48,7 +48,7 @@
     transform: none;
     visibility: visible;
     transition:
-      transform var(--motion-enter) var(--motion-ease),
+      transform var(--motion-sheet) var(--motion-ease-sheet),
       visibility 0s;
   }
   #app .shell.collapsed .side {
@@ -56,8 +56,8 @@
     transform: translateX(-100%);
     visibility: hidden;
     transition:
-      transform var(--motion-exit) var(--motion-ease),
-      visibility 0s var(--motion-exit);
+      transform var(--motion-sheet-exit) var(--motion-ease-sheet),
+      visibility 0s var(--motion-sheet-exit);
   }
   /* Keep the drawer looking open while it slides away; the rail's collapsed
      styles would otherwise hide its labels first. */
@@ -67,6 +67,7 @@
   #app .shell.collapsed .side :is(.nav-label, .brand > span) {
     opacity: 1;
   }
+  /* The dimmed page sits under the drawer (z-index 19 < 20) and only fades. */
   #app .shell > .rail-backdrop {
     position: fixed;
     inset: 0;
@@ -75,19 +76,16 @@
     opacity: 0;
     pointer-events: none;
     transition:
-      left var(--motion-exit) var(--motion-ease),
-      opacity var(--motion-exit) var(--motion-ease),
-      display var(--motion-exit) allow-discrete;
+      opacity var(--motion-sheet-exit) var(--motion-ease-sheet),
+      display var(--motion-sheet-exit) allow-discrete;
   }
   #app .shell:not(.collapsed) > .rail-backdrop {
-    left: var(--mobile-drawer-width);
     opacity: 1;
     pointer-events: auto;
-    transition-duration: var(--motion-enter);
+    transition-duration: var(--motion-sheet);
   }
   @starting-style {
     #app .shell:not(.collapsed) > .rail-backdrop {
-      left: 0;
       opacity: 0;
     }
   }
@@ -170,6 +168,10 @@
   }
   .mobile-workspace-switch .chevron {
     color: var(--secondary);
+  }
+  /* The arrow follows the menu it opens (app/motion.css turns it). */
+  .mobile-workspace-switch[aria-expanded="true"] .chevron {
+    rotate: 180deg;
   }
 
   /* Bottom tab bar. */
@@ -433,12 +435,14 @@
     display: none;
   }
 
-  /* Expanded: the full composer in a bottom sheet over a dimmed page. */
+  /* Expanded: the full composer in a bottom sheet over a dimmed page. The sheet
+     grows up out of the bar it replaces. */
   .composer-dock-backdrop {
     position: fixed;
     inset: 0;
     z-index: 30;
     background: rgb(0 0 0 / 32%);
+    animation: fm-fade var(--motion-sheet) var(--motion-ease-sheet);
   }
   .composer-dock[data-narrow][data-expanded="true"] .composer-dock-sheet {
     position: fixed;
@@ -451,6 +455,8 @@
     border-radius: var(--mobile-panel-radius) var(--mobile-panel-radius) 0 0;
     background: var(--composer);
     box-shadow: 0 -8px 30px rgb(0 0 0 / 12%);
+    --motion-from-y: 24px;
+    animation: fm-reveal var(--motion-sheet) var(--motion-ease-sheet);
   }
   .composer-dock[data-narrow][data-expanded="true"] .composer {
     padding: 0 var(--mobile-gutter) var(--mobile-gutter);
@@ -490,7 +496,11 @@
      selectors, including .popover.duration:has(#voice-description)). */
   html #popover.popover[data-sheet] {
     --motion-popover-x: 0px;
-    --motion-popover-y: 8px;
+    --motion-popover-y: 24px;
+    --motion-popover-origin: bottom center;
+    scale: 1;
+    transition-duration: var(--motion-sheet-exit);
+    transition-timing-function: var(--motion-ease-sheet);
     top: auto;
     left: 0;
     right: 0;
@@ -507,6 +517,18 @@
     border-radius: var(--mobile-panel-radius) var(--mobile-panel-radius) 0 0;
     background: var(--pop);
     box-shadow: 0 -8px 30px rgb(0 0 0 / 16%);
+  }
+  html #popover.popover[data-sheet].open {
+    transition-duration: var(--motion-sheet);
+  }
+  /* A sheet's first frame starts low and full size, never from the desktop
+     popover's 0.98 scale and -4px lift. data-sheet can land after .open, so
+     the starting style keys on the phone width alone. */
+  @starting-style {
+    html #popover.popover.open {
+      scale: 1;
+      translate: 0 24px;
+    }
   }
   #popover.popover[data-sheet] .flow-model-options {
     min-width: 0;

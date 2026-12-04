@@ -52,9 +52,9 @@ const periodNames: Record<string, string> = {
 };
 
 const modeNames: Record<string, string> = {
-  observe: "仅记录观察",
-  warn: "超阈告警放行",
-  cap: "超上限硬拦截",
+  observe: "仅记录",
+  warn: "超过告警阈值时提醒",
+  cap: "超过上限时拦截",
 };
 
 export function BudgetPolicyUsage({ policy: p }: { policy: BudgetPolicy }) {
@@ -167,6 +167,25 @@ export function SettingsBudgets({
   const canManage = data ? Boolean(data.can_manage) : false;
   const projects = data?.projects ?? [];
 
+  // Choosing a scope and period that already has a policy loads its values, so
+  // saving edits that policy instead of silently overwriting it with defaults.
+  const existing = data?.policies.find(
+    (policy) =>
+      policy.scope_type === scopeType &&
+      policy.period === period &&
+      (scopeType === "workspace" ||
+        policy.project_public_id === scopeProjectId),
+  );
+  const existingId = existing?.id;
+  useEffect(() => {
+    if (!existing) return;
+    setWarnLimit(existing.exact?.warn_limit ?? String(existing.warn_limit));
+    setCapLimit(existing.exact?.cap_limit ?? String(existing.cap_limit));
+    setMode(existing.mode);
+    setEnabled(existing.enabled);
+    // Only when the selection lands on a different saved policy.
+  }, [existingId]);
+
   async function savePolicy(e: FormEvent) {
     e.preventDefault();
     if (scopeType === "project" && !scopeProjectId) {
@@ -277,7 +296,7 @@ export function SettingsBudgets({
                 type="number"
                 min={0}
                 max={100_000_000}
-                step="0.000000000001"
+                step="any"
                 value={warnLimit}
                 onChange={(e) => setWarnLimit(e.target.value)}
               />
@@ -288,7 +307,7 @@ export function SettingsBudgets({
                 type="number"
                 min={0}
                 max={100_000_000}
-                step="0.000000000001"
+                step="any"
                 value={capLimit}
                 onChange={(e) => setCapLimit(e.target.value)}
               />
@@ -301,9 +320,9 @@ export function SettingsBudgets({
                   setMode(e.target.value as "observe" | "warn" | "cap")
                 }
               >
-                <option value="observe">仅观察</option>
-                <option value="warn">达阈告警</option>
-                <option value="cap">超限拦截</option>
+                <option value="observe">{modeNames.observe}</option>
+                <option value="warn">{modeNames.warn}</option>
+                <option value="cap">{modeNames.cap}</option>
               </select>
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -318,8 +337,9 @@ export function SettingsBudgets({
               type="submit"
               className="primary"
               disabled={saving || (scopeType === "project" && !scopeProjectId)}
+              aria-busy={saving}
             >
-              保存预算策略
+              {saving ? "正在保存…" : existing ? "更新预算策略" : "保存预算策略"}
             </button>
           </form>
         )}

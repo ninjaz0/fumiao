@@ -42,6 +42,11 @@
 .wb-audio-speed-number input::-webkit-inner-spin-button, .wb-audio-speed-number input::-webkit-outer-spin-button { appearance: none; }
 .wb-audio-speed-number span, .wb-audio-speed-duration svg { color: var(--cv-muted,#777); }
 .wb-audio-speed-duration { height: 36px; gap: 8px; font-variant-numeric: tabular-nums; }
-.wb-audio-edit .wb-audio-speed-confirm { justify-self: end; width: 90px; height: 36px; border-radius: 9px; background: var(--cv-text,#171717); color: var(--cv-surface,#fff); font-weight: 600; }
+.wb-audio-speed-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.wb-audio-edit .wb-audio-speed-confirm { width: 90px; height: 36px; border-radius: 9px; background: var(--cv-text,#171717); color: var(--cv-surface,#fff); font-weight: 600; }
+.wb-audio-edit .wb-audio-edit-cancel { height: 36px; padding: 0 12px; border-radius: 9px; background: transparent; color: var(--cv-muted,#666); }
+.wb-audio-edit .wb-audio-edit-cancel:not(:disabled):hover { background: var(--cv-hover,#f2f2f2); color: var(--cv-text,#171717); }
+.wb-trim-controls .wb-audio-edit-cancel { margin-left: auto; }
+.wb-trim-controls .wb-audio-edit-cancel + .wb-trim-confirm { margin-left: 0; }
 .wb-audio-edit .wb-audio-speed-confirm:disabled { background: var(--cv-soft,#f1f1f2); color: var(--cv-muted,#858585); }
 .wb-audio-edit-warning { position: absolute; z-index: 1; inset: calc(100% + 4px) 0 auto; margin: 0; padding: 4px 8px; border-radius: 5px; background: var(--cv-surface,#fff); color: var(--cv-danger,#b6382f); font-size: 12px; }

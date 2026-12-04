@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import {
   Download,
   Favorite,
@@ -35,15 +35,8 @@ import {
 const qualityLabels = { low: "草稿", medium: "标准", high: "高清" };
 
 function DetailImage({ id, alt }: { id: string; alt: string }) {
-  const [loaded, setLoaded] = useState(false);
-  return (
-    <MediaImage
-      className={loaded ? "detail-image fm-state-change" : "detail-image"}
-      id={id}
-      alt={alt}
-      onLoad={() => setLoaded(true)}
-    />
-  );
+  // MediaImage fades the picture in once it arrives; cached pictures show at once.
+  return <MediaImage className="detail-image" id={id} alt={alt} />;
 }
 
 function parameters(state: StudioState, job: Job) {
@@ -77,7 +70,13 @@ function parameters(state: StudioState, job: Job) {
       .filter(Boolean)
       .join(" · ");
   if (job.kind === "image")
-    return `${name} · ${job.quality === 2048 ? "2K" : "1K"} · ${job.image_quality && qualityLabels[job.image_quality]}`;
+    return [
+      name,
+      job.quality === 2048 ? "2K" : "1K",
+      job.image_quality ? qualityLabels[job.image_quality] : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   return [name, job.seconds > 0 && `${job.seconds}s`, job.quality > 0 && `${job.quality}P`]
     .filter(Boolean).join(" · ");
 }
@@ -216,7 +215,8 @@ export function JobDetail({
   composer: React.ReactNode;
   edit: (id: number) => void;
   again: (id: number) => void;
-  more: (button: HTMLButtonElement) => void;
+  /** Absent when there is nothing more to do, so the ⋯ button stays hidden. */
+  more?: (button: HTMLButtonElement) => void;
   menuOpen: boolean;
   menuUsed: boolean;
   notify: (message: string) => void;
@@ -327,15 +327,17 @@ export function JobDetail({
           ) : (
             <span className="muted">{`#${job.id}`}</span>
           )}
-          <button
-            className="icon-button"
-            data-menu="detail-more"
-            aria-label="更多"
-            aria-expanded={menuUsed ? menuOpen : undefined}
-            onClick={(event) => more(event.currentTarget)}
-          >
-            <Icon name="more" />
-          </button>
+          {more && (
+            <button
+              className="icon-button"
+              data-menu="detail-more"
+              aria-label="更多"
+              aria-expanded={menuUsed ? menuOpen : undefined}
+              onClick={(event) => more(event.currentTarget)}
+            >
+              <Icon name="more" />
+            </button>
+          )}
         </div>
         <div className="detail-copy">
           <div className="subheading">

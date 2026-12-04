@@ -148,6 +148,12 @@ export function AssetManager({
     return result;
   }, [items, query, kinds, color, folded]);
   const preview = hover && filtered.find(i=>i.id===hover.id && i.media);
+  // Type and colour filters only narrow the list; clearing them never removes anything.
+  const filtering = kinds.length > 0 || Boolean(color);
+  function clearFilters() {
+    setKinds([]);
+    setColor("");
+  }
   function switchTab(next: typeof tab) {
     dismissPreview();
     setTab(next);
@@ -240,9 +246,10 @@ export function AssetManager({
           <CheckSquare />
         </button>
         <button
-          title="筛选"
-          aria-label="筛选资产"
+          title={filtering ? "筛选（已启用）" : "筛选"}
+          aria-label={filtering ? "筛选资产（已启用）" : "筛选资产"}
           aria-expanded={menu === "filter"}
+          data-filtered={filtering || undefined}
           onClick={() => setMenu(menu === "filter" ? "" : "filter")}
         >
           <Filter />
@@ -287,13 +294,8 @@ export function AssetManager({
               ))}
             </div>
           )}
-          <button
-            onClick={() => {
-              setKinds([]);
-              setColor("");
-            }}
-          >
-            清空全部
+          <button disabled={!filtering} onClick={clearFilters}>
+            清除筛选
           </button>
         </div>
       )}
@@ -463,7 +465,8 @@ export function AssetManager({
       </div>
       {!filtered.length && (
         <p className="wb-manager-empty">
-          {query || color || kinds.length ? "没有匹配的资产" : "暂无素材"}
+          {query || filtering ? "没有匹配的资产" : "暂无素材"}
+          {filtering && <button onClick={clearFilters}>清除筛选</button>}
         </p>
       )}
       {picked.length > 0 && (multi || tab === "all") && (

@@ -34,6 +34,7 @@ import {
   type PluginConfigField as Field,
 } from "./settings-plugins-helpers";
 import "./settings-plugins.css";
+import { useDialogExit } from "../app/dialog-motion";
 
 type Service = {
   values: Record<string, unknown>;
@@ -98,6 +99,12 @@ type Plugin = {
     sha256?: string;
     error?: string;
   } | null;
+};
+type RollbackConfirmation = {
+  id: string;
+  revision: number;
+  target: string;
+  confirmPublisher?: string;
 };
 type Preview = {
   publisher?: Publisher;
@@ -366,14 +373,17 @@ function ServiceForm({
 
 function PluginDrawer({
   plugin,
+  locked,
   close,
   children,
 }: {
   plugin: Plugin;
+  locked: boolean;
   close: () => void;
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const { dismiss, kept } = useDialogExit(dialog, close, { locked, token: "--motion-sheet-exit" });
   const heading = useId();
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -382,18 +392,19 @@ function PluginDrawer({
     return () => {
       if (element.open) element.close();
     };
-  }, []);
+  }, [kept]);
   return (
     <dialog
       ref={dialog}
+      data-motion-exit=""
       className="plugin-drawer"
       aria-labelledby={heading}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        if (!locked) dismiss();
       }}
       onClick={(event) => {
-        if (event.target !== event.currentTarget) return;
+        if (locked || event.target !== event.currentTarget) return;
         const box = event.currentTarget.getBoundingClientRect();
         if (
           event.clientX < box.left ||
@@ -401,7 +412,7 @@ function PluginDrawer({
           event.clientY < box.top ||
           event.clientY > box.bottom
         )
-          close();
+          dismiss();
       }}
     >
       <header className="plugin-drawer-head">
@@ -422,7 +433,8 @@ function PluginDrawer({
           type="button"
           className="plugin-drawer-close"
           aria-label="关闭插件设置"
-          onClick={close}
+          disabled={locked}
+          onClick={dismiss}
         >
           <X size={16} />
         </button>
@@ -455,9 +467,7 @@ export function PluginSettings({
   const [opened, setOpened] = useState(""),
     [editing, setEditing] = useState(""),
     [renamingModel, setRenamingModel] = useState(""),
-    [confirmAction, setConfirmAction] = useState<"" | "rollback" | "remove">(
-      "",
-    );
+    [confirmAction, setConfirmAction] = useState<"" | "remove" | RollbackConfirmation>("");
   const [pending, setPending] = useState<{
     file?: unknown;
     sha256?: string;
@@ -479,7 +489,11 @@ export function PluginSettings({
   }, [error, opened]);
   const call = <T,>(path: string, body?: object, method?: string) =>
     api<T>(String(workspace), "/api/admin/" + path, body, method);
+  // Counts openings: reopening while the drawer fades out mounts a fresh one that the
+  // old exit cannot close.
+  const [drawerSession, setDrawerSession] = useState(0);
   function openDrawer(id: string) {
+    setDrawerSession((n) => n + 1);
     setOpened(id);
     setEditing("");
     setRenamingModel("");
@@ -588,6 +602,17 @@ export function PluginSettings({
   const sameVersion =
     Boolean(pending) && existing?.version === pending?.preview.version;
   const expandedPlugin = plugins?.find((p) => p.id === opened);
+  useEffect(() => {
+    if (typeof confirmAction !== "object" || !expandedPlugin ||
+        expandedPlugin.id !== confirmAction.id || expandedPlugin.revision === confirmAction.revision) return;
+    setConfirmAction("");
+    if (expandedPlugin.version === confirmAction.target) {
+      setError("");
+      setMessage("已回到 " + confirmAction.target);
+    } else {
+      setError("插件状态已变更，请核对版本后重新确认回退。");
+    }
+  }, [confirmAction, expandedPlugin]);
   const showingInlineServiceError = Boolean(
     expandedPlugin && expandedPlugin.mode !== "pull",
   );
@@ -701,6 +726,7 @@ export function PluginSettings({
                       revision: existing?.revision,
                       supplements,
                     });
+                  setDrawerSession((n) => n + 1);
                   setOpened(pending.preview.id);
                   setEditing("");
                   setRenamingModel("");
@@ -813,11 +839,14 @@ export function PluginSettings({
                 (s) =>
                   s.plugin_id === p.id && s.plugin_version === p.adapterVersion,
               );
-            const action = (path: string, body: object, success?: string) =>
-              run(
-                () => call(base + path, { revision: p.revision, ...body }),
-                success,
-              );
+            const rollback = typeof confirmAction === "object" && confirmAction.id === p.id &&
+              confirmAction.revision === p.revision && confirmAction.target === p.previousVersion
+              ? confirmAction : null;
+            const action = (path: string, body: object, success?: string, revision = p.revision) =>
+              run(async () => {
+                await call(base + path, { revision, ...body });
+                setConfirmAction("");
+              }, success);
             const toggle = (
               <label className="plugin-inline">
                 <input
@@ -886,7 +915,10 @@ export function PluginSettings({
                   <button
                     aria-expanded={opened === p.id}
                     onClick={() =>
-                      opened === p.id ? closeDrawer() : openDrawer(p.id)
+                      // A drawer still fading out counts as closed, so this click reopens it.
+                      opened === p.id && document.querySelector("dialog.plugin-drawer[open]")
+                        ? closeDrawer()
+                        : openDrawer(p.id)
                     }
                   >
                     设置
@@ -921,7 +953,7 @@ export function PluginSettings({
                     services !== undefined &&
                     pluginServices.length === 0;
                   return (
-                    <PluginDrawer plugin={p} close={closeDrawer}>
+                    <PluginDrawer key={drawerSession} plugin={p} locked={busy && !!confirmAction} close={closeDrawer}>
                       {error && (
                         <p
                           ref={drawerAlert}
@@ -1906,22 +1938,22 @@ export function PluginSettings({
                                 <code>{p.previousVersion}</code>
                                 ；回退将恢复上一版插件包与对应配置快照，不影响已受理任务。
                               </p>
-                              {confirmAction === "rollback" ? (
+                              {rollback ? (
                                 <div className="plugin-confirm-inline">
                                   {p.rollbackPublisher?.change && <PublisherInfo publisher={p.rollbackPublisher} />}
                                   <span>
-                                    确认回退到 {p.previousVersion}？
+                                    确认回退到 {rollback.target}？
                                   </span>
                                   <div className="plugin-form-actions">
                                     <button
                                       type="button"
                                       className="console-primary plugin-btn-sm"
                                       onClick={() => {
-                                        setConfirmAction("");
                                         void action(
                                           "rollback",
-                                          { confirmPublisher: p.rollbackPublisher?.change ?? undefined },
-                                          "已回到上一版",
+                                          { confirmPublisher: rollback.confirmPublisher },
+                                          "已回到 " + rollback.target,
+                                          rollback.revision,
                                         );
                                       }}
                                     >
@@ -1940,7 +1972,12 @@ export function PluginSettings({
                                 <button
                                   type="button"
                                   className="plugin-btn-sm"
-                                  onClick={() => setConfirmAction("rollback")}
+                                  onClick={() => {
+                                    if (p.previousVersion) setConfirmAction({
+                                      id: p.id, revision: p.revision, target: p.previousVersion,
+                                      confirmPublisher: p.rollbackPublisher?.change ?? undefined,
+                                    });
+                                  }}
                                 >
                                   回到 {p.previousVersion}
                                 </button>
@@ -1967,7 +2004,6 @@ export function PluginSettings({
                                 type="button"
                                 className="plugin-btn-danger-solid plugin-btn-sm"
                                 onClick={() => {
-                                  setConfirmAction("");
                                   void action(
                                     "state",
                                     { action: "remove" },

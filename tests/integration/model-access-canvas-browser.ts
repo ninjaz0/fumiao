@@ -181,3 +181,110 @@ test("画布报价服务短断后可直接重试，保留原镜头和参数到�
   await expect(panel.locator(".canvas-credit")).toContainText("最高 24");
   assert.equal(paid.length, 1);
 });
+
+test("批量确认在签价变更后重新报价，刷新后重试沿用已受理请求的原始票据", async (t) => {
+  const f = await chatsFixture();
+  t.after(f.cleanup);
+  const models = new OriginalModelAccess(f.identity);
+  const conn = await models.create(f.admin, {
+    base_url: "https://1.1.1.1/v1", api_key: "fixture", default_video_protocol: "openrouter-videos",
+  });
+  async function publishPrice(price: string, model?: string) {
+    const id = randomUUID();
+    await models.saveDraft(f.admin, id, {
+      expected_revision: 0, connection_id: conn.id, connection_revision: 1,
+      upstream_id: "clip-" + price, purpose: "video", price, overrides: { durations: [8], sizes: ["1280x720"] },
+    });
+    const published = await models.publish(f.admin, { uid: randomUUID(), items: [{
+      draft_id: id, draft_revision: 1, ...(model
+        ? { action: "activate", catalog_id: model, expected_revision: 1, replace_price: true }
+        : { action: "create" }),
+    }] });
+    return published.items[0].catalog_id;
+  }
+  const model = await publishPrice("3");
+  const canvases = new OriginalCanvases(f.p);
+  const project = await canvases.create(f.member, { title: "批量重新报价" });
+  const saved = await canvases.save(f.member, project.id, {
+    expected_revision: project.revision, title: project.title,
+    document: { nodes: [{ id: "clip", type: "video", x: 0, y: 0, prompt: "街景",
+      params: { model, seconds: 8 }, extra_params: { size: "1280x720" } }], edges: [] },
+  });
+  const bundle = await build({
+    stdin: { loader: "tsx", resolveDir: join(process.cwd(), "apps/web"), contents: `
+      import {createRoot} from "react-dom/client";
+      import {PrecheckCostModal} from "./canvas-editor/PrecheckCostModal";
+      const root = createRoot(document.getElementById("root"));
+      root.render(<PrecheckCostModal userId={${Number(f.member.public_id)}} workspace={${Number(f.memberSpace.public_id)}}
+        projectId={${JSON.stringify(project.id)}} revision={Number(location.search.slice(1))}
+        nodeIds={["clip"]} initialStages={["video"]}
+        onSubmitted={(r,revision)=>window.receipt={r,revision}} onClose={()=>root.unmount()} />);
+    ` },
+    bundle: true, write: false, jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const requests: Record<string, unknown>[] = [];
+  const tickets: { precheck_token: string; items: { price_revision_id: string }[] }[] = [];
+  const actual: number[] = [];
+  let rejectionCode: string | undefined;
+  await page.route("https://batch.test/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/") return route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
+    const body = request.postDataJSON();
+    const reply = await f.request("POST", path, body, 1);
+    if (path.endsWith("/batch-precheck")) tickets.push(reply.body);
+    else {
+      requests.push(body);
+      actual.push(reply.status);
+      if (requests.length === 1) rejectionCode = reply.body.code;
+      // Lose the successful response, then simulate a concurrent claim on recovery.
+      if (requests.length === 2) return route.abort("failed");
+      if (requests.length === 3) return route.fulfill({ status: 409, json: {
+        detail: "该批量提交仍在处理中，请稍候使用同一 UID 重试获取完整回执",
+      } });
+    }
+    return route.fulfill({ status: reply.status, json: reply.body });
+  });
+  async function open(revision: number) {
+    await page.goto("https://batch.test/?" + revision);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  }
+  await open(saved.revision);
+  const first = page.getByRole("button", { name: /确认冻结 24 积分/ });
+  await expect(first).toBeEnabled();
+  await publishPrice("4", model);
+  await first.click();
+  const second = page.getByRole("button", { name: /确认冻结 32 积分/ });
+  await expect(second).toBeEnabled();
+  assert.deepEqual(actual, [409]);
+  assert.equal(rejectionCode, "batch_precheck_required");
+  assert.equal(tickets.length, 2);
+  assert.notEqual(tickets[0].items[0].price_revision_id, tickets[1].items[0].price_revision_id);
+  assert.notEqual(tickets[0].precheck_token, tickets[1].precheck_token);
+  assert.equal(requests[0].precheck_token, tickets[0].precheck_token);
+  assert.equal((await f.db.query("SELECT id FROM jobs")).rows.length, 0);
+  await second.click();
+  const retry = page.getByRole("button", { name: "重试原提交" });
+  await expect(retry).toBeEnabled();
+  const current = await canvases.get(f.member, project.id);
+  const revised = await canvases.save(f.member, project.id, {
+    title: "回执丢失后的修改", expected_revision: current.revision, document: current.document,
+  });
+  assert.ok(revised.revision > saved.revision);
+  await open(revised.revision);
+  await expect(page.getByRole("status")).toContainText("32 积分");
+  await retry.click();
+  await expect(page.getByRole("alert")).toContainText("获取完整回执");
+  await retry.click();
+  await expect(page.locator(".fm-precheck")).toHaveCount(0);
+  assert.deepEqual(actual, [409, 200, 200, 200]);
+  assert.equal(requests[1].precheck_token, tickets[1].precheck_token);
+  assert.notEqual(requests[0].uid, requests[1].uid);
+  assert.deepEqual(requests.slice(2), [requests[1], requests[1]]);
+  assert.equal(tickets.length, 2);
+  assert.equal((await page.evaluate(() => (window as Window & {receipt?: {revision: number}}).receipt))?.revision, saved.revision);
+  assert.equal((await f.db.query("SELECT id FROM jobs")).rows.length, 1);
+});

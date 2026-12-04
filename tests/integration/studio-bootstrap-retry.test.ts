@@ -137,10 +137,13 @@ for (const failure of ["503", "network"] as const) {
           );
         }
         const alert = page
-          .getByRole("alert")
-          .filter({ hasText: "工作台加载失败" });
-        await expect(alert).toContainText("工作台加载失败");
-        const retry = alert.getByRole("button", { name: "重试", exact: true });
+          .getByRole("alert", { name: "工作台加载失败" })
+          .filter({ hasText: "暂时无法打开工作台" });
+        await expect(alert).toContainText("正在自动重试");
+        const retry = alert.getByRole("button", {
+          name: "立即重试",
+          exact: true,
+        });
         await expect(retry).toBeVisible();
         if (failure === "503" && recovery === "automatic")
           await screenshot(page, "after-error");
@@ -175,7 +178,7 @@ test("initial 401 keeps login behavior without bootstrap retry", async () => {
     await page.waitForTimeout(7100);
     assert.equal(requests, 1);
     await expect(
-      page.getByRole("button", { name: "重试", exact: true }),
+      page.getByRole("button", { name: "立即重试", exact: true }),
     ).toBeHidden();
   });
 });
@@ -185,7 +188,7 @@ test("normal authenticated load is unchanged", async () => {
     await page.goto("/studio");
     await expect(page.locator(".account")).toBeVisible();
     await expect(
-      page.getByRole("alert").filter({ hasText: "工作台加载失败" }),
+      page.getByRole("alert", { name: "工作台加载失败" }),
     ).toBeHidden();
   });
 });
@@ -199,7 +202,7 @@ test("anonymous Studio still shows login", async () => {
       page.getByRole("heading", { name: "登录工作台" }),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "重试", exact: true }),
+      page.getByRole("button", { name: "立即重试", exact: true }),
     ).toBeHidden();
   } finally {
     await context.close();

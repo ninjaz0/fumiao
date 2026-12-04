@@ -51,7 +51,7 @@
   box-sizing: border-box;
   left: clamp(10px, var(--mark-x), calc(100% - 10px));
   top: clamp(10px, var(--mark-y), calc(100% - 10px));
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
   border: 1px solid var(--mark-color);
   border-radius: 6px;
   background: #18222bea;
@@ -61,8 +61,8 @@
   box-shadow: 0 1px 5px #0008;
 }
 .wb-video-mark-overlay .wb-video-mark-badge.editing { box-shadow: 0 0 0 2px #18222bea; }
-.wb-video-mark-overlay .wb-video-mark-badge.text { transform: translateY(-50%); }
-.wb-video-mark-overlay .wb-video-mark-badge.text.align-right { transform: translate(-100%, -50%); }
+.wb-video-mark-overlay .wb-video-mark-badge.text { translate: 0 -50%; }
+.wb-video-mark-overlay .wb-video-mark-badge.text.align-right { translate: -100% -50%; }
 .wb-video-mark-badge span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wb-video-mark-overlay .wb-video-mark-erase {
   justify-content: center;

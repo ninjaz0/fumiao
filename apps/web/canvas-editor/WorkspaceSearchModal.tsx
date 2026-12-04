@@ -490,15 +490,21 @@ export function WorkspaceSearchModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !replacing) onClose();
       }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !replacing) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
     >
       <div className="fm-ws-search-dialog">
         <header className="fm-script-sync-head">
           <div>
             <h2>
               <Search size={18} />
-              工作区全文搜索与替换（剧本 + 全部画布节点）
+              全文搜索与替换
             </h2>
-            <p>跨工作区所有剧本文档与全部画布节点统一检索，预览与提交共用精确匹配区间与乐观锁保护。</p>
+            <p>一次查找所有剧本文档和画布节点。替换前可以逐条预览，别人刚改过的内容不会被覆盖。</p>
           </div>
           <button
             type="button"

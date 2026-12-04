@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Clapperboard, RotateCcw, X } from "lucide-react";
-import { useDialogExit } from "../app/motion";
+import { useDialogExit } from "../app/dialog-motion";
 import {
   CINEMATOGRAPHY_DIMENSIONS,
   buildCinematographyOptions,

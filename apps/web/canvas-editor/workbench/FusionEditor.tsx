@@ -38,6 +38,7 @@ const drawingTools = [
 type Menu = "center-add" | "toolbar-add" | "import" | "layer" | "output" | "mode" | "style" | "model" | "zoom";
 type LayerEdit = { item: TrackItem; tool: "智能改图" | "抠图" | "裁剪" };
 type Props = {
+  signal: AbortSignal;
   data: Workbench;
   assets: WorkAsset[];
   change: (value: Workbench) => void;
@@ -104,7 +105,7 @@ function sameBoard(a: Workbench, b: Workbench) {
 }
 
 export default function FusionEditor({
-  data, assets, change, upload, studio, models, onMerge, onGenerate, close, compact, deferRemoteRefresh, initialFull = false,
+  signal, data, assets, change, upload, studio, models, onMerge, onGenerate, close, compact, deferRemoteRefresh, initialFull = false,
 }: Props) {
   const items = data.items ?? [];
   const board = data.fusion;
@@ -142,7 +143,7 @@ export default function FusionEditor({
   }, [data]);
   function isOpen() {
     // The native dialog closes before its exit animation unmounts the editor.
-    return editor.current?.closest("dialog")?.open === true;
+    return !signal.aborted && editor.current?.closest("dialog")?.open === true;
   }
   useEffect(() => {
     const mobile = window.matchMedia("(max-width: 580px)");

@@ -527,12 +527,6 @@
     min-height: 32px;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .wb-grade-panel {
-    --motion-from-y: 4px;
-    animation: fm-reveal var(--motion-enter) var(--motion-ease);
-  }
-}
 
 .wb-grade-slider > span {
   white-space: nowrap;

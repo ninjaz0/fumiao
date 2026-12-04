@@ -950,6 +950,31 @@ button.fm-cine-replay:hover {
   font-weight: 500;
   white-space: nowrap;
 }
+/* The canvas assistant marks which models can edit the canvas before one is picked. */
+.fm-chat-model-menu > button > .fm-chat-model-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fm-chat-model-option > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fm-chat-model-capability {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--chat-hover);
+  color: var(--chat-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+.fm-chat-model-capability[data-chat-only] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--chat-line);
+}
 .fm-agent-chat-host .fm-chat-empty-actions {
   display: flex;
   justify-content: center;
@@ -1071,6 +1096,65 @@ button.fm-cine-replay:hover {
   #canvas-root .wb-share-panel {
     top: calc(var(--fm-workspace-top) + 4px);
   }
+}
+
+/* The save status is only pressable when a save failed. */
+.canvas-workspace .save-state[aria-disabled="true"] {
+  cursor: default;
+}
+.canvas-workspace .save-state[aria-disabled="true"]:is(:hover, :active) {
+  background: transparent;
+  opacity: 1;
+}
+
+/* Empty search results say so and offer the way back. */
+.source-list > .empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 12px;
+  color: var(--cv-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Precheck problems carry their own way out (top up, re-sync). */
+.fm-precheck-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.fm-precheck-action > button {
+  flex: none;
+}
+
+/* Selection tools appear beside what was picked; switching between nodes of the
+   same kind keeps them in place instead of replaying the entrance. */
+.canvas-workspace :is(.selection-toolbar, .multi-toolbar, .node-composer) {
+  --motion-from-y: 4px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+
+/* Small popovers inside editors grow in like every other menu; a hover tooltip
+   waits a beat so passing over the button does not flash it. */
+:is(
+  .wb-commerce-popover,
+  .wb-fusion-menu,
+  .wb-upscale-pop,
+  .wb-grade-menu,
+  .fm-mention-menu,
+  .fm-asset-insert-popover,
+  .fm-agent-mention-popover,
+  .wb-count-menu
+) {
+  --motion-from-y: 3px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+.wb-fusion-submit:hover > [role="tooltip"] {
+  --motion-from-y: 3px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease) 300ms backwards;
 }
 
 #canvas-root .cv-tool-film { display:flex; align-items:center; gap:4px; }

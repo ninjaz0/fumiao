@@ -115,8 +115,11 @@ export function FloatingCanvasAgent({
     y: number;
     rect: WindowRect;
     resize: boolean;
+    next?: WindowRect;
   } | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const dragHandle = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const fit = () => setCanvasRect((current) => fitWindow(current));
     fit();
@@ -124,7 +127,16 @@ export function FloatingCanvasAgent({
     return () => window.removeEventListener("resize", fit);
   }, []);
   useEffect(() => {
-    if (visible) closeBtn.current?.focus({ preventScroll: true });
+    if (!visible) return;
+    // Land in the message box so typing starts at once; never on ✕, where the
+    // next Space or Enter would close the assistant again.
+    const frame = requestAnimationFrame(() => {
+      const input = panelRef.current?.querySelector<HTMLElement>(
+        "textarea:not(:disabled)",
+      );
+      (input ?? dragHandle.current)?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [visible]);
 
   const windowHandle = (resize: boolean) => ({
@@ -141,16 +153,26 @@ export function FloatingCanvasAgent({
       const dx = e.clientX - drag.x,
         dy = e.clientY - drag.y;
       const r = drag.rect;
-      setRect(
-        fitWindow(
-          drag.resize
-            ? { ...r, width: r.width + dx, height: r.height + dy }
-            : { ...r, left: r.left + dx, top: r.top + dy },
-        ),
+      const next = fitWindow(
+        drag.resize
+          ? { ...r, width: r.width + dx, height: r.height + dy }
+          : { ...r, left: r.left + dx, top: r.top + dy },
       );
+      // Follow the pointer by writing the window's box directly; the chat inside
+      // re-renders once, when the gesture ends.
+      drag.next = next;
+      const style = panelRef.current?.style;
+      if (style) {
+        style.left = next.left + "px";
+        style.top = next.top + "px";
+        style.width = next.width + "px";
+        style.height = next.height + "px";
+      }
     },
     onLostPointerCapture() {
+      const next = gesture.current?.next;
       gesture.current = null;
+      if (next) setRect(next);
     },
     onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key))
@@ -170,6 +192,7 @@ export function FloatingCanvasAgent({
   });
   const panel = (
     <aside
+      ref={panelRef}
       className="fm-floating-agent"
       data-stage={portalHost ? true : undefined}
       aria-label="AI 创作助手"
@@ -178,6 +201,7 @@ export function FloatingCanvasAgent({
     >
       <header className="fm-floating-agent-head">
         <button
+          ref={dragHandle}
           type="button"
           className="fm-agent-drag"
           aria-label="移动 AI 创作助手"

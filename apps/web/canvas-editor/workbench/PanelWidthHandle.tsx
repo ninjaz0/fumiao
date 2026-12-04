@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 export function PanelWidthHandle({
   label,
   value,
@@ -17,9 +17,39 @@ export function PanelWidthHandle({
   className: string;
 }) {
   const start = useRef({ x: 0, value });
+  // The panel follows the pointer at most once per frame, however fast the
+  // mouse reports, so a large canvas behind it never falls behind.
+  const pending = useRef<{ frame: number; value: number } | null>(null);
   function move(next: number) {
     change(Math.max(min, Math.min(max, next)));
   }
+  function follow(next: number) {
+    if (pending.current) {
+      pending.current.value = next;
+      return;
+    }
+    pending.current = {
+      value: next,
+      frame: requestAnimationFrame(() => {
+        const latest = pending.current;
+        pending.current = null;
+        if (latest) move(latest.value);
+      }),
+    };
+  }
+  function settle() {
+    const latest = pending.current;
+    if (!latest) return;
+    cancelAnimationFrame(latest.frame);
+    pending.current = null;
+    move(latest.value);
+  }
+  useEffect(
+    () => () => {
+      if (pending.current) cancelAnimationFrame(pending.current.frame);
+    },
+    [],
+  );
   const direction = reverse ? -1 : 1;
   return (
     <div
@@ -44,8 +74,11 @@ export function PanelWidthHandle({
       }}
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId))
-          move(start.current.value + (e.clientX - start.current.x) * direction);
+          follow(start.current.value + (e.clientX - start.current.x) * direction);
       }}
+      onPointerUp={settle}
+      onPointerCancel={settle}
+      onLostPointerCapture={settle}
     />
   );
 }

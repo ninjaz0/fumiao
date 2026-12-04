@@ -94,10 +94,28 @@ export function Download({
   );
 }
 
+/** Marks an image loaded before paint when it is already cached, so only media
+ *  that actually arrives over the network fades in (see .fm-media-fade). */
+export function useMediaFade<T extends HTMLImageElement | HTMLVideoElement>() {
+  const media = useRef<T>(null);
+  useLayoutEffect(() => {
+    const element = media.current;
+    if (!element) return;
+    const ready =
+      element instanceof HTMLImageElement
+        ? element.complete && element.naturalWidth > 0
+        : element.readyState >= 2;
+    if (ready) element.dataset.loaded = "";
+  }, []);
+  return media;
+}
+
 export function MediaImage({
   id,
   variant,
   onError,
+  onLoad,
+  className,
   ...props
 }: Omit<ComponentProps<"img">, "src"> & {
   id: string;
@@ -105,13 +123,24 @@ export function MediaImage({
 }) {
   const source = mediaURL(id) + (variant ? "?variant=" + variant : "");
   const [fallback, setFallback] = useState<string>();
+  const image = useMediaFade<HTMLImageElement>();
   return (
     <img
       {...props}
+      ref={image}
+      className={className ? className + " fm-media-fade" : "fm-media-fade"}
       src={fallback === source ? source : directMediaURL(source)}
+      onLoad={(event) => {
+        event.currentTarget.dataset.loaded = "";
+        onLoad?.(event);
+      }}
       onError={(event) => {
         if (fallback !== source) setFallback(source);
-        else onError?.(event);
+        else {
+          // Leave the failed image visible so the browser's broken-image cue shows.
+          event.currentTarget.dataset.loaded = "";
+          onError?.(event);
+        }
       }}
     />
   );
@@ -140,12 +169,11 @@ function VideoPoster({ id }: { id: string }) {
   }, [state, retries]);
 
   return (
-    <span className="asset-video-cover">
-      {state !== "loaded" && (
-        <span className="placeholder-media" aria-hidden="true">
-          <Icon name="film" />
-        </span>
-      )}
+    <span className="asset-video-cover" data-poster={state}>
+      {/* Stays under the poster so the poster dissolves over it on arrival. */}
+      <span className="placeholder-media" aria-hidden="true">
+        <Icon name="film" />
+      </span>
       {state !== "failed" && (
         <MediaImage
           id={id}

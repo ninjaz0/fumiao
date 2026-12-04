@@ -1,6 +1,6 @@
 import type { MenuEntry } from "@fumiao/plugin-sdk/contributions";
 import {
-  Fragment,
+  createContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,7 +10,7 @@ import { Download, Favorite, ReferenceMedia } from "./AssetMedia";
 import { Icon } from "./Icon";
 import { isOwner } from "./Library";
 import { PREVIEW_LABELS, assetMetadataItems } from "./media-metadata";
-import type { SettingsDialogPresentation } from "./settings-admin";
+import type { ConfirmOptions, SettingsDialogPresentation } from "./settings-admin";
 import {
   assetDownloadFilename,
   type Asset,
@@ -35,22 +35,22 @@ export type DialogContent =
       version: number;
       presentation?: SettingsDialogPresentation;
     }
-  | {
+  | (ConfirmOptions & {
       kind: "confirm";
       title: string;
       summary: string;
       run: () => Promise<void>;
       onCancel?: () => void;
-      /** Names the button ("删除", "重新生成"); defaults to 确定. */
-      action?: string;
-      /** Loses data: the button turns red and Cancel takes the first focus. */
-      danger?: boolean;
-    };
+    });
 export type AssetDialogState = {
   content: DialogContent;
   opener: HTMLElement | null;
   adminOnly?: boolean;
 };
+
+// A contributed settings confirmation uses the same dismissal lock as native
+// Studio confirmations. The action itself may still replace the dialog on success.
+export const SettingsDialogPending = createContext<(pending: boolean) => void>(() => {});
 
 export function openDialogFor(element: HTMLElement) {
   const dialog = element.closest("dialog");
@@ -140,24 +140,27 @@ export function AssetDialog({
       setPrevious(dialog);
       setConfirming(false);
       setDialogError("");
-      const danger =
-        dialog.content.kind === "confirm" && dialog.content.danger;
       if (!element!.open) element!.showModal();
-      else if (!danger && !element!.contains(document.activeElement)) {
+      // This also applies when a confirmation replaces an open preview.
+      if (dialog.content.kind === "confirm") {
+        element!
+          .querySelector<HTMLElement>(
+            dialog.content.tone === "danger" ? "#back" : "#confirm",
+          )
+          ?.focus({ preventScroll: true });
+      } else if (!element!.contains(document.activeElement)) {
         element!
           .querySelector<HTMLElement>(
             'button:not(:disabled), input:not(:disabled), [href], [tabindex="0"]',
           )
           ?.focus({ preventScroll: true });
       }
-      // Enter on a question that loses data must not answer it.
-      if (danger)
-        element!
-          .querySelector<HTMLElement>("#back")
-          ?.focus({ preventScroll: true });
     } else {
       stopDialogMedia(element);
       if (element!.open) element!.close();
+      // A finished confirmation leaves its buttons busy while it fades out; re-enable
+      // them once it is gone, so the next one can start on 取消.
+      setConfirming(false);
     }
     return () => {
       cancelAnimationFrame(closeFrame.current);
@@ -267,7 +270,14 @@ export function AssetDialog({
     >
       <div id="dialog-body">
         {content?.kind === "settings" && (
-          <Fragment key={content.version}>{content.body}</Fragment>
+          <SettingsDialogPending.Provider key={content.version} value={pending => {
+            if (shownDialog.current === dialog) {
+              confirmationPending.current = pending;
+              setConfirming(pending);
+            }
+          }}>
+            {content.body}
+          </SettingsDialogPending.Provider>
         )}
         {dialog?.content.kind === "preview" &&
           (() => {
@@ -392,12 +402,6 @@ export function AssetDialog({
               </label>
             ))}
             <div className="buttons">
-              <button className="primary" disabled={confirming} aria-label="执行" aria-busy={confirming}>
-                <span className="fm-swap" data-busy={confirming}>
-                  <span>执行</span>
-                  <span aria-hidden="true">处理中…</span>
-                </span>
-              </button>
               <button
                 type="button"
                 className="ghost"
@@ -405,6 +409,12 @@ export function AssetDialog({
                 onClick={closeDialog}
               >
                 取消
+              </button>
+              <button className="primary" disabled={confirming} aria-label="执行" aria-busy={confirming}>
+                <span className="fm-swap" data-busy={confirming}>
+                  <span>执行</span>
+                  <span aria-hidden="true">处理中…</span>
+                </span>
               </button>
             </div>
           </form>
@@ -420,19 +430,6 @@ export function AssetDialog({
             )}
             <div className="buttons">
               <button
-                id="confirm"
-                className={content.danger ? "primary danger" : "primary"}
-                disabled={confirming}
-                aria-label={content.action ?? "确定"}
-                aria-busy={confirming}
-                onClick={() => void confirm()}
-              >
-                <span className="fm-swap" data-busy={confirming}>
-                  <span>{content.action ?? "确定"}</span>
-                  <span aria-hidden="true">处理中…</span>
-                </span>
-              </button>
-              <button
                 id="back"
                 className="ghost"
                 disabled={confirming}
@@ -446,6 +443,23 @@ export function AssetDialog({
                 }}
               >
                 取消
+              </button>
+              <button
+                id="confirm"
+                className={content.tone === "danger" ? "primary danger" : "primary"}
+                disabled={confirming}
+                aria-label={content.confirmLabel ?? "确定"}
+                aria-busy={confirming}
+                onClick={() => void confirm()}
+              >
+                <span className="fm-swap" data-busy={confirming}>
+                  <span>{content.confirmLabel ?? "确定"}</span>
+                  <span aria-hidden="true">
+                    {content.tone === "danger"
+                      ? "正在" + (content.confirmLabel ?? "处理") + "…"
+                      : "处理中…"}
+                  </span>
+                </span>
               </button>
             </div>
           </>

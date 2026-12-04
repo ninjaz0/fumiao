@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import type { AdminConfirm } from "./settings-admin";
 
 type ChannelMetric = {
   model_key: string;
@@ -73,8 +74,10 @@ function yuan(fen: number | null | undefined, emptyLabel = "未配置"): string 
 
 export function SettingsObservability({
   notify,
+  confirm,
 }: {
   notify: (msg: string) => void;
+  confirm: AdminConfirm;
 }) {
   const [days, setDays] = useState(7);
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
@@ -121,8 +124,6 @@ export function SettingsObservability({
       );
       notify(remoteId ? "已恢复原线路任务查询" : "已完成核对并退回积分");
       await load(days);
-    } catch (err) {
-      notify((err as Error).message || "核对操作失败");
     } finally {
       setReconciling(null);
     }
@@ -326,7 +327,11 @@ export function SettingsObservability({
                       const remoteId = String(
                         new FormData(event.currentTarget).get("remoteId") ?? "",
                       ).trim();
-                      if (remoteId) void reconcile(j.id, remoteId);
+                      // The refund confirmation shows its own failure; this form reports by toast.
+                      if (remoteId)
+                        void reconcile(j.id, remoteId).catch((err: Error) =>
+                          notify(err.message || "核对操作失败"),
+                        );
                     }}
                   >
                     <small>
@@ -357,7 +362,15 @@ export function SettingsObservability({
                   type="button"
                   className="secondary"
                   disabled={reconciling === j.id}
-                  onClick={() => void reconcile(j.id)}
+                  onClick={(event) =>
+                    confirm(
+                      `退回任务 #${j.public_id ?? j.id.slice(0, 8)} 的冻结积分？`,
+                      `确认上游没有出片后再退回。将向「${j.workspace_name}」退回 ${j.price} 积分，任务记为失败，无法撤销。`,
+                      () => reconcile(j.id),
+                      event.currentTarget,
+                      { confirmLabel: "退回积分", tone: "danger" },
+                    )
+                  }
                 >
                   {reconciling === j.id ? "核对中…" : "人工核对退款"}
                 </button>

@@ -19,10 +19,10 @@ async function checkTabBar(page: Page) {
   const tabs = page.locator(".mobile-tabbar");
   await expect(page.locator(".side")).not.toBeInViewport();          // 收起时无常驻图标栏
   await expect(page.locator(".workspace")).toHaveCSS("margin-left", "0px");
-  await expect(tabs.locator("[data-tab]")).toHaveText(["创作", "画布", "AI工具", "资产", "队列"]);
+  await expect(tabs.locator("[data-tab]")).toHaveText(["创作", "画布", "AI 工具", "资产", "队列"]);
   const tools = tabs.locator('[data-tab="tools"]');
   await tools.tap();
-  const catalog = page.getByRole("region", { name: "AI工具" });
+  const catalog = page.getByRole("region", { name: "AI 工具" });
   await expect(catalog.locator(".tool-card strong")).toHaveText([
     "AI 对话", "视频复刻", "数字人", "视频改画幅", "图片复刻", "妆造焕新", "图片翻译", "广告海报复刻",
   ]);
@@ -49,7 +49,7 @@ async function checkTabBar(page: Page) {
   await page.goto(renderLink.href);
   await expect(page.getByRole("heading", { name: "图片编辑", exact: true })).toBeVisible();
   await page.locator(".creative-back").tap();
-  await expect(catalog.getByRole("heading", { name: "AI工具", exact: true })).toBeFocused();
+  await expect(catalog.getByRole("heading", { name: "AI 工具", exact: true })).toBeFocused();
   await expect(catalog.getByRole("button", { name: "图片编辑", exact: true })).toHaveCount(0);
   await tabs.locator('[data-tab="library"]').tap();
   await expect(tabs.locator('[data-tab="library"]')).toHaveAttribute("aria-current", "page");
@@ -676,6 +676,8 @@ async function checkNoOverflowAndNoCover(page: Page) {
         await page.getByRole("button", { name: "多选", exact: true }).tap();
         const bulk = page.locator(".bulk-toolbar");
         await expect(bulk).toBeVisible();
+        // The bar slides up into place (app/motion.css); measure where it lands.
+        await bulk.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
         const bulkBox = (await bulk.boundingBox())!;
         assert.ok(
           Math.abs(bulkBox.y + bulkBox.height - (667 - 56 - 8)) <= 1.5,

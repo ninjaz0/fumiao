@@ -242,7 +242,8 @@ export async function verifyAudioEditing(
     await toolbar(page)
       .getByRole("button")
       .evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") || e.textContent?.trim())),
-    ["音频修剪", "变速", "声音分离", "下载"],
+    // Finished media keeps the delete every other node has.
+    ["音频修剪", "变速", "声音分离", "下载", "删除节点"],
   );
   const background = await extract(page, sound, read, "提取背景音");
   const [vocals, backing] = await Promise.all([

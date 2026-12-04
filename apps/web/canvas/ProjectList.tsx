@@ -21,8 +21,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { canvasRequest as api, ApiError, workspaceURL } from "../workspace-api";
-import { useDialogExit } from "../app/motion";
+import { useDialogExit } from "../app/dialog-motion";
 import { VideoThumb } from "../canvas-editor/VideoThumb";
+import { usePresence } from "../app/presence";
 
 // Original canvas wire contract. Workspace selection comes from /api/state and
 // is carried explicitly so the list shares the editor's session and URLs.
@@ -72,7 +73,10 @@ function IconButton({
       aria-label={label}
       {...props}
     >
-      <Icon size={18} />
+      <Icon
+        size={18}
+        className={Icon === LoaderCircle ? "fm-spin" : undefined}
+      />
     </button>
   );
 }
@@ -158,7 +162,7 @@ function ProjectActions({
           }}
         >
           {!archived && pending ? (
-            <LoaderCircle size={18} />
+            <LoaderCircle size={18} className="fm-spin" />
           ) : (
             <Ellipsis size={18} />
           )}
@@ -262,7 +266,7 @@ function Modal({
   locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { dismiss, kept } = useDialogExit(ref, onClose, locked);
+  const { dismiss, kept } = useDialogExit(ref, onClose, { locked });
   useEffect(() => {
     if (!ref.current?.open) ref.current?.showModal();
   }, [kept]);
@@ -276,7 +280,7 @@ function Modal({
         dismiss();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) {
+        if (e.target === ref.current && !locked) {
           const r = ref.current!.getBoundingClientRect();
           if (
             e.clientX < r.left ||
@@ -343,7 +347,7 @@ export default function ProjectList({
   const query = search.trim().toLowerCase();
   const [loadError, setLoadError] = useState("");
   const [refreshError, setRefreshError] = useState("");
-  const noticeUndo = notice?.undoToken;
+  const { shown: shownNotice, leaving: noticeLeaving } = usePresence(notice);
   const noticeText = notice
     ? `${notice.archived ? "已归档" : "已恢复"}「${notice.project.title}」`
     : "";
@@ -631,8 +635,21 @@ export default function ProjectList({
             <div key="empty" className="project-empty">
               {archivedView ? <Archive size={40} /> : <LayoutGrid size={40} />}
               <h2>{archivedView ? "暂无已归档画布" : "暂无画布"}</h2>
-              {archivedView && (
+              {archivedView ? (
                 <p>归档的画布会显示在这里，仍可通过原链接打开和编辑。</p>
+              ) : (
+                <>
+                  <p>在一张无限画布上排列分镜、素材和视频，边看边改。</p>
+                  <button
+                    className="primary"
+                    disabled={!!opening}
+                    aria-busy={opening?.kind === "create"}
+                    onClick={() => create()}
+                  >
+                    <Plus size={18} />
+                    {opening?.kind === "create" ? "正在新建…" : "新建第一个画布"}
+                  </button>
+                </>
               )}
             </div>
           ) : !visibleProjects.length ? (
@@ -716,15 +733,20 @@ export default function ProjectList({
       <span className="canvas-list-announcement" role="status">
         {noticeText}
       </span>
-      {notice && (
+      {shownNotice && (
         <div
           className="canvas-toast canvas-list-toast"
+          data-leaving={noticeLeaving || undefined}
+          inert={noticeLeaving || undefined}
           onKeyDown={(event) => {
             if (event.key === "Escape") dismissNotice();
           }}
         >
-          <span aria-hidden="true">{noticeText}</span>
-          {noticeUndo && (
+          <span aria-hidden="true">
+            {shownNotice.archived ? "已归档" : "已恢复"}「
+            {shownNotice.project.title}」
+          </span>
+          {shownNotice.undoToken && (
             <button
               type="button"
               className="canvas-list-undo"
@@ -732,9 +754,9 @@ export default function ProjectList({
               aria-disabled={archivePending !== null || !!opening}
               onClick={() =>
                 void changeArchive(
-                  notice.project,
-                  !notice.archived,
-                  noticeUndo,
+                  shownNotice.project,
+                  !shownNotice.archived,
+                  shownNotice.undoToken ?? undefined,
                 )
               }
             >
