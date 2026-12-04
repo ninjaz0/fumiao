@@ -62,12 +62,14 @@ export function useDialogExit(
   dialog: RefObject<HTMLDialogElement | null>,
   onClose: () => void,
   locked = false,
+  onDismiss?: () => void,
 ) {
   const [kept, setKept] = useState(0);
   const pending = useRef<(() => void) | null>(null);
   useEffect(() => () => pending.current?.(), []);
   function dismiss() {
     if (locked || pending.current) return;
+    onDismiss?.();
     dialog.current?.close();
     const timer = window.setTimeout(finish, exitDuration());
     addEventListener("pointerdown", finish, true);

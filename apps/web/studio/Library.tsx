@@ -108,8 +108,8 @@ export function useLibrary(
   });
   const [selecting, setSelecting] = useState(false);
   const [redraw, setRedraw] = useState(0);
-  // Until some tab has been shown, arriving opens the one with the newest work.
-  const tabShown = useRef(false);
+  const preferenceKey = state && `${state.me.id}/${state.workspace_id}`;
+  const preference = useRef<Partial<LibraryFilter> & { key: string | null }>({ key: null });
   const [selected, setSelected] = useState<string[]>([]);
   const [highlight, setHighlight] = useState<number | null>(null);
   const [activity, setActivity] = useState<"favorite" | "download" | null>(
@@ -172,12 +172,15 @@ export function useLibrary(
     setSelecting(false);
     setSelected([]);
   }
-  function choose(next: LibraryFilter, result: number | null = null) {
-    tabShown.current = true;
+  function choose(next: LibraryFilter, options: { highlight?: number; remember?: keyof LibraryFilter } = {}) {
+    if (options.remember) {
+      const previous = preference.current.key === preferenceKey ? preference.current : {};
+      preference.current = { ...previous, key: preferenceKey, [options.remember]: next[options.remember] };
+    }
     reset();
     setRedraw((value) => value + 1);
     setFilter(next);
-    setHighlight(result);
+    setHighlight(options.highlight ?? null);
   }
   function toggle(key: string) {
     if (!records.has(key) || activity) return;
@@ -200,12 +203,10 @@ export function useLibrary(
     choose,
     redraw,
     redrawLibrary: () => setRedraw((value) => value + 1),
-    /** Arriving from navigation: redraw, and pick a tab nobody has picked yet. */
     arrive: () => {
-      setRedraw((value) => value + 1);
-      if (tabShown.current || !state) return;
-      tabShown.current = true;
-      setFilter({ tab: newestTab(state), scope: "history" });
+      if (!state) return;
+      const saved = preference.current.key === preferenceKey ? preference.current : null;
+      choose({ tab: saved?.tab ?? newestTab(state), scope: saved?.scope ?? "history" });
     },
     selecting,
     start: () => setSelecting(true),
@@ -246,7 +247,7 @@ type LibraryActions = {
   batchFavorite: () => void;
   batchDownload: () => void;
   batchDelete: () => void;
-  filter: (next: LibraryFilter) => void;
+  filter: (next: LibraryFilter, field: keyof LibraryFilter) => void;
 };
 
 export function Library({
@@ -346,7 +347,7 @@ export function Library({
                 tabIndex={filter.scope === scope ? 0 : -1}
                 data-act="library-scope"
                 data-value={scope}
-                onClick={() => actions.filter({ ...filter, scope })}
+                onClick={() => actions.filter({ ...filter, scope }, "scope")}
               >
                 {label}
               </button>
@@ -454,7 +455,7 @@ export function Library({
                 aria-selected={filter.tab === tab}
                 tabIndex={filter.tab === tab ? 0 : -1}
                 data-tab={tab}
-                onClick={() => actions.filter({ ...filter, tab })}
+                onClick={() => actions.filter({ ...filter, tab }, "tab")}
               >
                 {label}
               </button>

@@ -4,7 +4,7 @@ import { chromium, expect } from "@playwright/test";
 import type { Asset, Job, StudioState } from "../../apps/web/studio/state.js";
 
 // The library opens on the tab that holds the newest work, whether a job or an
-// upload made it. Once a tab has been shown, leaving and coming back keeps the
+// upload made it. Once a tab has been picked, leaving and coming back keeps the
 // tab the person was on.
 
 const harness = spawn(process.execPath, ["--import", "tsx", "tests/integration/smoke-studio-nest.ts", "--serve"], {
@@ -86,10 +86,12 @@ try {
 
     const types = page.getByRole("tablist", { name: "资产类型" });
     const tab = (name: string) => types.getByRole("tab", { name, exact: true });
-    const arrive = async (expected: string) => {
-      await page.locator('nav [data-nav="library"]').click();
+    const arrive = async (expected: string, fromHome = false) => {
+      const entry = fromHome ? page.getByRole("button", { name: "打开资产" }) : page.locator('nav [data-nav="library"]');
+      await entry.click();
       await expect(tab(expected)).toHaveAttribute("aria-selected", "true");
     };
+    const home = () => page.locator('nav [data-nav="home"]').click();
     const uploadedLast: Library = (state) => ({
       jobs: [videoJob(state, now - 600)],
       assets: [imageUpload(state, now - 60)],
@@ -101,6 +103,7 @@ try {
     for (const [setup, expected, label] of [
       [uploadedLast, "图片", "an image uploaded after a video job"],
       [generatedLast, "视频", "a video job made after an image upload"],
+      [(state: StudioState) => ({ jobs: [videoJob(state, now)], assets: [{ ...imageUpload(state, now), created: undefined }] }), "视频", "an upload without a timestamp"],
       [() => ({ jobs: [], assets: [] }), "视频", "an empty library"],
     ] as const) {
       library = setup;
@@ -112,12 +115,24 @@ try {
     // A tab someone picked outranks the newest work when they come back.
     library = uploadedLast;
     await page.goto("/studio");
-    await arrive("图片");
+    await arrive("图片", true);
+    await home();
+    library = generatedLast;
+    await page.waitForResponse(response => response.url().endsWith("/api/state") && response.ok(), { timeout: 15000 });
+    await arrive("视频");
+    // Explicitly picking the already selected tab must count as a preference.
+    await tab("视频").click();
+    await home();
+    library = uploadedLast;
+    await page.waitForResponse(response => response.url().endsWith("/api/state") && response.ok(), { timeout: 15000 });
+    await arrive("视频", true);
     await tab("语音").click();
     await expect(tab("语音")).toHaveAttribute("aria-selected", "true");
-    await page.locator('nav [data-nav="home"]').click();
+    await home();
     await expect(types).not.toBeVisible();
     await arrive("语音");
+    await home();
+    await arrive("语音", true);
     console.log("Leaving the library and coming back keeps the tab the person picked");
   } finally {
     await page.unrouteAll({ behavior: "wait" });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import sharp from "sharp";
 import { verifyImageTextEdit } from "./canvas-image-text-path.js";
+import { dismissDuringUpload } from "./canvas-dismiss-upload.js";
 import { verifyRelight } from "./canvas-relight-path.js";
 import { verifyMarketingTools } from "./canvas-marketing-path.js";
 import { verifyColorGrade } from "./canvas-color-grade-path.js";
@@ -461,6 +462,12 @@ export async function verifyGuidedImage(
     await routed
       .locator('.react-flow__node[data-id="' + source.id + '"]')
       .click({ position: { x: 20, y: 20 } });
+    await routed.getByRole("button", { name: "扩图", exact: true }).click();
+    const outpaint = routed.getByRole("dialog", { name: "扩图", exact: true });
+    await outpaint.getByLabel("编辑模型").selectOption(model);
+    await expect(outpaint.getByText("✦ 1", { exact: true })).toBeVisible();
+    await dismissDuringUpload(routed, "扩图", "生成图片");
+    assert.equal(postedGraph?.revision ?? initial.revision, initial.revision);
     await routed.getByRole("button", { name: "智能改图", exact: true }).click();
     const editing = routed.getByRole("dialog", {
       name: "智能改图",

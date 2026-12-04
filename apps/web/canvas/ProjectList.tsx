@@ -297,6 +297,15 @@ function Modal({
     </dialog>
   );
 }
+function ListLoading() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+  return visible ? <div className="empty" role="status">正在加载画布…</div> : null;
+}
+
 export default function ProjectList({
   studio,
   workspaceChanged,
@@ -607,9 +616,7 @@ export default function ProjectList({
           )}
           {/* Keyed so each state mounts fresh and fades in (motion.css). */}
           {loading ? (
-            <div key="loading" className="empty" role="status">
-              正在加载画布…
-            </div>
+            <ListLoading key={archivedView ? "archived" : "current"} />
           ) : loadError ? (
             <div key="error" className="project-empty">
               <h2>画布列表暂时无法加载</h2>

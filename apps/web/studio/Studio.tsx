@@ -983,16 +983,16 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     scrollAfterRender.current = () => scrollTo(0, assetScroll.current);
   }
 
-  function setFilter(filter: LibraryFilter) {
+  function setFilter(filter: LibraryFilter, remember?: keyof LibraryFilter) {
     showDetail(null);
-    library.choose(filter);
+    library.choose(filter, { remember });
   }
 
   function showResult(id: number, tab: LibraryFilter["tab"], locate = false) {
     showDetail(null);
     setPage("library");
     setReferencePicking(null);
-    library.choose({ tab, scope: "history" }, id);
+    library.choose({ tab, scope: "history" }, { highlight: id });
     scrollAfterRender.current = () => {
       if (locate)
         document
@@ -1922,10 +1922,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       {dockedComposer}
                     </div>
                     <section className="recent-section">
-                      <HistoryHeading open={state.jobs.length ? () => {
-                        navigate("library");
-                        library.choose({ tab: resultTab(state.jobs[0].kind), scope: "history" });
-                      } : undefined} />
+                      <HistoryHeading open={state.jobs.length || state.assets.length ? () => navigate("library") : undefined} />
                       <div id="recent-grid">
                         <History
                           state={state}

@@ -232,11 +232,12 @@ function assetNodeTitle(name: string) {
 
 function useMediaEditSession<T>() {
   const [value, setValue] = useState<T | null>(null);
-  const current = useRef<{ value: T; controller: AbortController } | null>(null);
+  const sequence = useRef(0);
+  const current = useRef<{ value: T; controller: AbortController; id: number } | null>(null);
   useEffect(() => () => current.current?.controller.abort(), []);
   function show(next: T | null) {
     current.current?.controller.abort();
-    current.current = next === null ? null : { value: next, controller: new AbortController() };
+    current.current = next === null ? null : { value: next, controller: new AbortController(), id: ++sequence.current };
     setValue(next);
   }
   return [value, show, current] as const;
@@ -448,6 +449,7 @@ function Modal({
   title,
   children,
   onClose,
+  onDismiss,
   wide = false,
   onCanvas = false,
   suspended = false,
@@ -456,6 +458,7 @@ function Modal({
   title: string;
   children: React.ReactNode;
   onClose: () => void;
+  onDismiss?: () => void;
   wide?: boolean;
   onCanvas?: boolean;
   suspended?: boolean;
@@ -463,7 +466,7 @@ function Modal({
   locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { dismiss, kept } = useDialogExit(ref, onClose, locked);
+  const { dismiss, kept } = useDialogExit(ref, onClose, locked, onDismiss);
   useEffect(() => {
     if (suspended) ref.current?.close();
     else if (!ref.current?.open) ref.current?.showModal();
@@ -2446,12 +2449,13 @@ export function CanvasWorkspace({
     void flow.setViewport(gradePicker.viewport,cameraMotion());
     setGradePicker(null);
   }
-  const activeGuide=useRef(guided);
-  activeGuide.current=guided;
+  function guideIsOpen() {
+    const session = guidedSession.current;
+    return !!session && session.value === guided && !session.controller.signal.aborted;
+  }
   function dismissGuided() {
     if (guided && guided.tool !== "多角度" && guided.tool !== "全景")
       void flow.setViewport(guided.viewport, cameraMotion());
-    activeGuide.current = null;
     setGuided(null);
   }
   const editorAnchor = guided?.source ?? fusionNode;
@@ -2599,7 +2603,7 @@ export function CanvasWorkspace({
     placeDerived(source, asset, size, truncateCanvasLabel(source.title, 73) + " · " + label);
   }
   async function publishMediaEdit(file: File, size: { width: number; height: number }) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const signal = guidedSession.current?.controller.signal;
     const { source, media, tool } = guided;
     function checkSource() {
@@ -2611,18 +2615,17 @@ export function CanvasWorkspace({
     }
     checkSource();
     const asset = await importWorkbenchFile(file, file.type === "image/png" ? "canvas-png" : file.type === "video/mp4" ? "edited-video" : undefined, signal);
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     placeDerived(checkSource(), asset, size, truncateCanvasLabel(source.title, 68) + " · " + (tool === "视频修剪" ? "修剪" : tool));
-    activeGuide.current = null;
     setGuided(null);
     await doc.flush().catch((error: Error) => notify("编辑结果已保留在画布草稿中。" + error.message));
   }
   const frameUploads = useRef(new WeakMap<File, WorkAsset>());
   async function publishCapturedFrames(frames: ReadonlyArray<{ file: File; time: number }>, size: { width: number; height: number }) {
-    if (guided?.tool !== "截取帧" || activeGuide.current !== guided || !frames.length) return;
+    if (guided?.tool !== "截取帧" || !guideIsOpen() || !frames.length) return;
     const signal = guidedSession.current?.controller.signal;
     const { source, media } = guided;
-    const isOpen = () => aliveRef.current && activeGuide.current === guided;
+    const isOpen = () => aliveRef.current && guideIsOpen();
     const checkedSource = () => {
       const graph = ensureDerivedRoom(source.id, frames.length, frames.length);
       const latest = graph.nodes.find(node => node.id === source.id)!;
@@ -2699,7 +2702,10 @@ export function CanvasWorkspace({
     setCutout(null);
   }
   async function createReshoot(edit: ClipEdit, file: File, request: { prompt: string; start: number; end: number; signal: AbortSignal }) {
-    if (activeClipEdit.current?.value !== edit) return;
+    const session = activeClipEdit.current;
+    if (session?.value !== edit) return;
+    const signal = AbortSignal.any([request.signal, session.controller.signal]);
+    signal.throwIfAborted();
     if (!videoReferenceModel) throw new Error("当前工作区没有支持视频参考的模型");
     function checkSource(sourceRuns = runsRef.current) {
       const graph = ensureDerivedRoom(edit.nodeId, 2, 2);
@@ -2709,10 +2715,11 @@ export function CanvasWorkspace({
       return { graph, source };
     }
     const initial = checkSource();
-    const asset = await importWorkbenchFile(file, "edited-video", request.signal);
+    const asset = await importWorkbenchFile(file, "edited-video", signal);
     if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
     // Generated nodes may follow a newer job without changing the canvas revision.
     const sourceRuns = initial.source.use_media ? undefined : (await api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`)).runs;
+    signal.throwIfAborted();
     if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
     const { graph, source } = checkSource(sourceRuns);
     const reference = newNode("video", 0, 0, 1);
@@ -3000,7 +3007,7 @@ export function CanvasWorkspace({
     }
   }
   async function saveSizeBatch(batch: SizeBatch) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const { source, media } = guided;
     const validate = () => {
       const graph = ensureDerivedRoom(
@@ -3021,12 +3028,12 @@ export function CanvasWorkspace({
       const signal = guidedSession.current?.controller.signal;
       const attention = cropAttention(batch.image);
       for (const { preset } of batch.outputs) {
-        if (!aliveRef.current || activeGuide.current !== guided) return;
+        if (!aliveRef.current || !guideIsOpen()) return;
         const file = await renderSizedImage(batch.image, preset, attention);
         assets.set(preset.id, await importWorkbenchFile(file, largeCanvasPng(file), signal));
       }
     }
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     const graph = validate();
     const created: CanvasNode[] = [];
     for (const { preset, params } of batch.outputs) {
@@ -3190,7 +3197,7 @@ export function CanvasWorkspace({
   async function saveCommerce(order: CommerceRequest) {
     if (
       !guided ||
-      activeGuide.current !== guided ||
+      !guideIsOpen() ||
       !order.outputs.length ||
       !order.refs.length
     )
@@ -3230,7 +3237,6 @@ export function CanvasWorkspace({
       edges: [...d.edges, ...edges],
     }));
     const version = doc.editVersion.current;
-    activeGuide.current = null;
     setGuided(null);
     const ids = targets.map((n) => n.id);
     setSelected(ids);
@@ -3273,7 +3279,7 @@ export function CanvasWorkspace({
     }
   }
   async function savePoster(order: PosterRequest) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const { source, media } = guided;
     const {
       refs: [reference],
@@ -3303,7 +3309,6 @@ export function CanvasWorkspace({
       nodes: [...d.nodes, ...added],
       edges: [...d.edges, ...edges],
     }));
-    activeGuide.current = null;
     setGuided(null);
     selectOne(node.id);
     requestAnimationFrame(() => reveal(node));
@@ -3325,7 +3330,7 @@ export function CanvasWorkspace({
     }
   }
   async function saveGuided(prepared: PreparedImage) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const { source, tool } = guided;
     const count = prepared.prompt && prepared.file ? 2 : 1;
     const validateSource = () => {
@@ -3338,9 +3343,9 @@ export function CanvasWorkspace({
     const signal = guidedSession.current?.controller.signal;
     const { file, fullSizeTemplate } = prepared;
     const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file), signal) : undefined;
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     const fullSizeAsset = fullSizeTemplate ? await importWorkbenchFile(fullSizeTemplate, "canvas-png", signal) : undefined;
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     const g = validateSource();
     if (!prepared.prompt) {
       if (asset)
@@ -3878,20 +3883,13 @@ export function CanvasWorkspace({
     return true;
   };
   useEffect(() => {
-    // React Flow reads Escape on a focused node as "clear the selection", and
-    // reads it before the canvas does: with something open, that press
-    // closes it instead. Everywhere else the canvas reads Escape last (keydown,
-    // below), after menus and fields that handle it themselves.
+    const root = workspaceRef.current;
+    // Document capture gives nested menus first refusal. A native listener on
+    // the workspace runs afterward and before React Flow's node key handler.
     const escapeOnNode = (e: KeyboardEvent) => {
-      const targetEl = e.target as HTMLElement | null;
-      if (
-        e.key !== "Escape" ||
-        e.isComposing ||
-        !targetEl?.closest?.(".react-flow__node") ||
-        document.querySelector("dialog.fm-cine-panel[open]")
-      )
-        return;
-      if (!closeLayer(e)) return;
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented ||
+          !(e.target as HTMLElement)?.closest?.(".react-flow__node") ||
+          document.querySelector("dialog.fm-cine-panel[open]") || !closeLayer(e)) return;
       e.preventDefault();
       e.stopPropagation();
     };
@@ -3993,10 +3991,10 @@ export function CanvasWorkspace({
       } else if (e.key.toLowerCase() === "v") setHand(false);
       else if (e.key.toLowerCase() === "h") setHand(true);
     };
-    window.addEventListener("keydown", escapeOnNode, true);
+    root?.addEventListener("keydown", escapeOnNode, true);
     window.addEventListener("keydown", keydown);
     return () => {
-      window.removeEventListener("keydown", escapeOnNode, true);
+      root?.removeEventListener("keydown", escapeOnNode, true);
       window.removeEventListener("keydown", keydown);
     };
   }, [
@@ -6327,7 +6325,7 @@ export function CanvasWorkspace({
         </Modal>;
       })()}
       {gradePicker && <div className="wb-grade-picking" role="status">选择画布上的参考图<button onClick={()=>endGradePick()}>取消</button></div>}
-      {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={dismissGuided}>
+      {guided && <Modal key={guidedSession.current?.id} onDismiss={() => guidedSession.current?.controller.abort()} suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={dismissGuided}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "电商主图" || guided.tool === "商品套图" || guided.tool === "商品替换" ? <CommerceEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} assets={workAssets} upload={importWorkbenchFile} models={imageReferenceChoices} save={saveCommerce} close={dismissGuided}/> :
           guided.tool === "动态海报" ? <AnimatedPoster key={guided.media} media={guided.media} studio={studio} models={posterModels} save={savePoster}/> :
@@ -6345,11 +6343,11 @@ export function CanvasWorkspace({
           <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} preserveRepaintSize save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
       </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
-      {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
+      {cutout && <Modal key={activeCutout.current?.id} onDismiss={() => activeCutout.current?.controller.abort()} title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
         <CutoutEditor matte={cutout.matte} media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {
-        return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
+        return <Modal key={activeFrameStudy.current?.id} onDismiss={() => activeFrameStudy.current?.controller.abort()} title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
             const session = activeFrameStudy.current;
             if (session?.value !== frameStudy) return;
@@ -6360,7 +6358,7 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
+      {clipEdit && <Modal key={activeClipEdit.current?.id} onDismiss={() => activeClipEdit.current?.controller.abort()} title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
         <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={async(file,size,reshoot)=>{
           if (reshoot) return createReshoot(clipEdit, file, reshoot);
           const session = activeClipEdit.current;
@@ -6369,7 +6367,7 @@ export function CanvasWorkspace({
           if (activeClipEdit.current === session) showClipEdit(null);
         }}/>
       </Modal>}
-      {imageEdit && <Modal title="编辑图片" wide onClose={() => setImageEdit(null)}>
+      {imageEdit && <Modal key={activeImageEdit.current?.id} onDismiss={() => activeImageEdit.current?.controller.abort()} title="编辑图片" wide onClose={() => setImageEdit(null)}>
         <ImageEditor media={imageEdit.media} title={imageEdit.node.title} initial={imageEdit.tool} publish={async(file,size)=>{
           const session = activeImageEdit.current;
           if (session?.value !== imageEdit) return;

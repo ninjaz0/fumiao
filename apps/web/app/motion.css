@@ -333,7 +333,7 @@ html .project-list #canvas-list-results > :is(.project-grid, .project-empty) {
   animation: fm-fade var(--motion-enter) var(--motion-ease);
 }
 html .project-list #canvas-list-results > .empty[role="status"] {
-  animation: fm-fade var(--motion-enter) var(--motion-ease) 400ms backwards;
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
 }
 
 /* Select mode: the checks fade in where the card actions were. */

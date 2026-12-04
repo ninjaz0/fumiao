@@ -147,11 +147,16 @@ export async function verifyCanvasGridSplit(page: Page, read: () => Promise<Proj
     if (col) assert.ok(option.x >= matrix[i - 1].x + matrix[i - 1].w - 1);
     if (row) assert.ok(option.y >= matrix[i - 7].y + matrix[i - 7].h - 1);
   }
-  await page.keyboard.press("Escape");
-  await expect(grid).toHaveCount(0);
-  await expect(entry).toBeFocused();
-  await expect(more).toHaveAttribute("aria-expanded", "true");
-  await expect(picture).toHaveClass(/\bselected\b/);
+  for (const focus of [entry, picture]) {
+    await focus.focus();
+    await expect(grid).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(grid).toHaveCount(0);
+    await expect(entry).toBeFocused();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await expect(picture).toHaveClass(/\bselected\b/);
+    if (focus === entry) await entry.click();
+  }
 
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
