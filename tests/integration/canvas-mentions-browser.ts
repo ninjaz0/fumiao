@@ -754,9 +754,11 @@ async function pasteRepeatedly(page: Page, input: Locator, text: string, count =
   for (let i = 0; i < count; i++) await input.press("ControlOrMeta+v");
 }
 
-async function nativeHistory(input: Locator, command: "undo" | "redo", count: number) {
-  for (let i = 0; i < count; i++)
-    assert.ok(await input.evaluate((_, cmd) => document.execCommand(cmd), command));
+async function nativeHistory(input: Locator, command: "undo" | "redo", count: number, keyboard = false) {
+  for (let i = 0; i < count; i++) {
+    if (keyboard) await input.press(command === "undo" ? "ControlOrMeta+z" : "ControlOrMeta+Shift+z");
+    else assert.ok(await input.evaluate((_, cmd) => document.execCommand(cmd), command));
+  }
 }
 
 test("长粘贴的快照淘汰后，撤销六次并刷新仍发送 B 的 ID 和对应节点内容", async t => {
@@ -833,7 +835,7 @@ test("淘汰的编辑位于引用内部时，撤销不重绑原标签，仍发�
   assert.deepEqual(posted[0].context.node_ids, ["B"]);
 });
 
-test("超出原生重做范围的记录上限时，所有编辑之前的引用仍随消息发送", async t => {
+test("原生重做超出草稿快照数量上限时，所有编辑之前的引用仍随消息发送", async t => {
   const { page, input, send, pick, posted } = await composer(t);
   await pick(1);
   await pasteRepeatedly(page, input, "x", 53);
@@ -845,3 +847,31 @@ test("超出原生重做范围的记录上限时，所有编辑之前的引用�
   await expect.poll(() => posted.length).toBe(1);
   assert.deepEqual(posted[0].context.node_ids, ["B"]);
 });
+
+for (const keyboard of [false, true]) {
+  test(`超出快照上限后用${keyboard ? "键盘" : "编辑菜单"}交错重做引用前后两次粘贴，仍发送节点 B`, async t => {
+    const { page, input, send, pick, posted } = await composer(t);
+    await pick(1);
+    await pasteRepeatedly(page, input, "x", 50);
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+    await pasteRepeatedly(page, input, "y");
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
+    await pasteRepeatedly(page, input, "z");
+    await nativeHistory(input, "undo", 52, keyboard);
+    await expect(input).toHaveValue(label);
+    const draftKey = `fm-chat-1-1-canvas--draft-${first}`;
+    const storedRedoCount = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key + "-editor")!).history.redo.length, draftKey);
+    assert.equal(storedRedoCount, 50);
+    await nativeHistory(input, "redo", 51, keyboard);
+    const beforeLast = "y" + label + "x".repeat(50);
+    await expect(input).toHaveValue(beforeLast);
+    const mentions = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key + "-mentions") || "[]"), draftKey);
+    assert.deepEqual(mentions, [{ kind: "node", id: "B", label: "视频 2", start: 1 }]);
+    await nativeHistory(input, "redo", 1, keyboard);
+    await expect(input).toHaveValue(beforeLast + "z");
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.equal(posted[0].text, beforeLast + "z");
+    assert.deepEqual(posted[0].context.node_ids, ["B"]);
+  });
+}

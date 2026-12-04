@@ -8,10 +8,10 @@ type DraftHistory = Record<HistoryCommand, Snapshot[]>;
 type NativeResult = { text: string; selection: DraftRange };
 type NativeDraftHistory = {
   groups: WeakMap<Snapshot, Snapshot[]>;
+  // One range per native undo, popped by redo or cleared by a new edit on this textarea.
   redoRanges: DraftRange[];
-  evictedRedoPrefix?: number;
 };
-const historyLimit = 50;
+const snapshotLimit = 50;
 export function createNativeDraftHistory(): NativeDraftHistory {
   return { groups: new WeakMap(), redoRanges: [] };
 }
@@ -68,7 +68,7 @@ export function storeChatDraft(key: string, { text, mentions, version, history }
 }
 
 function appendSnapshot(entries: Snapshot[], { text, mentions }: ChatDraft, selection: DraftRange) {
-  const result = [...entries.slice(1 - historyLimit), { text, mentions, selection: {
+  const result = [...entries.slice(1 - snapshotLimit), { text, mentions, selection: {
     start: Math.min(selection.start, text.length), end: Math.min(selection.end, text.length),
   } }];
   // Bound the space used by long pasted drafts as well as the number of edits.
@@ -97,16 +97,10 @@ function findNativeSnapshot(draft: ChatDraft, command: HistoryCommand, native: N
   let start = selection.start;
   if (command === "undo") {
     // Undo selects the restored range. Redo collapses it to its end, even after the caret moves.
-    if (native.redoRanges.length === historyLimit) {
-      const oldest = native.redoRanges.shift()!;
-      // Everything before this minimum survives every evicted redo.
-      native.evictedRedoPrefix = Math.min(native.evictedRedoPrefix ?? oldest.start, oldest.start);
-    }
     native.redoRanges.push(selection);
   } else {
     const range = native.redoRanges.pop();
-    if (range) start = range.end === oldEnd ? range.start : 0;
-    else start = native.evictedRedoPrefix ?? 0;
+    start = range?.end === oldEnd ? range.start : 0;
   }
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i], group = native.groups.get(step);
@@ -186,7 +180,6 @@ export function editChatDraft(previous: ChatDraft, text: string, caret: number, 
   const step = undo.at(-1);
   if (native) {
     native.redoRanges.length = 0;
-    native.evictedRedoPrefix = undefined;
     if (step) native.groups.set(step, grouped ? appendSnapshot(native.groups.get(step) ?? [step], previous, before) : [step]);
   }
   return {
