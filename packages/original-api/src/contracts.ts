@@ -298,6 +298,7 @@ export const canvasContracts: Contract[] = [
     path: /^\/api\/canvases\/[^/]+\/batch-precheck$/,
     body: "canvasBatchPrecheck",
   },
+  { method: "GET", path: /^\/api\/canvases\/[^/]+\/batch-runs\/[^/]+$/ },
   {
     method: "POST",
     path: /^\/api\/canvases\/[^/]+\/batch-runs$/,
@@ -575,5 +576,5 @@ export function validateIdentityRequest(
         field.choices,
       ),
     );
-  if (issues.length) throw new ValidationError(issues);
+  if (issues.length) throw new ValidationError(issues, contract.body === "canvasBatchRun" ? "batch_request_invalid" : undefined);
 }

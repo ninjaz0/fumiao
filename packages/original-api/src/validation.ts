@@ -9,8 +9,8 @@ type Issue = {
   ctx?: Record<string, unknown>;
 };
 export class ValidationError extends DomainError {
-  constructor(readonly detail: Issue[]) {
-    super(422, "输入参数无效");
+  constructor(readonly detail: Issue[], code?: string) {
+    super(422, "输入参数无效", code);
   }
 }
 export type Field = {

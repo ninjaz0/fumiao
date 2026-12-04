@@ -21,11 +21,13 @@ export async function canvasRequest<T>(
   path: string,
   body?: unknown,
   method = body === undefined ? "GET" : "POST",
+  headers?: Record<string, string>,
 ): Promise<T> {
   const response = await fetch(path, {
     method,
     credentials: "same-origin",
     headers: {
+      ...headers,
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       ...(workspace ? { "X-Workspace-Id": workspace } : {}),
     },

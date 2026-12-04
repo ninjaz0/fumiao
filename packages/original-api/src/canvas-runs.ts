@@ -938,6 +938,24 @@ export class OriginalCanvasRuns {
     };
   }
 
+  // A UID-only browser hint carries no owner. Only expose a claim inside the
+  // authenticated user's accessible project, and never dispatch work on lookup.
+  async batchClaim(user: OriginalActor, projectKey: string, uid: string) {
+    const body = parseBody({ uid }, { uid: { kind: "uuid" } });
+    return this.p.db.transaction(async sql => {
+      const project = await this.canvases.project(sql, user, projectKey);
+      const row = await one(sql,
+        `SELECT status, expected_revision,
+                COALESCE(response->>'exact_total_credits', response->>'total_credits') AS total_credits
+           FROM canvas_batch_runs WHERE owner_id=$1 AND project_id=$2 AND uid=$3`,
+        [user.id, project.id, body.uid],
+      );
+      if (!row) return { status: "missing" };
+      return { status: row.status, expected_revision: row.expected_revision,
+        ...(row.status === "completed" && { total_credits: row.total_credits }) };
+    });
+  }
+
   /**
    * F007 + F010: Partial workflow group / multi-node batch rerun (`POST /api/canvases/:key/batch-runs`).
    * Expands group nodes into children and submits only requested stages (`image`, `video`,
@@ -951,7 +969,7 @@ export class OriginalCanvasRuns {
       director?: DirectorBatchSelection;
       precheck_token?: string;
       expected_total_credits?: number | string;
-      executable_keys?: string[];
+      receipt_only?: boolean;
     };
     const director = body.director && normalizeDirectorSelection(body.director);
     const selectionHash = canvasBatchRequestHash({ ...body, director });
@@ -1172,7 +1190,7 @@ export class OriginalCanvasRuns {
       if (hasTables?.has_runs) {
         const persisted = await one(
           sql,
-          `SELECT request_hash, status, response
+          `SELECT request_hash, status, expected_revision, response
              FROM canvas_batch_runs
             WHERE owner_id=$1 AND project_id=$2 AND uid=$3`,
           [user.id, p.id, body.uid],
@@ -1195,6 +1213,9 @@ export class OriginalCanvasRuns {
               serverTotalCredits: null as string | null,
             };
           }
+          if (body.receipt_only)
+            requireValue(!director && persisted.expected_revision != null && p.revision > persisted.expected_revision,
+              409, "该提交仍在处理中，请稍后查看回执");
           return {
             kind: "in_progress" as const,
             replayResponse: null,
@@ -1208,9 +1229,10 @@ export class OriginalCanvasRuns {
         }
       }
 
+      requireBatchPrecheck(!body.receipt_only, 409, "没有找到已受理的原提交，请重新核对报价");
       // 2. NEW submission: enforce expected_revision + mandatory server-bound precheck ticket!
-      const { plan, shotIndexMap } = director ? { plan: [], shotIndexMap: new Map<string, number>() } : loadExecutionPlan(p);
       requireBatchPrecheck(p.revision === body.expected_revision, 409, unclaimed(canvasConflict));
+      const { plan, shotIndexMap } = director ? { plan: [], shotIndexMap: new Map<string, number>() } : loadExecutionPlan(p);
       requireBatchPrecheck(
         typeof body.precheck_token === "string" &&
           body.precheck_token.trim().length > 0,
@@ -1432,6 +1454,7 @@ export class OriginalCanvasRuns {
             receipt: await recoverEditedBatch(sql, init.projectUuid, allowedKeys),
           };
         }
+        requireValue(!body.receipt_only, 409, "恢复回执不能追加任务，请核对当前报价");
         return { kind: "unchanged" as const, ...loadExecutionPlan(project) };
       });
       if (reloaded.kind === "edited") return reloaded.receipt;

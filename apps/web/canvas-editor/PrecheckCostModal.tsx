@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, ShieldAlert } from "lucide-react";
 import type { PrecheckResponse, PrecheckStage } from "./types";
-import { batchRequestKey, pendingBatch, quotedBatch, submitCanvasBatch, type BatchReceipt } from "./batch-submission";
+import { batchRequestKey, ownedLegacyClaim, pendingBatch, quotedBatch, readClaimedReceipt, submitCanvasBatch, type BatchReceipt, type LegacyClaim } from "./batch-submission";
 
-const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
+export const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
   { id: "image", label: "图片生成" },
   { id: "video", label: "视频生成" },
   { id: "narration", label: "单人旁白" },
@@ -16,6 +16,7 @@ export function PrecheckCostModal({
   projectId,
   revision,
   nodeIds,
+  requestedUid,
   title = "批量生成预检与积分确认",
   initialStages = ["image", "video"],
   onSubmitted,
@@ -29,9 +30,10 @@ export function PrecheckCostModal({
   projectId: string;
   revision: number;
   nodeIds: string[];
+  requestedUid?: string;
   title?: string;
   initialStages?: PrecheckStage[];
-  onSubmitted: (result: BatchReceipt, expectedRevision: number) => void | Promise<void>;
+  onSubmitted: (result: BatchReceipt, expectedRevision: number | null) => void | Promise<void>;
   onClose: () => void;
   /** Opens credits so a short balance can be topped up without hunting. */
   onRecharge?: () => void;
@@ -57,7 +59,13 @@ export function PrecheckCostModal({
   const busyChange = useRef(onBusyChange);
   busyChange.current = onBusyChange;
   useEffect(() => () => busyChange.current?.(false), []);
-  const replay = useMemo(() => pendingBatch(selection), [selectionKey, attempt]);
+  const pending = useMemo(() => pendingBatch(selection), [selectionKey, attempt]);
+  const replay = !requestedUid || pending?.uid === requestedUid ? pending : null;
+  const [legacyOrder, setLegacyOrder] = useState<{ key: string; claim: LegacyClaim } | null>(null);
+  const legacy = legacyOrder?.key === selectionKey ? legacyOrder.claim : null;
+  const canReadReceipt = (claim: LegacyClaim | null) => claim && (claim.status === "completed" ||
+    (claim.expected_revision !== null && claim.expected_revision < revision));
+  const recover = canReadReceipt(legacy);
   const sending = useRef(false);
 
   useEffect(() => {
@@ -66,6 +74,7 @@ export function PrecheckCostModal({
     const key = quoteKey;
     const run = async () => {
       setQuoteError("");
+      setLegacyOrder(null);
       if (replay || !stages.length || !nodeIds.length) {
         setQuote(null);
         setLoading(false);
@@ -73,6 +82,15 @@ export function PrecheckCostModal({
       }
       setLoading(true);
       try {
+        const owned = await ownedLegacyClaim(selection);
+        if (!active) return;
+        if (owned && (!requestedUid || owned.uid === requestedUid)) {
+          setLegacyOrder({ key: selectionKey, claim: owned });
+          if (canReadReceipt(owned)) {
+            setQuote(null);
+            return;
+          }
+        }
         const res = await fetch(`/api/canvases/${projectId}/batch-precheck`, {
           method: "POST",
           signal: controller.signal,
@@ -107,7 +125,7 @@ export function PrecheckCostModal({
       active = false;
       controller.abort();
     };
-  }, [quoteKey, attempt, replay]);
+  }, [quoteKey, attempt, replay, requestedUid]);
 
   const toggleStage = (stage: PrecheckStage) => {
     // The batch being submitted keeps the stages it was quoted with.
@@ -119,16 +137,23 @@ export function PrecheckCostModal({
   };
 
   const confirm = async () => {
-    if ((!data && !replay) || sending.current) return;
+    if ((!data && !replay && !recover) || sending.current) return;
     sending.current = true;
     setSubmitting(true);
     busyChange.current?.(true);
     setError("");
     try {
-      const body = replay ?? quotedBatch(selection, data!);
-      const json = await submitCanvasBatch(selection, body);
+      let receipt: BatchReceipt, expectedRevision: number | null;
+      if (recover && legacy) {
+        expectedRevision = legacy.expected_revision;
+        receipt = await readClaimedReceipt(selection, legacy.uid, expectedRevision ?? revision);
+      } else {
+        const body = replay ?? quotedBatch(selection, data!, legacy);
+        receipt = await submitCanvasBatch(selection, body);
+        expectedRevision = body.expected_revision;
+      }
       try {
-        await onSubmitted(json, body.expected_revision);
+        await onSubmitted(receipt, expectedRevision);
       } catch {
         // Batch submission already succeeded on the server; close cleanly so the user does not double-submit.
       }
@@ -160,7 +185,7 @@ export function PrecheckCostModal({
   };
   const checking = loading || (!data && !quoteError && stages.length > 0);
 
-  const canSubmit = !submitting && (!!replay || (
+  const canSubmit = !submitting && (!!recover || !!replay || (
     !!data?.precheck_token && !checking && data.summary.runnable > 0 &&
     data.summary.sufficient && !data.summary.budget_blocked && !data.stale_revision
   ));
@@ -174,7 +199,7 @@ export function PrecheckCostModal({
             <input
               type="checkbox"
               checked={stages.includes(s.id)}
-              disabled={submitting}
+              disabled={submitting || !!replay || !!recover}
               onChange={() => toggleStage(s.id)}
             />
             <span>{s.label}</span>
@@ -200,7 +225,11 @@ export function PrecheckCostModal({
         </p>
       )}
 
-      {replay ? (
+      {recover ? (
+        <p className="fm-precheck-warning" role="status">
+          {legacy?.status === "completed" ? "上次提交已受理，可查看原回执。" : "画布已更改，可恢复上次已受理任务的回执。"}
+        </p>
+      ) : replay ? (
         <p className="fm-precheck-warning" role="status">
           上次提交的回执待确认。重试将沿用已确认的 {replay.expected_total_credits} 积分报价。
         </p>
@@ -332,7 +361,7 @@ export function PrecheckCostModal({
           <Play size={15} />
           {submitting
             ? "提交中…"
-            : replay ? "重试原提交" : data
+            : recover ? (legacy?.status === "completed" ? "查看原回执" : "恢复原回执") : replay ? "重试原提交" : data
               ? `确认冻结 ${(data.summary.exact_total_credits ?? data.summary.total_credits)} 积分并提交 (${data.summary.runnable} 项)`
               : "确认提交"}
         </button>
