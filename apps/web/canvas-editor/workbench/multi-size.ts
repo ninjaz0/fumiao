@@ -9,7 +9,8 @@ import type { FormValues } from "@fumiao/plugin-sdk/model-form";
 import type { MediaQuote } from "../../studio/state";
 import { png } from "./raster-edit";
 import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
-import { api, canvasBatchKey, canvasBatchUid } from "../api";
+import { api } from "../api";
+import { ownedLegacyClaim, quotedBatch, readClaimedReceipt, submitCanvasBatch, type BatchSelection } from "../batch-submission";
 import type { PrecheckResponse } from "../types";
 
 export type SizePreset = CanvasImageSize & { id: string; name: string };
@@ -40,6 +41,7 @@ export type SizeBatch = {
 export async function submitImageBatch(
   project: string,
   workspace: number,
+  userId: number,
   revision: number,
   ids: string[],
   batch: Pick<SizeBatch, "model" | "total" | "revision"> & { outputs: Pick<SizeDelivery, "charge" | "quote">[] },
@@ -47,6 +49,12 @@ export async function submitImageBatch(
 ) {
   const path = "/api/canvases/" + project,
     payload = { expected_revision: revision, node_ids: ids, stages: ["image"] };
+  const selection: BatchSelection = { projectId: project, workspace, userId, nodeIds: ids, stages: ["image"] };
+  const legacy = await ownedLegacyClaim(selection);
+  if (legacy) {
+    verifyCurrent();
+    return readClaimedReceipt(selection, legacy.uid, legacy.expected_revision ?? revision);
+  }
   const ticket = await api<PrecheckResponse>(path + "/batch-precheck", payload);
   const matches =
     ticket.items.length === ids.length &&
@@ -80,23 +88,9 @@ export async function submitImageBatch(
     ) !== creditUnits(batch.total)
   )
     throw new Error("可用模型、积分或画布版本已变更，请核对最新报价");
+  const body = quotedBatch(selection, ticket);
   verifyCurrent();
-  const key = canvasBatchKey(workspace, project, ids, payload.stages);
-  const result = await api<{
-    submitted: { node: string }[];
-    skipped: { node: string; reason: string }[];
-  }>(path + "/batch-runs", {
-    ...payload,
-    uid: canvasBatchUid(key),
-    price_revision: ticket.price_revision,
-    precheck_token: ticket.precheck_token,
-    expected_total_credits: batch.total,
-    executable_keys: ticket.executable_keys,
-  });
-  try {
-    localStorage.removeItem(key);
-  } catch {}
-  return result;
+  return submitCanvasBatch(selection, body);
 }
 export function readCustomSizes(key: string): SizePreset[] {
   try {

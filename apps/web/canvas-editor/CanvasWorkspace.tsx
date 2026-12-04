@@ -164,9 +164,9 @@ import {
   cameraMotion,
   noticeDuration,
   settleIn,
-  useDialogExit,
-  usePresence,
 } from "../app/motion";
+import { useDialogExit } from "../app/dialog-motion";
+import { usePresence } from "../app/presence";
 import { AiStoryboard } from "./AiStoryboard";
 import type { Pack } from "../studio/state";
 import { CinematographyPanel } from "./CinematographyPanel";
@@ -179,7 +179,8 @@ import {
 } from "./composer-options";
 import { GridCropModal } from "./GridCropModal";
 import { DismissModal } from "./dismiss-modal";
-import { PrecheckCostModal } from "./PrecheckCostModal";
+import { watchPendingBatches, type PendingBatch } from "./batch-submission";
+import { PrecheckCostModal, STAGE_LABELS } from "./PrecheckCostModal";
 import { ReferencePromptInput } from "./ReferencePromptInput";
 import { FloatingCanvasAgent } from "./FloatingCanvasAgent";
 import {
@@ -237,17 +238,20 @@ function assetNodeTitle(name: string) {
   return [...name].slice(0, 80).join("");
 }
 
+let mediaEditSessions = 0;
 function useMediaEditSession<T>() {
-  const [value, setValue] = useState<T | null>(null);
-  const sequence = useRef(0);
-  const current = useRef<{ value: T; controller: AbortController; id: number } | null>(null);
+  type Session = { value: T; controller: AbortController; id: number };
+  const [session, setSession] = useState<Session | null>(null);
+  // `id` keys the session's dialog, so one opened while the last is fading out is
+  // a fresh dialog that the old one's pending close cannot shut.
+  const current = useRef<Session | null>(null);
   useEffect(() => () => current.current?.controller.abort(), []);
-  function show(next: T | null) {
+  const show = useCallback((next: T | null) => {
     current.current?.controller.abort();
-    current.current = next === null ? null : { value: next, controller: new AbortController(), id: ++sequence.current };
-    setValue(next);
-  }
-  return [value, show, current] as const;
+    current.current = next === null ? null : { value: next, controller: new AbortController(), id: ++mediaEditSessions };
+    setSession(current.current);
+  }, []);
+  return [session?.value ?? null, show, current] as const;
 }
 
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
@@ -475,7 +479,7 @@ function Modal({
   locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { dismiss, kept } = useDialogExit(ref, onClose, locked, onDismiss);
+  const { dismiss, kept } = useDialogExit(ref, onClose, { locked, onDismiss });
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -496,7 +500,7 @@ function Modal({
         dismiss();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) {
+        if (e.target === ref.current && !locked) {
           const r = ref.current!.getBoundingClientRect();
           if (
             e.clientX < r.left ||
@@ -517,6 +521,13 @@ function Modal({
     </dialog>
   );
 }
+const isMacLike =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+/** Shortcut hints follow the keyboard in front of the user. */
+function keyHint(mac: string, other: string) {
+  return isMacLike ? mac : other;
+}
 function duration(seconds: number) {
   const unit = seconds >= 3600 ? 60 : seconds >= 60 ? 15 : 5;
   const value = Math.max(5, Math.round(Math.max(0, seconds) / unit) * unit);
@@ -527,15 +538,15 @@ function timeLabel(j?: Job) {
   if (!j) return "";
   const eta = j.eta || {};
   if (j.status === "queued") {
-    if (eta.reason === "waiting_gpu") return "等待 GPU 上线";
+    if (eta.reason === "waiting_gpu") return "等待算力上线";
     if (eta.reason === "service_paused") return "等待图片服务开启";
-    if (eta.reason === "observing") return "观测中";
+    if (eta.reason === "observing") return "正在估算等待时间";
     return Number.isFinite(eta.high)
       ? (eta.median ?? eta.high) > 0 ? `预计约 ${duration(eta.median ?? eta.high)}后开始` : "等待开始"
       : "排队中";
   }
   if (j.status === "running") {
-    if (eta.phase === "uploading") return "正在回传";
+    if (eta.phase === "uploading") return "正在取回结果";
     if (eta.phase === "validating") return "正在校验";
     if (eta.phase === "finalizing") return "正在整理成片";
     if (eta.overdue) return "生成时间较长，仍在处理中";
@@ -989,6 +1000,7 @@ export function CanvasWorkspace({
     [runsError, setRunsError] = useState(""),
     [selected, setSelected] = useState<string[]>(()=>launchTool.current ? [launchNode] : []),
     [selectedEdges, setSelectedEdges] = useState<string[]>([]);
+  const canSaveNow = doc.status === "dirty" || doc.status === "error";
   const aliveRef = useRef(true),
     runsLoadedRef = useRef(false),
     bootStudioRef = useRef({ projectId: project.id, studio: initial }),
@@ -1005,12 +1017,13 @@ export function CanvasWorkspace({
     [toast, setToast] = useState<{ text: string; details?: string[] } | null>(uploadReport);
   const toastPresence = usePresence(toast);
   const [historyKind,setHistoryKind]=useState("all");
+  const [panelSession, setPanelSession] = useState(0);
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
   const [expandedComposer,setExpandedComposer]=useState(false);
   const [audioPreviewRate, setAudioPreviewRate] = useState(1);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [fromInput,setFromInput]=useState(false),[connectPoint,setConnectPoint]=useState<{x:number;y:number}|null>(null);
-  const [workbenchId,setWorkbenchId]=useState<string|null>(null);
+  const [workbenchId, setWorkbenchId, activeWorkbench] = useMediaEditSession<string>();
   const [stackGallery,setStackGallery]=useState<string|null>(null);
   const [galleryMatch, setGalleryMatch] = useState<string | null>(null);
   const scrollToGalleryMatch = useCallback((el: HTMLElement | null) => {
@@ -1117,7 +1130,16 @@ export function CanvasWorkspace({
     nodeIds: string[];
     title?: string;
     stages?: PrecheckStage[];
+    uid?: string;
   } | null>(null);
+  const [showPendingBatches, setShowPendingBatches] = useState(false);
+  const [pendingRequests, setPendingRequests] = useState<PendingBatch[]>([]);
+  useEffect(() => {
+    setShowPendingBatches(false);
+    setPrecheckTarget(null);
+    return watchPendingBatches({ userId: studio.me.id, workspace: project.workspace, projectId: project.id }, setPendingRequests);
+  }, [studio.me.id, project.workspace, project.id]);
+  const [precheckSubmitting, setPrecheckSubmitting] = useState(false);
   const [gridCropTarget, setGridCropTarget, activeGridCrop] = useMediaEditSession<{
     nodeId: string;
     mediaId: string;
@@ -1202,7 +1224,7 @@ export function CanvasWorkspace({
   const matchingProjects = menu === "project" ? projectCanvases.filter(c =>
     c.title.toLowerCase().includes(projectSearch.trim().toLowerCase()),
   ).slice(0, 12) : [];
-  const [aiStoryboard, setAiStoryboard] = useState(false);
+  const [aiStoryboard, setAiStoryboard] = useState(0);
   const [candidateCount, setCandidateCount] = useState<1 | 2>(1);
   const [confirmCandidates, setConfirmCandidates] = useState(false);
   const [compareNode, setCompareNode] = useState<string | null>(null);
@@ -1513,6 +1535,7 @@ export function CanvasWorkspace({
   };
 
   const notify = useCallback((text: string, details?: string[]) => setToast({ text, details }), []);
+  const uploadPresence = usePresence(progress);
   const { hasUnsavedChanges } = doc;
   const closeProjectMenu = useCallback(() => {
     if (projectMenu.current?.contains(document.activeElement))
@@ -2347,6 +2370,9 @@ export function CanvasWorkspace({
     setSelectedEdges([]);
     setMenu(null);
     setContext(null);
+    // Say what happened and how to take it back.
+    if (nodeIds.length)
+      notify(`已删除 ${nodeIds.length} 个节点，按 ${keyHint("⌘Z", "Ctrl+Z")} 撤销`);
   };
   const openSharedReference = (id: string) => {
     setReferenceError("");
@@ -2810,7 +2836,7 @@ export function CanvasWorkspace({
   async function createReshoot(edit: ClipEdit, file: File, request: { prompt: string; start: number; end: number; signal: AbortSignal }) {
     const session = activeClipEdit.current;
     if (session?.value !== edit) return;
-    const signal = AbortSignal.any([request.signal, session.controller.signal]);
+    const signal = AbortSignal.any([session.controller.signal, request.signal]);
     signal.throwIfAborted();
     if (!videoReferenceModel) throw new Error("当前工作区没有支持视频参考的模型");
     function checkSource(sourceRuns = runsRef.current) {
@@ -2822,11 +2848,12 @@ export function CanvasWorkspace({
     }
     const initial = checkSource();
     const asset = await importWorkbenchFile(file, "edited-video", signal);
-    if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
+    signal.throwIfAborted();
+    if (!aliveRef.current) return;
     // Generated nodes may follow a newer job without changing the canvas revision.
     const sourceRuns = initial.source.use_media ? undefined : (await api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`)).runs;
     signal.throwIfAborted();
-    if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
+    if (!aliveRef.current) return;
     const { graph, source } = checkSource(sourceRuns);
     const reference = newNode("video", 0, 0, 1);
     const placement = freePosition(graph.nodes, source.x + source.width + 90, source.y, 760, 240);
@@ -2943,7 +2970,7 @@ export function CanvasWorkspace({
     }));
   }
   async function closeFusion(id: string) {
-    setWorkbenchId((current) => (current === id ? null : current));
+    setWorkbenchId(null);
     const current = () =>
       doc.ref.current.document.nodes.find((n) => n.id === id);
     const node = current();
@@ -3221,6 +3248,7 @@ export function CanvasWorkspace({
       const jobs = await submitImageBatch(
         project.id,
         studio.workspace_id,
+        studio.me.id,
         revision,
         ids,
         batch,
@@ -3348,14 +3376,21 @@ export function CanvasWorkspace({
     setSelected(ids);
     setSelectedEdges([]);
     requestAnimationFrame(() => focusNodes([source.id, ...ids]));
+    let revision: number;
     try {
-      const revision = await doc.flush();
-      if (!aliveRef.current || !order.generate) return;
+      revision = await doc.flush();
+    } catch (error) {
+      if (aliveRef.current) notify(tool + "节点已保留。" + (error as Error).message);
+      return;
+    }
+    if (!aliveRef.current || !order.generate) return;
+    try {
       verifyBatchEdit(version);
       const { submitImageBatch } = await import("./workbench/multi-size");
       const jobs = await submitImageBatch(
         project.id,
         studio.workspace_id,
+        studio.me.id,
         revision,
         ids,
         {
@@ -3377,12 +3412,15 @@ export function CanvasWorkspace({
             tool +
             (jobs.skipped.length ? "。" + jobs.skipped[0].reason : ""),
         );
-        await fetchRuns();
       }
     } catch (error) {
-      if (aliveRef.current)
+      if (aliveRef.current) {
         notify(tool + "节点已保留。" + (error as Error).message);
+        setPrecheckTarget({ nodeIds: ids, title: tool + "生成", stages: ["image"] });
+      }
+      return;
     }
+    if (aliveRef.current) await fetchRuns();
   }
   async function savePoster(order: PosterRequest) {
     if (!guided || !guideIsOpen()) return;
@@ -3991,6 +4029,10 @@ export function CanvasWorkspace({
     e.preventDefault();
     e.stopPropagation();
   });
+  const openNodeSearch = () => {
+    setPanelSession(n => n + 1);
+    setPanel("search");
+  };
   const graphKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (e.isComposing || e.defaultPrevented || document.querySelector("dialog[open]")) return;
     if (e.key === "Escape" && closeLayer(e)) {
@@ -4012,7 +4054,7 @@ export function CanvasWorkspace({
     if (menu || context || downstream || e.altKey) return;
     if (mod && e.key.toLowerCase() === "f" && !e.shiftKey) {
       e.preventDefault();
-      setPanel("search");
+      openNodeSearch();
       return;
     }
     if (mod && e.key.toLowerCase() === "z") {
@@ -4045,10 +4087,10 @@ export function CanvasWorkspace({
       void flow.zoomTo(1,cameraMotion());
     } else if (mod && ["+", "="].includes(e.key)) {
       e.preventDefault();
-      void flow.zoomIn(cameraMotion());
+      void flow.zoomIn(cameraMotion("step"));
     } else if (mod && e.key === "-") {
       e.preventDefault();
-      void flow.zoomOut(cameraMotion());
+      void flow.zoomOut(cameraMotion("step"));
     } else if (!mod && e.key.toLowerCase() === "v") setHand(false);
     else if (!mod && e.key.toLowerCase() === "h") setHand(true);
   });
@@ -4227,15 +4269,18 @@ export function CanvasWorkspace({
     setStudio(s=>({...s,assets:[{...asset,name:file.name,owner:s.me.id},...s.assets.filter(a=>a.id!==asset.id)]}));
     return {id:asset.id,kind,title:file.name,seconds:asset.seconds,w:asset.w,h:asset.h};
   }
-  async function publishWorkbenchFile(source: CanvasNode, file: File, signal?: AbortSignal) {
+  async function publishWorkbenchFile(source: CanvasNode, file: File, signal?: AbortSignal, commit?: () => void) {
     const format = source.workbench?.kind === "layers" && file.type === "image/png" ? "canvas-png" : undefined;
     const asset = await importWorkbenchFile(file, format, signal);
     signal?.throwIfAborted();
+    commit?.();
     await placeWorkbenchOutput(source,asset,true);
   }
-  async function archiveStageTake(source:CanvasNode,file:File) {
-    const asset=await importWorkbenchFile(file);
+  async function archiveStageTake(source:CanvasNode,file:File,signal?:AbortSignal,commit?:()=>void) {
+    const asset=await importWorkbenchFile(file,undefined,signal);
+    signal?.throwIfAborted();
     if (!aliveRef.current || asset.kind==="audio")return;
+    commit?.();
     const take:StageTake={media:asset.id,kind:asset.kind,name:truncateCanvasLabel(source.title,72)+(asset.kind==="image"?" · 取景图":" · 录像")};
     if (!doc.ref.current.document.nodes.some(n=>n.id===source.id))throw new Error("源节点已移除，素材已保存在资产库");
     doc.change(d=>({...d,document:{...d.document,nodes:d.document.nodes.map(n=>n.id===source.id && n.workbench?
@@ -5230,18 +5275,20 @@ export function CanvasWorkspace({
           {archived && (
             <span className="canvas-archived-pill" title="已归档，仍可编辑">已归档</span>
           )}
-          <span className="menu-trigger wb-summary"><button type="button" className="node-count fm-number" aria-expanded={menu==="summary"} onClick={()=>setMenu(menu==="summary"?null:"summary")}>节点 {nodes.length}</button>
-            {menu==="summary"&&<div className="cv-menu wb-count-menu">{Object.entries(doc.value.document.nodes.reduce<Record<string,number>>((counts,n)=>{const name=n.workbench?workbenchNames[n.workbench.kind]:names[n.type];counts[name]=(counts[name]??0)+1;return counts},{})).map(([name,n])=><div key={name}>{name}<span>{n}</span></div>)}<button onClick={()=>setMenu("info")}><Info size={15}/>查看项目信息</button></div>}</span>
+          {nodes.length > 0 && <span className="menu-trigger wb-summary"><button type="button" className="node-count fm-number" aria-expanded={menu==="summary"} onClick={()=>setMenu(menu==="summary"?null:"summary")}>节点 {nodes.length}</button>
+            {menu==="summary"&&<div className="cv-menu wb-count-menu">{Object.entries(doc.value.document.nodes.reduce<Record<string,number>>((counts,n)=>{const name=n.workbench?workbenchNames[n.workbench.kind]:names[n.type];counts[name]=(counts[name]??0)+1;return counts},{})).map(([name,n])=><div key={name}>{name}<span>{n}</span></div>)}<button onClick={()=>setMenu("info")}><Info size={15}/>查看画布信息</button></div>}</span>}
           <button
             className={
               "save-state " +
               (["error", "conflict"].includes(doc.status) ? "save-error" : "")
             }
+            aria-disabled={!canSaveNow || undefined}
+            tabIndex={canSaveNow ? undefined : -1}
             onClick={() => {
-              if (doc.status === "error" || doc.status === "dirty")
+              if (canSaveNow)
                 void doc.flush().catch((e) => notify(e.message));
             }}
-            title={doc.error || "自动保存 · Ctrl / ⌘ S 立即保存"}
+            title={doc.error || (doc.status === "error" ? "点击重试保存" : "自动保存 · Ctrl / ⌘ S 立即保存")}
           >
             {doc.status === "saved" ? (
               <>
@@ -5277,18 +5324,22 @@ export function CanvasWorkspace({
                 await fetchRuns();
               }} : undefined}
             save={(file, signal) => publishWorkbenchFile(keyframes, file, signal)} />}
+          {pendingRequests.length > 0 && <button type="button" className="secondary"
+            onClick={() => setShowPendingBatches(true)}>待确认的提交（{pendingRequests.length}）</button>}
           <span className="wb-utility-group">
           <IconButton
             icon={Search}
             label="搜索节点"
             aria-keyshortcuts="Control+f Meta+f"
-            onClick={() => setPanel("search")}
+            onClick={openNodeSearch}
           />
           <IconButton
             icon={Clock}
             label="生成历史"
             onClick={() => {
-              setHistoryKind("all");setPanel("history");
+              setHistoryKind("all");
+              setPanelSession(n => n + 1);
+              setPanel("history");
               if (runsError && !runsLoading) {
                 void fetchRuns().catch(() => {});
               }
@@ -5323,12 +5374,7 @@ export function CanvasWorkspace({
               </section>;
             })()}
           </span>
-          <span className="menu-trigger wb-more"><IconButton icon={Ellipsis} label="更多" aria-expanded={menu==="more"} onClick={()=>setMenu(menu==="more"?null:"more")}/>
-            {menu==="more"&&<div className="cv-menu" role="menu" aria-label="更多">
-              <button role="menuitem" onClick={()=>setMenu("info")}><Info size={16}/>项目信息</button>
-              <button role="menuitem" onClick={()=>{setMenu(null);void guardedTransition({kind:"duplicate"})}}><Copy size={16}/>复制项目</button>
-            </div>}</span>
-          <IconButton icon={FileText} label="AI 分镜" onClick={() => setAiStoryboard(true)} />
+          <IconButton icon={FileText} label="AI 分镜" onClick={() => setAiStoryboard((n) => n + 1)} />
           {graphVisible && <span className="wb-account-group">
             <button type="button" className="wb-balance" aria-label={"可用积分 " + availableCredits} title="查看积分" onClick={openCredits}><span aria-hidden="true">✦</span>{availableCredits}</button>
             <button type="button" className="wb-account" aria-label="账号设置" title={studio.me.nickname || studio.me.name} onClick={()=>void closeAndLeave("/studio?settings=profile")}>
@@ -5463,6 +5509,10 @@ export function CanvasWorkspace({
             <Download size={16} />
             下载画布文档
           </button>
+          <button onClick={() => setMenu("info")}>
+            <Info size={16} />
+            画布信息
+          </button>
           {project.can_delete && (
             <button
               type="button"
@@ -5539,6 +5589,8 @@ export function CanvasWorkspace({
         <div className="selection-toolbar" ref={measureToolbar} role="toolbar" aria-label="节点操作" data-finished={finishedKind||undefined} data-media-tools={current?.media ? "" : undefined} style={TOOLBAR_POSITION_STYLE}>
           {finishedKind&&<FinishedMediaTools kind={finishedKind} menu={menu} toggle={setMenu} splitGrid={(rows,cols)=>{void splitImageGrid(rows,cols)}}
             unavailable={unavailableFinished} act={label=>{void finishedAction(label).catch(e=>notify((e as Error).message))}}/>}
+          {/* Finished media keeps the same delete as every other node (undo brings it back). */}
+          {finishedKind&&<IconButton icon={Trash2} label="删除节点" onClick={removeSelected} />}
           {!finishedKind&&<>
           <IconButton
             icon={Copy}
@@ -5654,7 +5706,7 @@ export function CanvasWorkspace({
           <button className="menu-trigger" aria-expanded={menu==="multi-layout"} onClick={() => setMenu(menu==="multi-layout"?null:"multi-layout")}><LayoutGrid size={15}/>布局<ChevronDown size={12}/></button>
           <IconButton icon={Download} label="批量下载" disabled={!canDownloadSelected} onClick={downloadNodes}/>
           <span className="menu-trigger"><IconButton icon={Ellipsis} label="更多选区操作" aria-expanded={menu==="multi-more"} onClick={() => setMenu(menu==="multi-more"?null:"multi-more")}/></span>
-          {menu==="multi-group" && <div className="cv-menu wb-multi-menu"><button disabled={selectedNodes.filter(n=>n.type!=="group").length<2} onClick={() => createGroupFromSelection()}><Layers size={15}/>建工作流组<span aria-hidden="true">⌘G</span></button></div>}
+          {menu==="multi-group" && <div className="cv-menu wb-multi-menu"><button disabled={selectedNodes.filter(n=>n.type!=="group").length<2} onClick={() => createGroupFromSelection()}><Layers size={15}/>建工作流组<span aria-hidden="true">{keyHint("⌘G","Ctrl+G")}</span></button></div>}
           {menu==="multi-layout" && <div className="cv-menu wb-multi-menu">{(Object.keys(layouts) as Layout[]).map(key=><button key={key} disabled={(key==="across"||key==="down")&&selectedNodes.length<3} onClick={()=>arrange(key)}>{layouts[key]}</button>)}</div>}
           {menu==="multi-tags" && <div className="cv-menu wb-multi-menu wb-tag-menu">{colors.map((c,i)=><button key={c} title={colorNames[i]} aria-label={colorNames[i]} className={"color-choice "+c} onClick={()=>{
             const tagsOf=(n:CanvasNode)=>n.tags??(n.color==="none"?[]:[n.color]);
@@ -5676,7 +5728,7 @@ export function CanvasWorkspace({
           </div>}
         </div>
       </SelectionOverlay>}
-      {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor" data-speed={audioEdit.tool === "变速" || undefined}><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} onRate={setAudioPreviewRate} publish={publishAudioEdit}/></div>}
+      {audioEdit && activeAudioEdit.current === audioEdit && <div className="wb-audio-edit-anchor" data-speed={audioEdit.tool === "变速" || undefined}><AudioEditControls key={audioEdit.source.id + audioEdit.media + audioEdit.tool} media={audioEdit.media} title={audioEdit.source.title} tool={audioEdit.tool} onRate={setAudioPreviewRate} publish={publishAudioEdit} onCancel={closeAudioEdit}/></div>}
       {single?.type==="audio"&&!editing&&!current?.media&&<AudioComposer key={single.id} node={single} studio={studio} project={project.id} linkedText={incoming.flatMap(({node,edge})=>{const output=linkedValue(node,edge,runs);return output.kind==="text" && output.value ? [output.value] : []})} run={current?.latest} edit={p=>edit(single.id,p)} editVersion={doc.editVersion} revision={doc.revision} flush={doc.flush} refresh={fetchRuns} pick={()=>contextValue.selectMedia(single.id)} style={COMPOSER_POSITION_STYLE}/>}
       {single?.extension && (
         <section className="node-composer plugin-node-form" style={COMPOSER_POSITION_STYLE} aria-label={single.title + "参数"}>
@@ -6322,8 +6374,8 @@ export function CanvasWorkspace({
         {menu === "zoom" && (
           <div className="cv-menu zoom-menu">
             <ZoomField apply={z=>{void flow.zoomTo(z,cameraMotion());setMenu(null)}}/>
-            <button onClick={()=>{void flow.zoomIn(cameraMotion());setMenu(null)}}><ZoomIn size={15}/>放大视图</button>
-            <button onClick={()=>{void flow.zoomOut(cameraMotion());setMenu(null)}}><Minus size={15}/>缩小视图</button>
+            <button onClick={()=>{void flow.zoomIn(cameraMotion("step"));setMenu(null)}}><ZoomIn size={15}/>放大视图</button>
+            <button onClick={()=>{void flow.zoomOut(cameraMotion("step"));setMenu(null)}}><Minus size={15}/>缩小视图</button>
             <button
               onClick={() => {
                 focusNodes(nodes.map((n) => n.id));
@@ -6400,16 +6452,16 @@ export function CanvasWorkspace({
                 }}
               >
                 <Copy size={16} />
-                复制<span>⌘C</span>
+                复制<span>{keyHint("⌘C","Ctrl+C")}</span>
               </button>
               <button onClick={() => paste(true)}>
-                复制副本<span>⌘D</span>
+                复制副本<span>{keyHint("⌘D","Ctrl+D")}</span>
               </button>
               <button disabled={single?.type !== "image" || !current?.media} onClick={() => {
                 if(current?.media) void copyRaster(current.media).then(()=>notify("已复制图片")).catch(e=>notify(e.message));
                 setContext(null);
               }}><ImageIcon size={16}/>复制为图片</button>
-              <button disabled={!clipboard.current?.nodes.length} onClick={() => paste(false,flow.screenToFlowPosition(context))}><ClipboardPaste size={16}/>粘贴<span>⌘V</span></button>
+              <button disabled={!clipboard.current?.nodes.length} onClick={() => paste(false,flow.screenToFlowPosition(context))}><ClipboardPaste size={16}/>粘贴<span>{keyHint("⌘V","Ctrl+V")}</span></button>
               <div className="menu-divider"/>
               <button onClick={() => {actOnAssets("links",selected);setContext(null);}}><Link2 size={16}/>查看引用节点</button>
               <button onClick={chooseDestination}><FolderOpen size={16}/>保存到其他画布</button>
@@ -6455,13 +6507,13 @@ export function CanvasWorkspace({
                   )
                 }
               >
-                粘贴<span>⌘V</span>
+                粘贴<span>{keyHint("⌘V","Ctrl+V")}</span>
               </button>
             </>
           )}
           <div className="menu-divider" />
-          <button disabled={!doc.canRedo} onClick={() => {doc.travel(true);setContext(null);}}><Redo2 size={16}/>重做<span>⌘⇧Z</span></button>
-          <button disabled={!doc.canUndo} onClick={() => {doc.travel();setContext(null);}}><Undo2 size={16}/>撤销<span>⌘Z</span></button>
+          <button disabled={!doc.canUndo} onClick={() => {doc.travel();setContext(null);}}><Undo2 size={16}/>撤销<span>{keyHint("⌘Z","Ctrl+Z")}</span></button>
+          <button disabled={!doc.canRedo} onClick={() => {doc.travel(true);setContext(null);}}><Redo2 size={16}/>重做<span>{keyHint("⌘⇧Z","Ctrl+Shift+Z")}</span></button>
           {context.node && <button onClick={removeSelected}><Trash2 size={16}/>删除节点<span>⌫</span></button>}
         </div>
       )}
@@ -6508,11 +6560,11 @@ export function CanvasWorkspace({
           <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} preserveRepaintSize save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
       </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
-      {cutout && <Modal key={activeCutout.current?.id} onDismiss={() => activeCutout.current?.controller.abort()} title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
+      {cutout && <Modal key={activeCutout.current?.id} title={cutout.layers?"图层分离":"抠图"} wide onDismiss={()=>activeCutout.current?.controller.abort()} onClose={()=>setCutout(null)}>
         <CutoutEditor matte={cutout.matte} media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {
-        return <Modal key={activeFrameStudy.current?.id} onDismiss={() => activeFrameStudy.current?.controller.abort()} title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
+        return <Modal key={activeFrameStudy.current?.id} title="视频拉片" wide onDismiss={()=>activeFrameStudy.current?.controller.abort()} onClose={()=>setFrameStudy(null)}>
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
             const session = activeFrameStudy.current;
             if (session?.value !== frameStudy) return;
@@ -6523,7 +6575,7 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal key={activeClipEdit.current?.id} onDismiss={() => activeClipEdit.current?.controller.abort()} title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
+      {clipEdit && <Modal key={activeClipEdit.current?.id} onDismiss={()=>activeClipEdit.current?.controller.abort()} title={clipEdit.tool==="片段重拍"?"局部重拍":["视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
         <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={async(file,size,reshoot)=>{
           if (reshoot) return createReshoot(clipEdit, file, reshoot);
           const session = activeClipEdit.current;
@@ -6532,7 +6584,7 @@ export function CanvasWorkspace({
           if (activeClipEdit.current === session) showClipEdit(null);
         }}/>
       </Modal>}
-      {imageEdit && <Modal key={activeImageEdit.current?.id} onDismiss={() => activeImageEdit.current?.controller.abort()} title="编辑图片" wide onClose={() => setImageEdit(null)}>
+      {imageEdit && <Modal key={activeImageEdit.current?.id} title="编辑图片" wide onDismiss={() => activeImageEdit.current?.controller.abort()} onClose={() => setImageEdit(null)}>
         <ImageEditor media={imageEdit.media} title={imageEdit.node.title} initial={imageEdit.tool} publish={async(file,size)=>{
           const session = activeImageEdit.current;
           if (session?.value !== imageEdit) return;
@@ -6563,7 +6615,8 @@ export function CanvasWorkspace({
       {graphVisible&&toolNode?.workbench&&(()=>{
         const data=toolNode.workbench, close=()=>setWorkbenchId(null);
         const change=(workbench:Workbench)=>edit(toolNode.id,{workbench});
-        if (data.kind === "layers" && data.fusion) {
+        const session = activeWorkbench.current;
+        if (data.kind === "layers" && data.fusion && session?.value === toolNode.id) {
           const board = data.fusion;
           const scale = Math.min(
             1,
@@ -6572,17 +6625,19 @@ export function CanvasWorkspace({
             Math.max(48, Math.min(294, windowSize.h - 240)) / board.height,
           );
           const dismiss = () => {
-            void closeFusion(toolNode.id);
+            if (activeWorkbench.current === session) void closeFusion(toolNode.id);
           };
           return (
             <Modal
-              key={toolNode.id}
+              key={session.id}
+              onDismiss={() => session.controller.abort()}
               title="多图融合"
               wide
               onCanvas
               onClose={dismiss}
             >
               <FusionEditor
+                signal={session.controller.signal}
                 data={data}
                 assets={workAssets}
                 studio={studio}
@@ -6605,7 +6660,7 @@ export function CanvasWorkspace({
             </Modal>
           );
         }
-        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={f=>archiveStageTake(toolNode,f)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={f=>publishWorkbenchFile(toolNode,f)} onClose={close}/>;
+        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={(f,signal,commit)=>archiveStageTake(toolNode,f,signal,commit)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={(f,signal,commit)=>publishWorkbenchFile(toolNode,f,signal,commit)} onClose={close}/>;
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={(file, signal)=>publishWorkbenchFile(toolNode,file,signal)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
@@ -6621,14 +6676,14 @@ export function CanvasWorkspace({
           }
         }}
         rename={(id,title)=>edit(id,{title})} act={actOnAssets} insert={ids=>importAssetIds(new Set(ids),null)}/>}
-      {menu==="info"&&<Modal title="项目信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>项目名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
-      {progress !== null && (
-        <div className="upload-progress" role="status">
-          正在上传{progress.total > 1 ? `第 ${progress.index}/${progress.total} 项` : "素材"}{progress.percent !== undefined && ` · ${progress.percent}%`}
+      {menu==="info"&&<Modal title="画布信息" onClose={()=>setMenu(null)}><dl className="wb-info"><dt>画布名称</dt><dd>{doc.value.title}</dd><dt>节点</dt><dd>{nodes.length}</dd><dt>连线</dt><dd>{doc.value.document.edges.length}</dd><dt>创建时间</dt><dd>{new Date(project.created*1000).toLocaleString()}</dd><dt>已保存版本</dt><dd>{doc.revision.current}</dd></dl></Modal>}
+      {uploadPresence.shown && (
+        <div className="upload-progress fm-number" role="status" data-leaving={uploadPresence.leaving || undefined}>
+          正在上传{uploadPresence.shown.total > 1 ? `第 ${uploadPresence.shown.index}/${uploadPresence.shown.total} 项` : "素材"}{uploadPresence.shown.percent !== undefined && ` · ${uploadPresence.shown.percent}%`}
         </div>
       )}
       {toastPresence.shown && (
-        <div className="canvas-toast" role="status" data-leaving={toastPresence.leaving || undefined}>
+        <div key={`toast-${toastPresence.version}`} className="canvas-toast" role="status" data-leaving={toastPresence.leaving || undefined}>
           {toastPresence.shown.text}
           {toastPresence.shown.details && <>
             <ul className="canvas-import-failures">{toastPresence.shown.details.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
@@ -6813,7 +6868,7 @@ export function CanvasWorkspace({
         </Modal>
       )}
       {panel === "search" && (
-        <Modal title="搜索节点" onClose={() => setPanel(null)}>
+        <Modal key={panelSession} title="搜索节点" onClose={() => setPanel(null)}>
           <NodeSearch nodes={doc.value.document.nodes} icons={searchIcons} open={id => {
             setPanel(null);
             openCanvasNode(id);
@@ -6821,7 +6876,7 @@ export function CanvasWorkspace({
         </Modal>
       )}
       {panel === "history" && (
-        <Modal title="生成历史" onClose={() => setPanel(null)}>
+        <Modal key={panelSession} title="生成历史" onClose={() => setPanel(null)}>
           <div className="wb-filters">{["all","image","video","audio"].map(k=><button key={k} aria-pressed={historyKind===k} onClick={()=>setHistoryKind(k)}>{k==="all"?"全部":names[k as Kind]}</button>)}</div>
           <div className="run-list">
             {historyState.kind === "error" ? (
@@ -6917,7 +6972,7 @@ export function CanvasWorkspace({
           </div>
         </Modal>
       )}
-      {aiStoryboard && <Modal title="AI 分镜" wide onClose={() => setAiStoryboard(false)}>
+      {aiStoryboard > 0 && <Modal key={aiStoryboard} title="AI 分镜" wide onClose={() => setAiStoryboard(0)}>
         <AiStoryboard key={`${studio.me.id}-${project.workspace}-${project.id}`} workspace={project.workspace} userId={studio.me.id} project={project.id}
           onRecharge={openCredits}
           onConfigureModels={studio.me.role === "admin" ? () => void closeAndLeave(chatSettingsPath(studio)) : undefined}
@@ -6966,7 +7021,7 @@ export function CanvasWorkspace({
               shots:[...(d.document.shots||[]),...created.map(n=>n.video.id)],
             },
           }));
-          setAiStoryboard(false);
+          setAiStoryboard(0);
           setSurface("canvas");
           setSelectedEdges([]);
           const firstFocus=created[0].gridImage?created[0].gridImage.id:created[0].video.id;
@@ -7102,16 +7157,35 @@ export function CanvasWorkspace({
           </div>
         </Modal>
       )}
+      {showPendingBatches && (
+        <Modal title="待确认的提交" onClose={() => setShowPendingBatches(false)}>
+          <div className="fm-project-switcher-list">
+            {pendingRequests.map(request => (
+              <button type="button" key={request.uid} onClick={() => {
+                setShowPendingBatches(false);
+                setPrecheckTarget({ nodeIds: request.node_ids, stages: request.stages, uid: request.uid });
+              }}>
+                <span>{request.node_ids.map(id => nodeById.get(id)?.title || id).join("、")}</span>
+                <small>{STAGE_LABELS.filter(stage => request.stages.includes(stage.id)).map(stage => stage.label).join("、")}
+                  {request.expected_total_credits !== undefined && ` · ${request.expected_total_credits} 积分`}</small>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
       {precheckTarget && (
         <Modal
           title={precheckTarget.title || "批量生成预检与积分确认"}
           wide
+          locked={precheckSubmitting}
           onClose={() => setPrecheckTarget(null)}
         >
           <PrecheckCostModal
+            userId={studio.me.id}
             workspace={project.workspace}
             projectId={project.id}
             revision={doc.revision.current}
+            requestedUid={precheckTarget.uid}
             nodeIds={precheckTarget.nodeIds}
             title={precheckTarget.title}
             initialStages={precheckTarget.stages}
@@ -7170,6 +7244,12 @@ export function CanvasWorkspace({
               );
             }}
             onClose={() => setPrecheckTarget(null)}
+            onRecharge={openCredits}
+            onSync={async () => {
+              await doc.flush();
+              await doc.refreshFromRemote();
+            }}
+            onBusyChange={setPrecheckSubmitting}
           />
         </Modal>
       )}

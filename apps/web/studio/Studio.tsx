@@ -29,9 +29,9 @@ import { ToolCatalog } from "./ToolCatalog";
 import { Library, isOwner, useLibrary, type LibraryFilter } from "./Library";
 import { deleteAssetPrompt } from "./media-metadata";
 import type {
-  AdminConfirm,
   AdminOpen,
   AdminRequest,
+  ConfirmOptions,
   SettingsDialogPresentation,
 } from "./settings-admin";
 import { api } from "./api";
@@ -106,7 +106,7 @@ import {
   type Space,
   type StudioState,
 } from "./state";
-import { exitDuration, noticeDuration, scrollMotion } from "../app/motion";
+import { motionMs, noticeDuration, reducedMotion, scrollMotion } from "../app/motion";
 import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
@@ -131,6 +131,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const [hasDraftBackup, setHasDraftBackup] = useState(false);
   const [expired, setExpired] = useState(false);
   const [bootstrapError, setBootstrapError] = useState("");
+  const [bootstrapRetrying, setBootstrapRetrying] = useState(false);
   const retryBootstrap = useRef(false);
   const [page, setPage] = useState<Page>("home");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("plugins");
@@ -191,13 +192,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const leaving = useRef(false);
   const assetScroll = useRef(0);
   const viewVersion = useRef(0);
-  // Counts every dialog change, so slow work can tell whether the dialog it
-  // started under is still the one on screen.
+  // A regeneration quote expires when the dialog or displayed job changes.
   const dialogVersion = useRef(0);
   const onLibraryRead = useRef<((before: StudioState, after: StudioState) => void) | null>(null);
   const scrollAfterRender = useRef<(() => void) | null>(null);
   const pendingAsk = useRef<{
     content: DialogContent;
+    jobId: number;
     resolve: (confirmed: boolean) => void;
   } | null>(null);
 
@@ -211,22 +212,23 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     );
   }, []);
 
-  // A question closed by Escape, the backdrop, X, Cancel or another dialog
-  // was answered "no", so whatever awaited it moves on.
-  useEffect(() => {
-    ++dialogVersion.current;
-    const pending = pendingAsk.current;
-    if (pending && dialog?.content !== pending.content) {
-      pendingAsk.current = null;
-      pending.resolve(false);
-    }
-  }, [dialog]);
-
   const library = useLibrary(state, notify);
   const job =
     detail && "job" in detail
       ? state?.jobs.find(({ id }) => id === detail.job)
       : undefined;
+  const shownJobId = job?.id;
+  useLayoutEffect(() => {
+    ++dialogVersion.current;
+    const pending = pendingAsk.current;
+    if (!pending) return;
+    if (dialog?.content === pending.content) {
+      if (shownJobId === pending.jobId) return;
+      setDialog(null);
+    }
+    pendingAsk.current = null;
+    pending.resolve(false);
+  }, [dialog, shownJobId]);
   const image =
     detail && "image" in detail
       ? state?.assets.find(({ id }) => id === detail.image)
@@ -378,17 +380,23 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     menuFocusTarget.current = null;
     setMenuShown(false);
     clearTimeout(menuTimer.current);
-    // Unmount once the popover's exit transition has played.
-    const exit = exitDuration();
-    if (!exit) setMenuHidden(true);
-    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), exit);
+    // Unmount once the exit transition (or the longer phone sheet exit) is over.
+    const exit = motionMs(
+      popover.current?.hasAttribute("data-sheet")
+        ? "--motion-sheet-exit"
+        : "--motion-exit",
+    );
+    if (reducedMotion() || !exit) setMenuHidden(true);
+    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), exit + 30);
   }, []);
 
   const refresh = useCallback(
     async () => {
       if (leaving.current) return;
       retryBootstrap.current = false;
-      setBootstrapError("");
+      // Keep a failed first load on screen while it retries; flipping back to
+      // the spinner every few seconds reads as flicker.
+      if (!active.current) setBootstrapRetrying(true);
       const version = ++stateRead.current;
       pendingStateRead.current?.controller.abort();
       const controller = new AbortController();
@@ -544,6 +552,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         active.current = next;
         receivedAt.current = Date.now();
         setDelta(0);
+        setBootstrapError("");
         setState(next);
       } catch (error) {
         if (version !== stateRead.current || leaving.current) return;
@@ -589,6 +598,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         clearTimeout(deadline);
         if (pendingStateRead.current?.controller === controller)
           pendingStateRead.current = null;
+        if (version === stateRead.current) setBootstrapRetrying(false);
       }
     },
     [closeMenu, notify, persist],
@@ -882,7 +892,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     summary: string,
     run: () => Promise<void>,
     opener: HTMLElement,
-    action?: Parameters<AdminConfirm>[4],
+    options?: ConfirmOptions,
   ) {
     if (active.current?.me.role !== "admin") return;
     showDialog(
@@ -890,8 +900,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
-        action: action?.label,
-        danger: action?.tone === "danger",
+        ...options,
         run: async () => {
           await run();
           void refresh();
@@ -900,6 +909,17 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       opener,
       true,
     );
+  }
+
+  /** A confirmation any member can see (e.g. revoking their own API token). */
+  function confirmAction(
+    title: string,
+    summary: string,
+    run: () => Promise<void>,
+    opener: HTMLElement,
+    options?: ConfirmOptions,
+  ) {
+    showDialog({ kind: "confirm", title, summary, ...options, run }, opener);
   }
 
   function showDetail(next: Detail | null) {
@@ -1109,26 +1129,24 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     setDialog({ content, opener, adminOnly });
   }
 
-  /** Asks in the app's own dialog; any way out other than the action is a no. */
-  function ask(
-    title: string,
-    summary: string,
-    action: string,
-    opener = document.activeElement as HTMLElement | null,
+  function confirmRegeneration(
+    job: Job,
+    maxCharge: string,
+    opener: HTMLElement | null,
   ) {
     pendingAsk.current?.resolve(false);
     return new Promise<boolean>((resolve) => {
       const content: DialogContent = {
         kind: "confirm",
-        title,
-        summary,
-        action,
+        title: `重新生成${kindLabel(job)} #${job.id}？`,
+        summary: `最高使用 ${maxCharge} 积分。实际按生成结果结算。`,
+        confirmLabel: "重新生成",
         run: async () => {
           pendingAsk.current = null;
           resolve(true);
         },
       };
-      pendingAsk.current = { content, resolve };
+      pendingAsk.current = { content, jobId: job.id, resolve };
       showDialog(content, opener);
     });
   }
@@ -1364,8 +1382,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
-        action: "删除",
-        danger: true,
+        confirmLabel: "删除",
+        tone: "danger",
         onCancel,
         run: async () => {
           try {
@@ -1386,9 +1404,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function deleteSelected() {
     const keys = library.keys;
     if (!keys.length || library.activity) return;
+    const team =
+      active.current?.workspaces.find(
+        (space) => space.id === active.current?.workspace_id,
+      )?.kind === "team";
     confirmDelete(
       `删除所选 ${keys.length} 项内容？`,
-      "删除后将从团队资产和收藏夹中移除，无法恢复。",
+      `删除后将从${team ? "团队" : "个人空间的"}资产和收藏夹中移除，无法恢复。`,
       async () => {
         const { deleted } = await api<{ deleted: number }>(
           workspaceId.current,
@@ -1412,8 +1434,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           undefined,
           "DELETE",
         );
+        // Return to wherever the detail was opened from (home, queue or assets).
         showDetail(null);
-        setPage("library");
+        scrollAfterRender.current = () => scrollTo(0, assetScroll.current);
+        notify(`已删除该${kindLabel(job)}`);
       },
     );
   }
@@ -1437,6 +1461,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         );
         if (detail && "image" in detail && detail.image === id)
           showDetail(null);
+        notify(title.replace(/^删除(.*)？$/, "已删除$1"));
       },
       previousPreview ? previousPreview.opener : opener,
       previousPreview
@@ -1578,13 +1603,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
               return;
             if (!offered) throw new Error("未取得当前报价，请重试");
             setSubmitting(false);
-            const confirmed = await ask(
-              `重新生成${kindLabel(job)} #${job.id}？`,
-              `最高使用 ${offered.max_charge} 积分。`,
-              "重新生成",
-              opener,
-            );
-            if (!confirmed || !sameSpace(space, active.current) || leaving.current)
+            const confirmed = await confirmRegeneration(job, offered.max_charge, opener);
+            if (
+              !confirmed ||
+              originalView !== viewVersion.current ||
+              !sameSpace(space, active.current) ||
+              leaving.current
+            )
               return;
             setSubmitting(true);
           }
@@ -1890,7 +1915,12 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     imageToVideo={imageToVideo}
                     openCanvas={followCanvas}
                     composer={editing ? composer : null}
-                    more={(button) => openMenu("detail-more", button)}
+                    more={
+                      isOwner(state, job) ||
+                      actionButtons(job.id, job.result).length
+                        ? (button) => openMenu("detail-more", button)
+                        : undefined
+                    }
                     menuOpen={
                       menuShown && menu === "detail-more"
                     }
@@ -1997,6 +2027,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     selectWorkspace={selectWorkspace}
                     openAdmin={openAdminDialog}
                     confirmAdmin={confirmAdmin}
+                    confirm={confirmAction}
                     adminRequest={adminRequest}
                   />
                 ) : page === "queue" && !detail ? (
@@ -2101,14 +2132,16 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             </div>
             {bootstrapError ? (
               <>
-                <p>工作台加载失败，请稍后重试</p>
+                <p>暂时无法打开工作台，正在自动重试</p>
                 <small>{bootstrapError}</small>
                 <button
                   type="button"
                   className="ledger-button"
+                  disabled={bootstrapRetrying}
+                  aria-busy={bootstrapRetrying}
                   onClick={() => void refresh()}
                 >
-                  重试
+                  {bootstrapRetrying ? "正在重试…" : "立即重试"}
                 </button>
               </>
             ) : (

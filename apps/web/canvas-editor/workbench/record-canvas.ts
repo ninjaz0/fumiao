@@ -20,7 +20,7 @@ export async function recordCanvas(
   signal: AbortSignal,
   audio?: MediaStreamTrack,
   fps = 30,
-  startPlayback?: () => Promise<void>,
+  player?: HTMLMediaElement,
 ) {
   const mimeType = recordingFormat(!!audio);
   if (!mimeType || !canvas.captureStream)
@@ -29,7 +29,7 @@ export async function recordCanvas(
   if (document.hidden) throw new Error(visibilityError);
   const stream = canvas.captureStream(fps);
   const chunks: Blob[] = [];
-  let frame = 0;
+  const playbackRate = player?.playbackRate ?? 1;
   try {
     if (audio) stream.addTrack(audio);
     return await new Promise<Blob>((resolve, reject) => {
@@ -37,13 +37,18 @@ export async function recordCanvas(
         mimeType,
         videoBitsPerSecond: Math.min(4_000_000, Math.floor(460_000_000 / seconds)),
       });
+      let active = true;
+      let frame = 0;
+      let stopTimer = 0;
       const stop = () => {
         if (recorder.state !== "inactive") recorder.stop();
       };
       const cleanup = () => {
+        active = false;
         signal.removeEventListener("abort", abort);
         document.removeEventListener("visibilitychange", visibilityChanged);
         cancelAnimationFrame(frame);
+        clearTimeout(stopTimer);
         recorder.onstart = null;
         recorder.ondataavailable = null;
         recorder.onerror = null;
@@ -68,36 +73,53 @@ export async function recordCanvas(
       };
       signal.addEventListener("abort", abort, { once: true });
       document.addEventListener("visibilitychange", visibilityChanged);
-      // The encoder may need the first drawn frame before it starts recording.
       let start: number | undefined;
-      recorder.onstart = () => {
-        if (startPlayback) {
-          void startPlayback().then(() => { start = performance.now(); }, fail);
-        } else {
-          start = performance.now();
-        }
-      };
-      const tick = () => {
-        const t = start === undefined ? 0 : Math.min(seconds, (performance.now() - start) / 1000);
+      const paint = (t: number) => {
+        if (recorder.state === "inactive") return;
         try {
           if (document.hidden) throw new Error(visibilityError);
-          draw(t);
+          if (t >= seconds) stop();
+          else frame = requestAnimationFrame(tick);
+          draw(Math.min(t, seconds));
         } catch (e) {
           fail(e);
-          return;
         }
-        if (t >= seconds) frame = requestAnimationFrame(stop);
-        else frame = requestAnimationFrame(tick);
       };
-      try {
+      // captureStream samples independently. Keep the picture fresh on each display refresh.
+      const tick = () =>
+        paint(start === undefined ? 0 : (performance.now() - start) / 1000);
+      const startClock = (timestamp: number) => {
+        start = timestamp;
+        if (player) player.playbackRate = playbackRate;
+        // A late refresh must not extend the recorded movie.
+        const remainingMs = timestamp + seconds * 1000 - performance.now();
+        stopTimer = window.setTimeout(() => paint(seconds), Math.ceil(remainingMs));
+      };
+      // Silent capture starts with the first encoded frame. Event delivery may be late.
+      if (!audio) recorder.onstart = (event) => startClock(event.timeStamp);
+      const record = async () => {
+        if (player) {
+          // Prepare playback and the first picture without consuming any source media.
+          player.playbackRate = 0;
+          await player.play();
+          if (!active) return;
+          if (document.hidden) throw new Error(visibilityError);
+          draw(0);
+        }
+        if (!active) return;
         recorder.start();
-        tick();
-      } catch (error) {
-        fail(error);
-      }
+        // A live audio track timestamps even silence from recorder.start().
+        if (audio) startClock(performance.now());
+        frame = requestAnimationFrame(tick);
+        if (!player) draw(0);
+      };
+      void record().catch(fail);
     });
   } finally {
-    cancelAnimationFrame(frame);
     stream.getVideoTracks().forEach((track) => track.stop());
+    if (player) {
+      player.pause();
+      player.playbackRate = playbackRate;
+    }
   }
 }

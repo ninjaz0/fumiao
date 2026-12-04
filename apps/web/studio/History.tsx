@@ -27,9 +27,9 @@ const waiting: Record<string, string> = {
   waiting_flow: "等待 Flow 就绪",
   flow_busy: "等待 Flow 空闲",
   waiting_muse: "等待 Muse 就绪",
-  muse_busy: "等待 Muse 空闲账号",
-  waiting_gpu: "等待 GPU 上线",
-  worker_update: "等待实例更新",
+  muse_busy: "等待 Muse 空闲",
+  waiting_gpu: "等待算力上线",
+  worker_update: "服务更新中，稍后自动开始",
   service_paused: "等待图片服务开启",
 };
 export const isMuse = (job: Job) =>
@@ -72,7 +72,7 @@ function waitLabel(job: Job) {
   return job.status === "queued"
     ? job.kind === "image"
       ? "等待图片生成"
-      : "等待 GPU 接单"
+      : "等待算力空闲"
     : "正在生成";
 }
 export function timing(job: Job, delta: number) {
@@ -93,12 +93,12 @@ export function timing(job: Job, delta: number) {
     const ahead = job.ahead ? `前方 ${job.ahead} 个任务` : "";
     return eta.reason === "observing"
       ? ahead
-        ? "观测中 · " + ahead
-        : "观测中"
+        ? "正在估算等待时间 · " + ahead
+        : "正在估算等待时间"
       : ahead || waitLabel(job);
   }
   if (job.status !== "running") return "";
-  if (eta.phase === "uploading") return "正在回传";
+  if (eta.phase === "uploading") return "正在取回结果";
   if (eta.phase === "validating") return "正在校验";
   if (eta.phase === "finalizing")
     return job.kind === "image" ? "正在保存图片" : "正在整理成片";
@@ -314,11 +314,13 @@ export function Queue({
                 </button>
                 <div className="metadata">
                   <span>{job.author}</span>
-                  <span>
-                    {job.width && job.height
-                      ? `${job.width} × ${job.height}`
-                      : "原生"}
-                  </span>
+                  {job.kind !== "audio" && (
+                    <span>
+                      {job.width && job.height
+                        ? `${job.width} × ${job.height}`
+                        : "原生"}
+                    </span>
+                  )}
                   <span>
                     {job.kind === "video" ? job.seconds + "s" : kindLabel(job)}
                   </span>

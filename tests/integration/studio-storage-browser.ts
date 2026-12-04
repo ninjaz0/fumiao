@@ -32,7 +32,7 @@ export async function checkStorageScope(
     );
     await section.getByRole("button", { name: "管理当前空间资产" }).click();
     await expect(page.locator("#library-grid .empty-state")).toHaveText(
-      "暂无相关资产",
+      /^生成或上传的.+会出现在这里$/,
     );
     console.log(
       "Verified storage settings label instance-wide usage and open the current space's assets",

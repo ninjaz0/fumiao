@@ -11,6 +11,8 @@ import React, {
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { DirectVideo } from "../app/media-playback";
+import { useModalFocus } from "../app/dialog-motion";
+import { scrollMotion } from "../app/motion";
 import {
   Bold,
   ChevronDown,
@@ -78,7 +80,6 @@ import {
   storeScriptDraft,
   type ScriptDraftSession,
 } from "./script-drafts";
-import { scrollMotion } from "../app/motion";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
 import type { ScriptSyncSource } from "./useDocument";
@@ -455,6 +456,8 @@ export const ScriptWorkspace = forwardRef<
   } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [deletingTarget, setDeletingTarget] = useState<{
     item: ScriptDocumentSummary;
     guards: {
@@ -1391,6 +1394,8 @@ export const ScriptWorkspace = forwardRef<
   );
 
   const openDeleteDialog = (item: ScriptDocumentSummary) => {
+    if (deleteBusy) return;
+    setDeleteError("");
     const expectedRevision =
       sessionsRef.current[item.id]?.revision ?? item.revision;
     if (item.entry_type === "directory") {
@@ -1427,9 +1432,10 @@ export const ScriptWorkspace = forwardRef<
   };
 
   const handleConfirmDelete = async () => {
-    if (!deletingTarget) return;
+    if (!deletingTarget || deleteBusy) return;
     const { item: target, guards } = deletingTarget;
-    setDeletingTarget(null);
+    setDeleteBusy(true);
+    setDeleteError("");
     try {
       await scriptApi.remove(
         target.id,
@@ -1474,10 +1480,13 @@ export const ScriptWorkspace = forwardRef<
         if (leftTabKey && closedKeys.has(leftTabKey)) setLeftTabKey(null);
         if (rightTabKey && closedKeys.has(rightTabKey)) setRightTabKey(null);
       }
+      setDeletingTarget(null);
       onNotify(`已删除「${target.name}」`);
     } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "删除失败");
       await loadWorkspaceTree();
-      onNotify(e instanceof Error ? e.message : "删除失败");
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -1563,24 +1572,37 @@ export const ScriptWorkspace = forwardRef<
     );
   }, [canvasDoc.nodes, filterLower]);
 
-  // Resize left sidebar
+  // Resize left sidebar: follow the pointer at most once per frame and always
+  // let go, even when the pointer is cancelled or capture is lost.
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = sidebarWidth;
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
+    let frame = 0;
+    let next = startW;
     const onMove = (ev: PointerEvent) => {
-      setSidebarWidth(
-        Math.max(200, Math.min(420, startW + (ev.clientX - startX))),
-      );
+      next = Math.max(200, Math.min(420, startW + (ev.clientX - startX)));
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          setSidebarWidth(next);
+        });
     };
     const onUp = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      setSidebarWidth(next);
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+      el.removeEventListener("lostpointercapture", onUp);
     };
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+    el.addEventListener("lostpointercapture", onUp);
   };
 
   useEffect(() => {
@@ -2366,37 +2388,14 @@ export const ScriptWorkspace = forwardRef<
 
       {/* Delete confirmation dialog */}
       {deletingTarget && (
-        <div
-          className="fm-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="确认删除文档"
-        >
-          <div className="fm-confirm-card">
-            <h3>删除「{deletingTarget.item.name}」？</h3>
-            <p>
-              {deletingTarget.item.entry_type === "directory"
-                ? "将删除该文件夹及其内部剧本文档，画布上的已生成节点与媒体不受影响。"
-                : "删除该剧本文档后，画布上已同步的镜头节点仍会保留。"}
-            </p>
-            <div className="fm-script-sync-actions">
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setDeletingTarget(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="primary danger"
-                onClick={() => void handleConfirmDelete()}
-              >
-                确认删除
-              </button>
-            </div>
-          </div>
-        </div>
+        <ScriptDeleteConfirm
+          name={deletingTarget.item.name}
+          directory={deletingTarget.item.entry_type === "directory"}
+          busy={deleteBusy}
+          error={deleteError}
+          onCancel={() => { if (!deleteBusy) setDeletingTarget(null); }}
+          onConfirm={() => void handleConfirmDelete()}
+        />
       )}
 
       {/* Script -> Canvas Interactive Fusion Modal */}
@@ -3867,6 +3866,71 @@ function CanvasNodeDocumentEditor({
             </section>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Delete confirmation: focus starts on 取消; Escape or a backdrop click cancels. */
+function ScriptDeleteConfirm({
+  name,
+  directory,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  name: string;
+  directory: boolean;
+  busy: boolean;
+  error: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const card = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useModalFocus(card);
+  useEffect(() => {
+    cancel.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      className="fm-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="确认删除文档"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <div className="fm-confirm-card" ref={card} tabIndex={-1}>
+        <h3>删除「{name}」？</h3>
+        <p>
+          {directory
+            ? "将删除该文件夹及其内部剧本文档，画布上的已生成节点与媒体不受影响。"
+            : "删除该剧本文档后，画布上已同步的镜头节点仍会保留。"}
+        </p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="fm-script-sync-actions">
+          <button
+            ref={cancel}
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            取消
+          </button>
+          <button type="button" className="primary danger" disabled={busy} aria-busy={busy} onClick={onConfirm}>
+            {busy ? "正在删除…" : "删除"}
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -78,6 +78,7 @@ export function Settings({
   selectWorkspace,
   openAdmin,
   confirmAdmin,
+  confirm,
   adminRequest,
 }: {
   state: StudioState;
@@ -96,6 +97,7 @@ export function Settings({
   selectWorkspace: (id: number) => void;
   openAdmin: AdminOpen;
   confirmAdmin: AdminConfirm;
+  confirm: AdminConfirm;
   adminRequest: AdminRequest;
 }) {
   const admin = state.me.role === "admin";
@@ -354,6 +356,7 @@ export function Settings({
           <SettingsApiTokens
             key={workspace}
             workspace={workspace}
+            confirm={confirm}
             canEditPolicy={
               admin ||
               state.workspaces.find((w) => w.id === workspace)?.kind ===
@@ -385,9 +388,11 @@ export function Settings({
           />
         )}
         {admin && tab === "observability" && (
-          <SettingsObservability notify={notify} />
+          <SettingsObservability notify={notify} confirm={confirmAdmin} />
         )}
-        {admin && tab === "redeemAdmin" && <SettingsRedeem notify={notify} />}
+        {admin && tab === "redeemAdmin" && (
+          <SettingsRedeem notify={notify} confirm={confirmAdmin} />
+        )}
         {admin && tab === "plugins" && (
           <PluginSettings
             key={workspace}

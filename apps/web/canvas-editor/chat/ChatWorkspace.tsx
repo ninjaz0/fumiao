@@ -10,12 +10,13 @@ import {marked} from 'marked';
 import DOMPurify from 'dompurify';
 import {useChatQuote,quoteFunded,type ChatQuote} from './useChatQuote';
 import {ChatBill,type TurnBill} from './ChatBill';
-import {ModelSelect} from './ModelSelect';
+import {ModelSelect,canEditCanvas} from './ModelSelect';
 import {CanvasMentionInput, type CanvasReferences, type ChatTextField} from './CanvasMentionInput';
 import {editChatDraft, readChatDraft, storeChatDraft, type ChatDraft, type ChatReference} from './mentions';
 import {ConversationList,type Conversation} from './ConversationList';
 import {chatFreshness} from './freshness';
 import {noticeDuration,scrollMotion} from '../../app/motion';
+import {usePresence} from '../../app/presence';
 import {chatSettingsHref,hasAvailableChatModels} from './guidance';
 
 export type Message={id:number;role:'user'|'assistant';content:string;state:string;model:string;author_name:string;error?:string;turn?:string|null;context:string;reply_to:number|null};
@@ -81,9 +82,11 @@ export function ChatWorkspace(props:Props){
  const draftKey=(id:string)=>scope+'-draft-'+id;
  const [chatDraft,setDraft]=useState(()=>readChatDraft(draftKey(cid)));
  const {text:draft,mentions}=chatDraft;
- const [pendingDraft,setPendingDraft]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loading,setLoading]=useState(true),[history,setHistory]=useState(false),[rename,setRename]=useState<string|null>(null),[notice,setNotice]=useState(''),[deleted,setDeleted]=useState(''),[copied,setCopied]=useState<number|null>(null),[network,setNetwork]=useState(false),[newBelow,setNewBelow]=useState(false),[clipped,setClipped]=useState(0);
+ const [pendingDraft,setPendingDraft]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loading,setLoading]=useState(true),[history,setHistory]=useState(false),[rename,setRename]=useState<string|null>(null),[notice,setNoticeState]=useState<{text:string;id:number}|null>(null),[deleted,setDeleted]=useState(''),[copied,setCopied]=useState<number|null>(null),[network,setNetwork]=useState(false),[newBelow,setNewBelow]=useState(false),[clipped,setClipped]=useState(0);
  const [picker,setPicker]=useState<Message|null>(null),[projects,setProjects]=useState<{id:string;title:string}[]>([]),[target,setTarget]=useState(''),[canvasName,setCanvasName]=useState('新画布');
  const [applied,setApplied]=useState<{id:string;message:number}|null>(null);
+ // Each notice gets its own id, so repeating an action restarts its timer and entrance.
+ const setNotice=(text:string)=>setNoticeState(current=>({text,id:(current?.id??0)+1}));
  const [listLoading,setListLoading]=useState(true),[listError,setListError]=useState('');
  const [writes,setWrites]=useState<Record<string,{cid:string;uid:string;expectedRevision?:number}>>(()=>{try{return JSON.parse(sessionStorage.getItem(scope+'-writes')||'{}')}catch{return {}}}),[applying,setApplying]=useState(false),[updatedMessage,setUpdatedMessage]=useState<number|null>(null);
  const writing=useRef<number|null>(null);
@@ -205,7 +208,7 @@ export function ChatWorkspace(props:Props){
   return()=>{closed=true;events.close()};
  },[cid,workspace]);
  useEffect(()=>{if(follow.current&&scroll.current){scroll.current.scrollTop=scroll.current.scrollHeight;setNewBelow(false)}else if(data?.conversation.active_turn)setNewBelow(true)},[data?.messages]);
- useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),noticeDuration);return()=>clearTimeout(t)},[notice]);
+ useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNoticeState(null),noticeDuration);return()=>clearTimeout(t)},[notice]);
  useEffect(()=>{
   if(!data||!props.onApply||writing.current!==null)return;
   const message=data.messages.find(m=>m.role==='assistant'&&m.state!=='running'&&writes[m.id]?.cid===data.conversation.id);
@@ -411,6 +414,10 @@ export function ChatWorkspace(props:Props){
   setApplied({id:result.id,message:picker.id});setPicker(null);setNotice('已放入画布');
  });
  const inlineFailure=latest&&['failed','stopped','interrupted'].includes(latest.state)?latest.error||(latest.state==='stopped'?'已停止，积分已退回':'生成中断，积分已退回'):'';
+ // Cues stay mounted while they fade out (app/presence.ts) and arrive again when they come back, even with the same text.
+ // Their keys are prefixed because they share one parent. A dismissed cue hands keyboard focus back to the composer.
+ const latestCue=usePresence(newBelow),noticeCue=usePresence(notice),deletedCue=usePresence(deleted),networkCue=usePresence(network),errorCue=usePresence(inline?error||inlineFailure:error);
+ const refocus=(e:MouseEvent<HTMLElement>)=>{if(e.currentTarget.matches(':focus-visible'))input.current?.focus({preventScroll:true})};
  const draftLimit=draft.length>=DRAFT_WARN&&<p className="fm-chat-balance fm-chat-limit fm-number">{draft.length}/{DRAFT_LIMIT} 字{clipped>0&&<span role="alert">，已达上限，粘贴内容末尾 {clipped} 字未保留</span>}</p>;
  const draftConfirmBanner=pendingDraft!==null&&(
   <div
@@ -437,7 +444,7 @@ export function ChatWorkspace(props:Props){
    {noModelBanner||(model&&<div className="fm-text-presets">{[['补充镜头','保留原意，补充画面主体、动作、镜头运动和环境细节，只输出可直接使用的镜头提示词。'],['改写图生视频','基于当前文字改写为图生视频提示词，重点描述动作、镜头和画面变化，不虚构参考图片中未提供的事实。只输出提示词。']].map(([label,text])=><button type="button" key={label} disabled={busy||running} onClick={()=>applyPresetDraft(text)}>{label}</button>)}</div>)}
    {draftConfirmBanner}
    <textarea ref={input} className="composer-prompt" aria-label="文本生成要求" placeholder={model?'描述你想生成的文字，或说明修改要求':'暂无可用模型'} value={draft} maxLength={DRAFT_LIMIT} rows={3} onChange={e=>updateDraft(e.target.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste')} onPaste={measurePaste} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}}}/>
-   {(error||inlineFailure)&&<div className="fm-chat-error" role="alert"><span>{error||inlineFailure}</span>{error&&<button type="button" className="fm-chat-icon" aria-label="关闭错误提示" onClick={()=>setError('')}><X size={14}/></button>}</div>}
+   {errorCue.shown&&<div key={"error"+errorCue.version+errorCue.shown} className="fm-chat-error" role="alert" data-leaving={errorCue.leaving||undefined}><span>{errorCue.shown}</span>{error&&<button type="button" className="fm-chat-icon" aria-label="关闭错误提示" onClick={e=>{refocus(e);setError('')}}><X size={14}/></button>}</div>}
    {network&&<p className="fm-text-state" role="status">正在重新连接</p>}
    <div className="composer-bottom fm-text-bottom">
     {model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>
@@ -470,7 +477,7 @@ export function ChatWorkspace(props:Props){
    <button type="button" className="fm-chat-new" disabled={!!creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/>新对话</button>
    <ConversationList items={list} loading={listLoading} loadError={listError} selected={cid} busy={!!creatingConversation.current} onChoose={switchConversation} onRefresh={loadList} onDelete={removeConversation} onRename={async(item,title)=>{update(await req<Snapshot>('/api/chats/'+item.id,{title,expected_revision:item.revision},'PATCH'))}}/>
   </aside>
-  {historyOverlay&&history&&<button type="button" className="fm-chat-history-backdrop" aria-hidden="true" tabIndex={-1} onClick={()=>setHistory(false)}/>}
+  {historyOverlay&&<button type="button" className="fm-chat-history-backdrop" aria-hidden="true" tabIndex={-1} onClick={()=>setHistory(false)}/>}
   <section className="fm-chat-main" aria-label="AI 对话" inert={historyOverlay&&history}>
    {props.headerActionsHost===undefined?chatHeader:props.headerActionsHost&&createPortal(<>{historyButton}{newChatButton}</>,props.headerActionsHost)}
    <div className="fm-chat-scroll" ref={scroll} onScroll={()=>{const e=scroll.current!;follow.current=e.scrollHeight-e.scrollTop-e.clientHeight<80;if(follow.current)setNewBelow(false)}}>
@@ -491,20 +498,20 @@ export function ChatWorkspace(props:Props){
      </article>)}{billError}
     </div>
    </div>
-   {newBelow&&<button type="button" className="fm-chat-latest fm-chat-icon" aria-label="查看最新回复" onClick={()=>{follow.current=true;scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:scrollMotion()});setNewBelow(false)}}><ArrowDown size={18}/></button>}
+   {latestCue.shown&&<button key={"latest"+latestCue.version} type="button" className="fm-chat-latest fm-chat-icon" aria-label="查看最新回复" data-leaving={latestCue.leaving||undefined} aria-hidden={latestCue.leaving||undefined} tabIndex={latestCue.leaving?-1:undefined} onClick={e=>{follow.current=true;scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:scrollMotion()});setNewBelow(false);refocus(e)}}><ArrowDown size={18}/></button>}
    <div className="fm-chat-compose-area">
     {picker&&<section className="fm-chat-canvas-picker fm-reveal" aria-label="放入画布"><header><strong>放入画布</strong><button type="button" className="fm-chat-icon" aria-label="取消放入画布" onClick={()=>setPicker(null)}><X size={16}/></button></header><select aria-label="选择画布" value={target} onChange={e=>setTarget(e.target.value)}><option value="">新建画布</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select>{!target&&<input aria-label="画布名称" value={canvasName} maxLength={80} onChange={e=>setCanvasName(e.target.value)}/>}<button type="button" className="fm-chat-primary" disabled={busy} onClick={()=>void confirmCanvas()}>添加文本节点</button></section>}
-    {deleted&&<div className="fm-chat-notice" role="status">对话已删除<button type="button" disabled={busy} onClick={()=>void restore()}>撤销</button><button type="button" className="fm-chat-icon" aria-label="关闭删除提示" onClick={()=>setDeleted('')}><X size={14}/></button></div>}
-    {notice&&<div className="fm-chat-notice" role="status">{notice}</div>}
+    {deletedCue.shown&&<div key={"deleted"+deletedCue.version} className="fm-chat-notice" role="status" data-leaving={deletedCue.leaving||undefined}>对话已删除<button type="button" disabled={busy||deletedCue.leaving} onClick={e=>{refocus(e);void restore()}}>撤销</button><button type="button" className="fm-chat-icon" aria-label="关闭删除提示" disabled={deletedCue.leaving} onClick={e=>{refocus(e);setDeleted('')}}><X size={14}/></button></div>}
+    {noticeCue.shown&&<div key={"notice"+noticeCue.shown.id} className="fm-chat-notice" role="status" data-leaving={noticeCue.leaving||undefined}>{noticeCue.shown.text}</div>}
     {!!data?.messages.length&&noModelBanner}
-    {network&&<div className="fm-chat-notice" role="status">正在重新连接，回复会在后台继续</div>}
-    {error&&<div className="fm-chat-error" role="alert"><span>{error}</span><button type="button" className="fm-chat-icon" aria-label="关闭错误提示" onClick={()=>setError('')}><X size={16}/></button></div>}
+    {networkCue.shown&&<div key={"network"+networkCue.version} className="fm-chat-notice" role="status" data-leaving={networkCue.leaving||undefined}>正在重新连接，回复会在后台继续</div>}
+    {errorCue.shown&&<div key={"error"+errorCue.version+errorCue.shown} className="fm-chat-error" role="alert" data-leaving={errorCue.leaving||undefined}><span>{errorCue.shown}</span><button type="button" className="fm-chat-icon" aria-label="关闭错误提示" disabled={errorCue.leaving} onClick={e=>{refocus(e);setError('')}}><X size={16}/></button></div>}
     {draftConfirmBanner}
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
      {missingLabels.length>0&&<p className="fm-chat-balance" role="status">节点「{missingLabels.join('」、「')}」已从当前画布移除，发送时会忽略。</p>}
-     {props.onCanvasRevision && model && config?.models[model]?.canvas_tools === false && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
+     {props.onCanvasRevision && model && !canEditCanvas(config?.models[model]) && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
      {refs&&!noModels?<CanvasMentionInput key={draftKey(cid)} references={refs} draft={chatDraft} inputRef={input} mentionButtonRef={attachMentionButton} field={field} onDraft={saveDraft}/>:<textarea {...field}/>}
-     {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
+     {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel} canvas={Boolean(props.onCanvasRevision)}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
     </form>
     {draftLimit}
     {confirmSend}{!waiting&&creditNotice}

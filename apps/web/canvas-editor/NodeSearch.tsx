@@ -65,7 +65,14 @@ export function NodeSearch({ nodes, icons, open }: {
           <span><strong>{node.title}</strong><small>{label}{excerpt && ` · ${excerpt}`}</small></span>
         </button>
       ))}
-      {!matches.length && <p className="empty" role="status">{nodes.length ? "没有匹配的节点" : "画布还没有节点"}</p>}
+      {!matches.length && <div className="empty">
+        <span role="status">{nodes.length ? "没有匹配的节点" : "画布上还没有节点"}</span>
+        {nodes.length > 0 && (query || kind !== "all") && (
+          <button type="button" className="secondary" onClick={() => { setQuery(""); setKind("all"); }}>
+            清除筛选
+          </button>
+        )}
+      </div>}
     </div>
   </>;
 }

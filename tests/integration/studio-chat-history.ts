@@ -27,7 +27,7 @@ export async function verifyChatHistory(page: Page) {
     await openStudioChat(page);
     expect((await config).status()).toBe(200);
     const nav = page.getByRole("navigation", { name: "主导航" });
-    const tools = nav.getByRole("button", { name: "AI工具", exact: true });
+    const tools = nav.getByRole("button", { name: "AI 工具", exact: true });
     await expect(tools).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("button", { name: "对话", exact: true })).toHaveCount(0);
     await expect(

@@ -332,9 +332,9 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await page.locator(".react-flow__node.selected").getByRole("button", { name: "进入导演台" }).click();
   await director.getByRole("button", { name: "知道了" }).click();
   await director.getByRole("button", { name: "男性 · 标准", exact: true }).click();
+  // The first switch has nothing to overwrite, so it brings the layout along at once.
   await director.getByRole("tab", { name: "动态预演" }).click();
-  await director.getByLabel("确认覆盖动态预演场景").check();
-  await director.getByRole("button", { name: "覆盖并切换" }).click();
+  await expect(director.getByRole("alertdialog", { name: "同步预演场景" })).toHaveCount(0);
   await director.getByLabel("总时长", { exact: true }).fill("4");
   await director.getByLabel("帧率", { exact: true }).selectOption("24");
   await director.getByRole("button", { name: "记录机位" }).click();
@@ -904,7 +904,8 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       });
     }
     await publish.click();
-    const exporting = dialog.getByRole("button", { name: "正在导出…", exact: true });
+    // The export button counts up while the timeline records.
+    const exporting = dialog.getByRole("button", { name: /^正在导出 \d+%$/ });
     await expect(exporting).toBeVisible();
     const resized = { ...image, name: "协作者改成竖屏" };
     await save(f.member, latest.revision, resized, "9:16");
@@ -950,11 +951,11 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const isSave = (url: string, method: string) => new URL(url).pathname === path && method === "PUT";
     const started = page.waitForRequest((req) => isSave(req.url(), req.method()));
     const response = page.waitForResponse((res) => isSave(res.url(), res.request().method()));
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     let stillWaiting = false;
     try {
       await started;
-      stillWaiting = await dialog.getByRole("button", { name: "正在落图…" }).isVisible();
+      stillWaiting = await dialog.getByRole("button", { name: "正在同步…" }).isVisible();
       assert.equal((await scripts.get(f.admin, script.id, workspace)).revision, script.revision);
       await scripts.update(f.admin, script.id, {
         expected_revision: script.revision,
@@ -997,7 +998,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
     await page.getByRole("button", { name: "同步分镜到画布" }).click();
     const dialog = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(dialog.getByRole("alert")).toContainText("400");
     const stored = await scripts.get(f.admin, script.id, workspace);
     assert.equal(stored.body_md, script.body_md);
@@ -1012,7 +1013,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const edited = script.body_md + " 天快亮了。";
     await editor.fill(edited);
     await page.getByRole("button", { name: "同步分镜到画布" }).click();
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(dialog.getByRole("alert")).toContainText("400");
     await expect(editor).toHaveValue(edited);
     await expect.poll(async () => (await scripts.get(f.admin, script.id, workspace)).body_md).toBe(edited);
@@ -1035,7 +1036,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       });
       try {
         const writing = page.waitForRequest("**" + path);
-        await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+        await dialog.getByRole("button", { name: "同步并查看画布" }).click();
         await writing;
         await edit();
       } finally {
@@ -1086,7 +1087,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await nav.getByRole("tab", { name: "文档" }).click();
     await expect(editor).toHaveValue(marked.body_md);
     await page.getByRole("button", { name: "同步分镜到画布" }).click();
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(dialog).toBeHidden();
     assert.deepEqual(await scripts.get(f.admin, script.id, workspace), marked);
     const repeated = await canvases.get(f.admin, project.id);
@@ -1098,7 +1099,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await nav.getByRole("tab", { name: "文档" }).click();
     await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
     await page.getByRole("button", { name: "同步分镜到画布" }).click();
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(dialog).toBeHidden();
     const stable = await canvases.get(f.admin, project.id);
     assert.deepEqual(stable.document, repeated.document);
@@ -1182,7 +1183,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("textbox", { name: "剧本文档原文编辑器" }).fill(script.body_md.replace("站长：车到了。\n", ""));
     await page.getByRole("button", { name: "同步分镜到画布" }).click();
     const sync = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
-    await sync.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await sync.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(sync).toBeHidden();
     const readGraph = async () => (await canvases.get(f.admin, project.id)).document;
     const synced = await readGraph();
