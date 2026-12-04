@@ -106,7 +106,8 @@ export class OriginalCanvasRuns {
           const links = (
             await sql.query(
               `SELECT l.id::text,l.node,l.inputs,l.fallback_media_id,l.job_id,j.public_id AS job,
-                j.original_view->'audio_settings' AS audio_settings, j.input->'params' AS prepared_audio
+                j.original_view->'audio_settings' AS audio_settings, j.input->'params' AS prepared_audio,
+                j.input->'canvasAnimation'->'frames' AS animation_frames
                 FROM canvas_job_links l JOIN jobs j ON j.id=l.job_id
           WHERE l.project_id=$1 AND j.deleted_at IS NULL ORDER BY l.id DESC`,
               [p.id],
@@ -179,6 +180,7 @@ export class OriginalCanvasRuns {
                 ...(Object.keys(voice).length ? { audio_settings: voice } : {}),
                 link_id: parseCanvasRunJson(l.id),
                 canvas_node: l.node,
+                ...(l.animation_frames === 16 && { animation_frames: 16 }),
                 ...(l.fallback_media_id ? { fallback_media_id: l.fallback_media_id } : {}),
                 inputs,
                 batch: byJob.get(j.id) ?? null,
@@ -790,6 +792,7 @@ export class OriginalCanvasRuns {
           continue;
         }
         bindings ??= await CanvasSubmissionModels.read(sql, {
+          ...(p.body?.creativeTool?.id === "avatar" && nid === "tool-speaker" && {strict:false}),
           workspaceId: String(p.workspace_id),
           vault: this.p.vault,
           registry: this.p.registry,

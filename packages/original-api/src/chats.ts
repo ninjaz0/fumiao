@@ -1,3 +1,4 @@
+import { officialChatPlugin, officialNativeRoute } from "@fumiao/platform/official-openai.js";
 import { canvasActions } from "@fumiao/web-compat/canvas-assistant.js";
 import { listedStudioCatalog } from "@fumiao/platform/studio-plugin-profile.js";
 import { randomUUID } from "node:crypto";
@@ -19,6 +20,7 @@ import {
   prepareNativeChat,
   readChatBills,
   retryTarget,
+  retryChatContext,
   type NativeChatSnapshot,
 } from "./chat-billing.js";
 import { snapshotTurnSkills } from "./skills.js";
@@ -451,6 +453,14 @@ export class OriginalChats {
       );
     });
   }
+  private async turnContext(sql: Sql, actor: Actor, workspace: string, input: ChatContextInput, chatId: string | null, retry: number | null) {
+    const current = await chatCanvasContext(this.p,sql,actor,workspace,input);
+    const context = retry && chatId ? await retryChatContext(sql,chatId,retry) : current;
+    const linked = !context.official_openai && chatId && await one(sql,
+      "SELECT 1 FROM canvas_chat_links l JOIN documents d ON d.id=l.project_id WHERE l.conversation_id=$1 AND d.workspace_id=$2 AND d.body ? 'creativeTool' LIMIT 1",
+      [chatId,workspace]);
+    return current.official_openai || linked ? {...context,official_openai:true} : context;
+  }
   async quote(actor: Actor, value: unknown, selected?: string) {
     const body = parseBody(value, chatQuoteFields, true);
     return this.p.db.transaction(async (sql) => {
@@ -482,13 +492,8 @@ export class OriginalChats {
         [workspace.id],
       );
       requireValue(wallet, 404, "积分账户不存在");
-      const context = await chatCanvasContext(
-        this.p,
-        sql,
-        actor,
-        workspace.id,
-        body.context,
-      );
+      const context = await this.turnContext(sql,actor,workspace.id,body.context,chat?.id ?? null,body.retry);
+      if (context.official_openai) requireValue(await officialNativeRoute(sql,this.p,route),409,"此工具需要 OpenAI 官方对话线路");
       const prepared = await prepareNativeChat(
         this.p,
         sql,
@@ -740,19 +745,15 @@ export class OriginalChats {
         "这段对话已很长，请新建对话",
       );
       const stamp = this.clock();
-      const context = await chatCanvasContext(
-        this.p,
-        sql,
-        actor,
-        workspace.id,
-        body.context,
-      );
+      const context = await this.turnContext(sql,actor,workspace.id,body.context,chat?.id ?? null,body.retry);
       const wallet = await one(
         sql,
         "SELECT * FROM wallets WHERE workspace_id=$1 FOR UPDATE",
         [workspace.id],
       );
       requireValue(wallet, 404, "积分账户不存在");
+      if (context.official_openai) requireValue(route ? await officialNativeRoute(sql,this.p,route) : officialChatPlugin(connection),
+        409,"此工具需要 OpenAI 官方对话线路");
       const native = route
         ? await prepareNativeChat(
             this.p,
