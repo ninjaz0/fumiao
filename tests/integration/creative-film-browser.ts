@@ -23,6 +23,8 @@ test("局部重拍保留原片前后画面、时长与音轨，关键帧可以�
     "lavfi",
     "-i",
     "sine=frequency=440:duration=2",
+    "-af",
+    "volume=0:enable='between(t,0.35,1.65)'",
     "-c:v",
     "libx264",
     "-pix_fmt",
@@ -69,6 +71,21 @@ test("局部重拍保留原片前后画面、时长与音轨，关键帧可以�
     });
   });
   await page.goto("http://localhost/");
+  await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    const nextFrame = window.requestAnimationFrame.bind(window);
+    HTMLMediaElement.prototype.play = async function () {
+      // Playback can start late, and its promise can reach the renderer later still.
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      await play.call(this);
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      // The last display refresh arrives after the movie's deadline.
+      window.requestAnimationFrame = (draw) =>
+        this.currentTime < 1.85
+          ? nextFrame(draw)
+          : window.setTimeout(() => draw(performance.now()), 500);
+    };
+  });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.getByRole("button").click();
   const bytes = await page.evaluate(
@@ -119,6 +136,18 @@ test("局部重拍保留原片前后画面、时长与音轨，关键帧可以�
       `frame ${time}: ${rgb.toJSON().data}`,
     );
   }
+  const pcm = execFileSync("ffmpeg", [
+    "-v", "error", "-i", output, "-map", "0:a:0", "-ac", "1",
+    "-af", "aresample=8000:first_pts=0", "-f", "s16le", "pipe:1",
+  ]);
+  for (const [time, audible] of [[0.18, true], [1, false], [1.82, true]] as const) {
+    const start = Math.round(time * 8000);
+    assert.ok(pcm.length >= (start + 400) * 2, `missing audio at ${time}s`);
+    let peak = 0;
+    for (let i = start; i < start + 400; i++)
+      peak = Math.max(peak, Math.abs(pcm.readInt16LE(i * 2)));
+    assert.equal(peak > 500, audible, `audio at ${time}s: peak ${peak}`);
+  }
 });
 
 test("静音短片的时长从首帧进入编码器后起算", async (t) => {
@@ -132,13 +161,9 @@ test("静音短片的时长从首帧进入编码器后起算", async (t) => {
         window.recordShortFilm = async () => {
           const cv = document.createElement('canvas');
           const ctx = cv.getContext('2d');
-          let first = true;
+          const captureAfter = performance.now() + 450;
           const blob = await recordCanvas(cv, 1.5, (time) => {
-            if (first) {
-              first = false;
-              const end = performance.now() + 420;
-              while (performance.now() < end) ctx.fillRect(0, 0, 1, 1);
-            }
+            if (performance.now() < captureAfter) return;
             ctx.fillStyle = 'rgb(' + Math.min(255, time * 130) + ',60,40)';
             ctx.fillRect(0, 0, cv.width, cv.height);
           }, new AbortController().signal);
@@ -152,6 +177,18 @@ test("静音短片的时长从首帧进入编码器后起算", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
+  await page.evaluate(() => {
+    window.MediaRecorder = class extends MediaRecorder {
+      constructor(...args: ConstructorParameters<typeof MediaRecorder>) {
+        super(...args);
+        // Hold delivery of the real start event after the encoder has its first frame.
+        this.addEventListener("start", () => {
+          const until = performance.now() + 420;
+          while (performance.now() < until) { /* main thread busy */ }
+        }, { once: true });
+      }
+    };
+  });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const bytes = await page.evaluate(() =>
     (
