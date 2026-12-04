@@ -201,15 +201,17 @@ export class OriginalUploads {
       );
       const bytes = await readFile(file);
       if (generatedPng) requireValue(staticCanvasPng(bytes), 400, invalidCanvasPng);
+      let created: number;
       try {
         await this.p.storage.put(id, bytes, info.mime);
-        await this.p.db.transaction(async (sql) => {
+        created = await this.p.db.transaction(async (sql) => {
           const { workspace, provenance } = await this.selection(
             sql,
             user,
             req,
           );
           const stored = await this.p.storage.stat(id);
+          const modified = stored.modified ?? Date.now() / 1000;
           await sql.query(
             "INSERT INTO assets(id,public_id,workspace_id,owner_id,object_key,mime,size,state,metadata,original_kind,object_modified) VALUES($1,$2,$3,$4,$9,$5,$6,'ready',$7,'ref',$8)",
             [
@@ -224,7 +226,7 @@ export class OriginalUploads {
                 height: info.h,
                 originalImport: info,
               }),
-              stored.modified ?? Date.now() / 1000,
+              modified,
               id,
             ],
           );
@@ -236,6 +238,7 @@ export class OriginalUploads {
           await ensureDerivativeQueued(sql, id, info.mime, {
             inlineMaterialize: true,
           });
+          return Math.floor(modified);
         });
       } catch (error) {
         await this.p.storage.remove(id);
@@ -246,7 +249,7 @@ export class OriginalUploads {
       await materializeDerivativeFromSource(this.p, id, info.mime, {
         bytes,
       });
-      return { id: key, ...info };
+      return { id: key, ...info, created };
     });
   }
   async avatar(user: Actor, req: Request, res: Response) {

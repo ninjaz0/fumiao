@@ -477,7 +477,7 @@ async function verifyPendingFusion(
   const nodeIds = read().document.nodes.map(node => node.id);
   await fit(page);
   await button(card(page, fixture.id), "打开图层编辑").click();
-  await dismissDuringUpload(page, "多图融合", "融合图片");
+  await dismissDuringUpload(page, "多图融合", "融合图片", false);
   assert.deepEqual(read().document.nodes.map(node => node.id), nodeIds);
   assert.equal(submissions(), count);
   await fit(page);

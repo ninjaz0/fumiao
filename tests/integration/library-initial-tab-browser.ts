@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import type { Asset, Job, StudioState } from "../../apps/web/studio/state.js";
 
@@ -74,7 +75,9 @@ try {
     });
     type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets">;
     let library: Library = () => ({ jobs: [], assets: [] });
+    let refreshGate: Promise<void> | undefined;
     await page.route("**/api/state", async (route) => {
+      await refreshGate;
       const response = await route.fetch();
       const state: StudioState = await response.json();
       await route.fulfill({ response, json: { ...state, ...library(state) } });
@@ -134,6 +137,30 @@ try {
     await home();
     await arrive("语音", true);
     console.log("Leaving the library and coming back keeps the tab the person picked");
+
+    library = state => ({ jobs: [videoJob(state, now - 600)], assets: [] });
+    await page.goto("/studio");
+    await expect(page.getByRole("button", { name: "打开资产" })).toBeVisible();
+    let resume!: () => void;
+    refreshGate = new Promise(resolve => { resume = resolve; });
+    try {
+      const uploaded = page.waitForResponse(response => response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/assets");
+      await page.locator("#files").setInputFiles({ name: "最新上传.png", mimeType: "image/png", buffer: pixel });
+      const response = await uploaded;
+      assert.equal(response.status(), 200);
+      const receipt: Asset = await response.json();
+      const stored: StudioState = await (await context.request.get("/api/state")).json();
+      const added = stored.assets.find(asset => asset.id === receipt.id);
+      assert.ok(added?.created);
+      assert.equal(receipt.created, added.created);
+      await expect(page.locator('.composer [data-act="reference"]')).toHaveAttribute("aria-label", /已添加 1 个素材/);
+      await arrive("图片", true);
+    } finally {
+      refreshGate = undefined;
+      resume();
+    }
+    console.log("A newly uploaded image opens the image tab before Studio refreshes");
   } finally {
     await page.unrouteAll({ behavior: "wait" });
     await context.close();

@@ -84,6 +84,7 @@ export class OriginalReferences {
         .slice(0, 120)
         .join("");
       const stored = await this.p.storage.stat(id);
+      const modified = stored.modified ?? Date.now() / 1000;
       const result = await this.p.db.transaction(async (sql) => {
         const workspace = await identity.activeWorkspace(sql, user, selected);
         await sql.query(
@@ -97,7 +98,7 @@ export class OriginalReferences {
             info.size,
             JSON.stringify({ width: info.w, height: info.h }),
             "ref_" + kind,
-            stored.modified ?? Date.now() / 1000,
+            modified,
             id,
           ],
         );
@@ -124,6 +125,7 @@ export class OriginalReferences {
         return {
           id: key,
           kind: "ref_" + kind,
+          created: Math.floor(modified),
           mime: info.mime,
           w: info.w,
           h: info.h,

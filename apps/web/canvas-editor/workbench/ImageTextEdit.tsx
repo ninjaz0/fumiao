@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import type { Studio } from "../types";
+import { DismissModal } from "../dismiss-modal";
 import {
   recognizeImageText,
   type ImageTextLine,
@@ -56,6 +57,7 @@ export function ImageTextEdit({
   save: (value: PreparedImage) => Promise<void>;
   close: () => void;
 }) {
+  const dismiss = useContext(DismissModal) ?? close;
   const [image, setImage] = useState<HTMLImageElement>();
   const [rows, setRows] = useState<TextRow[]>();
   const [active, setActive] = useState<number | null>(null);
@@ -151,7 +153,7 @@ export function ImageTextEdit({
     <div
       className="wb-image-text"
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget) dismiss();
       }}
       style={{ "--text-image-ratio": width / height } as CSSProperties}
     >
