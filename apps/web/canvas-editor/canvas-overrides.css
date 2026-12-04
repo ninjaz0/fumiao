@@ -1035,8 +1035,55 @@ button.fm-cine-replay:hover {
   background: var(--cv-hover);
 }
 
+.project-list-state {
+  margin: 4px 8px;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+
+.wb-stack-gallery figure[aria-current="true"] {
+  outline: 2px solid var(--cv-text);
+  outline-offset: -2px;
+}
+
+@media (max-width: 600px) {
+  #canvas-root .canvas-header .project-heading {
+    flex: 1;
+  }
+  #canvas-root .canvas-header .project-heading input {
+    max-width: none;
+  }
+  #canvas-root .canvas-header .global-tools {
+    position: absolute;
+    right: 8px;
+    top: calc(100% + 6px);
+    overflow: visible;
+    padding: 1px 2px;
+    gap: 0;
+    border: 1px solid var(--cv-line);
+    border-radius: 10px;
+    background: var(--cv-surface);
+  }
+  #canvas-root .fm-surface-switcher {
+    left: 8px;
+    transform: none;
+  }
+  #canvas-root .wb-share-panel {
+    top: calc(var(--fm-workspace-top) + 4px);
+  }
+}
+
 #canvas-root .cv-tool-film { display:flex; align-items:center; gap:4px; }
 #canvas-root .cv-tool-film button { display:inline-flex; align-items:center; gap:5px; padding:6px 10px; border-radius:8px; white-space:nowrap; }
 #canvas-root .cv-tool-film button:disabled { opacity:.58; }
 #canvas-root .cv-tool-film [role="alert"], #canvas-root .cv-tool-model-status { position:absolute; top:66px; right:12px; max-width:min(390px,calc(100vw - 24px)); padding:9px 13px; border-radius:10px; color:var(--cv-text); background:var(--cv-panel,#fff); box-shadow:0 2px 10px #0002; font-size:12px; z-index:8; }
 .cv-tool-film select { border: 1px solid var(--line, #dadce1); border-radius: 8px; background: var(--panel, #fff); color: inherit; font: inherit; padding: 5px 2px; }
+
+.canvas-import-failures {
+  max-height: 30vh;
+  overflow: auto;
+  margin: 6px 0;
+  padding-inline-start: 1.5em;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
