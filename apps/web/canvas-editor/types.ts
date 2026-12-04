@@ -47,6 +47,7 @@ export type PrecheckResponse = {
   stale_revision: boolean;
   price_revision: number;
   precheck_token?: string;
+  retry_of?: string;
   executable_keys?: string[];
   items: PrecheckItem[];
   summary: {

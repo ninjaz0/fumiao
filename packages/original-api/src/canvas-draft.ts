@@ -340,6 +340,7 @@ const directorBatchFields: Fields = {
 export const canvasBatchPrecheckFields: Fields = {
   expected_revision: { ...integer(null), nullable: true, min: 1 },
   node_ids: { ...list(identifier, 120), min: 1 },
+  retry_of: { kind: "uuid", optional: true },
   stages: {
     ...list(batchStageField, 4),
     default: ["image", "video"],
@@ -361,7 +362,7 @@ export const canvasBatchRunFields: Fields = {
 };
 export function canvasBatchFields(value: unknown, fields: Fields): Fields {
   if (value && typeof value === "object" && Object.hasOwn(value, "director")) {
-    const { node_ids: _nodes, stages: _stages, ...director } = fields;
+    const { node_ids: _nodes, stages: _stages, retry_of: _retry, ...director } = fields;
     return director;
   }
   return fields;

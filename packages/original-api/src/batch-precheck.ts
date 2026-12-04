@@ -10,7 +10,8 @@ import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { DomainError, hash, requireValue } from "@fumiao/platform/security.js";
-import { uuid5 } from "@fumiao/platform/uuid.js";
+import { canvasBatchRequestHash, readReplacementScope, retryTargetsFor } from "./canvas-batch-receipts.js";
+export { canvasBatchItemUid, canvasBatchRequestHash } from "./canvas-batch-receipts.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalCanvases, canvasConflict } from "./canvases.js";
 import { resolveDialogueInput } from "./dialogue.js";
@@ -66,20 +67,6 @@ export function normalizeDirectorSelection(selection: DirectorBatchSelection): D
     use_confirmed_script: selection.use_confirmed_script === true,
     targets: [...new Map(selection.targets.map((target) => [directorTargetKey(target), target])).values()],
   };
-}
-
-export function canvasBatchRequestHash(body: { node_ids: string[]; stages: PrecheckStage[]; director?: DirectorBatchSelection }) {
-  if (body.director) {
-    return hash(JSON.stringify(body.director));
-  }
-  return hash(JSON.stringify({
-    node_ids: [...new Set(body.node_ids)].sort(),
-    stages: [...new Set(body.stages)].sort(),
-  }));
-}
-
-export function canvasBatchItemUid(uid: string, project: string, node: string, stage: PrecheckStage) {
-  return uuid5(uid, `batch:${project}:${node}:${stage}`);
 }
 
 export async function validateDirectorSelection(
@@ -465,6 +452,7 @@ export class OriginalBatchPrecheck {
       node_ids: string[];
       stages: PrecheckStage[];
       director?: DirectorBatchSelection;
+      retry_of?: string;
     };
     if (body.director) body.director = normalizeDirectorSelection(body.director);
     const requestHash = canvasBatchRequestHash(body);
@@ -477,6 +465,8 @@ export class OriginalBatchPrecheck {
       const doc = parseCanvasDocument(canvasDocumentJson(project.document));
       const targets = expandGroupNodeIds(doc.nodes, body.node_ids);
       requireValue(targets.length > 0, 400, "未找到可预检的目标节点");
+      const replacement = body.retry_of && await readReplacementScope(sql, user.id, project, body.retry_of, body, targets);
+      const remaining = replacement && retryTargetsFor(replacement.missing);
 
       const bindings = await CanvasSubmissionModels.read(sql, {
         strict: false,
@@ -527,6 +517,8 @@ export class OriginalBatchPrecheck {
       );
       for (const node of executionOrder) {
         for (const stage of stages) {
+          const lines = remaining ? remaining[node.id + ":" + stage] : undefined;
+          if (remaining && !lines) continue;
           if (stage === "image" && node.type !== "image") continue;
           if (stage === "video" && node.type !== "video") continue;
           if (
@@ -592,7 +584,7 @@ export class OriginalBatchPrecheck {
             }
           } else if (stage === "dialogue") {
             const validLines = (node.dialogue_lines ?? []).filter((l) =>
-              Boolean(pythonStrip(l.text)),
+              Boolean(pythonStrip(l.text)) && (!lines || lines.includes(l.id)),
             );
             if (!validLines.length) {
               issues.push("镜头未填写多角色对白台词");
@@ -688,6 +680,7 @@ export class OriginalBatchPrecheck {
         .filter((i) => i.status !== "blocked")
         .map((i) => `${i.node_id}:${i.stage}:${i.model}:${i.exact_credits}`)
         .sort();
+      const retryBasis = replacement ? replacement.basis : undefined;
       const precheckToken = hash(
         JSON.stringify({
           owner_id: user.id,
@@ -699,6 +692,7 @@ export class OriginalBatchPrecheck {
           total_credits: Number.isSafeInteger(Number(totalCredits)) && !totalCredits.includes(".")
             ? Number(totalCredits) : totalCredits,
           executable: executableItems,
+          ...(retryBasis && { retry_of: body.retry_of, retry_basis: retryBasis }),
         }),
       );
 
@@ -710,6 +704,7 @@ export class OriginalBatchPrecheck {
           price_revision: priceRevision,
           precheck_token: precheckToken,
           executable_keys: executableKeys,
+          ...(retryBasis && { retry_of: body.retry_of, retry_basis: retryBasis }),
           items,
           summary: {
             total: items.length,

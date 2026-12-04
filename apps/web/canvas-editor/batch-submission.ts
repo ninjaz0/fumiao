@@ -21,6 +21,7 @@ type BatchRequest = {
   node_ids: string[];
   stages: PrecheckStage[];
   executable_keys?: string[];
+  retry_of?: string;
 };
 
 export type BatchReceipt = {
@@ -38,6 +39,7 @@ type BatchClaim = StoredClaim | { status: "missing" };
 export type LegacyClaim = StoredClaim & { uid: string };
 export type PendingBatch = Pick<BatchRequest, "uid" | "node_ids" | "stages"> & {
   expected_total_credits?: number | string;
+  retry_of?: string;
 };
 
 const sorted = (values: string[]) => [...new Set(values)].sort();
@@ -79,6 +81,10 @@ function legacyKey(s: BatchSelection) {
   return legacyPrefix(s) + sorted(s.nodeIds).join(",") + ":" + sorted(s.stages).join(",");
 }
 
+function receiptHint(s: BatchScope, key: string) {
+  return "fm-batch-receipt:" + s.userId + ":" + key;
+}
+
 // Several accounts may already have claimed the same legacy UID. Keep the
 // shared hint, and remember acknowledgement separately for each account.
 function acknowledgedKey(s: BatchSelection) {
@@ -87,9 +93,11 @@ function acknowledgedKey(s: BatchSelection) {
 
 function legacyUid(s: BatchSelection) {
   try {
-    const uid = localStorage.getItem(legacyKey(s));
+    const hint = legacyKey(s);
     const key = acknowledgedKey(s);
-    if (uid && uuid.test(uid) && acknowledgedInTab.get(key) !== uid && localStorage.getItem(key) !== uid) return uid;
+    for (const uid of [localStorage.getItem(receiptHint(s, hint)), localStorage.getItem(hint)]) {
+      if (uid && uuid.test(uid) && acknowledgedInTab.get(key) !== uid && localStorage.getItem(key) !== uid) return uid;
+    }
   } catch {}
   return null;
 }
@@ -97,7 +105,11 @@ function legacyUid(s: BatchSelection) {
 function acknowledgeLegacy(s: BatchSelection, uid: string) {
   if (legacyUid(s) !== uid) return;
   const key = acknowledgedKey(s);
-  try { localStorage.setItem(key, uid); } catch { acknowledgedInTab.set(key, uid); }
+  try {
+    const hint = legacyKey(s);
+    if (localStorage.getItem(receiptHint(s, hint)) === uid) localStorage.removeItem(receiptHint(s, hint));
+    if (localStorage.getItem(hint) === uid) localStorage.setItem(key, uid);
+  } catch { acknowledgedInTab.set(key, uid); }
   window.dispatchEvent(new Event(changed));
 }
 
@@ -106,7 +118,7 @@ function readRequest(s: BatchScope, key: string): BatchRequest | null {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const body = JSON.parse(raw);
-    if (uuid.test(body.uid) && Number.isSafeInteger(body.expected_revision) &&
+    if (uuid.test(body.uid) && (body.retry_of === undefined || uuid.test(body.retry_of)) && Number.isSafeInteger(body.expected_revision) &&
         Number.isSafeInteger(body.price_revision) && typeof body.precheck_token === "string" &&
         ["string", "number"].includes(typeof body.expected_total_credits) &&
         Array.isArray(body.node_ids) && body.node_ids.every((id: unknown) => typeof id === "string") &&
@@ -130,29 +142,31 @@ export async function ownedLegacyClaim(s: BatchSelection): Promise<LegacyClaim |
 export function watchPendingBatches(scope: BatchScope, show: (requests: PendingBatch[]) => void) {
   const prefix = requestPrefix + JSON.stringify([scope.userId, scope.workspace, scope.projectId]).slice(0, -1) + ",";
   const oldPrefix = legacyPrefix(scope);
+  const ownedPrefix = receiptHint(scope, oldPrefix);
   let version = 0;
   function refresh() {
     const current = ++version;
     const requests: PendingBatch[] = [];
-    const older: BatchSelection[] = [];
+    const older = new Map<string, BatchSelection>();
     try {
       for (let i = 0; i < localStorage.length; ++i) {
         const key = localStorage.key(i);
         if (key?.startsWith(prefix)) {
           const request = readRequest(scope, key);
           if (request) requests.push(request);
-        } else if (key?.startsWith(oldPrefix)) {
-          const [nodes, stages] = key.slice(oldPrefix.length).split(":");
-          if (nodes && stages) older.push({ ...scope, nodeIds: nodes.split(","), stages: stages.split(",") as PrecheckStage[] });
+        } else if (key?.startsWith(oldPrefix) || key?.startsWith(ownedPrefix)) {
+          const selection = key.slice(key.startsWith(oldPrefix) ? oldPrefix.length : ownedPrefix.length);
+          const [nodes, stages] = selection.split(":");
+          if (nodes && stages) older.set(selection, { ...scope, nodeIds: nodes.split(","), stages: stages.split(",") as PrecheckStage[] });
         }
       }
     } catch {}
     // Scoped orders are usable immediately, even if legacy ownership checks are offline.
     show(requests);
-    if (!older.length) return;
-    void Promise.all(older.map(async selection => {
+    if (!older.size) return;
+    void Promise.all([...older.values()].map(async selection => {
       const claim = await ownedLegacyClaim(selection).catch(() => null);
-      if (!claim || requests.some(request => request.uid === claim.uid)) return [];
+      if (!claim || requests.some(request => request.uid === claim.uid || request.retry_of === claim.uid)) return [];
       return [{ uid: claim.uid, node_ids: selection.nodeIds, stages: selection.stages,
         expected_total_credits: claim.status === "completed" ? claim.total_credits ?? undefined : undefined,
       }];
@@ -161,7 +175,7 @@ export function watchPendingBatches(scope: BatchScope, show: (requests: PendingB
     });
   }
   const storage = (event: StorageEvent) => {
-    if (event.key === null || /^(?:fm-batch-request|fm-batch-uid|fm-batch-ack):/.test(event.key)) refresh();
+    if (event.key === null || /^(?:fm-batch-request|fm-batch-uid|fm-batch-receipt|fm-batch-ack):/.test(event.key)) refresh();
   };
   refresh();
   window.addEventListener("online", refresh);
@@ -175,17 +189,18 @@ export function watchPendingBatches(scope: BatchScope, show: (requests: PendingB
   };
 }
 
-export function quotedBatch(s: BatchSelection, quote: PrecheckResponse, legacy?: LegacyClaim | null): BatchRequest {
+export function quotedBatch(s: BatchSelection, quote: PrecheckResponse): BatchRequest {
   if (!quote.precheck_token) throw new Error("缺少批量预检票据，请重新检查");
   return {
-    uid: legacy?.uid ?? crypto.randomUUID(), node_ids: s.nodeIds, stages: s.stages, expected_revision: quote.revision,
+    uid: crypto.randomUUID(), node_ids: s.nodeIds, stages: s.stages, expected_revision: quote.revision,
+    ...(quote.retry_of && { retry_of: quote.retry_of }),
     price_revision: quote.price_revision, precheck_token: quote.precheck_token,
     expected_total_credits: quote.summary.exact_total_credits ?? quote.summary.total_credits,
   };
 }
 
 // A UID-only client did not save its signed quote. The receipt-only operation
-// can return a receipt or reconcile links on an edited canvas, never start jobs.
+// reconciles the original admitted jobs without dispatching any missing work.
 export async function readClaimedReceipt(s: BatchSelection, uid: string, revision: number) {
   const receipt = await batchRequest<BatchReceipt>(s, "", {
     uid, node_ids: s.nodeIds, stages: s.stages, expected_revision: revision, receipt_only: true,
@@ -218,7 +233,13 @@ export async function submitCanvasBatch(s: BatchSelection, body: BatchRequest) {
     receipt = await batchRequest<BatchReceipt>(s, "", body);
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
-    if (error.code === "batch_precheck_required") forgetBatch(s, key, body.uid);
+    if (error.code === "batch_precheck_required" || error.code === "batch_receipt_incomplete") {
+      // A rejected replacement or an ambiguous old ticket can still have a
+      // paid source claim. Keep its owner-scoped identity before releasing the envelope.
+      const source = error.code === "batch_receipt_incomplete" ? body.uid : body.retry_of;
+      if (source && legacyUid(s) !== source) localStorage.setItem(receiptHint(s, legacyKey(s)), source);
+      forgetBatch(s, key, body.uid);
+    }
     if (error.code !== "batch_request_invalid") throw error;
 
     // Schema validation runs before the claim lookup. Check whether an earlier
@@ -238,7 +259,7 @@ export async function submitCanvasBatch(s: BatchSelection, body: BatchRequest) {
     } else throw error;
   }
   assertReceipt(receipt);
-  acknowledgeLegacy(s, body.uid);
+  acknowledgeLegacy(s, body.retry_of ?? body.uid);
   forgetBatch(s, key, body.uid);
   return receipt;
 }

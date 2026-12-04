@@ -10,7 +10,7 @@ import type { MediaQuote } from "../../studio/state";
 import { png } from "./raster-edit";
 import { creditUnits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { api } from "../api";
-import { ownedLegacyClaim, quotedBatch, submitCanvasBatch, type BatchSelection } from "../batch-submission";
+import { ownedLegacyClaim, quotedBatch, readClaimedReceipt, submitCanvasBatch, type BatchSelection } from "../batch-submission";
 import type { PrecheckResponse } from "../types";
 
 export type SizePreset = CanvasImageSize & { id: string; name: string };
@@ -49,6 +49,12 @@ export async function submitImageBatch(
 ) {
   const path = "/api/canvases/" + project,
     payload = { expected_revision: revision, node_ids: ids, stages: ["image"] };
+  const selection: BatchSelection = { projectId: project, workspace, userId, nodeIds: ids, stages: ["image"] };
+  const legacy = await ownedLegacyClaim(selection);
+  if (legacy) {
+    verifyCurrent();
+    return readClaimedReceipt(selection, legacy.uid, legacy.expected_revision ?? revision);
+  }
   const ticket = await api<PrecheckResponse>(path + "/batch-precheck", payload);
   const matches =
     ticket.items.length === ids.length &&
@@ -82,8 +88,7 @@ export async function submitImageBatch(
     ) !== creditUnits(batch.total)
   )
     throw new Error("可用模型、积分或画布版本已变更，请核对最新报价");
-  const selection: BatchSelection = { projectId: project, workspace, userId, nodeIds: ids, stages: ["image"] };
-  const body = quotedBatch(selection, ticket, await ownedLegacyClaim(selection));
+  const body = quotedBatch(selection, ticket);
   verifyCurrent();
   return submitCanvasBatch(selection, body);
 }
