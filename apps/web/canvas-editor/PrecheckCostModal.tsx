@@ -153,6 +153,7 @@ export function PrecheckCostModal({
     setSubmitting(true);
     busyChange.current?.(true);
     setError("");
+    let submittedUid: string | undefined;
     try {
       let receipt: BatchReceipt, expectedRevision: number | null;
       if (recover && legacy) {
@@ -160,6 +161,7 @@ export function PrecheckCostModal({
         receipt = await readClaimedReceipt(selection, legacy.uid, expectedRevision ?? revision);
       } else {
         const body = replay ?? quotedBatch(selection, data!);
+        submittedUid = body.uid;
         receipt = await submitCanvasBatch(selection, body);
         expectedRevision = body.expected_revision;
       }
@@ -170,10 +172,9 @@ export function PrecheckCostModal({
       }
       onClose();
     } catch (e) {
-      if (recover && legacy && e instanceof ApiError && e.code === "batch_receipt_incomplete")
-        setIncomplete({ key: quoteKey, uid: legacy.uid });
-      if (replay && e instanceof ApiError && e.code === "batch_receipt_incomplete" && !pendingBatch(selection))
-        setIncomplete({ key: quoteKey, uid: replay.uid });
+      const partialUid = submittedUid ?? legacy?.uid;
+      if (partialUid && e instanceof ApiError && e.code === "batch_receipt_incomplete")
+        setIncomplete({ key: quoteKey, uid: partialUid });
       if (replay?.retry_of && e instanceof ApiError && e.code === "batch_precheck_required")
         setIncomplete({ key: quoteKey, uid: replay.retry_of });
       if (replay && !replay.retry_of && !pendingBatch(selection)) releasedUid.current = replay.uid;
