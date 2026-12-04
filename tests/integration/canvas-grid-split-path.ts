@@ -216,6 +216,21 @@ export async function verifyLegacyGridCrop(page: Page, project: Project, headers
   const before = (await read()).document;
   await page.goto("/canvas/" + project.id + "?workspace=" + project.workspace);
   await page.locator('.react-flow__node[data-id="' + sheet.id + '"]').click();
+  // 取消 leaves with the shared dialog exit, like X and Escape: closed at
+  // once, unmounted when the exit ends (a key press ends it early).
+  const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const slowExit = await page.addStyleTag({ content: ":root { --motion-exit: 3s !important; }" });
+  await page.getByRole("button", { name: "宫格裁切", exact: true }).click();
+  const leaving = page.locator('dialog[aria-label="宫格构图单格裁切"]');
+  await expect(leaving).toHaveAttribute("open", "");
+  await leaving.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(leaving).not.toHaveAttribute("open", "");
+  await expect(leaving, "取消 plays the shared exit before it unmounts").toHaveCount(1);
+  await page.keyboard.press("Shift");
+  await expect(leaving).toHaveCount(0);
+  await slowExit.evaluate((style) => (style as HTMLStyleElement).remove());
+  await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
   await page.getByRole("button", { name: "宫格裁切", exact: true }).click();
   const crop = page.getByRole("dialog", { name: "宫格构图单格裁切" });
   await expect(crop.getByRole("button", { name: /^选择第 \d+ 格$/ })).toHaveCount(4);
@@ -237,5 +252,5 @@ export async function verifyLegacyGridCrop(page: Page, project: Project, headers
   assert.equal(after.edges.length, before.edges.length + 1);
   assert.ok(after.edges.some(e => e.id === oldEdge.id));
   assert.ok(after.edges.some(e => e.source === cropped.id && e.target === video.id));
-  console.log("PASS legacy 2×2 storyboard single-cell crop retains the preview and supplies the downstream first frame");
+  console.log("PASS legacy 2×2 storyboard single-cell crop: 取消 leaves with the shared exit; the crop retains the preview and supplies the downstream first frame");
 }

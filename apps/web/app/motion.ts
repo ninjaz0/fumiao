@@ -39,20 +39,15 @@ export function exitDuration() {
 }
 
 /**
- * Something that just arrived on the canvas settles into place: a fade and a
- * slight grow, once. Started from script when its element mounts, so a
- * virtualised canvas that remounts it while panning never replays it.
+ * Something that just arrived on the canvas fades into place. Only opacity
+ * changes: React Flow measures a node's connection handles as it mounts, and
+ * a scaled node would leave its edges attached beside them. The canvas starts
+ * it once per node, on first mount, so a remount while panning never replays.
  */
 export function settleIn(element: Element | null) {
   const { duration, easing } = motionTiming("enter");
   if (!element || !duration) return;
-  element.animate(
-    [
-      { opacity: 0, scale: "0.96" },
-      { opacity: 1, scale: "1" },
-    ],
-    { duration, easing },
-  );
+  element.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing });
 }
 
 /**

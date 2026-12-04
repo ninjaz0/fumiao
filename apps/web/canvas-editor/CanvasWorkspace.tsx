@@ -175,6 +175,7 @@ import {
   resolveEffectiveGenerationMode,
 } from "./composer-options";
 import { GridCropModal } from "./GridCropModal";
+import { DismissModal } from "./dismiss-modal";
 import { PrecheckCostModal } from "./PrecheckCostModal";
 import { ReferencePromptInput } from "./ReferencePromptInput";
 import { FloatingCanvasAgent } from "./FloatingCanvasAgent";
@@ -430,8 +431,6 @@ function RailButton({ caption, label, ...props }: Parameters<typeof IconButton>[
 }
 /** How long after a node appears its element may still settle in on mount. */
 const NODE_ENTER_MS = 400;
-/** Lets a Cancel button inside a Modal leave the way X and Escape do. */
-const DismissModal = createContext<(() => void) | null>(null);
 function DismissButton({
   onClick,
   ...props
@@ -701,6 +700,8 @@ type ContextValue = {
   setEditing: (id: string | null) => void;
   rerunGroup: (groupId: string) => void;
   ungroup: (groupId: string) => void;
+  /** True once, on a node's first mount, if it should settle in. */
+  takeEntrance: (id: string) => boolean;
 };
 const NodeContext = createContext<ContextValue>(null!);
 type NodeData = {
@@ -713,8 +714,6 @@ type NodeData = {
   run?: Job;
   childCount?: number;
   cover?: string;
-  /** Set when the node appeared after load: settle in if mounted before then. */
-  enterUntil?: number;
 };
 type RFNode = FlowNode<NodeData, "content">;
 const ContentNode = memo(function ContentNode({
@@ -729,8 +728,7 @@ const ContentNode = memo(function ContentNode({
     isGroup = n.type === "group";
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (data.enterUntil && performance.now() < data.enterUntil)
-      settleIn(root.current);
+    if (ctx.takeEntrance(n.id)) settleIn(root.current);
   }, []);
   if (isGroup && n.stack_collapsed) return <div ref={root} className="content-node wb-stack" onDoubleClick={() => ctx.openStack(n.id)}>
     <div className="node-title"><Images size={14}/>{n.title}</div>
@@ -1694,6 +1692,10 @@ export function CanvasWorkspace({
     },
     [doc.begin],
   );
+  // Nodes that appeared after the canvas loaded, until when their entrance may
+  // still start. A node takes its entrance on first mount, so one the
+  // virtualised canvas remounts while panning has already arrived.
+  const nodesEnteringRef = useRef(new Map<string, number>());
   const contextValue = useMemo(
     () => ({
       edit,
@@ -1745,6 +1747,11 @@ export function CanvasWorkspace({
         setSelected((cur) => cur.filter((id) => id !== groupId));
         notify("已解散工作流组");
       },
+      takeEntrance: (id: string) => {
+        const until = nodesEnteringRef.current.get(id);
+        nodesEnteringRef.current.delete(id);
+        return until !== undefined && performance.now() < until;
+      },
     }),
     [edit, doc.begin, doc.end, beginEditing, doc.ref, doc.flush, doc.change],
   );
@@ -1789,13 +1796,12 @@ export function CanvasWorkspace({
   const videoPort = true; // Timelines always accept video inputs.
   const stackOwners = useMemo(() => collapsedStackOwners(doc.value.document.nodes), [doc.value.document.nodes]);
   const nodesSeededRef = useRef(false);
-  const nodesEnteringRef = useRef(new Map<string, number>());
   const { nodes, hasLoadedImage } = useMemo(() => {
     const prevCache = rfNodeCacheRef.current;
     const nextCache = new Map<string, RFNode>();
     // A node that appears after the canvas loaded (created, pasted, restored,
-    // or added by a teammate) settles in when its element mounts (ContentNode).
-    // Bulk arrivals just appear.
+    // or added by a teammate) settles in when its element first mounts
+    // (ContentNode). Bulk arrivals just appear.
     const now = performance.now();
     const entering = nodesEnteringRef.current;
     for (const [id, until] of entering) if (until <= now) entering.delete(id);
@@ -1826,10 +1832,8 @@ export function CanvasWorkspace({
       const isEditing = editing === n.id;
       const childCount = n.type === "group" ? (childCounts.get(n.id) ?? 0) : undefined;
       const prev = prevCache.get(n.id);
-      const enterUntil = entering.get(n.id) ?? prev?.data.enterUntil;
       if (
         prev &&
-        prev.data.enterUntil === enterUntil &&
         prev.data.item === n &&
         prev.data.media === resolved.media &&
         prev.data.audioPreviewRate === previewRate &&
@@ -1861,7 +1865,6 @@ export function CanvasWorkspace({
           audioPreviewRate: previewRate,
           run: resolved.run,
           childCount, cover:covers.get(n.id),
-          enterUntil,
         },
         handles: buildNodeHandles(collapsed ? {...n,...size,type:"image"} : n, videoPort),
         measured: size, ...size, style:size,
@@ -3832,9 +3835,78 @@ export function CanvasWorkspace({
       notify((e as Error).message);
     }
   };
+  // Escape closes one thing per press, newest first: a popover (the context
+  // menu, the connection menu, any open menu) wherever focus is; then, unless
+  // focus is in a field or the asset manager, which handle Escape themselves,
+  // the expanded composer folds and then a panel closes. True when it closed
+  // something; a press that finds nothing open clears the selection instead.
+  const closeLayer = (e: KeyboardEvent) => {
+    const targetEl = e.target as HTMLElement | null;
+    const focused = document.activeElement as HTMLElement | null;
+    // Focus inside a closing menu goes back to the node it was opened on.
+    const focusNode = (id: string, layer: string) => {
+      if (!focused?.closest?.(layer)) return;
+      workspaceRef.current
+        ?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
+        ?.focus({ preventScroll: true });
+    };
+    if (gradePicker) endGradePick();
+    else if (context) {
+      if (context.node) focusNode(context.node, ".context-menu");
+      setContext(null);
+    } else if (downstream) {
+      focusNode(downstream, ".downstream-menu");
+      setDownstream(null);
+    } else if (menu === "project") closeProjectMenu();
+    else if (menu === "model") closeModelMenu();
+    else if (menu) {
+      const pop = focused?.closest?.(".cv-menu");
+      if (pop) restoreChoiceMenuTriggerFocus(pop);
+      setMenu(null);
+    } else if (activeAudioEdit.current) closeAudioEdit();
+    else if (
+      targetEl?.closest?.(
+        'input,textarea,select,[contenteditable="true"],.wb-manager,.fm-floating-agent',
+      ) ||
+      !graphVisible ||
+      workbenchId
+    )
+      return false;
+    else if (expandedComposer) setExpandedComposer(false);
+    else if (panel) setPanel(null);
+    else return false;
+    return true;
+  };
   useEffect(() => {
+    // React Flow reads Escape on a focused node as "clear the selection", and
+    // reads it before the canvas does: with something open, that press
+    // closes it instead. Everywhere else the canvas reads Escape last (keydown,
+    // below), after menus and fields that handle it themselves.
+    const escapeOnNode = (e: KeyboardEvent) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        e.key !== "Escape" ||
+        e.isComposing ||
+        !targetEl?.closest?.(".react-flow__node") ||
+        document.querySelector("dialog.fm-cine-panel[open]")
+      )
+        return;
+      if (!closeLayer(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
     const keydown = (e: KeyboardEvent) => {
       if (document.querySelector("dialog.fm-cine-panel[open]")) return;
+      if (
+        e.key === "Escape" &&
+        !e.isComposing &&
+        !e.defaultPrevented &&
+        !(e.target as HTMLElement | null)?.closest?.("dialog") &&
+        closeLayer(e)
+      ) {
+        e.preventDefault();
+        return;
+      }
       if (activeAudioEdit.current && e.key === "Escape" && !menu) {
         e.preventDefault();
         closeAudioEdit();
@@ -3856,29 +3928,29 @@ export function CanvasWorkspace({
         targetEl?.closest?.(
           'input,textarea,select,[contenteditable="true"],dialog',
         )
-      )
-        return;
-      if (
-        !graphVisible || workbenchId ||
-        targetEl?.closest?.(".fm-floating-agent")
       ) {
-        if (e.key === "Escape") {
-          setMenu(null);
-          setContext(null);
-          setDownstream(null);
+        // Escape in the expanded composer's own fields folds it, once the
+        // field has had its turn (an open @ list closes first).
+        if (
+          e.key === "Escape" &&
+          !e.defaultPrevented &&
+          targetEl.closest(".wb-expanded-composer")
+        ) {
+          e.preventDefault();
+          setExpandedComposer(false);
         }
         return;
       }
+      if (
+        !graphVisible || workbenchId ||
+        targetEl?.closest?.(".fm-floating-agent")
+      )
+        return;
       const mod = e.metaKey || e.ctrlKey;
       const viewportShortcut = matchViewportFocusShortcut(e);
       if (e.key === "Escape") {
-        // One layer per press: whatever is open closes first, the selection last.
-        if (expandedComposer || menu || context || downstream || panel) {
-          setExpandedComposer(false);setMenu(null);
-          setContext(null);
-          setDownstream(null);
-          setPanel(null);
-        } else setSelected([]);
+        // closeLayer found nothing open: this press clears the selection.
+        setSelected([]);
         return;
       }
       if (mod && e.key.toLowerCase() === "z") {
@@ -3921,8 +3993,12 @@ export function CanvasWorkspace({
       } else if (e.key.toLowerCase() === "v") setHand(false);
       else if (e.key.toLowerCase() === "h") setHand(true);
     };
+    window.addEventListener("keydown", escapeOnNode, true);
     window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
+    return () => {
+      window.removeEventListener("keydown", escapeOnNode, true);
+      window.removeEventListener("keydown", keydown);
+    };
   }, [
     selected,
     selectedEdges,
@@ -4832,16 +4908,9 @@ export function CanvasWorkspace({
           );
           if (next >= 0) buttons[next]?.focus();
         }
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && closeLayer(e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
-          if (menu === "project") closeProjectMenu();
-          else {
-            restoreChoiceMenuTriggerFocus(pop);
-            setMenu(null);
-          }
-          setContext(null);
-          setDownstream(null);
         }
       }}
     >
