@@ -853,6 +853,63 @@ export function parseScriptBreakdown(
   };
 }
 
+function syncDialogueLines(previous: DialogueLine[], dialogue: ScriptExtractedShot["dialogues"]): DialogueLine[] {
+  const lines = dialogue.map(({ speaker, text }) => ({ speaker: speaker.slice(0, 40), text: text.slice(0, 300) }));
+  const claimed = new Set<string>();
+  const exact: (DialogueLine | undefined)[] = Array(lines.length);
+  const claimExact = (i: number, old: DialogueLine) => {
+    if (claimed.has(old.id) || old.speaker !== lines[i].speaker || old.text !== lines[i].text) return false;
+    exact[i] = old;
+    claimed.add(old.id);
+    return true;
+  };
+  // Anchor the unchanged prefix and suffix so editing one repeated utterance keeps the other take in place.
+  const overlap = Math.min(lines.length, previous.length);
+  let start = 0;
+  while (start < overlap && claimExact(start, previous[start])) start++;
+  for (let offset = 1; offset <= overlap - start; offset++) {
+    if (!claimExact(lines.length - offset, previous[previous.length - offset])) break;
+  }
+  // Reserve moved lines before assigning edits, consuming identical occurrences in order.
+  for (let i = start; i < lines.length; i++) {
+    if (exact[i]) continue;
+    for (const old of previous) if (claimExact(i, old)) break;
+  }
+  const remainingOld = previous.filter(old => !claimed.has(old.id));
+  const remainingNew = lines.filter((_, i) => !exact[i]);
+  return lines.map((line, i) => {
+    if (exact[i]) return exact[i];
+    // Pair rewrites for the same speaker in order only when no insertion or deletion needs guessing.
+    const candidates = remainingOld.filter(old => old.speaker === line.speaker);
+    if (candidates.length === remainingNew.filter(other => other.speaker === line.speaker).length) {
+      const edited = candidates.find(old => !claimed.has(old.id));
+      if (edited) {
+        claimed.add(edited.id);
+        const { id, voice_id, pack_id, model } = edited;
+        return { ...line, id, voice_id, pack_id, model };
+      }
+    }
+    return { ...line, id: `dlg_${crypto.randomUUID()}` };
+  });
+}
+
+// A moved/deleted connection or shot may change a binding the artist reviewed. A changed node
+// can coexist with the sync if the generated graph keeps the collaborator's version intact.
+export function preservesReviewedCanvasEdits(reviewed: Doc, current: Doc, candidate: Doc): boolean {
+  if (reviewed === current) return true;
+  if (JSON.stringify(reviewed.edges) !== JSON.stringify(current.edges) ||
+      JSON.stringify(reviewed.shots ?? []) !== JSON.stringify(current.shots ?? [])) return false;
+  const previous = new Map(reviewed.nodes.map(node => [node.id, node]));
+  const proposed = new Map(candidate.nodes.map(node => [node.id, node]));
+  for (const node of current.nodes) {
+    const body = JSON.stringify(node);
+    if (body !== JSON.stringify(previous.get(node.id)) && body !== JSON.stringify(proposed.get(node.id))) return false;
+    previous.delete(node.id);
+  }
+  // Re-running the breakdown could recreate a deleted node under a new ID.
+  return previous.size === 0;
+}
+
 export function syncScriptBreakdownToCanvas(
   doc: Doc,
   breakdown: ScriptBreakdown,
@@ -1100,16 +1157,11 @@ export function syncScriptBreakdownToCanvas(
 
   // 2. Sync Shot Chains (Text Prompt Node + Optional Grid Image + Video Shot Node)
   activeShots.forEach((shot, index) => {
-    const dialogueLines: DialogueLine[] = shot.dialogues.map((d, dIdx) => ({
-      id: `dlg_${sanitizeIdPart(shot.anchor)}_${dIdx + 1}`,
-      speaker: d.speaker.slice(0, 40),
-      text: d.text.slice(0, 300),
-    }));
-
     const matchedVideoId = bindingPlan.anchorToVideoId.get(shot.anchor);
     const existingVideo = matchedVideoId
       ? nextNodes.find((n) => n.id === matchedVideoId && n.type === "video")
       : undefined;
+    const dialogueLines = syncDialogueLines(existingVideo?.dialogue_lines ?? [], shot.dialogues);
 
     if (existingVideo) {
       const prevAnchor =
@@ -1261,21 +1313,6 @@ export function syncScriptBreakdownToCanvas(
         }
       }
 
-      // Preserve audio_job / audio_pending when speaker + text unchanged, update changed lines
-      const prevDlg = existingVideo.dialogue_lines ?? [];
-      const mergedDlg: DialogueLine[] = dialogueLines.map((line, i) => {
-        const prev = prevDlg[i];
-        if (prev && prev.speaker === line.speaker && prev.text === line.text) {
-          return prev;
-        }
-        return {
-          ...line,
-          voice_id: prev?.voice_id,
-          pack_id: prev?.pack_id,
-          model: prev?.model,
-        };
-      });
-
       const desiredManagedPairs = new Set<string>();
       if (isGridPreview && existingGrid) {
         if (existingText) desiredManagedPairs.add(`${existingText.id}>${existingGrid.id}`);
@@ -1361,11 +1398,11 @@ export function syncScriptBreakdownToCanvas(
         existingVideo.extra_params?.script_anchor !== shot.anchor ||
         existingVideo.extra_params?.script_shot_id !== effectiveShotId ||
         JSON.stringify(existingVideo.dialogue_lines ?? []) !==
-          JSON.stringify(mergedDlg);
+          JSON.stringify(dialogueLines);
 
       existingVideo.title = shot.title;
       existingVideo.narration_text = shot.narration;
-      existingVideo.dialogue_lines = mergedDlg;
+      existingVideo.dialogue_lines = dialogueLines;
       existingVideo.generation_mode = isGridPreview ? "first_frame" : generationMode;
       existingVideo.cinematography = {
         ...shot.cinematography,

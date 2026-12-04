@@ -5,7 +5,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { join } from "node:path";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import sharp from "sharp";
-import { newNode, type CanvasNode, type Project } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type CanvasNode, type Project, type Studio } from "../../apps/web/canvas-editor/types.js";
 
 let baseURL: string;
 let username: string;
@@ -90,12 +90,14 @@ after(
   { timeout: 40_000 },
 );
 
-async function canvasSession(t: TestContext) {
+async function canvasSession(t: TestContext, sharedTeam = false) {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 } });
   t.after(() => context.close());
   const login = await context.request.post("/api/login", { data: { name: username, password } });
   assert.equal(login.status(), 200);
-  const { workspace_id: workspace } = await (await context.request.get("/api/state")).json();
+  const state: Studio = await (await context.request.get("/api/state")).json();
+  const workspace = sharedTeam ? state.workspaces.find(w => w.kind === "team")?.id : state.workspace_id;
+  assert.ok(workspace);
   const headers = { Origin: baseURL, "X-Workspace-Id": String(workspace) };
   const create = async (title: string, nodes: CanvasNode[] = []): Promise<Project> => {
     const created = await context.request.post("/api/canvases", { headers, data: { title } });
@@ -308,7 +310,9 @@ const pngFile = async () => sharp({
   create: { width: 32, height: 24, channels: 3, background: "#718db2" },
 }).png().toBuffer();
 
-async function dropFiles(page: Page, files: { name: string; type: string; bytes: number[] }[]) {
+type DroppedFile = { name: string; type: string; bytes: number[] };
+
+async function dropFiles(page: Page, files: DroppedFile[]) {
   await page.locator(".react-flow__pane").evaluate((pane, files) => {
     const dataTransfer = new DataTransfer();
     for (const file of files) {
@@ -318,13 +322,39 @@ async function dropFiles(page: Page, files: { name: string; type: string; bytes:
   }, files);
 }
 
+async function openFromStudio(page: Page, project: Project) {
+  await page.goto("/studio");
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByRole("link", { name: "打开画布 " + project.title, exact: true }).click();
+}
+
+async function switchProject(page: Page, project: Project) {
+  await page.getByRole("button", { name: "项目菜单" }).click();
+  await page.getByRole("group", { name: "工作区画布列表" }).getByText(project.title, { exact: true }).click();
+}
+
+async function whileUploading(page: Page, uploadNumber: number, files: DroppedFile[], interact: () => Promise<void>) {
+  let uploads = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/assets", async route => {
+    if (route.request().method() === "POST" && ++uploads === uploadNumber) await held;
+    await route.continue();
+  });
+  try {
+    await dropFiles(page, files);
+    await expect.poll(() => uploads).toBe(uploadNumber);
+    await interact();
+  } finally {
+    release();
+  }
+}
+
 test("mixed file drops fill the last slot with a successful upload and report every failure", async t => {
   const { page, create, read } = await canvasSession(t);
   const nodes = Array.from({ length: 399 }, (_, i) => newNode("sticky", i * 40, 0, i + 1));
   const project = await create("最后一个素材位置", nodes);
-  await page.goto("/studio");
-  await page.getByRole("button", { name: "画布", exact: true }).click();
-  await page.getByRole("link", { name: "打开画布 " + project.title, exact: true }).click();
+  await openFromStudio(page, project);
   let requests = 0;
   page.on("request", req => {
     if (req.method() === "POST" && new URL(req.url()).pathname === "/api/assets") requests++;
@@ -346,28 +376,110 @@ test("mixed file drops fill the last slot with a successful upload and report ev
   assert.deepEqual((await read(project)).document, project.document);
 });
 
+test("undoing a batch drop preserves a canvas rename made during the final upload", async t => {
+  const { page, create, read } = await canvasSession(t);
+  const project = await create("导入前的名称");
+  await openFromStudio(page, project);
+  const title = page.getByRole("textbox", { name: "画布名称" });
+  const renamed = "上传期间的新名称";
+  const bytes = [...await pngFile()];
+  const names = ["画面一.png", "画面二.png"];
+  await whileUploading(page, 2, [
+    ...names.map(name => ({ name, type: "image/png", bytes })),
+    { name: "说明.txt", type: "text/plain", bytes: [] },
+  ], () => title.fill(renamed));
+  await expect(page.locator(".canvas-toast")).toContainText("已导入 2/3 项");
+  await expect(title).toBeFocused();
+  await title.press("Enter");
+  const saved = async () => {
+    const { title, document } = await read(project);
+    return { title, names: document.nodes.map(n => n.title) };
+  };
+  await expect.poll(saved).toEqual({ title: renamed, names });
+  const undo = page.getByRole("button", { name: "撤销画布操作" });
+  const redo = page.getByRole("button", { name: "重做画布操作" });
+  const nodes = page.locator(".react-flow__node");
+  await undo.click();
+  await expect(nodes).toHaveCount(0);
+  await expect(title).toHaveValue(renamed);
+  await expect.poll(saved).toEqual({ title: renamed, names: [] });
+  await undo.click();
+  await expect(title).toHaveValue(project.title);
+  await expect(nodes).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+  await redo.click();
+  await expect(title).toHaveValue(renamed);
+  await expect(nodes).toHaveCount(0);
+  await redo.click();
+  await expect(nodes).toHaveCount(2);
+  await expect(title).toHaveValue(renamed);
+  await expect.poll(saved).toEqual({ title: renamed, names });
+  await expect(redo).toBeDisabled();
+});
+
+test("switching projects during a mixed drop reports each failure once in the destination", async t => {
+  const { page, create, read } = await canvasSession(t);
+  const nodes = Array.from({ length: 399 }, (_, i) => newNode("sticky", i * 40, 0, i + 1));
+  const source = await create("接收素材的画布", nodes);
+  const destination = await create("查看导入结果的画布");
+  await openFromStudio(page, source);
+  const bytes = [...await pngFile()];
+  await whileUploading(page, 1, [
+    { name: "封面.png", type: "image/png", bytes },
+    { name: "旁注.txt", type: "text/plain", bytes: [] },
+    { name: "溢出.png", type: "image/png", bytes },
+  ], () => switchProject(page, destination));
+  const title = page.getByRole("textbox", { name: "画布名称" });
+  await expect(title).toHaveValue(destination.title);
+  const imported = (await read(source)).document.nodes;
+  assert.equal(imported.length, 400);
+  assert.equal(imported.at(-1)?.title, "封面.png");
+  assert.deepEqual((await read(destination)).document, destination.document);
+  const report = page.locator(".canvas-toast");
+  await expect(report).toContainText(source.title);
+  await expect(report).toContainText("已导入 1/3 项");
+  await expect(report.getByRole("listitem")).toHaveText([/旁注\.txt：不支持/, /溢出\.png：.*400/]);
+  await page.reload();
+  await expect(title).toHaveValue(destination.title);
+  await expect(report).toHaveCount(0);
+});
+
+test("a different member opening the same destination cannot see the uploader's filenames", async t => {
+  const { context, headers, page, create, open } = await canvasSession(t, true);
+  const source = await create("团队上传来源");
+  const destination = await create("团队上传目的地");
+  const invite = await context.request.post("/api/invite-codes", { headers, data: {
+    name: "上传报告验证", expires: null, grant_credits: false, initial_credits: 0, team_id: source.workspace,
+  } });
+  assert.ok(invite.ok(), await invite.text());
+  const { code } = await invite.json();
+  const nickname = "另一位团队成员";
+  // Change the real session only once the source has saved and navigation has started.
+  await page.route(url => url.pathname === "/canvas/" + destination.id, async route => {
+    const registered = await context.request.post("/api/register", { headers: { Origin: baseURL }, data: {
+      name: "report-reader", nickname, password: crypto.randomUUID(), code,
+    } });
+    assert.ok(registered.ok(), await registered.text());
+    await route.continue();
+  }, { times: 1 });
+  await open(source);
+  await whileUploading(page, 1, [
+    { name: "可用.png", type: "image/png", bytes: [...await pngFile()] },
+    { name: "私有备注.txt", type: "text/plain", bytes: [] },
+  ], () => switchProject(page, destination));
+  await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(destination.title);
+  await expect(page.getByRole("button", { name: "账号设置" })).toHaveAttribute("title", nickname);
+  await expect(page.locator(".canvas-toast")).toHaveCount(0);
+});
+
 test("switching projects waits for the final upload and saves the whole batch in the source", async t => {
   const { page, create, open, read } = await canvasSession(t);
   const source = await create("批量上传来源");
   const destination = await create("批量上传目的地");
   await open(source);
-  let uploads = 0;
-  let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api/assets", async route => {
-    if (++uploads === 3) await held;
-    await route.continue();
-  });
   const bytes = [...await pngFile()];
   const names = ["第一张.png", "第二张.png", "第三张.png"];
-  try {
-    await dropFiles(page, names.map(name => ({ name, type: "image/png", bytes })));
-    await expect.poll(() => uploads).toBe(3);
-    await page.getByRole("button", { name: "项目菜单" }).click();
-    await page.getByRole("group", { name: "工作区画布列表" }).getByRole("button", { name: /批量上传目的地/ }).click();
-  } finally {
-    release();
-  }
+  await whileUploading(page, 3, names.map(name => ({ name, type: "image/png", bytes })), () => switchProject(page, destination));
   await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(destination.title);
   assert.deepEqual((await read(source)).document.nodes.map(n => n.title), names);
   assert.deepEqual((await read(destination)).document, destination.document);

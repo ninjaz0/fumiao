@@ -463,6 +463,50 @@ test("ordinary canvas sync requires the reviewed revision of a script in the sam
   assert.equal(accepted.document.director, undefined);
 });
 
+test("shot markers and the reviewed canvas commit together under both revisions", async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  const workspace = String(f.team.public_id);
+  const scripts = new OriginalScriptDocuments(f.p);
+  const script = await scripts.create(f.admin, { path: "开场.md", body_md: "△开门。" }, workspace);
+  const privateScript = await scripts.create(f.member, { path: "私稿.md", body_md: "私人内容" });
+  const folder = await scripts.create(f.admin, { path: "剧本", entry_type: "directory" }, workspace);
+  const canvas = await f.canvases.create(f.member, { title: "同期分镜" }, workspace);
+  const body = {
+    expected_revision: canvas.revision,
+    expected_script_id: script.id,
+    expected_script_revision: script.revision,
+    script_body_md: "△开门。 <!-- fm-shot:sh_001 -->",
+    title: canvas.title,
+    document: { nodes: [node("shot", "video", { extra_params: { script_shot_id: "sh_001" } })] },
+  };
+  const save = (patch: Record<string, unknown>) => f.canvases.save(f.member, canvas.id, { ...body, ...patch });
+  await assert.rejects(save({ expected_revision: canvas.revision + 1 }), { status: 409 });
+  await assert.rejects(save({ expected_script_revision: script.revision + 1 }), { status: 409 });
+  await assert.rejects(save({ expected_script_id: privateScript.id }), { status: 404 });
+  await assert.rejects(save({ expected_script_id: folder.id }), { status: 404 });
+  await assert.rejects(f.canvases.save({ ...f.member, tokenWorkspaceId: f.memberSpace.id }, canvas.id, body), { status: 403 });
+  const { expected_script_id: _id, ...unguarded } = body;
+  await assert.rejects(f.canvases.save(f.member, canvas.id, unguarded), { status: 400 });
+  await assert.rejects(save({ script_body_md: "剧".repeat(200_000) }), { status: 400 });
+  await assert.rejects(save({ document: { nodes: [node("video", "video", { media_id: "a".repeat(32) })] } }), {
+    status: 400, message: "节点素材不存在或类型不匹配",
+  });
+  assert.deepEqual(await scripts.get(f.admin, script.id, workspace), script);
+  assert.deepEqual(await scripts.get(f.member, privateScript.id), privateScript);
+  assert.deepEqual(await f.canvases.get(f.member, canvas.id), canvas);
+
+  const saved = await save({});
+  const marked = await scripts.get(f.admin, script.id, workspace);
+  assert.deepEqual("script" in saved && saved.script, await scripts.get(f.member, script.id, workspace));
+  assert.equal(marked.body_md, body.script_body_md);
+  assert.equal(marked.revision, script.revision + 1);
+  assert.equal(saved.revision, canvas.revision + 1);
+  assert.equal((await f.canvases.get(f.member, canvas.id)).document.nodes[0].extra_params.script_shot_id, "sh_001");
+  await save({ expected_revision: saved.revision, expected_script_revision: marked.revision });
+  assert.deepEqual(await scripts.get(f.admin, script.id, workspace), marked);
+});
+
 test("director state round-trips and cannot reference off-list shots", async () => {
   const f = await canvasesFixture();
   try {

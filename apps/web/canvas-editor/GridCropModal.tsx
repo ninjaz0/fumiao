@@ -15,7 +15,7 @@ export function GridCropModal({
     cols: 2 | 3;
     row: number;
     col: number;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [layout, setLayout] = useState<"2x2" | "3x3">(defaultLayout);
@@ -112,13 +112,13 @@ export function GridCropModal({
               setBusy(true);
               setError("");
               try {
-                await onCrop({
+                const applied = await onCrop({
                   rows: size,
                   cols: size,
                   row: selected.row,
                   col: selected.col,
                 });
-                dismiss();
+                if (applied) dismiss();
               } catch (e) {
                 setError((e as Error).message);
               } finally {

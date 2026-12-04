@@ -5,13 +5,14 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { canvasLoginPath } from "../auth/return-path";
 import { api, initializeWorkspace, setWorkspace, workspaceURL } from "./api";
 import { CanvasWorkspace } from "./CanvasWorkspace";
+import { takeUploadReport, type UploadReport } from "./upload-report";
 import "./canvas-overrides.css";
 import "./script-workspace.css";
 import "./workbench/workbench.css";
 import type { Project, Studio } from "./types";
 
 export default function CanvasEditor({ loadingLogo }: { loadingLogo: string }) {
-  const [loaded, setLoaded] = useState<{ project: Project; studio: Studio }>();
+  const [loaded, setLoaded] = useState<{ project: Project; studio: Studio; uploadReport: UploadReport | null }>();
   const [error, setError] = useState("");
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -26,7 +27,8 @@ export default function CanvasEditor({ loadingLogo }: { loadingLogo: string }) {
       const studio = await api<Studio>("/api/state");
       if (!active) return;
       setWorkspace(studio.workspace_id);
-      setLoaded({ project, studio });
+      const uploadReport = takeUploadReport(studio.me.id, studio.workspace_id, project);
+      setLoaded({ project, studio, uploadReport });
     }
     void load().catch((error) => {
       if (!active) return;
