@@ -38,7 +38,8 @@ export async function recordCanvas(
         videoBitsPerSecond: Math.min(4_000_000, Math.floor(460_000_000 / seconds)),
       });
       let active = true;
-      let timer = 0;
+      let frame = 0;
+      let stopTimer = 0;
       const stop = () => {
         if (recorder.state !== "inactive") recorder.stop();
       };
@@ -46,7 +47,8 @@ export async function recordCanvas(
         active = false;
         signal.removeEventListener("abort", abort);
         document.removeEventListener("visibilitychange", visibilityChanged);
-        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        clearTimeout(stopTimer);
         recorder.onstart = null;
         recorder.ondataavailable = null;
         recorder.onerror = null;
@@ -72,28 +74,29 @@ export async function recordCanvas(
       signal.addEventListener("abort", abort, { once: true });
       document.addEventListener("visibilitychange", visibilityChanged);
       let start: number | undefined;
-      const startClock = (timestamp: number) => {
-        start = timestamp;
-        if (player) player.playbackRate = playbackRate;
-      };
-      // Silent capture starts with the first encoded frame. Event delivery may be late.
-      if (!audio) recorder.onstart = (event) => startClock(event.timeStamp);
-      // Pace draws at the capture rate, with the last timer due at the requested end.
-      const schedule = (time: number) => {
-        const remaining = (seconds - time) * 1000;
-        timer = window.setTimeout(tick, Math.min(1000 / fps, remaining));
-      };
-      const tick = () => {
+      const paint = (t: number) => {
+        if (recorder.state === "inactive") return;
         try {
           if (document.hidden) throw new Error(visibilityError);
-          const t = start === undefined ? 0 : (performance.now() - start) / 1000;
           if (t >= seconds) stop();
-          else schedule(t);
+          else frame = requestAnimationFrame(tick);
           draw(Math.min(t, seconds));
         } catch (e) {
           fail(e);
         }
       };
+      // captureStream samples independently. Keep the picture fresh on each display refresh.
+      const tick = () =>
+        paint(start === undefined ? 0 : (performance.now() - start) / 1000);
+      const startClock = (timestamp: number) => {
+        start = timestamp;
+        if (player) player.playbackRate = playbackRate;
+        // A late refresh must not extend the recorded movie.
+        const remainingMs = timestamp + seconds * 1000 - performance.now();
+        stopTimer = window.setTimeout(() => paint(seconds), Math.ceil(remainingMs));
+      };
+      // Silent capture starts with the first encoded frame. Event delivery may be late.
+      if (!audio) recorder.onstart = (event) => startClock(event.timeStamp);
       const record = async () => {
         if (player) {
           // Prepare playback and the first picture without consuming any source media.
@@ -107,7 +110,7 @@ export async function recordCanvas(
         recorder.start();
         // A live audio track timestamps even silence from recorder.start().
         if (audio) startClock(performance.now());
-        schedule(0);
+        frame = requestAnimationFrame(tick);
         if (!player) draw(0);
       };
       void record().catch(fail);
