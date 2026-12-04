@@ -157,11 +157,20 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     ["list", 1440, 900],
   ] as const) {
     await page.evaluate((value) => localStorage.setItem("fm-canvas-view-mode", value), mode);
+    if (width === 320) await page.evaluate(id => {
+      localStorage.setItem("fm-canvas-view-" + id, JSON.stringify({ x: -8000, y: -5000, zoom: 1 }));
+    }, created.id);
     await page.setViewportSize({ width, height });
     await page.reload();
     await expect(nav.getByRole("tab")).toHaveText(["画布", "文档"]);
     await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    const searchTool = page.getByRole("button", { name: "搜索节点", exact: true });
+    assert.ok(await searchTool.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), `搜索按钮被其他工具遮挡 · ${width}px`);
     await expect(page.locator(".fm-view-switch, .fm-docked-storyboard, .fm-director-desk")).toHaveCount(0);
+    await expect(shot).toBeInViewport({ ratio: 0.1 });
     await shot.click();
     await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
     await expect(page.getByRole("button", { name: /镜头列表|在导演台查看/ })).toHaveCount(0);
@@ -175,12 +184,24 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await nav.getByRole("tab", { name: "文档" }).click();
     await expect(page.locator(".fm-doc-workspace")).toBeVisible();
     await expect(shot).toBeHidden();
-    await nav.getByRole("tab", { name: "画布" }).click();
+    await searchTool.click();
+    const search = page.getByRole("dialog", { name: "搜索节点" });
+    const query = search.getByRole("searchbox");
+    await expect(query).toBeFocused();
+    await query.fill("找不到这个节点");
+    await expect(search.getByRole("status")).toHaveText("没有匹配的节点");
+    await query.fill("  雨夜街道  ");
+    await query.press("Enter");
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
     await expect(shot).toBeVisible();
   }
   assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
 
   await page.setViewportSize({ width: 1280, height: 800 });
+  // Search centers the shot. Restore a view where its copy button sits beneath the image caption.
+  await page.evaluate(id => localStorage.setItem("fm-canvas-view-" + id,
+    JSON.stringify({ x: 200, y: 124, zoom: 1 })), created.id);
+  await page.reload();
   await shot.click();
   const rail = page.getByRole("complementary", { name: "添加节点" });
   const textTool = rail.getByRole("button", { name: "添加文本", exact: true });
@@ -756,6 +777,13 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("button", { name: "已采用", exact: true }).click();
     await page.getByRole("button", { name: "跟随最新版本" }).click();
     await expect.poll(savedAudio).toMatchObject({ active_job: null, use_media: false });
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "生成历史", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "生成历史" });
+    await history.getByRole("button", { name: "音频", exact: true }).click();
+    await history.getByRole("button", { name: new RegExp("#" + third.public_id + " · 音频") }).click();
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('.react-flow__node[data-id="speech"]')).toHaveClass(/selected/);
   });
 
   await t.test("浏览器保存普通旧画布时移除之前写入的空标签和排序", async () => {
@@ -951,5 +979,109 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     }, project.id);
     assert.ok(draft.draft.document.nodes.some((node: CanvasNode) => node.extra_params?.script_doc_id === script.id));
     assert.deepEqual(await canvases.get(f.admin, project.id), project);
+  });
+  await t.test("容量不足时保留未写入镜头标记的剧本和画布版本", async () => {
+    const workspace = String(f.workspace.public_id);
+    const project = await canvases.create(f.admin, { title: "已用 399 个节点" }, workspace);
+    const nodes = Array.from({ length: 399 }, (_, i) => newNode("sticky", i * 40, 0, i + 1));
+    const seeded = await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision, document: { nodes, edges: [] },
+    });
+    const scripts = new OriginalScriptDocuments(f.p);
+    const script = await scripts.create(f.admin, {
+      path: "容量检查.md", canvas_id: project.id, body_md: "# EP01\n\n### S01 车站 夜 内\n\n△镜头扫过空站台。",
+    }, workspace);
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    const dialog = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("400");
+    const stored = await scripts.get(f.admin, script.id, workspace);
+    assert.equal(stored.body_md, script.body_md);
+    assert.equal(stored.revision, script.revision);
+    const canvas = await canvases.get(f.admin, project.id);
+    assert.equal(canvas.revision, seeded.revision);
+    assert.deepEqual(canvas.document, seeded.document);
+
+    await dialog.getByRole("button", { name: "关闭同步窗口" }).click();
+    await page.getByRole("button", { name: "原文", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "剧本文档原文编辑器" });
+    const edited = script.body_md + " 天快亮了。";
+    await editor.fill(edited);
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("400");
+    await expect(editor).toHaveValue(edited);
+    await expect.poll(async () => (await scripts.get(f.admin, script.id, workspace)).body_md).toBe(edited);
+    assert.equal((await scripts.get(f.admin, script.id, workspace)).revision, script.revision + 1);
+    assert.equal((await canvases.get(f.admin, project.id)).revision, seeded.revision);
+
+    // Retry after a collaborator frees space, then changes the graph while the shot IDs are being saved.
+    const trimmed = await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: seeded.revision, document: { nodes: [nodes[0]], edges: [] },
+    });
+    const nodeCount = page.locator(".canvas-header .node-count");
+    await expect(nodeCount).toHaveText("节点 1");
+    const scriptPath = "/api/workspace/scripts/" + script.id;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**" + scriptPath, async route => {
+      if (route.request().method() === "PUT") await held;
+      await route.fallback();
+    });
+    const writing = page.waitForRequest(req => req.method() === "PUT" && new URL(req.url()).pathname === scriptPath);
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    try {
+      await writing;
+      await canvases.save(f.admin, project.id, {
+        title: project.title, expected_revision: trimmed.revision, document: { nodes: nodes.slice(0, 2), edges: [] },
+      });
+      await expect(nodeCount).toHaveText("节点 2");
+    } finally {
+      release();
+    }
+    await expect(dialog).toBeHidden();
+    const synced = await canvases.get(f.admin, project.id);
+    assert.ok(synced.document.nodes.some((n: CanvasNode) => n.id === nodes[1].id));
+    assert.ok(synced.document.nodes.some((n: CanvasNode) => n.extra_params?.script_doc_id === script.id));
+  });
+
+  await t.test("320px 宽视口使用折叠后的封面尺寸取景", async () => {
+    const project = await canvases.create(f.admin, { title: "折叠的宽堆栈" }, String(f.workspace.public_id));
+    const stack = { ...newNode("group", 4100, 600, 1), width: 3200, height: 1600, stack_collapsed: true };
+    await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision,
+      document: { nodes: [stack, { ...newNode("image", 7000, 800, 1), parent_id: stack.id }], edges: [] },
+    });
+    await page.setViewportSize({ width: 320, height: 812 });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await expect(page.locator(".wb-stack")).toBeInViewport({ ratio: 0.9 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await t.test("保留镜头时可从生成历史找回已删对白行的音频", async () => {
+    const project = await canvases.create(f.admin, { title: "对白历史" }, String(f.workspace.public_id));
+    const shot = { ...newNode("video", 0, 0, 1), dialogue_lines: [{ id: "remaining", speaker: "甲", text: "再见" }] };
+    await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision, document: { nodes: [shot], edges: [], shots: [shot.id] },
+    });
+    const beforeRestore = await canvases.get(f.admin, project.id);
+    const audio = await f.p.upload(f.admin, f.workspace.id, wavFixture(), "audio/wav");
+    const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [audio.id]);
+    await page.route(`**/api/canvases/${project.id}/runs`, route => route.fulfill({ json: { runs: [{
+      id: 123, kind: "audio", result: asset.public_id, status: "done", canvas_node: `dialogue:${shot.id}:deleted`,
+      prompt: "已删台词", note: "", refs: [], created: 100, model: "edge-tts",
+    }] } }));
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "生成历史", exact: true }).click();
+    await page.getByRole("dialog", { name: "生成历史" }).getByRole("button", { name: /已删台词/ }).click();
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    await expect.poll(async () => (await canvases.get(f.admin, project.id)).document.nodes).toContainEqual(
+      expect.objectContaining({ type: "audio", media_id: asset.public_id, use_media: true }),
+    );
+    assert.deepEqual((await canvases.get(f.admin, project.id)).document.nodes[0], beforeRestore.document.nodes[0]);
   });
 });

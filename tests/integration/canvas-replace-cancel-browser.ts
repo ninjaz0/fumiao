@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { after, before, test } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
 import { join } from "node:path";
-import { chromium, expect, type Browser } from "@playwright/test";
+import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import sharp from "sharp";
-import { newNode } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type CanvasNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 let baseURL: string;
 let username: string;
@@ -90,23 +90,42 @@ after(
   { timeout: 40_000 },
 );
 
+async function canvasSession(t: TestContext) {
+  const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 } });
+  t.after(() => context.close());
+  const login = await context.request.post("/api/login", { data: { name: username, password } });
+  assert.equal(login.status(), 200);
+  const { workspace_id: workspace } = await (await context.request.get("/api/state")).json();
+  const headers = { Origin: baseURL, "X-Workspace-Id": String(workspace) };
+  const create = async (title: string, nodes: CanvasNode[] = []): Promise<Project> => {
+    const created = await context.request.post("/api/canvases", { headers, data: { title } });
+    assert.ok(created.ok(), await created.text());
+    const project: Project = await created.json();
+    if (!nodes.length) return project;
+    const seeded = await context.request.put(`/api/canvases/${project.id}/document`, { headers, data: {
+      title, expected_revision: project.revision, document: { ...project.document, nodes },
+    } });
+    assert.ok(seeded.ok(), await seeded.text());
+    return { ...project, ...await seeded.json() };
+  };
+  const read = async (project: Project): Promise<Project> => {
+    const response = await context.request.get("/api/canvases/" + project.id, { headers });
+    assert.ok(response.ok(), await response.text());
+    return response.json();
+  };
+  const page = await context.newPage();
+  const open = async (project: Project) => {
+    await page.goto(`/canvas/${project.id}?workspace=${workspace}`);
+    await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(project.title);
+  };
+  return { context, headers, create, read, page, open };
+}
+
 test(
   "cancelled image replacement does not capture a canvas drop",
   { timeout: 30000 },
-  async () => {
-    const context = await browser.newContext({
-      baseURL,
-      viewport: { width: 1440, height: 1000 },
-    });
-    try {
-      const login = await context.request.post("/api/login", {
-        data: { name: username, password },
-      });
-      assert.equal(login.status(), 200);
-      const { workspace_id: workspace } = await (
-        await context.request.get("/api/state")
-      ).json();
-      const headers = { Origin: baseURL, "X-Workspace-Id": String(workspace) };
+  async (t) => {
+      const { context, headers, create, read, page, open } = await canvasSession(t);
       const originalBytes = await sharp({
         create: { width: 240, height: 160, channels: 3, background: "#537ec5" },
       })
@@ -123,16 +142,6 @@ test(
       });
       assert.equal(uploaded.status(), 200, await uploaded.text());
       const originalMedia = (await uploaded.json()).id;
-      const created = await context.request.post("/api/canvases", {
-        headers,
-        data: { title: "Replace cancel regression" },
-      });
-      assert.equal(created.status(), 200, await created.text());
-      const { id } = await created.json();
-      const path = "/api/canvases/" + id;
-      const project = await (
-        await context.request.get(path, { headers })
-      ).json();
       const original = {
         ...newNode("image", 40, 80, 1),
         title: "Original image",
@@ -140,17 +149,8 @@ test(
         height: 240,
         media_id: originalMedia,
       };
-      const seeded = await context.request.put(path + "/document", {
-        headers,
-        data: {
-          title: project.title,
-          expected_revision: project.revision,
-          document: { ...project.document, nodes: [original] },
-        },
-      });
-      assert.equal(seeded.status(), 200, await seeded.text());
-      const page = await context.newPage();
-      await page.goto(`/canvas/${id}?workspace=${workspace}`);
+      const project = await create("Replace cancel regression", [original]);
+      await open(project);
       const node = page
         .locator(".react-flow__node")
         .filter({ has: page.getByAltText("Original image", { exact: true }) });
@@ -158,6 +158,14 @@ test(
         page.getByAltText("Original image", { exact: true }),
       ).toHaveJSProperty("naturalWidth", 240);
       await node.click();
+      const expand = page.getByRole("button", { name: "展开生成器" });
+      await expand.click();
+      const collapse = page.getByRole("button", { name: "收起生成器" });
+      await collapse.press("Delete");
+      await expect(node).toHaveClass(/selected/);
+      await collapse.press("Escape");
+      await expect(expand).toBeFocused();
+      await expect(node).toHaveClass(/selected/);
       await node.click({button:"right"});
       await page.locator(".wb-context-media summary").click();
       await page.getByRole("button", { name: "替换内容", exact: true }).click();
@@ -208,20 +216,18 @@ test(
         },
         { bytes: [...droppedBytes] },
       );
+      const viewport = await page.locator(".react-flow__viewport").evaluate(el => {
+        const matrix = new DOMMatrix(getComputedStyle(el).transform);
+        const bounds = el.closest(".react-flow")!.getBoundingClientRect();
+        return { x: bounds.x + matrix.e, y: bounds.y + matrix.f, zoom: matrix.a };
+      });
       await page.locator(".react-flow__pane").dispatchEvent("drop", {
         dataTransfer: transfer,
         clientX: 1000,
         clientY: 650,
       });
-      await expect
-        .poll(async () => {
-          const saved = await (
-            await context.request.get(path, { headers })
-          ).json();
-          return saved.revision;
-        })
-        .toBeGreaterThan(project.revision + 1);
-      const saved = await (await context.request.get(path, { headers })).json();
+      await expect.poll(async () => (await read(project)).revision).toBeGreaterThan(project.revision);
+      const saved = await read(project);
       const unchanged =
         saved.document.nodes.find((n: { id: string }) => n.id === original.id)
           ?.media_id === originalMedia;
@@ -249,9 +255,177 @@ test(
         "drop after cancellation must add a second node",
       );
       assert.equal(unchanged, true, "original image must not be replaced");
-      await expect(page.locator(".react-flow__node")).toHaveCount(2);
-    } finally {
-      await context.close();
-    }
+      const imported = saved.document.nodes.find(n => n.id !== original.id)!;
+      const left = viewport.x + (imported.x + imported.width / 2) * viewport.zoom;
+      const top = viewport.y + (imported.y + imported.height / 2) * viewport.zoom;
+      assert.ok(Math.abs(left - 1000) < 2 && Math.abs(top - 650) < 2, "image center follows the drop");
+      const nodes = page.locator(".react-flow__node");
+      const undo = page.getByRole("button", { name: "撤销画布操作" });
+      const redo = page.getByRole("button", { name: "重做画布操作" });
+      await undo.click();
+      await expect(nodes).toHaveCount(1);
+      await redo.click();
+      await expect(page.locator(`.react-flow__node[data-id="${imported.id}"] img`).first()).toHaveJSProperty("naturalWidth", 240);
+      const root = page.locator(".canvas-workspace");
+      const batch = await page.evaluateHandle(bytes => {
+        const files = new DataTransfer();
+        for (const name of ["第一张.png", "第二张.png"])
+          files.items.add(new File([Uint8Array.from(bytes)], name, { type: "image/png" }));
+        files.items.add(new File(["note"], "笔记.txt", { type: "text/plain" }));
+        return files;
+      }, [...droppedBytes]);
+      const pasteFiles = (target: Element, files: DataTransfer) =>
+        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: files, bubbles: true, cancelable: true }));
+      await root.evaluate(pasteFiles, batch);
+      await expect(nodes).toHaveCount(4);
+      const report = page.locator(".canvas-toast");
+      await expect(report).toContainText("已导入 2/3 项");
+      await expect(report).toContainText("笔记.txt");
+      await report.getByRole("button", { name: "关闭提示" }).click();
+      await undo.click();
+      await expect(nodes).toHaveCount(2);
+      await page.getByRole("button", { name: "搜索节点", exact: true }).click();
+      const search = page.getByRole("dialog", { name: "搜索节点" });
+      await search.getByRole("searchbox").fill(original.title);
+      await search.getByRole("searchbox").press("Enter");
+      await expect(node).toHaveClass(/selected/);
+      await root.focus();
+      await page.keyboard.press("ControlOrMeta+c");
+      await page.keyboard.press("ControlOrMeta+v");
+      await expect(nodes).toHaveCount(3);
+      await page.getByRole("button", { name: "搜索节点", exact: true }).click();
+      await search.getByRole("button", { name: "关闭" }).focus();
+      await page.keyboard.press("Delete");
+      await search.evaluate(pasteFiles, batch);
+      await page.keyboard.press("Escape");
+      await expect(nodes).toHaveCount(3);
+      await undo.click();
+      await expect(nodes).toHaveCount(2);
   },
 );
+
+const pngFile = async () => sharp({
+  create: { width: 32, height: 24, channels: 3, background: "#718db2" },
+}).png().toBuffer();
+
+async function dropFiles(page: Page, files: { name: string; type: string; bytes: number[] }[]) {
+  await page.locator(".react-flow__pane").evaluate((pane, files) => {
+    const dataTransfer = new DataTransfer();
+    for (const file of files) {
+      dataTransfer.items.add(new File([Uint8Array.from(file.bytes)], file.name, { type: file.type }));
+    }
+    pane.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX: 800, clientY: 440 }));
+  }, files);
+}
+
+test("mixed file drops fill the last slot with a successful upload and report every failure", async t => {
+  const { page, create, read } = await canvasSession(t);
+  const nodes = Array.from({ length: 399 }, (_, i) => newNode("sticky", i * 40, 0, i + 1));
+  const project = await create("最后一个素材位置", nodes);
+  await page.goto("/studio");
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByRole("link", { name: "打开画布 " + project.title, exact: true }).click();
+  let requests = 0;
+  page.on("request", req => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/api/assets") requests++;
+  });
+  const bytes = [...await pngFile()];
+  await dropFiles(page, [
+    { name: "损坏.png", type: "image/png", bytes: [1, 2, 3] },
+    { name: "镜头.png", type: "image/png", bytes },
+    { name: "摘要.txt", type: "text/plain", bytes: [] },
+    { name: "更多.png", type: "image/png", bytes },
+  ]);
+  const notice = page.locator(".canvas-toast");
+  await expect(notice).toContainText("已导入 1/4 项");
+  for (const reason of ["损坏.png", "摘要.txt：不支持", /更多.png.*400/]) await expect(notice).toContainText(reason);
+  assert.equal(requests, 2);
+  await expect.poll(async () => (await read(project)).document.nodes.at(-1)?.title).toBe("镜头.png");
+  await page.getByRole("button", { name: "撤销画布操作" }).click();
+  await expect.poll(async () => (await read(project)).document.nodes.length).toBe(399);
+  assert.deepEqual((await read(project)).document, project.document);
+});
+
+test("switching projects waits for the final upload and saves the whole batch in the source", async t => {
+  const { page, create, open, read } = await canvasSession(t);
+  const source = await create("批量上传来源");
+  const destination = await create("批量上传目的地");
+  await open(source);
+  let uploads = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/assets", async route => {
+    if (++uploads === 3) await held;
+    await route.continue();
+  });
+  const bytes = [...await pngFile()];
+  const names = ["第一张.png", "第二张.png", "第三张.png"];
+  try {
+    await dropFiles(page, names.map(name => ({ name, type: "image/png", bytes })));
+    await expect.poll(() => uploads).toBe(3);
+    await page.getByRole("button", { name: "项目菜单" }).click();
+    await page.getByRole("group", { name: "工作区画布列表" }).getByRole("button", { name: /批量上传目的地/ }).click();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(destination.title);
+  assert.deepEqual((await read(source)).document.nodes.map(n => n.title), names);
+  assert.deepEqual((await read(destination)).document, destination.document);
+});
+
+test("replacement rechecks the generated take after the file upload finishes", async t => {
+  const { page, context, headers, create, open, read } = await canvasSession(t);
+  const bytes = await pngFile();
+  const upload = async (buffer: Buffer) => {
+    const res = await context.request.post("/api/assets", { headers: { ...headers, "Content-Type": "image/png" }, data: buffer });
+    assert.ok(res.ok(), await res.text());
+    return (await res.json()).id as string;
+  };
+  const original = await upload(bytes);
+  const newer = await upload(await sharp(bytes).negate().png().toBuffer());
+  const node = { ...newNode("image", 0, 0, 1), title: "跟随最新生成" };
+  const project = await create("生成结果替换", [node]);
+  let result = original;
+  await page.route(`**/api/canvases/${project.id}/runs`, route => route.fulfill({ json: { runs: [{
+    id: result === original ? 1 : 2, canvas_node: node.id, kind: "image", status: "done", result,
+    prompt: "场景", refs: [], width: 32, height: 24, created: 100, model: "", note: "",
+  }] } }));
+  await open(project);
+  const image = page.getByAltText(node.title, { exact: true });
+  await expect(image).toHaveAttribute("src", new RegExp(original));
+  const openPicker = async () => {
+    await image.click({ button: "right" });
+    await page.locator(".wb-context-media summary").click();
+    await page.getByRole("button", { name: "替换内容", exact: true }).click();
+  };
+  await openPicker();
+  await page.route("**/api/assets", async route => {
+    const receipt = await route.fetch();
+    assert.ok(receipt.ok());
+    result = newer;
+    await route.fulfill({ response: receipt });
+  }, { times: 1 });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "上传图片", exact: true }).click();
+  await (await chooser).setFiles({ name: "替换.png", mimeType: "image/png", buffer: bytes });
+  await expect(page.locator(".canvas-toast")).toContainText("节点素材已变更");
+  await expect(image).toHaveAttribute("src", new RegExp(newer));
+  assert.deepEqual((await read(project)).document, project.document);
+
+  await openPicker();
+  const picker = page.getByRole("dialog", { name: "资产库" });
+  const libraryItem = picker.locator(".picker-item").filter({ has: page.locator(`img[src*="${newer}"]`) });
+  await libraryItem.click();
+  result = original;
+  await picker.getByRole("button", { name: "替换内容" }).click();
+  await expect(picker.getByRole("alert")).toContainText("节点素材已变更");
+  await expect(image).toHaveAttribute("src", new RegExp(original));
+  assert.deepEqual((await read(project)).document, project.document);
+  await picker.getByRole("button", { name: "关闭", exact: true }).click();
+
+  await openPicker();
+  await libraryItem.click();
+  await picker.getByRole("button", { name: "替换内容" }).click();
+  await expect(picker).toBeHidden();
+  await expect.poll(async () => (await read(project)).document.nodes[0]).toMatchObject({ id: node.id, media_id: newer, use_media: true });
+});

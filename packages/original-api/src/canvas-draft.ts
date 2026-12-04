@@ -1,5 +1,5 @@
 import { creativeTools } from "@fumiao/web-compat/creative-tools.js";
-import { canvasNodeLimit, canvasEdgeLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
+import { canvasNodeLimit, canvasEdgeLimit, canvasShotLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
 import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
@@ -180,7 +180,7 @@ export const canvasDocumentFields: Fields = {
     }),
     canvasEdgeLimit,
   ),
-  shots: { ...list({ kind: "string" }, 200), nullable: true, default: null },
+  shots: { ...list({ kind: "string" }, canvasShotLimit), nullable: true, default: null },
   director: {
     kind: "object",
     optional: true,
@@ -188,11 +188,11 @@ export const canvasDocumentFields: Fields = {
     fields: {
       script_id: media,
       script_revision: { ...integer(), min: 1, max: 2 ** 31 - 1 },
-      shot_ids: { kind: "list", item: identifier, max: 200 },
+      shot_ids: { kind: "list", item: identifier, max: canvasShotLimit },
       order_basis: directorDigest,
       shots: {
         kind: "list",
-        max: 200,
+        max: canvasShotLimit,
         optional: true,
         item: {
           kind: "object",

@@ -1,5 +1,6 @@
-import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
+import { canvasNodeLimit, canvasEdgeLimit, canvasShotLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import type { ScriptSearchMatch } from "@fumiao/web-compat/script-documents.js";
+import { truncateCanvasLabel } from "@fumiao/web-compat/canvas-workbench.js";
 import { canvasSourceKind } from "@fumiao/plugin-sdk/canvas-ports";
 import {
   defaults,
@@ -15,6 +16,11 @@ import {
 } from "./types";
 
 export type ScriptAssetCategory = "character" | "scene" | "prop";
+
+export function storyboardChildTitle(title: string, role: "文案" | "剧本提示词" | "宫格预览") {
+  const suffix = " · " + role;
+  return truncateCanvasLabel(title, 80 - suffix.length) + suffix;
+}
 
 export type ScriptExtractedAsset = {
   key: string;
@@ -548,7 +554,7 @@ export function parseScriptBreakdown(
       actionSig,
       sceneCode: scene.code,
       shotIndex: count,
-      title: `${anchor} ${shortAction || scene.location || "镜头"}`.slice(0, 76),
+      title: truncateCanvasLabel(`${anchor} ${shortAction || scene.location || "镜头"}`, 76),
       action: actionText,
       prompt: fullPrompt,
       narration,
@@ -875,6 +881,12 @@ export function syncScriptBreakdownToCanvas(
   const nextShots: string[] = [...(doc.shots ?? [])];
 
   const createdNodeIds: string[] = [];
+  const nodeLimitMessage = `每张画布最多 ${canvasNodeLimit} 个节点，请减少同步内容或整理画布`;
+  function appendNode(node: CanvasNode) {
+    if (createdNodeIds.length >= canvasNodeLimit) throw new Error(nodeLimitMessage);
+    nextNodes.push(node);
+    createdNodeIds.push(node.id);
+  }
   const updatedNodeIds: string[] = [];
   const shotNodeIds: string[] = [];
   const anchorToNodeId: Record<string, string> = {};
@@ -901,7 +913,7 @@ export function syncScriptBreakdownToCanvas(
       n.generation_mode !== "grid_preview" &&
       n.extra_params?.script_role !== "grid_preview";
     breakdown.assets.forEach((asset, idx) => {
-      const expectedTitle = `资产 · ${asset.code} ${asset.name}`.slice(0, 80);
+      const expectedTitle = truncateCanvasLabel(`资产 · ${asset.code} ${asset.name}`);
       const existing =
         nextNodes.find(
           (n) =>
@@ -937,7 +949,7 @@ export function syncScriptBreakdownToCanvas(
           existing.extra_params = nextExtra;
           updatedNodeIds.push(existing.id);
         }
-      } else if (nextNodes.length < 390) {
+      } else {
         const created = newNode(
           "image",
           assetColumnX,
@@ -965,8 +977,7 @@ export function syncScriptBreakdownToCanvas(
           script_asset_category: asset.category,
           script_line: asset.line,
         };
-        nextNodes.push(created);
-        createdNodeIds.push(created.id);
+        appendNode(created);
         assetKeyToNodeId.set(asset.key, created.id);
       }
     });
@@ -1019,7 +1030,6 @@ export function syncScriptBreakdownToCanvas(
     if (existing) {
       return prevManagedSet?.has(pairKey) ? pairKey : null;
     }
-    if (nextEdges.length >= 1200) return null;
     const sourceNode = nextNodes.find((n) => n.id === source);
     if (isImageSource(sourceNode)) {
       const existingImageRefs = nextEdges.filter((e) => {
@@ -1130,7 +1140,7 @@ export function syncScriptBreakdownToCanvas(
           ((prevShotId && n.extra_params?.script_shot_id === prevShotId) ||
             (!prevShotId && prevAnchor && n.extra_params?.script_anchor === prevAnchor)),
       );
-      if (!existingText && nextNodes.length < 399) {
+      if (!existingText) {
         const createdText = newNode(
           "text",
           existingVideo.x,
@@ -1138,7 +1148,7 @@ export function syncScriptBreakdownToCanvas(
           nextNodes.length + 1,
         );
         createdText.id = `scr_${sanitizeIdPart(shot.anchor)}_${crypto.randomUUID().slice(0, 6)}`;
-        createdText.title = `${shot.title} · 剧本提示词`.slice(0, 80);
+        createdText.title = storyboardChildTitle(shot.title, "剧本提示词");
         createdText.text = shot.prompt;
         createdText.color = "purple";
         createdText.extra_params = {
@@ -1148,11 +1158,10 @@ export function syncScriptBreakdownToCanvas(
           script_anchor: shot.anchor,
           script_line: shot.lineStart,
         };
-        nextNodes.push(createdText);
-        createdNodeIds.push(createdText.id);
+        appendNode(createdText);
         existingText = createdText;
-      } else if (existingText) {
-        const nextTitle = `${shot.title} · 剧本提示词`.slice(0, 80);
+      } else {
+        const nextTitle = storyboardChildTitle(shot.title, "剧本提示词");
         const textChanged =
           existingText.text !== shot.prompt || existingText.title !== nextTitle;
         existingText.text = shot.prompt;
@@ -1179,7 +1188,7 @@ export function syncScriptBreakdownToCanvas(
       );
 
       if (isGridPreview) {
-        if (!existingGrid && nextNodes.length < 399) {
+        if (!existingGrid) {
           existingGrid = newNode(
             "image",
             existingVideo.x,
@@ -1187,7 +1196,7 @@ export function syncScriptBreakdownToCanvas(
             nextNodes.length + 1,
           );
           existingGrid.id = `grid_${sanitizeIdPart(shot.anchor)}_${crypto.randomUUID().slice(0, 6)}`;
-          existingGrid.title = `${shot.title} · 宫格预览`.slice(0, 80);
+          existingGrid.title = storyboardChildTitle(shot.title, "宫格预览");
           existingGrid.prompt = shot.prompt;
           existingGrid.generation_mode = "grid_preview";
           existingGrid.grid_layout = gridLayout;
@@ -1204,10 +1213,9 @@ export function syncScriptBreakdownToCanvas(
             script_anchor: shot.anchor,
             script_line: shot.lineStart,
           };
-          nextNodes.push(existingGrid);
-          createdNodeIds.push(existingGrid.id);
-        } else if (existingGrid) {
-          const nextGridTitle = `${shot.title} · 宫格预览`.slice(0, 80);
+          appendNode(existingGrid);
+        } else {
+          const nextGridTitle = storyboardChildTitle(shot.title, "宫格预览");
           const gridChanged =
             existingGrid.prompt !== shot.prompt ||
             existingGrid.title !== nextGridTitle ||
@@ -1382,14 +1390,11 @@ export function syncScriptBreakdownToCanvas(
       return;
     }
 
-    const neededNodes = isGridPreview ? 3 : 2;
-    if (nextNodes.length + neededNodes > 400) return;
-
     const effectiveShotId = allocateUniqueShotId(shot.shotId);
     const colX = shotStartX + index * 420;
     const textNode = newNode("text", colX, 60, nextNodes.length + 1);
     textNode.id = `scr_${sanitizeIdPart(shot.anchor)}_${crypto.randomUUID().slice(0, 6)}`;
-    textNode.title = `${shot.title} · 剧本提示词`.slice(0, 80);
+    textNode.title = storyboardChildTitle(shot.title, "剧本提示词");
     textNode.text = shot.prompt;
     textNode.color = "purple";
     textNode.extra_params = {
@@ -1399,14 +1404,13 @@ export function syncScriptBreakdownToCanvas(
       script_anchor: shot.anchor,
       script_line: shot.lineStart,
     };
-    nextNodes.push(textNode);
-    createdNodeIds.push(textNode.id);
+    appendNode(textNode);
 
     let gridNode: CanvasNode | null = null;
     if (isGridPreview) {
       gridNode = newNode("image", colX, 350, nextNodes.length + 1);
       gridNode.id = `grid_${sanitizeIdPart(shot.anchor)}_${crypto.randomUUID().slice(0, 6)}`;
-      gridNode.title = `${shot.title} · 宫格预览`.slice(0, 80);
+      gridNode.title = storyboardChildTitle(shot.title, "宫格预览");
       gridNode.prompt = shot.prompt;
       gridNode.generation_mode = "grid_preview";
       gridNode.grid_layout = gridLayout;
@@ -1423,8 +1427,7 @@ export function syncScriptBreakdownToCanvas(
         script_anchor: shot.anchor,
         script_line: shot.lineStart,
       };
-      nextNodes.push(gridNode);
-      createdNodeIds.push(gridNode.id);
+      appendNode(gridNode);
     }
 
     const videoNode = newNode(
@@ -1482,8 +1485,7 @@ export function syncScriptBreakdownToCanvas(
       script_line: shot.lineStart,
       script_managed_edges: managedPairs.join("|").slice(0, 2000),
     };
-    nextNodes.push(videoNode);
-    createdNodeIds.push(videoNode.id);
+    appendNode(videoNode);
 
     shotNodeIds.push(videoNode.id);
     anchorToNodeId[shot.anchor] = videoNode.id;
@@ -1526,12 +1528,12 @@ export function syncScriptBreakdownToCanvas(
       }
       if (!inserted) merged.push(vidId);
     }
-    orderedShots = merged.slice(0, 200);
+    orderedShots = merged;
   } else {
     const syncedSet = new Set(shotNodeIds);
     const firstExistingIdx = nextShots.findIndex((id) => syncedSet.has(id));
     if (firstExistingIdx < 0) {
-      orderedShots = [...nextShots, ...shotNodeIds].slice(0, 200);
+      orderedShots = [...nextShots, ...shotNodeIds];
     } else {
       const before = nextShots
         .slice(0, firstExistingIdx)
@@ -1539,10 +1541,14 @@ export function syncScriptBreakdownToCanvas(
       const after = nextShots
         .slice(firstExistingIdx + 1)
         .filter((id) => !syncedSet.has(id));
-      orderedShots = [...before, ...shotNodeIds, ...after].slice(0, 200);
+      orderedShots = [...before, ...shotNodeIds, ...after];
     }
   }
 
+  // A sync may replace old grid nodes and links. Validate the final graph before applying any edits.
+  if (nextNodes.length > canvasNodeLimit) throw new Error(nodeLimitMessage);
+  if (nextEdges.length > canvasEdgeLimit) throw new Error(`每张画布最多 ${canvasEdgeLimit} 条参考连线，请减少同步内容或整理画布`);
+  if (orderedShots.length > canvasShotLimit) throw new Error(`每张画布最多 ${canvasShotLimit} 个镜头，请减少同步镜头或整理画布`);
   return {
     document: {
       ...doc,
