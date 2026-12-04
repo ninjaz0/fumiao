@@ -165,7 +165,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
         </span>}
       </div>}
       <div className="fm-agent-prompt-field">
-        <textarea {...field} ref={inputRef}
+        <textarea {...field}
           aria-autocomplete="list" aria-controls={open ? listId : undefined}
           aria-activedescendant={open && index >= 0 ? listId + "-" + index : undefined}
           onChange={undefined}
