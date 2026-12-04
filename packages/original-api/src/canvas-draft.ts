@@ -1,5 +1,5 @@
 import { creativeTools } from "@fumiao/web-compat/creative-tools.js";
-import { canvasNodeLimit, canvasEdgeLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
+import { canvasNodeLimit, canvasEdgeLimit, canvasShotLimit, canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import { maxCanvasGridAxis } from "@fumiao/plugin-sdk/canvas-grid.js";
 import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { validWorkbench, type Workbench } from "@fumiao/web-compat/canvas-workbench.js";
@@ -11,6 +11,8 @@ import {
 } from "@fumiao/plugin-sdk/canvas-nodes.js";
 import { requireValue } from "@fumiao/platform/security.js";
 import type { DirectorProduction } from "@fumiao/web-compat/director.js";
+import { MAX_SCRIPT_BYTES } from "@fumiao/web-compat/script-documents.js";
+import { validateScriptBody } from "./script-records.js";
 import { parseBody, type Field, type Fields } from "./validation.js";
 const integer = (defaultValue?: unknown): Field => ({
   kind: "integer",
@@ -180,7 +182,7 @@ export const canvasDocumentFields: Fields = {
     }),
     canvasEdgeLimit,
   ),
-  shots: { ...list({ kind: "string" }, 200), nullable: true, default: null },
+  shots: { ...list({ kind: "string" }, canvasShotLimit), nullable: true, default: null },
   director: {
     kind: "object",
     optional: true,
@@ -188,11 +190,11 @@ export const canvasDocumentFields: Fields = {
     fields: {
       script_id: media,
       script_revision: { ...integer(), min: 1, max: 2 ** 31 - 1 },
-      shot_ids: { kind: "list", item: identifier, max: 200 },
+      shot_ids: { kind: "list", item: identifier, max: canvasShotLimit },
       order_basis: directorDigest,
       shots: {
         kind: "list",
-        max: 200,
+        max: canvasShotLimit,
         optional: true,
         item: {
           kind: "object",
@@ -224,6 +226,7 @@ export const canvasSaveFields: Fields = {
   expected_revision: { ...integer(), min: 1 },
   expected_script_id: { ...media, optional: true },
   expected_script_revision: { ...integer(), min: 1, exactInteger: true, optional: true },
+  script_body_md: { ...text(MAX_SCRIPT_BYTES), optional: true },
   title: { ...text(80), min: 1 },
   document: object(canvasDocumentFields),
 };
@@ -561,10 +564,18 @@ export function parseCanvasSave(value: unknown) {
   const body = parseBody(value, canvasSaveFields, true);
   const id = body.expected_script_id as string | undefined;
   const revision = body.expected_script_revision as number | undefined;
+  const markdown = body.script_body_md as string | undefined;
   requireValue(id === undefined || revision !== undefined, 400, "同步画布需要提供源剧本版本");
+  let scriptUpdate;
+  if (markdown !== undefined) {
+    requireValue(id !== undefined && revision !== undefined, 400, "更新镜头标记需要提供源剧本及版本");
+    validateScriptBody(markdown);
+    scriptUpdate = { id, revision, markdown };
+  }
   return {
     expected_revision: body.expected_revision as number,
     scriptGuard: revision === undefined ? undefined : { id, revision },
+    scriptUpdate,
     title: body.title as string,
     document: canvasDocumentValue(body.document),
   };

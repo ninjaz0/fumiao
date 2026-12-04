@@ -1,7 +1,7 @@
 import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
 import {
-  computeScriptDescendantsSignature, MAX_SCRIPT_BYTES, SCRIPT_DOC_KINDS as docKinds,
-  type ScriptDocKind, type ScriptDocumentDetail, type ScriptDocumentSummary, type ScriptEntryType,
+  computeScriptDescendantsSignature, MAX_SCRIPT_BYTES,
+  type ScriptDocKind, type ScriptEntryType,
   type ScriptSearchCanvasResult, type ScriptSearchFileResult, type ScriptSearchMatch,
 } from "@fumiao/web-compat/script-documents.js";
 import { randomUUID } from "node:crypto";
@@ -11,6 +11,7 @@ import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { OriginalIdentity } from "./identity.js";
 import { OriginalCanvases } from "./canvases.js";
+import { formatScriptDetail, formatScriptSummary, scriptByPublicId, splitParent, validateScriptBody, writeScriptBody } from "./script-records.js";
 import { parseCanvasSave } from "./canvas-draft.js";
 import { parseBody } from "./validation.js";
 import {
@@ -58,12 +59,6 @@ export function normalizeScriptPath(
   }
   requireValue(joined.length <= 240, 400, "路径长度不能超过 240 个字符");
   return joined;
-}
-
-function splitParent(path: string): { parent: string; name: string } {
-  const idx = path.lastIndexOf("/");
-  if (idx < 0) return { parent: "", name: path };
-  return { parent: path.slice(0, idx), name: path.slice(idx + 1) };
 }
 
 export function buildScriptTemplate(
@@ -265,54 +260,6 @@ export class OriginalScriptDocuments {
     return String(row.id);
   }
 
-  private formatSummary(row: any, user: Actor): ScriptDocumentSummary {
-    const path = String(row.path);
-    const { parent, name } = splitParent(path);
-    const body = String(row.body_md ?? "");
-    const entryType = (
-      row.entry_type === "directory" ? "directory" : "file"
-    ) as ScriptEntryType;
-    const lines =
-      entryType === "directory"
-        ? 0
-        : body.length === 0
-          ? 0
-          : body.split("\n").length;
-    const preview =
-      entryType === "directory"
-        ? ""
-        : body
-            .replace(/^#+\s*/gm, "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 100);
-    return {
-      id: String(row.public_id),
-      path,
-      name,
-      parent_path: parent,
-      entry_type: entryType,
-      doc_kind: (docKinds.includes(row.doc_kind)
-        ? row.doc_kind
-        : "script") as ScriptDocKind,
-      canvas_id: row.canvas_public_id ? String(row.canvas_public_id) : null,
-      series_id: row.series_public_id ? String(row.series_public_id) : null,
-      revision: Number(row.revision),
-      char_count: [...body].length,
-      line_count: lines,
-      preview,
-      updated: Math.floor(new Date(row.updated_at).getTime() / 1000),
-      can_delete: row.owner_id === user.id || user.role === "admin",
-    };
-  }
-
-  private formatDetail(row: any, user: Actor): ScriptDocumentDetail {
-    return {
-      ...this.formatSummary(row, user),
-      body_md: String(row.body_md ?? ""),
-    };
-  }
-
   private sortItems<
     T extends { path: string; parent_path: string; entry_type: ScriptEntryType },
   >(items: T[]): T[] {
@@ -400,37 +347,6 @@ export class OriginalScriptDocuments {
     return canonicalParent ? `${canonicalParent}/${leaf}` : leaf;
   }
 
-  private async queryByPublicId(
-    sql: Sql,
-    workspaceId: string,
-    publicId: string,
-    lock = false,
-  ) {
-    requireValue(!publicId.includes("\0"), 404, "剧本文档不存在或已删除");
-    if (lock) {
-      const locked = await one(
-        sql,
-        `SELECT id FROM workspace_script_documents
-         WHERE workspace_id=$1 AND public_id=$2 AND NOT deleted FOR UPDATE`,
-        [workspaceId, publicId],
-      );
-      requireValue(locked, 404, "剧本文档不存在或已删除");
-    }
-    const row = await one(
-      sql,
-      `SELECT d.*,
-              c.public_id AS canvas_public_id,
-              s.public_id AS series_public_id
-         FROM workspace_script_documents d
-         LEFT JOIN documents c ON c.id = d.canvas_project_id AND NOT c.deleted
-         LEFT JOIN series s ON s.id = d.series_id AND NOT s.deleted
-        WHERE d.workspace_id=$1 AND d.public_id=$2 AND NOT d.deleted`,
-      [workspaceId, publicId],
-    );
-    requireValue(row, 404, "剧本文档不存在或已删除");
-    return row;
-  }
-
   async list(user: Actor, selected?: string) {
     return this.p.db.transaction(async (sql) => {
       await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
@@ -446,7 +362,7 @@ export class OriginalScriptDocuments {
         [workspace.id],
       );
       const items = this.sortItems(
-        rows.map((row) => this.formatSummary(row, user)),
+        rows.map((row) => formatScriptSummary(row, user)),
       );
       return { items };
     });
@@ -456,8 +372,8 @@ export class OriginalScriptDocuments {
     return this.p.db.transaction(async (sql) => {
       await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
       const workspace = await this.resolveWorkspace(sql, user, selected);
-      const row = await this.queryByPublicId(sql, workspace.id, key);
-      return this.formatDetail(row, user);
+      const row = await scriptByPublicId(sql, workspace.id, key);
+      return formatScriptDetail(row, user);
     });
   }
 
@@ -482,12 +398,7 @@ export class OriginalScriptDocuments {
                 splitParent(path).name.replace(/\.(md|markdown|txt)$/i, ""),
               )
             : "");
-    requireValue(!rawBody.includes("\0"), 400, "文档正文不能包含空字符");
-    requireValue(
-      Buffer.byteLength(rawBody, "utf8") <= MAX_SCRIPT_BYTES,
-      400,
-      "单个剧本文档不能超过 512 KiB",
-    );
+    validateScriptBody(rawBody);
 
     return this.p.db.transaction(async (sql) => {
       const workspace = await this.resolveWorkspace(sql, user, selected);
@@ -561,8 +472,8 @@ export class OriginalScriptDocuments {
           rawBody,
         ],
       );
-      const created = await this.queryByPublicId(sql, workspace.id, publicId);
-      return this.formatDetail(created, user);
+      const created = await scriptByPublicId(sql, workspace.id, publicId);
+      return formatScriptDetail(created, user);
     });
   }
 
@@ -712,7 +623,7 @@ export class OriginalScriptDocuments {
       );
       return {
         created: this.sortItems(
-          rows.map((row) => this.formatSummary(row, user)),
+          rows.map((row) => formatScriptSummary(row, user)),
         ),
       };
     });
@@ -727,21 +638,14 @@ export class OriginalScriptDocuments {
       canvas_id?: string | null;
       series_id?: string | null;
     };
-    if (body.body_md !== undefined) {
-      requireValue(!body.body_md.includes("\0"), 400, "文档正文不能包含空字符");
-      requireValue(
-        Buffer.byteLength(body.body_md, "utf8") <= MAX_SCRIPT_BYTES,
-        400,
-        "单个剧本文档不能超过 512 KiB",
-      );
-    }
+    if (body.body_md !== undefined) validateScriptBody(body.body_md);
 
     return this.p.db.transaction(async (sql) => {
       const workspace = await this.resolveWorkspace(sql, user, selected);
       await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
         "script-docs:" + workspace.id,
       ]);
-      const row = await this.queryByPublicId(sql, workspace.id, key, true);
+      const row = await scriptByPublicId(sql, workspace.id, key, true);
       requireValue(
         Number(row.revision) === Number(body.expected_revision),
         409,
@@ -870,8 +774,8 @@ export class OriginalScriptDocuments {
         ],
       );
 
-      const updated = await this.queryByPublicId(sql, workspace.id, key);
-      return this.formatDetail(updated, user);
+      const updated = await scriptByPublicId(sql, workspace.id, key);
+      return formatScriptDetail(updated, user);
     });
   }
 
@@ -892,7 +796,7 @@ export class OriginalScriptDocuments {
       await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
         "script-docs:" + workspace.id,
       ]);
-      const row = await this.queryByPublicId(sql, workspace.id, key, true);
+      const row = await scriptByPublicId(sql, workspace.id, key, true);
       requireValue(
         row.owner_id === user.id || user.role === "admin",
         403,
@@ -1212,13 +1116,8 @@ export class OriginalScriptDocuments {
               "文档内容已变化，保留原文，请重新搜索后再替换",
             );
           }
-          await sql.query(
-            `UPDATE workspace_script_documents
-                SET body_md=$2, last_editor=$3, revision=revision+1, updated_at=now()
-              WHERE id=$1`,
-            [row.id, item.next_text, user.id],
-          );
-          return Number(row.revision) + 1;
+          const updated = await writeScriptBody(sql, user, row, item.next_text);
+          return Number(updated.revision);
         });
         results.push({ id: item.id, saved: true, revision: saved });
       } catch (err) {
