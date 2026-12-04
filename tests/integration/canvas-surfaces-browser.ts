@@ -997,7 +997,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
     await page.getByRole("button", { name: "同步分镜到画布" }).click();
     const dialog = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(dialog.getByRole("alert")).toContainText("400");
     const stored = await scripts.get(f.admin, script.id, workspace);
     assert.equal(stored.body_md, script.body_md);
@@ -1012,7 +1012,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const edited = script.body_md + " 天快亮了。";
     await editor.fill(edited);
     await page.getByRole("button", { name: "同步分镜到画布" }).click();
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(dialog.getByRole("alert")).toContainText("400");
     await expect(editor).toHaveValue(edited);
     await expect.poll(async () => (await scripts.get(f.admin, script.id, workspace)).body_md).toBe(edited);
@@ -1033,7 +1033,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       await route.fallback();
     });
     const writing = page.waitForRequest(req => req.method() === "PUT" && new URL(req.url()).pathname === scriptPath);
-    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await dialog.getByRole("button", { name: "同步并查看画布" }).click();
     try {
       await writing;
       await canvases.save(f.admin, project.id, {
