@@ -979,7 +979,7 @@ export function CanvasWorkspace({
     [minimap, setMinimap] = useState(false),
     [showEdges, setShowEdges] = useState(true),
     [toast, setToast] = useState("");
-  const [searchSession, setSearchSession] = useState(0);
+  const [panelSession, setPanelSession] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
   const [searchKind,setSearchKind]=useState("all"),[historyKind,setHistoryKind]=useState("all");
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
@@ -5080,7 +5080,7 @@ export function CanvasWorkspace({
             label="搜索节点"
             onClick={() => {
               setFind("");setSearchKind("all");
-              setSearchSession(n => n + 1);
+              setPanelSession(n => n + 1);
               setPanel("search");
             }}
           />
@@ -5088,7 +5088,9 @@ export function CanvasWorkspace({
             icon={Clock}
             label="生成历史"
             onClick={() => {
-              setHistoryKind("all");setPanel("history");
+              setHistoryKind("all");
+              setPanelSession(n => n + 1);
+              setPanel("history");
               if (runsError && !runsLoading) {
                 void fetchRuns().catch(() => {});
               }
@@ -6584,7 +6586,7 @@ export function CanvasWorkspace({
         </Modal>
       )}
       {panel === "search" && (
-        <Modal key={searchSession} title="搜索节点" initialFocus={searchInput} onClose={() => setPanel(null)}>
+        <Modal key={panelSession} title="搜索节点" initialFocus={searchInput} onClose={() => setPanel(null)}>
           <div className="wb-filters">{["all","text","image","video","audio","subject","director","sticky"].map(k=><button key={k} aria-pressed={searchKind===k} onClick={()=>setSearchKind(k)}>{k==="all"?"全部":workbenchNames[k as WorkbenchKind]??names[k as Kind]}</button>)}</div>
           <div className="list-search">
             <Search size={17} />
@@ -6646,7 +6648,7 @@ export function CanvasWorkspace({
         </Modal>
       )}
       {panel === "history" && (
-        <Modal title="生成历史" onClose={() => setPanel(null)}>
+        <Modal key={panelSession} title="生成历史" onClose={() => setPanel(null)}>
           <div className="wb-filters">{["all","image","video","audio"].map(k=><button key={k} aria-pressed={historyKind===k} onClick={()=>setHistoryKind(k)}>{k==="all"?"全部":names[k as Kind]}</button>)}</div>
           <div className="run-list">
             {historyState.kind === "error" ? (

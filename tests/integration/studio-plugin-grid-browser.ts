@@ -207,6 +207,59 @@ test("plugin removal stays open during submission and can retry a failed request
   await expect(card).toHaveCount(0);
 });
 
+test("a lost rollback receipt cannot reverse the confirmed plugin version", async () => {
+  const headers = { Origin: new URL(page.url()).origin };
+  const file = JSON.parse(await readFile("plugins/example-reading-time/example-reading-time.fmplugin.json", "utf8"));
+  const installed = async (): Promise<{ version: string; revision: number }> => {
+    const response = await page.request.get("/api/admin/plugins");
+    assert.equal(response.status(), 200);
+    return (await response.json()).find((plugin: { id: string }) => plugin.id === file.id);
+  };
+  const install = async (version: string, revision?: number) => {
+    const response = await page.request.post("/api/admin/plugins/import", {
+      headers, data: { file: { ...file, version }, revision },
+    });
+    assert.equal(response.status(), 201, await response.text());
+  };
+  await install("1.0.0");
+  await install("1.1.0", (await installed()).revision);
+  const approved = await installed();
+  await page.goto("/studio");
+  await settings(page);
+  await setTab(page, "plugins");
+  await page.locator(cards).filter({ hasText: file.label }).getByRole("button", { name: "设置", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: new RegExp(file.label) });
+  await drawer.getByText("版本与更新", { exact: true }).click();
+  await drawer.getByRole("button", { name: "回到 1.0.0", exact: true }).click();
+  const confirm = drawer.getByRole("button", { name: "确认回退", exact: true });
+  const path = "**/api/admin/plugins/" + file.id + "/rollback";
+  const revisions: number[] = [];
+  await page.route(path, async route => {
+    revisions.push(route.request().postDataJSON().revision);
+    if (revisions.length === 1) {
+      await route.fulfill({ status: 503, json: { detail: "回退服务暂时不可用" } });
+      return;
+    }
+    const response = await route.fetch();
+    assert.ok(response.ok(), await response.text());
+    await route.abort("failed");
+  });
+  try {
+    await confirm.click();
+    await expect(drawer.getByRole("alert")).toHaveText("回退服务暂时不可用");
+    await confirm.click();
+    await expect.poll(async () => (await installed()).version).toBe("1.0.0");
+    await expect(confirm).toHaveCount(0);
+    await expect(drawer.getByRole("button", { name: "回到 1.1.0", exact: true })).toBeVisible();
+    await expect(drawer.getByText("已回到 1.0.0", { exact: true })).toBeVisible();
+    assert.deepEqual(revisions, [approved.revision, approved.revision]);
+    assert.equal((await installed()).revision, approved.revision + 1);
+  } finally {
+    await page.unroute(path);
+    await drawer.getByRole("button", { name: "关闭插件设置" }).click();
+  }
+});
+
 test("disabling a redeem code identifies that code and leaves the other code in its batch usable", async () => {
   await setTab(page, "redeemAdmin");
   const batch = "同批次的两张兑换码";

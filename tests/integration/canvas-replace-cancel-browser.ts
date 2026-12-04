@@ -380,9 +380,9 @@ test("node search can reopen from the keyboard during its exit", async (t) => {
   await dialog.getByLabel("搜索名称或文本").fill("旧搜索");
   await dialog.evaluate(old => {
     document.documentElement.style.setProperty("--motion-exit", "750ms");
-    document.addEventListener("keydown", event => {
+    window.addEventListener("keydown", event => {
       if (event.key === "Enter") document.body.dataset.reopenedDuringExit = String(old.isConnected && !(old as HTMLDialogElement).open);
-    }, { once: true });
+    }, { once: true, capture: true });
   });
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   // The opener can receive keyboard input as soon as the native dialog closes.
@@ -392,6 +392,26 @@ test("node search can reopen from the keyboard during its exit", async (t) => {
   await dialog.getByLabel("搜索名称或文本").fill("新搜索");
   await expect(dialog.getByLabel("搜索名称或文本")).toHaveValue("新搜索");
   await page.keyboard.press("Escape");
+});
+
+test("generation history reopens from the keyboard before the old exit completes", async (t) => {
+  const { page, url } = await emptyCanvas();
+  t.after(() => page.close());
+  await page.goto(url);
+  await page.clock.install();
+  await page.addStyleTag({ content: ":root { --motion-exit: 1500ms !important }" });
+  const opener = page.getByRole("button", { name: "生成历史", exact: true });
+  const history = page.getByRole("dialog", { name: "生成历史" });
+  await opener.press("Enter");
+  const old = await history.elementHandle();
+  assert.ok(old);
+  await history.getByRole("button", { name: "关闭", exact: true }).click();
+  assert.equal(await old.evaluate(el => el.isConnected && !(el as HTMLDialogElement).open), true);
+  await opener.press("Enter");
+  await expect(history).toBeVisible();
+  await page.clock.fastForward(1600);
+  await expect(history).toBeVisible();
+  await expect(history.getByRole("button", { name: "全部", exact: true })).toBeEnabled();
 });
 
 test("failed script and folder deletions retain their guarded target for an in-place retry", async (t) => {
