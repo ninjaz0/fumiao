@@ -197,6 +197,12 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   }
   assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
 
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Search centers the shot. Restore a view where its copy button sits beneath the image caption.
+  await page.evaluate(id => localStorage.setItem("fm-canvas-view-" + id,
+    JSON.stringify({ x: 200, y: 124, zoom: 1 })), created.id);
+  await page.reload();
+  await shot.click();
   const rail = page.getByRole("complementary", { name: "添加节点" });
   const textTool = rail.getByRole("button", { name: "添加文本", exact: true });
   const textCaption = rail.getByText("文本", { exact: true });
@@ -208,10 +214,24 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await textTool.hover();
   await expect(textCaption).toHaveCSS("opacity", "1");
   await expect(directorCaption).toHaveCSS("opacity", "1");
+  await expect(textCaption).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const captionPoint = await textCaption.evaluate((label) => {
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const { left, top, height } = range.getBoundingClientRect();
+    return { x: left, y: top + height / 2 };
+  });
+  const railBounds = await rail.boundingBox();
+  assert.ok(railBounds && captionPoint.x >= railBounds.x + railBounds.width + 12, "工具名与图标栏之间留有间距");
+  await page.mouse.move(captionPoint.x + 2, captionPoint.y, { steps: 12 });
+  await expect(textCaption).toHaveCSS("opacity", "1");
   await expect(textCaption).toHaveCSS("transition-property", /opacity/);
   assert.deepEqual(await textTool.boundingBox(), beforeHover, "悬停时图标的点击位置保持稳定");
+  const activeColor = await textCaption.evaluate((label) => getComputedStyle(label).color);
   await directorCaption.hover();
   await expect(directorCaption).toHaveCSS("opacity", "1");
+  await expect(directorCaption).toHaveCSS("color", activeColor);
+  await expect(textCaption).not.toHaveCSS("color", activeColor);
   await page.mouse.move(850, 110);
   await expect(textCaption).toHaveCSS("opacity", "0");
   await expect(textCaption).toHaveCSS("pointer-events", "none");
@@ -219,6 +239,23 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await page.keyboard.press("Tab");
   await expect(rail.getByRole("button", { name: "添加图片", exact: true })).toBeFocused();
   await expect(directorCaption).toHaveCSS("opacity", "1");
+  const imageCaption = rail.getByText("图片", { exact: true });
+  await expect(imageCaption).toHaveCSS("pointer-events", "auto");
+  const imageCaptionPoint = await imageCaption.evaluate((label) => {
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const { left, top, width, height } = range.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  });
+  assert.ok(await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y)
+    .some(el => el.closest('button[aria-label="复制副本"]')), imageCaptionPoint),
+    "回归场景要求复制副本按钮正好位于图片文字下方");
+  await page.mouse.click(imageCaptionPoint.x, imageCaptionPoint.y);
+  await expect.poll(async () => (await canvases.get(f.admin, created.id)).document.nodes.map((n: CanvasNode) => n.type))
+    .toEqual(["text", "video", "image"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await canvases.get(f.admin, created.id)).document.nodes.length).toBe(2);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(textCaption).toHaveCSS("transition-duration", "0s");
   await page.emulateMedia({ reducedMotion: "no-preference" });
