@@ -3,8 +3,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProp
 import type { ScriptDocumentSummary } from "@fumiao/web-compat/script-documents.js";
 import { scriptApi } from "../script-api";
 import {
-  editChatDraft, restoreDraftSnapshot, type ChatDraft, type ChatReference, type DraftEdit,
-  type DraftMention, type DraftRange, type HistoryCommand, type NativeDraftSteps,
+  createNativeDraftHistory, editChatDraft, restoreDraftSnapshot, type ChatDraft, type ChatReference, type DraftEdit,
+  type DraftMention, type DraftRange, type HistoryCommand,
 } from "./mentions";
 
 type NodeSummary = { id: string; title: string };
@@ -37,7 +37,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
   const compositionEdited = useRef(false);
   const pickerEdit = useRef<DraftEdit | null>(null);
   // Persisted snapshots survive remounts. Only edits on this textarea belong to its native stack.
-  const nativeSteps = useRef<NativeDraftSteps>(new WeakMap());
+  const nativeHistory = useRef(createNativeDraftHistory());
   const [range, setRange] = useState<{ start: number; end: number } | null>(null);
   const [active, setActive] = useState(0);
   const [scripts, setScripts] = useState<ScriptDocumentSummary[]>([]);
@@ -115,7 +115,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
       // Some editors do not emit input for scripted commands.
       const text = native ? el.value : draft.text.slice(0, selection.start) + insert + draft.text.slice(selection.end);
       nextSelection.current = { start: caret, end: caret };
-      onDraft(editChatDraft(draft, text, caret, edit, native ? nativeSteps.current : undefined));
+      onDraft(editChatDraft(draft, text, caret, edit, native ? nativeHistory.current : undefined));
       pickerEdit.current = null;
     }
     if (native) {
@@ -143,11 +143,12 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
     setRange({ start, end: start + 1 });
     setActive(0);
   };
-  const restore = (command: HistoryCommand, selection: DraftRange, nativeText?: string) => {
-    const restored = restoreDraftSnapshot(draft, command, selection, nativeSteps.current, nativeText);
+  const restore = (command: HistoryCommand, selection: DraftRange, el?: HTMLTextAreaElement) => {
+    const result = el && { text: el.value, selection: selectionOf(el) };
+    const restored = restoreDraftSnapshot(draft, command, selection, nativeHistory.current, result);
     if (restored) {
-      if (nativeText === undefined) {
-        nativeSteps.current = new WeakMap();
+      if (!result) {
+        nativeHistory.current = createNativeDraftHistory();
         nextSelection.current = restored.selection;
       }
       onDraft(restored.draft);
@@ -173,7 +174,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
             const selection = selectionBeforeInput.current;
             selectionBeforeInput.current = undefined;
             if (draft.history && (event.inputType === "historyUndo" || event.inputType === "historyRedo")) {
-              restore(event.inputType === "historyUndo" ? "undo" : "redo", selection || selectionOf(el), el.value);
+              restore(event.inputType === "historyUndo" ? "undo" : "redo", selection || selectionOf(el), el);
               return;
             }
             const edit = pickerEdit.current;
@@ -183,7 +184,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
               : !!(typing && lastTyping.current?.text === draft.text && lastTyping.current.caret === selection?.start);
             compositionEdited.current = event.isComposing;
             lastTyping.current = typing ? { text: el.value, caret: el.selectionStart } : null;
-            const next = editChatDraft(draft, el.value, el.selectionStart, edit ?? { selection, coalesce }, nativeSteps.current);
+            const next = editChatDraft(draft, el.value, el.selectionStart, edit ?? { selection, coalesce }, nativeHistory.current);
             onDraft(next, event.inputType === "insertFromPaste");
             if (!edit) detect(el, event);
           }}
@@ -202,7 +203,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
                 e.stopPropagation();
                 const command = key === "y" || e.shiftKey ? "redo" : "undo";
                 const step = draft.history[command].at(-1);
-                if (!step || (nativeSteps.current.has(step) && document.queryCommandEnabled(command))) return;
+                if (!step || (nativeHistory.current.groups.has(step) && document.queryCommandEnabled(command))) return;
                 e.preventDefault();
                 restore(command, selectionOf(e.currentTarget));
                 return;
