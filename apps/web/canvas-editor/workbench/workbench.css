@@ -1,12 +1,23 @@
 .canvas-workspace .insert-toolbar {
   --wb-rail-height: calc(100dvh - 164px);
+  --wb-rail-label-space: 156px;
   max-height: var(--wb-rail-height);
   overflow: visible;
   padding: 4px;
   gap: 0;
+  z-index: var(--wb-rail-layer, 15);
+}
+.insert-toolbar::before {
+  content: "";
+  position: absolute;
+  inset-block: -12px;
+  inset-inline-start: 100%;
+  width: var(--wb-rail-label-space);
+  background: linear-gradient(to right, color-mix(in srgb, var(--cv-surface) 60%, var(--cv-bg)) 30%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 28px, black calc(100% - 28px), transparent);
+  pointer-events: none;
 }
 .wb-rail-scroll {
-  --wb-rail-label-space: 156px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -34,45 +45,51 @@
 }
 .wb-rail-label {
   position: absolute;
-  inset-block-start: 50%;
+  /* Meet the neighbouring caption across the 2px row gap. */
+  inset-block: -1px;
   inset-inline-start: 100%;
   box-sizing: border-box;
   width: max-content;
-  max-width: calc(var(--wb-rail-label-space) - 4px);
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--cv-surface) 94%, transparent);
+  max-width: var(--wb-rail-label-space);
+  /* Padding keeps the path from the icon to its caption inside the button. */
+  padding-inline: 20px 4px;
+  align-content: center;
   color: var(--cv-muted);
   font-size: 13px;
+  font-weight: 500;
   line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transform: translateY(-50%);
-  translate: -5px 0;
-  opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-exit, 110ms) var(--motion-ease, ease),
-    translate var(--motion-exit, 110ms) var(--motion-ease, ease);
 }
-.wb-rail-scroll:has(> .icon-button:focus-visible) .wb-rail-label {
-  opacity: 1;
-  translate: none;
-  transition-duration: var(--motion-enter, 180ms);
+.insert-toolbar::before,
+.wb-rail-label {
+  opacity: var(--wb-rail-reveal, 0);
+  transition: opacity var(--motion-enter, 150ms) var(--motion-ease, ease);
+}
+.insert-toolbar:has(.icon-button:focus-visible) {
+  --wb-rail-reveal: 1;
+  --wb-rail-layer: 19;
+}
+.insert-toolbar:has(.icon-button:focus-visible) .wb-rail-label {
+  pointer-events: auto;
 }
 @media (hover: hover) {
+  .insert-toolbar:hover {
+    --wb-rail-reveal: 1;
+    --wb-rail-layer: 19;
+  }
   .insert-toolbar:hover .wb-rail-label {
-    opacity: 1;
-    translate: none;
     pointer-events: auto;
-    transition-duration: var(--motion-enter, 180ms);
   }
 }
 .wb-rail-scroll > .icon-button:is(:hover, :focus-visible) .wb-rail-label {
   color: var(--cv-text);
+  font-weight: 600;
 }
 @media (prefers-reduced-motion: reduce) {
-  .wb-rail-label { transition: none; }
+  .insert-toolbar::before, .wb-rail-label { transition: none; }
 }
 .wb-summary {
   position: relative;
@@ -1982,7 +1999,7 @@ span.fm-grid-cell {pointer-events:none;}
 @media (min-width:761px) {
   .canvas-workspace[data-manager-open] .wb-manager {z-index:14;top:0;bottom:0;left:0;padding-top:60px;background:var(--cv-surface);border:0;border-right:1px solid var(--cv-line);border-radius:0;box-shadow:none;animation:wb-manager-in 160ms ease-out;}
   .canvas-workspace[data-manager-open] :is(.insert-toolbar,.viewport-dock) {left:calc(var(--wb-manager-width) + 12px);}
-  .canvas-workspace[data-manager-open] .insert-toolbar {z-index:16;}
+  .canvas-workspace[data-manager-open] .insert-toolbar {z-index:var(--wb-rail-layer, 16);}
   .canvas-workspace[data-manager-open] .selection-toolbar[data-media-tools] {max-width:calc(100% - var(--wb-manager-width) - 20px);flex-wrap:wrap;justify-content:center;left:clamp(calc(var(--wb-manager-width) + 8px),calc(var(--cv-toolbar-center,50vw) - var(--cv-tools-half,170px)),calc(100% - var(--cv-tools-width,340px) - 8px))!important;}
   .canvas-workspace[data-manager-open] .node-composer {max-width:calc(100% - var(--wb-manager-width) - 24px);left:max(calc(var(--wb-manager-width) + 12px),var(--cv-composer-left))!important;}
   .canvas-workspace[data-manager-open] .cv-dialog.wb-oncanvas {margin-inline-start:calc(var(--wb-manager-width) + (100vw - var(--wb-manager-width) - min(850px,100vw - var(--wb-manager-width) - 24px)) / 2);width:min(850px,calc(100vw - var(--wb-manager-width) - 24px));}
