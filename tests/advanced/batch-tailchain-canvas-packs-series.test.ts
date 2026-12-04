@@ -12,7 +12,7 @@ import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
 import { one } from "@fumiao/platform/db.js";
 import { hash } from "@fumiao/platform/security.js";
 import { directorBasis } from "@fumiao/web-compat/director.js";
-import { OriginalBatchPrecheck } from "@fumiao/original-api/batch-precheck.js";
+import { canvasBatchItemUid, OriginalBatchPrecheck } from "@fumiao/original-api/batch-precheck.js";
 import { parseCanvasDocument, type CanvasNode } from "@fumiao/original-api/canvas-draft.js";
 import { inspectDirectorShotInputs, resolveDirectorInput, resolveDirectorInputBasis } from "@fumiao/original-api/director-inputs.js";
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";
@@ -1573,4 +1573,207 @@ test("recovering an interrupted batch after a canvas edit preserves accepted job
   assert.deepEqual(await f.runs.batchRun(f.admin, projectKey, payload), receipt);
   const wallet = await f.p.db.query("SELECT held FROM wallets WHERE workspace_id=$1", [f.workspace.id]);
   assert.equal(Number(wallet.rows[0].held), 2);
+});
+
+async function interruptQuotedBatch(f: Awaited<ReturnType<typeof canvasRunsFixture>>, uid: string, ticket: string) {
+  await f.db.query(
+    `INSERT INTO canvas_batch_runs(owner_id,project_id,uid,request_hash,status,expected_revision,allowed_keys,response,updated_at)
+     SELECT owner_id,project_id,$1,request_hash,'in_progress',revision,executable_keys,'{}',now()-interval '2 minutes'
+       FROM canvas_precheck_tickets WHERE token=$2`,
+    [uid, ticket],
+  );
+}
+
+test("a UID-only receipt recovers a queued image at zero available credits on the original revision", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  await f.db.query("UPDATE wallets SET balance=2 WHERE workspace_id=$1", [f.workspace.id]);
+  const canvas = await f.project([
+    { id: "image", type: "image", x: 0, y: 0, prompt: "灯塔" },
+    { id: "silent", type: "video", x: 360, y: 0, narration_text: "" },
+  ]);
+  const selection = { expected_revision: 2, node_ids: ["image", "silent"], stages: ["image", "narration"] };
+  const precheck = new OriginalBatchPrecheck(f.p);
+  const original = await precheck.precheckCanvas(f.admin, canvas, selection);
+  assert.deepEqual(original.executable_keys, ["image:image"]);
+  const uid = randomUUID();
+  await interruptQuotedBatch(f, uid, original.precheck_token);
+  const job = await f.runs.generate(f.admin, canvas, "image", {
+    expected_revision: 2, uid: canvasBatchItemUid(uid, canvas, "image", "image"),
+  });
+  const busy = await precheck.precheckCanvas(f.admin, canvas, selection);
+  assert.equal(busy.summary.runnable, 0);
+  assert.equal(busy.summary.exact_available_credits, "0");
+  await f.db.query("DELETE FROM canvas_precheck_tickets WHERE token=$1", [original.precheck_token]);
+  const read = { ...selection, uid, receipt_only: true };
+  const receipt = await f.runs.batchRun(f.admin, canvas, read);
+  assert.deepEqual(receipt.submitted, [{ node: "image", stage: "image", job_id: job.id }]);
+  assert.deepEqual(receipt.skipped.map(({ node, stage }) => [node, stage]), [["silent", "narration"]]);
+  assert.equal(receipt.exact_total_credits, "2");
+  assert.deepEqual(await f.runs.batchRun(f.admin, canvas, read), receipt);
+  assert.equal((await f.canvases.get(f.admin, canvas)).revision, 2);
+  assert.deepEqual((await f.db.query("SELECT public_id FROM jobs")).rows.map(j => Number(j.public_id)), [job.id]);
+  assert.deepEqual((await f.db.query("SELECT amount FROM ledger WHERE action='hold'")).rows.map(l => Number(l.amount)), [2]);
+});
+
+test("a stale UID-only dialogue receipt requires every nonblank line of the frozen stage", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  await ensureBuiltinEdgeTts(f.p);
+  const canvas = await f.project([{
+    id: "shot", type: "video", x: 0, y: 0, dialogue_lines: [
+      { id: "one", text: "出发" }, { id: "two", text: "好的" }, { id: "blank", text: "　" },
+    ],
+  }]);
+  const uid = randomUUID();
+  const read = { expected_revision: 2, uid, node_ids: ["shot"], stages: ["dialogue"], receipt_only: true };
+  const quote = await new OriginalBatchPrecheck(f.p).precheckCanvas(f.admin, canvas, {
+    expected_revision: 2, node_ids: ["shot"], stages: ["dialogue"],
+  });
+  assert.deepEqual(quote.executable_keys, ["shot:dialogue"]);
+  await interruptQuotedBatch(f, uid, quote.precheck_token);
+  const line = (line_id: string) => f.runs.narrateDialogue(f.admin, canvas, "shot", {
+    expected_revision: 2, uid: canvasBatchItemUid(uid, canvas, "shot", "dialogue"), line_id,
+  });
+  const first = await line("one");
+  await assert.rejects(f.runs.batchRun(f.admin, canvas, read), { status: 409, publicCode: "batch_receipt_incomplete" });
+  assert.deepEqual((await f.db.query(
+    "SELECT status,claim_id FROM canvas_batch_runs WHERE uid=$1", [uid],
+  )).rows, [{ status: "in_progress", claim_id: null }]);
+  assert.equal((await f.db.query("SELECT id FROM jobs")).rows.length, 1);
+
+  const second = await line("two");
+  const receipt = await f.runs.batchRun(f.admin, canvas, read);
+  assert.deepEqual(receipt.submitted.map(r => [r.line_id, r.job_id]), [
+    ["one", first.items[0].id], ["two", second.items[0].id],
+  ]);
+  assert.deepEqual(receipt.skipped, []);
+  assert.equal(receipt.exact_total_credits, "4");
+  assert.deepEqual(await f.runs.batchRun(f.admin, canvas, read), receipt);
+});
+
+test("a replacement quote for an interrupted A+B batch cannot admit B when its unrelated job finishes", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const canvas = await f.project(["a", "b"].map((id, i) => ({ id, type: "image", x: i * 300, y: 0, prompt: id })));
+  const selection = { expected_revision: 2, node_ids: ["a", "b"], stages: ["image"] };
+  const precheck = new OriginalBatchPrecheck(f.p);
+  const quote = (retry_of?: string) => precheck.precheckCanvas(f.admin, canvas, { ...selection, ...(retry_of && { retry_of }) });
+  const original = await quote();
+  assert.equal(original.summary.exact_total_credits, "4");
+  const old = randomUUID();
+  await interruptQuotedBatch(f, old, original.precheck_token);
+  const unrelated = await f.runs.generate(f.admin, canvas, "b", f.body());
+  const legacyQuote = await quote();
+  assert.deepEqual(legacyQuote.executable_keys, ["a:image"]);
+  const onlyA = await quote(old);
+  assert.deepEqual(onlyA.executable_keys, ["a:image"]);
+  assert.equal(onlyA.summary.exact_total_credits, "2");
+  await f.db.query("UPDATE jobs SET state='completed' WHERE public_id=$1", [unrelated.id]);
+  await assert.rejects(f.runs.batchRun(f.admin, canvas, {
+    ...selection, uid: old, precheck_token: legacyQuote.precheck_token,
+    price_revision: legacyQuote.price_revision, expected_total_credits: "2",
+  }), { status: 409 });
+  const replacement = {
+    ...selection, uid: randomUUID(), retry_of: old, precheck_token: onlyA.precheck_token,
+    price_revision: onlyA.price_revision, expected_total_credits: "2",
+  };
+  await assert.rejects(f.runs.batchRun(f.admin, canvas, replacement), { status: 409, publicCode: "batch_precheck_required" });
+  assert.equal((await f.db.query("SELECT uid FROM canvas_batch_runs")).rows.length, 1);
+  assert.equal((await f.db.query("SELECT id FROM ledger WHERE action='hold'")).rows.length, 1);
+  const latest = await quote(old);
+  assert.equal(latest.summary.exact_total_credits, "4");
+  await f.db.query("UPDATE studio_prices SET amount=1");
+  const repriced = await quote();
+  assert.deepEqual(repriced.executable_keys, original.executable_keys);
+  assert.equal(repriced.summary.exact_total_credits, "2");
+  await assert.rejects(f.runs.batchRun(f.admin, canvas, {
+    ...selection, uid: old, precheck_token: repriced.precheck_token,
+    price_revision: repriced.price_revision, expected_total_credits: "2",
+  }), { status: 409 });
+  assert.equal((await f.db.query("SELECT id FROM ledger WHERE action='hold'")).rows.length, 1);
+});
+
+test("an explicitly confirmed replacement charges only unlinked work and fences the old claim", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const canvas = await f.project(["a", "b"].map((id, i) => ({ id, type: "image", x: i * 300, y: 0, prompt: id })));
+  const old = randomUUID();
+  const selection = { expected_revision: 2, node_ids: ["a", "b"], stages: ["image"] };
+  const precheck = new OriginalBatchPrecheck(f.p);
+  const original = await precheck.precheckCanvas(f.admin, canvas, selection);
+  await interruptQuotedBatch(f, old, original.precheck_token);
+  const first = await f.runs.generate(f.admin, canvas, "a", {
+    expected_revision: 2, uid: canvasBatchItemUid(old, canvas, "a", "image"),
+  });
+  await f.db.transaction(async sql => {
+    const job = await one(sql, "SELECT * FROM jobs WHERE public_id=$1 FOR UPDATE", [first.id]);
+    await f.p.settle(sql, job!, "completed");
+  });
+  const retry = { ...selection, retry_of: old };
+  const quote = await precheck.precheckCanvas(f.admin, canvas, retry);
+  assert.deepEqual(quote.executable_keys, ["b:image"]);
+  assert.equal(quote.summary.exact_total_credits, "2");
+  const request = { ...retry, uid: randomUUID(), precheck_token: quote.precheck_token,
+    price_revision: quote.price_revision, expected_total_credits: "2" };
+  await f.db.query("UPDATE canvas_batch_runs SET updated_at=now() WHERE uid=$1", [old]);
+  await assert.rejects(f.runs.batchRun(f.admin, canvas, request), { status: 409 });
+  assert.equal((await f.db.query("SELECT id FROM jobs")).rows.length, 1);
+  await f.db.query("UPDATE canvas_batch_runs SET updated_at=now()-interval '2 minutes' WHERE uid=$1", [old]);
+  const remaining = await f.runs.batchRun(f.admin, canvas, request);
+  assert.deepEqual(remaining.submitted.map(s => s.node), ["b"]);
+  assert.equal(remaining.exact_total_credits, "2");
+  assert.deepEqual(await f.runs.batchRun(f.admin, canvas, request), remaining);
+  const prior = await f.runs.batchRun(f.admin, canvas, { ...selection, uid: old, receipt_only: true });
+  assert.deepEqual(prior.submitted, [{ node: "a", stage: "image", job_id: first.id }]);
+  assert.deepEqual(prior.skipped.map(s => s.node), ["b"]);
+  assert.equal(prior.exact_total_credits, "2");
+  assert.equal((await f.db.query("SELECT id FROM ledger WHERE action='hold'")).rows.length, 2);
+});
+
+test("a replacement for a partially admitted dialogue stage quotes and submits only its missing line", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  await ensureBuiltinEdgeTts(f.p);
+  const canvas = await f.project([{ id: "shot", type: "video", x: 0, y: 0,
+    dialogue_lines: [{ id: "first", text: "出发" }, { id: "next", text: "好的" }] }]);
+  const old = randomUUID();
+  const selection = { expected_revision: 2, node_ids: ["shot"], stages: ["dialogue"] };
+  const precheck = new OriginalBatchPrecheck(f.p);
+  const original = await precheck.precheckCanvas(f.admin, canvas, selection);
+  assert.equal(original.summary.exact_total_credits, "4");
+  await interruptQuotedBatch(f, old, original.precheck_token);
+  const first = await f.runs.narrateDialogue(f.admin, canvas, "shot", {
+    expected_revision: 2, uid: canvasBatchItemUid(old, canvas, "shot", "dialogue"), line_id: "first",
+  });
+  const replacement = { ...selection, retry_of: old };
+  const quote = await precheck.precheckCanvas(f.admin, canvas, replacement);
+  assert.equal(quote.summary.exact_total_credits, "2");
+  const request = { ...replacement, uid: randomUUID(), precheck_token: quote.precheck_token,
+    expected_total_credits: "2", price_revision: quote.price_revision };
+  const receipt = await f.runs.batchRun(f.admin, canvas, request);
+  assert.deepEqual(receipt.submitted.map(item => item.line_id), ["next"]);
+  assert.equal(receipt.exact_total_credits, "2");
+  assert.deepEqual(await f.runs.batchRun(f.admin, canvas, { ...selection, uid: request.uid, receipt_only: true }), receipt);
+  const prior = await f.runs.batchRun(f.admin, canvas, { ...selection, uid: old, receipt_only: true });
+  assert.deepEqual(prior.submitted.map(item => [item.line_id, item.job_id]), [["first", first.items[0].id]]);
+  assert.deepEqual(prior.skipped.map(item => item.line_id), ["next"]);
+  assert.equal((await f.db.query("SELECT id FROM ledger WHERE action='hold'")).rows.length, 2);
+});
+
+test("an older link whose job is unavailable cannot be offered as unpurchased work", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const canvas = await f.project([{ id: "a", type: "image", x: 0, y: 0, prompt: "镜头" }]);
+  const selection = { expected_revision: 2, node_ids: ["a"], stages: ["image"] };
+  const precheck = new OriginalBatchPrecheck(f.p);
+  const quote = await precheck.precheckCanvas(f.admin, canvas, selection);
+  const uid = randomUUID();
+  await interruptQuotedBatch(f, uid, quote.precheck_token);
+  const link = canvasBatchItemUid(uid, canvas, "a", "image");
+  await f.runs.generate(f.admin, canvas, "a", { expected_revision: 2, uid: link });
+  await f.db.query("UPDATE canvas_job_links SET job_id=NULL WHERE uid=$1", [link]);
+  await assert.rejects(precheck.precheckCanvas(f.admin, canvas, { ...selection, retry_of: uid }), { status: 409 });
+  assert.equal((await f.runs.batchClaim(f.admin, canvas, uid)).status, "in_progress");
+  assert.equal((await f.db.query("SELECT id FROM ledger WHERE action='hold'")).rows.length, 1);
 });
