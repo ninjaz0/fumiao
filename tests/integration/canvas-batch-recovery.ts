@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium, expect, type Page } from "@playwright/test";
+import { Queue } from "bullmq";
+import { generationQueueName, redisConnection } from "@fumiao/platform/redis.js";
+import { canvasBatchItemUid } from "@fumiao/original-api/batch-precheck.js";
 import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
 import type { Platform } from "@fumiao/platform/platform.js";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
@@ -156,9 +159,168 @@ export async function verifyCanvasBatchRecovery(
 
     await verifySharedLegacy(page, platform, session, origin, published.items[0].catalog_id);
     await verifyLargeGroup(page, platform, session, connection.id, state.me.id);
+    await verifySameRevisionLegacy(page, platform, session, published.items[0].catalog_id);
   } finally {
     await browser.close();
   }
+}
+
+async function verifySameRevisionLegacy(page: Page, platform: Platform, owner: StudioClient, model: string) {
+  const project: Project = await owner.write("/api/canvases", { title: "余额用尽后查看原回执" });
+  const path = "/api/canvases/" + project.id;
+  const shot = { ...newNode("image", 0, 0, 1), id: "photo", prompt: "灯塔", params: { model }, use_media: false };
+  const saved = await owner.write(path + "/document", {
+    expected_revision: project.revision, title: project.title, document: { nodes: [shot], edges: [] },
+  }, "PUT");
+  const selection = { expected_revision: saved.revision, node_ids: [shot.id], stages: ["image"] };
+  await platform.db.query(`UPDATE wallets SET balance=held+2.5 WHERE workspace_id=(
+    SELECT id FROM workspaces WHERE public_id=$1)`, [project.workspace]);
+  const quote = await owner.write(path + "/batch-precheck", selection);
+  assert.equal(quote.summary.exact_available_credits, "2.5");
+  const uid = randomUUID();
+  const accepted = await owner.write(path + "/batch-runs", {
+    ...selection, uid, precheck_token: quote.precheck_token, price_revision: quote.price_revision,
+    expected_total_credits: "2.5",
+  });
+  assert.equal(accepted.submitted.length, 1);
+  const job = accepted.submitted[0].job_id;
+  await expect.poll(async () => (await platform.db.query("SELECT state FROM jobs WHERE public_id=$1", [job])).rows[0].state,
+    { timeout: 30_000 }).toBe("completed");
+  assert.equal((await owner.read(path)).revision, saved.revision);
+  const current = await owner.write(path + "/batch-precheck", selection);
+  assert.equal(current.summary.runnable, 1);
+  assert.equal(current.summary.exact_available_credits, "0");
+  assert.equal(current.summary.sufficient, false);
+  // Simulate a crash after the link committed, before the receipt was sealed.
+  await platform.db.query("UPDATE canvas_batch_runs SET status='in_progress', response='{}', updated_at=now() WHERE uid=$1", [uid]);
+  const legacyKey = `fm-batch-uid:${project.workspace}:${project.id}:${shot.id}:image`;
+  await page.evaluate(({ key, uid }) => { localStorage.clear(); localStorage.setItem(key, uid); }, { key: legacyKey, uid });
+  const requests: unknown[] = [];
+  let prechecks = 0;
+  page.on("request", req => {
+    if (req.url().endsWith(path + "/batch-runs")) requests.push(req.postDataJSON());
+    if (req.url().endsWith(path + "/batch-precheck")) prechecks++;
+  });
+  await page.goto("/studio");
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByRole("link", { name: "打开画布 " + project.title, exact: true }).click();
+  const pending = page.getByRole("button", { name: /待确认的提交/ });
+  await pending.click();
+  await page.getByRole("dialog", { name: "待确认的提交" }).getByRole("button", { name: /图片生成/ }).click();
+  const recover = page.getByRole("button", { name: "恢复原回执" });
+  await expect(recover).toBeEnabled();
+  assert.deepEqual(requests, []);
+  const lookup = () => page.waitForResponse(r => r.url().endsWith(path + "/batch-runs"));
+  const active = lookup();
+  await recover.click();
+  assert.equal((await active).status(), 409);
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("处理中");
+  await platform.db.query("UPDATE canvas_batch_runs SET updated_at=now()-interval '2 minutes' WHERE uid=$1", [uid]);
+  const stale = lookup();
+  await recover.click();
+  const result = await stale;
+  assert.equal(result.status(), 200, await result.text());
+  assert.deepEqual(await result.json(), accepted);
+  await expect(pending).toHaveCount(0);
+  const read = { ...selection, uid, receipt_only: true };
+  assert.deepEqual(requests, [read, read]);
+  assert.equal(prechecks, 0);
+  const holds = await platform.db.query(`SELECT j.public_id,l.amount FROM jobs j JOIN ledger l ON j.id=l.job_id
+    JOIN canvas_job_links link ON j.id=link.job_id JOIN documents d ON d.id=link.project_id
+    WHERE d.public_id=$1 AND l.action='hold'`, [project.id]);
+  assert.deepEqual(holds.rows.map(r => [Number(r.public_id), Number(r.amount)]), [[job, 2.5]]);
+  console.log("PASS /studio UID-only receipt at zero balance: active lease stays pending, stale lease returns the original job and one hold");
+
+  // A+B originally cost 5. Another order occupies B while the user reviews a
+  // replacement quote for A. Finish B with the real worker before confirming.
+  const interrupted = randomUUID();
+  const other = { ...shot, id: "second", x: 360 };
+  const both = await owner.write(path + "/document", {
+    expected_revision: saved.revision, title: project.title, document: { nodes: [shot, other], edges: [] },
+  }, "PUT");
+  const pair = { ...selection, expected_revision: both.revision, node_ids: [shot.id, other.id] };
+  await platform.db.query("UPDATE wallets SET balance=held+7.5 WHERE workspace_id=(SELECT id FROM workspaces WHERE public_id=$1)", [project.workspace]);
+  const original = await owner.write(path + "/batch-precheck", pair);
+  assert.equal(original.summary.exact_total_credits, "5");
+  await platform.db.query(`INSERT INTO canvas_batch_runs(owner_id,project_id,uid,request_hash,status,expected_revision,allowed_keys,response,updated_at)
+    SELECT owner_id,project_id,$1,request_hash,'in_progress',revision,executable_keys,'{}',now()-interval '2 minutes'
+      FROM canvas_precheck_tickets WHERE token=$2`, [interrupted, original.precheck_token]);
+  const pairKey = `fm-batch-uid:${project.workspace}:${project.id}:${pair.node_ids.join(",")}:image`;
+  await page.evaluate(({ key, uid }) => localStorage.setItem(key, uid), { key: pairKey, uid: interrupted });
+  const admit = (node: string, itemUid: string) => {
+    const checked = original.items.find((item: { node_id: string }) => item.node_id === node);
+    return owner.write(path + "/nodes/" + node + "/runs", { uid: itemUid, expected_revision: pair.expected_revision,
+      price_revision: original.price_revision, price_revision_id: checked.price_revision_id,
+      route_revision: checked.route_revision, max_charge: checked.exact_credits });
+  };
+  const settled = (id: number) => expect.poll(async () =>
+    (await platform.db.query("SELECT state FROM jobs WHERE public_id=$1", [id])).rows[0].state, { timeout: 30_000 }).toBe("completed");
+  const readIncomplete = async () => {
+    await page.reload();
+    await pending.click();
+    await page.getByRole("dialog", { name: "待确认的提交" }).getByRole("button", { name: /图片生成/ }).click();
+    const incomplete = lookup();
+    await recover.click();
+    assert.equal((await (await incomplete).json()).code, "batch_receipt_incomplete");
+  };
+  const confirm = page.getByRole("button", { name: /确认冻结 2.5 积分/ });
+  const queue = new Queue(generationQueueName, { connection: redisConnection(process.env.REDIS_URL!) });
+  try {
+    await queue.pause();
+    const unrelated = await admit(other.id, randomUUID());
+    await readIncomplete();
+    await expect(confirm).toBeEnabled();
+    assert.deepEqual(requests.slice(2), [{ ...pair, uid: interrupted, receipt_only: true }]);
+    await queue.resume();
+    await settled(unrelated.id);
+    // Even if the shared hint disappears, a rejected replacement still knows
+    // its owner's original UID and must keep it recoverable after a reload.
+    await page.evaluate(key => localStorage.removeItem(key), pairKey);
+    const changed = lookup();
+    await confirm.click();
+    const rejected = await changed;
+    assert.equal((await rejected.json()).code, "batch_precheck_required");
+    assert.notEqual(rejected.request().postDataJSON().uid, interrupted);
+    assert.equal(rejected.request().postDataJSON().retry_of, interrupted);
+    await expect(page.getByRole("button", { name: /确认冻结 5 积分/ })).toBeEnabled();
+  } finally {
+    await queue.resume();
+    await queue.close();
+  }
+
+  // Now A has actually been admitted under the old UID, and has completed.
+  // A fresh ordinary quote would include A again. The replacement may only buy B.
+  const first = await admit(shot.id, canvasBatchItemUid(interrupted, project.id, shot.id, "image"));
+  await settled(first.id);
+  await readIncomplete();
+  await expect(confirm).toBeEnabled();
+  // Lose the response after admission while this dialog still has the old UID.
+  let admitted: unknown;
+  await page.route("**/batch-runs", async route => {
+    const result = await route.fetch();
+    assert.equal(result.status(), 200, await result.text());
+    admitted = await result.json();
+    return route.fulfill({ status: 503, json: { detail: "回执暂未送达" } });
+  }, { times: 1 });
+  await confirm.click();
+  await expect(page.getByRole("button", { name: "重试原提交" })).toBeEnabled();
+  const retry = lookup();
+  await page.getByRole("button", { name: "重试原提交" }).click();
+  const resumed = await retry;
+  assert.equal(resumed.status(), 200, await resumed.text());
+  assert.notEqual(resumed.request().postDataJSON().uid, interrupted);
+  assert.equal(resumed.request().postDataJSON().retry_of, interrupted);
+  assert.ok(resumed.request().postDataJSON().precheck_token);
+  const newReceipt = await resumed.json();
+  assert.deepEqual(newReceipt.submitted.map((s: { node: string }) => s.node), [other.id]);
+  assert.deepEqual(newReceipt, admitted);
+  assert.deepEqual(requests.at(-2), requests.at(-1));
+  const prior = await owner.write(path + "/batch-runs", { ...pair, uid: interrupted, receipt_only: true });
+  assert.deepEqual(prior.submitted, [{ node: shot.id, stage: "image", job_id: first.id }]);
+  assert.equal((await platform.db.query(`SELECT l.id FROM ledger l JOIN canvas_job_links link ON link.job_id=l.job_id
+    JOIN documents d ON d.id=link.project_id WHERE d.public_id=$1 AND l.action='hold'`, [project.id])).rows.length, 4);
+  await expect(pending).toHaveCount(0);
+  console.log("PASS /studio rejects a changed A+B quote and confirms only the remaining image under a new UID");
 }
 
 async function verifyLargeGroup(page: Page, platform: Platform, session: StudioClient, connection: string, userId: number) {
@@ -342,8 +504,8 @@ async function verifySharedLegacy(page: Page, platform: Platform, owner: StudioC
   const current = await owner.read(path);
   await platform.db.query(`UPDATE canvas_batch_runs SET status='in_progress', response='{}'::jsonb,
     expected_revision=$2, updated_at=now()-interval '2 minutes' WHERE uid=$1`, [uid, current.revision]);
-  const unchanged = await owner.request(path + "/batch-runs", "POST", { ...approved, receipt_only: true });
-  assert.equal(unchanged.status, 409);
+  const foreign = await member.request(path + "/batch-precheck", "POST", { ...selection, retry_of: uid });
+  assert.equal(foreign.status, 409, "A shared canvas does not authorize replacing its other owner's claim");
   await owner.write(path + "/document", {
     title: project.title, expected_revision: current.revision, document: { nodes: [], edges: [] },
   }, "PUT");
