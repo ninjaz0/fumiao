@@ -271,7 +271,7 @@ export async function renderToolFilm(
       signal,
       track,
       24,
-      player ? () => player.play() : undefined,
+      player,
     );
     if (!blob.size) throw new Error("视频录制为空，请重试");
     return new File(

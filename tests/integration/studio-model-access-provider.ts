@@ -127,6 +127,13 @@ export async function modelProviderFixture() {
         assert.equal(data.model, "suite-image");
         assert.equal(data.n ?? 1, 1);
         json({ data: [{ b64_json: image.toString("base64") }] });
+      } else if (path === "images/edits" && req.method === "POST") {
+        const form = await new Response(new Uint8Array(payload), {
+          headers: { "content-type": req.headers["content-type"]! },
+        }).formData();
+        assert.equal(form.get("model"), "suite-image");
+        assert.ok(form.get("image") instanceof Blob);
+        json({ data: [{ b64_json: image.toString("base64") }] });
       } else if (path === "videos" && req.method === "POST") {
         const id = line + "-video-receipt";
         if (line === "primary") {

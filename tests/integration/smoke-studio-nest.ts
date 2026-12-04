@@ -37,6 +37,7 @@ import { gpuText } from "@fumiao/plugin-gpu/text.js";
 import { imagesText } from "@fumiao/plugin-images/text.js";
 import { museText } from "@fumiao/plugin-muse/text.js";
 import { chatProviderFixture } from "../helpers/chat-provider.js";
+import { verifyCanvasBatchRecovery } from "./canvas-batch-recovery.js";
 import { prepareModelAccess } from "./studio-model-access.js";
 import { modelProviderFixture, type ModelProvider } from "./studio-model-access-provider.js";
 import { studioBrowser } from "./studio-nest-browser.js";
@@ -1078,6 +1079,11 @@ async function start() {
     return;
   }
   await seed(p);
+  if (process.argv.includes("--canvas-batch-recovery")) {
+    assert.ok(modelProvider);
+    await verifyCanvasBatchRecovery(p, webOrigin, user, modelProvider);
+    return;
+  }
 
   if (https) {
     assert.ok(provider);
