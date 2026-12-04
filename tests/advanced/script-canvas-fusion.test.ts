@@ -25,7 +25,7 @@ import {
   reconcileLoadedScriptDraft,
   reconcileRenamedOpenScriptSession,
 } from "../../apps/web/canvas-editor/script-drafts.js";
-import { newNode, type Doc, type Job } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type DialogueLine, type Doc, type Job } from "../../apps/web/canvas-editor/types.js";
 import { draftEquals } from "../../apps/web/canvas-editor/performance.js";
 import { canvasesFixture } from "../helpers/canvases.js";
 
@@ -194,6 +194,73 @@ test("syncScriptBreakdownToCanvas wires asset refs + shot chains and updates ide
   const anchorsMap = extractScriptAnchorsMap(secondSync.document, "doc_ep01");
   assert.equal(anchorsMap["S01-01"]?.hasMedia, true);
   assert.equal(anchorsMap["S01-02"]?.hasMedia, false);
+});
+
+function syncDialogue(previous: DialogueLine[], ...lines: string[]) {
+  const shot = {
+    ...newNode("video", 0, 0, 1), id: "platform-shot", dialogue_lines: previous,
+    extra_params: { script_doc_id: "platform", script_shot_id: "sh_train", script_anchor: "S01-01" },
+  };
+  const breakdown = parseScriptBreakdown(["△列车进站。 <!-- fm-shot:sh_train -->", ...lines].join("\n"), { docId: "platform" });
+  const { document } = syncScriptBreakdownToCanvas(
+    { schemaVersion: 1, nodes: [shot], edges: [], shots: [shot.id] }, breakdown, { includeAssets: false },
+  );
+  return document.nodes.find(node => node.id === shot.id)!.dialogue_lines!;
+}
+
+test("dialogue sync keeps a moved line's ID, voice and takes after deleting the first line", () => {
+  const first = { id: "dlg_S01-01_1", speaker: "站长", text: "车到了。", voice_id: "early", audio_job: 41 };
+  const second = { id: "dlg_S01-01_2", speaker: "站长", text: "请上车。", voice_id: "late", audio_job: 42, audio_pending: 43 };
+  const remaining = syncDialogue([first, second], "站长：请上车。");
+  assert.deepEqual(remaining, [second]);
+  const [added, kept] = syncDialogue(remaining, "乘客：请上车。", "站长：请上车。");
+  assert.deepEqual(kept, second);
+  assert.ok(![first.id, second.id].includes(added.id));
+  assert.equal(added.voice_id, undefined);
+  assert.equal(added.audio_job, undefined);
+});
+
+test("dialogue sync matches exact lines before edits and keeps each identical occurrence's own take", () => {
+  const first = { id: "line-a", speaker: "站长", text: "车到了。", voice_id: "early", audio_job: 41, audio_pending: 43 };
+  const second = { id: "line-b", speaker: "站长", text: "请上车。", voice_id: "late", audio_job: 42 };
+  const [edited, moved] = syncDialogue([first, second], "站长：请上车吧。", "站长：车到了。");
+  assert.deepEqual(moved, first);
+  assert.equal(edited.id, second.id);
+  assert.equal(edited.voice_id, second.voice_id);
+  assert.equal(edited.audio_job, undefined);
+  assert.equal(edited.audio_pending, undefined);
+
+  const identical = { ...second, text: first.text };
+  assert.deepEqual(syncDialogue([first, identical], "站长：车到了。", "站长：车到了。"), [first, identical]);
+  const [original, copy] = syncDialogue([first], "站长：车到了。", "站长：车到了。");
+  assert.deepEqual(original, first);
+  assert.notEqual(copy.id, original.id);
+  assert.equal(copy.audio_job, undefined);
+  assert.equal(copy.audio_pending, undefined);
+});
+
+test("dialogue sync gives a new ID to an ambiguous rewrite or an already claimed legacy ID", () => {
+  const first = { id: "dlg_S01-01_1", speaker: "站长", text: "车到了。", audio_job: 41 };
+  const second = { id: "dlg_S01-01_2", speaker: "站长", text: "请上车。", audio_job: 42 };
+  const [rewrite] = syncDialogue([first, second], "站长：还有空座。");
+  assert.ok(![first.id, second.id].includes(rewrite.id));
+  assert.equal(rewrite.audio_job, undefined);
+  const [kept, repaired] = syncDialogue([first, { ...second, id: first.id }], "站长：车到了。", "站长：请上车。");
+  assert.deepEqual(kept, first);
+  assert.notEqual(repaired.id, kept.id);
+  assert.equal(repaired.audio_job, undefined);
+});
+
+test("editing one of two identical lines leaves the stationary occurrence's take in place", () => {
+  const first = { id: "line-a", speaker: "站长", text: "再见。", audio_job: 41 };
+  const second = { ...first, id: "line-b", audio_job: 42 };
+  const [edited, untouched] = syncDialogue([first, second], "站长：慢走。", "站长：再见。");
+  assert.deepEqual(untouched, second);
+  assert.equal(edited.id, first.id);
+  assert.equal(edited.audio_job, undefined);
+  // Both equal occurrences can also move together when an earlier line is deleted.
+  const intro = { id: "intro", speaker: "乘客", text: "走了。" };
+  assert.deepEqual(syncDialogue([intro, first, second], "站长：再见。", "站长：再见。"), [first, second]);
 });
 
 test("searchCanvasTextNodes and replaceCanvasNodeText support workspace-wide node search & safe replace", () => {

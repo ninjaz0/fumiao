@@ -115,6 +115,7 @@ import type { LucideIcon } from "lucide-react";
 import { referenceImageByteLimit } from "@fumiao/original-api/asset-limits";
 import { ApiError } from "../workspace-api";
 import { renderClip, api, upload, uploadH3, downloadJSON, workspaceURL, type CanvasExportFormat } from "./api";
+import { uploadReportURL, type UploadReport } from "./upload-report";
 import {
   directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio,
 } from "./canvas-audio";
@@ -981,9 +982,11 @@ const nodeTypes = { content: ContentNode };
 export function CanvasWorkspace({
   project,
   studio: initial,
+  uploadReport,
 }: {
   project: Project;
   studio: Studio;
+  uploadReport: UploadReport | null;
 }) {
   const session = project.creative_tool;
   const entry: ToolDefinition | undefined = session && creativeTools[session.id];
@@ -1010,7 +1013,7 @@ export function CanvasWorkspace({
     [hand, setHand] = useState(false),
     [minimap, setMinimap] = useState(false),
     [showEdges, setShowEdges] = useState(true),
-    [toast, setToast] = useState<{ text: string; details?: string[] } | null>(null);
+    [toast, setToast] = useState<{ text: string; details?: string[] } | null>(uploadReport);
   const toastPresence = usePresence(toast);
   const [historyKind,setHistoryKind]=useState("all");
   const [panelSession, setPanelSession] = useState(0);
@@ -1041,6 +1044,7 @@ export function CanvasWorkspace({
     | { kind: "reload" };
   const [leaveFailure, setLeaveFailure] = useState<{
     target: LeaveTarget;
+    report?: UploadReport;
     message: string;
     retained: boolean;
   } | null>(null);
@@ -4216,8 +4220,8 @@ export function CanvasWorkspace({
     });
   }
 
-  const pendingImport = useRef<Promise<void> | null>(null);
-  function startImport(work: () => Promise<void>, onError: (message: string) => void = notify) {
+  const pendingImport = useRef<Promise<UploadReport | void> | null>(null);
+  function startImport(work: () => Promise<UploadReport | void>, onError: (message: string) => void = notify) {
     if (leaveInFlight.current) return onError("正在切换项目，请稍候");
     if (pendingImport.current) return onError("素材正在导入，请稍后再试");
     const confirmUnload = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -4348,9 +4352,13 @@ export function CanvasWorkspace({
         for (const asset of uploaded.splice(room())) failures.push(`${asset.title}：${limitMessage}，素材仍在资产库中`);
       }
       await placeAssets(uploaded, target, drop);
-      if (failures.length && files.length > 1) notify(`已导入 ${uploaded.length}/${files.length} 项。`, failures);
-      else if (failures.length) notify(failures[0]);
-      else if (imageNote) notify(imageNote);
+      if (failures.length) {
+        const report = { text: `已导入 ${uploaded.length}/${files.length} 项。`, details: failures };
+        if (files.length > 1) notify(report.text, report.details);
+        else notify(failures[0]);
+        return report;
+      }
+      if (imageNote) notify(imageNote);
     } finally {
       setProgress(null);
     }
@@ -4682,38 +4690,37 @@ export function CanvasWorkspace({
     );
   };
 
-  const executeLeaveTarget = async (target: LeaveTarget) => {
+  const executeLeaveTarget = async (target: LeaveTarget, report?: UploadReport) => {
     if (target.kind === "reload") {
       scriptWorkspaceRef.current?.prepareLeave();
       doc.reload();
       return;
     }
-    if (target.kind === "create") {
-      const p = await api<Project>("/api/canvases", {});
-      scriptWorkspaceRef.current?.prepareLeave();
-      doc.leave(workspaceURL("/canvas/" + p.id));
-      return;
+    let path: string;
+    if (target.kind === "navigate") {
+      path = target.path;
+    } else {
+      const route = target.kind === "create" ? "/api/canvases" : `/api/canvases/${project.id}/duplicate`;
+      const created = await api<Project>(route, {});
+      path = "/canvas/" + created.id;
     }
-    if (target.kind === "duplicate") {
-      const p = await api<Project>(
-        `/api/canvases/${project.id}/duplicate`,
-        {},
-      );
-      scriptWorkspaceRef.current?.prepareLeave();
-      doc.leave(workspaceURL("/canvas/" + p.id));
-      return;
+    let url = workspaceURL(path);
+    if (report && path.startsWith("/canvas/")) {
+      url = uploadReportURL(url, initial.me.id, project.workspace, {
+        ...report, text: `「${doc.ref.current.title}」${report.text}`,
+      });
     }
     scriptWorkspaceRef.current?.prepareLeave();
-    doc.leave(workspaceURL(target.path));
+    doc.leave(url);
   };
 
-  const guardedTransition = async (target: LeaveTarget) => {
+  const guardedTransition = async (target: LeaveTarget, report?: UploadReport) => {
     if (leaveInFlight.current) return;
     leaveInFlight.current = true;
     setRetryingLeave(true);
     setMenu(null);
     try {
-      await pendingImport.current;
+      report = await pendingImport.current || report;
       if (target.kind === "reload") {
         await (scriptWorkspaceRef.current?.flushAll() ?? Promise.resolve());
       } else {
@@ -4729,6 +4736,7 @@ export function CanvasWorkspace({
         scriptWorkspaceRef.current?.rememberAll() ?? true;
       setLeaveFailure({
         target,
+        report,
         message: (e as Error).message,
         retained: canvasRetained && scriptsRetained,
       });
@@ -4737,9 +4745,9 @@ export function CanvasWorkspace({
       return;
     }
     try {
-      await executeLeaveTarget(target);
+      await executeLeaveTarget(target, report);
     } catch (e) {
-      notify((e as Error).message);
+      notify((e as Error).message, report?.details);
     } finally {
       leaveInFlight.current = false;
       setRetryingLeave(false);
@@ -7505,7 +7513,7 @@ export function CanvasWorkspace({
                   setLeaveFailure({ ...leaveFailure, retained: false });
                   return;
                 }
-                void executeLeaveTarget(leaveFailure.target).catch((e) =>
+                void executeLeaveTarget(leaveFailure.target, leaveFailure.report).catch((e) =>
                   notify((e as Error).message),
                 );
               }}
@@ -7520,7 +7528,7 @@ export function CanvasWorkspace({
                   doc.status === "conflict") ||
                 Boolean(scriptWorkspaceRef.current?.hasConflictChanges())
               }
-              onClick={() => void guardedTransition(leaveFailure.target)}
+              onClick={() => void guardedTransition(leaveFailure.target, leaveFailure.report)}
             >
               重试保存
             </button>
