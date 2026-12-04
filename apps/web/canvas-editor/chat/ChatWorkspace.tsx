@@ -74,6 +74,20 @@ export function ChatWorkspace(props:Props){
  const [inheritedCreation,setInheritedCreation]=useState<ConversationCreation|null>(null);
  const initialHistory=useRef(true), cfgRef=useRef<Config|null>(null);
  const scroll=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),follow=useRef(true),alive=useRef(true),current=useRef(cid),pending=useRef<{signature:string;uid:string}|null>(null);
+ const attachPrompt = useMemo(() => {
+  let transferFocus = false;
+  return (element: HTMLTextAreaElement | null) => {
+   // A new conversation gets its own textarea and native undo history.
+   if (!element) {
+    transferFocus = input.current !== null && document.activeElement === input.current;
+    input.current = null;
+    return;
+   }
+   input.current = element;
+   if (transferFocus && document.activeElement === document.body) element.focus({ preventScroll: true });
+   transferFocus = false;
+  };
+ }, []);
  const [pendingVersion,refreshPending]=useState(0);
  const pendingKey=(id:string)=>scope+'-pending-send-'+id;
  const readPending=(id:string)=>{
@@ -428,6 +442,7 @@ export function ChatWorkspace(props:Props){
   </form>
  </div>;
  const field:ChatTextField={
+  ref:attachPrompt,
   'aria-label':'发送消息',value:draft,maxLength:DRAFT_LIMIT,rows:2,onPaste:measurePaste,
   placeholder:noModels?'暂无可用模型':refs?(props.stage?'描述场景、走位和运镜，@ 引用剧本或节点…':'输入消息，@ 引用剧本或节点…'):compact?'说说你的修改想法…':'发送消息…',
   onChange:e=>updateDraft(e.currentTarget.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste',e.currentTarget.selectionStart),
@@ -479,7 +494,7 @@ export function ChatWorkspace(props:Props){
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
      {missingLabels.length>0&&<p className="fm-chat-balance" role="status">节点「{missingLabels.join('」、「')}」已从当前画布移除，发送时会忽略。</p>}
      {props.onCanvasRevision && model && config?.models[model]?.canvas_tools === false && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
-     {refs&&!noModels?<CanvasMentionInput key={draftKey(cid)} references={refs} draft={chatDraft} inputRef={input} field={field} onDraft={saveDraft}/>:<textarea {...field} ref={input}/>}
+     {refs&&!noModels?<CanvasMentionInput key={draftKey(cid)} references={refs} draft={chatDraft} inputRef={input} field={field} onDraft={saveDraft}/>:<textarea {...field}/>}
      {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
     </form>
     {draftLimit}

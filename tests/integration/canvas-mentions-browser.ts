@@ -98,6 +98,39 @@ async function composer(
   return { page, input, send, pick, switchTo, posted };
 }
 
+for (const keepTyping of [true, false]) {
+  test(`自动恢复历史对话时${keepTyping ? "延续消息输入焦点" : "保留用户移走的焦点"}`, async t => {
+    const { page, input } = await composer(t);
+    await page.evaluate(() => sessionStorage.clear());
+    const historyURL = /\/api\/chats(?:\?|$)/;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(historyURL, async route => {
+      await held;
+      await route.fallback();
+    }, { times: 1 });
+    const started = page.waitForRequest(historyURL);
+    await page.reload();
+    await started;
+    const elsewhere = page.getByRole("button", { name: "离开画布" });
+    const restored = page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats/" + first);
+    try {
+      await input.focus();
+      if (!keepTyping) await elsewhere.focus();
+    } finally {
+      release();
+    }
+    await restored;
+    if (keepTyping) {
+      await page.keyboard.type("abc");
+      await expect(input).toHaveValue("abc");
+      await expect(input).toBeFocused();
+    } else {
+      await expect(elsewhere).toBeFocused();
+    }
+  });
+}
+
 test("输入带空格的完整节点名，第一次 Enter 选择引用，继续写后发送", async t => {
   const { page, input, posted } = await composer(t);
   await input.fill("镜头@视频");
