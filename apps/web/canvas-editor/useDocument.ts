@@ -132,6 +132,11 @@ export function useDocument(project: Project, userId: number) {
       if (!changed && !guard) return;
       pendingAssistantUndo.current = null;
       if (changed && history) {
+        // A standalone edit can finish while a text field or drag gesture is still active.
+        if (gesture.current) {
+          if (!draftEquals(gesture.current, ref.current)) undo.current.push(gesture.current);
+          gesture.current = clone(next);
+        }
         undo.current.push(clone(ref.current));
         undo.current = undo.current.slice(-80);
         redo.current = [];
