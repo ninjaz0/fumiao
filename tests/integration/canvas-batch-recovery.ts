@@ -133,7 +133,7 @@ export async function verifyCanvasBatchRecovery(
       if (result.ok()) {
         assert.deepEqual((await result.json()).submitted, receipts[0].submitted);
         // A failure after the server recovered the job must keep the original body for another replay.
-        if (attempts.length === 2) return route.fulfill({ status: 409, json: { detail: "回执传输中断，请重新预检" } });
+        if (attempts.length === 2) return route.abort("failed");
       }
       return route.fulfill({ response: result });
     });
@@ -141,7 +141,7 @@ export async function verifyCanvasBatchRecovery(
     await pending.click();
     await list.getByRole("button", { name: new RegExp(original.node_ids[0]) }).click();
     await retry.click();
-    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("回执传输中断");
+    await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
     const { executable_keys: _ignored, ...signed } = obsolete;
     assert.deepEqual(attempts, [obsolete, signed]);
     assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), storedKey), obsolete);
@@ -385,6 +385,11 @@ async function verifyLargeGroup(page: Page, platform: Platform, session: StudioC
   assert.equal(replacementQuote.executable_keys.length, 483);
   await expect(confirm).toBeEnabled();
   assert.equal((await platform.db.query("SELECT uid FROM canvas_batch_runs WHERE uid=$1", [old.uid])).rows.length, 0);
+  const claimed = { ...old, uid: randomUUID(), precheck_token: replacementQuote.precheck_token };
+  await platform.db.query(`INSERT INTO canvas_batch_runs(owner_id,project_id,uid,request_hash,status,expected_revision,allowed_keys,response,updated_at)
+    SELECT owner_id,project_id,$1,request_hash,'in_progress',revision,executable_keys,
+           jsonb_build_object('target_quotes',target_quotes,'precheck_token',token,'price_revision',price_revision),now()-interval '2 minutes'
+      FROM canvas_precheck_tickets WHERE token=$2`, [claimed.uid, claimed.precheck_token]);
   await platform.db.query("DELETE FROM canvas_precheck_tickets WHERE token=$1", [replacementQuote.precheck_token]);
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
@@ -399,6 +404,42 @@ async function verifyLargeGroup(page: Page, platform: Platform, session: StudioC
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("保存提交记录");
   assert.equal(posts, 0);
   console.log("PASS 161 video nodes and 483 runnable items reach ticket validation; an unclaimed old 422 returns to an explicit quote");
+
+  // The first native video is already paid when the administrator publishes the next catalog revision.
+  const shot = replacementQuote.items.find((item: { node_id: string; stage: string }) => item.node_id === "shot-0" && item.stage === "video");
+  const job = await session.write(path + "/nodes/shot-0/runs", {
+    uid: canvasBatchItemUid(claimed.uid, project.id, "shot-0", "video"), expected_revision: claimed.expected_revision,
+    price_revision: claimed.price_revision, route_revision: shot.route_revision, price_revision_id: shot.price_revision_id, max_charge: shot.exact_credits,
+  });
+  const { pricing } = await session.read("/api/state");
+  const publication = await session.write("/api/settings/prices", {
+    expected_revision: pricing.revision,
+    values: Object.fromEntries(pricing.items.map((p: { key: string; amount: number | null }) => [p.key, p.amount])),
+  }, "PUT");
+  assert.equal(publication.revision, claimed.price_revision + 1);
+  await page.goto("/studio");
+  await page.evaluate(({ key, claimed }) => localStorage.setItem(key, JSON.stringify(claimed)), { key, claimed });
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByRole("link", { name: "打开画布 " + project.title, exact: true }).click();
+  await page.getByRole("button", { name: "局部重跑", exact: true }).click();
+  const prechecks: string[] = [];
+  page.on("request", r => { if (r.url().endsWith(path + "/batch-precheck")) prechecks.push(r.postDataJSON().retry_of); });
+  const [partial] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith(path + "/batch-runs") && !r.request().postDataJSON().executable_keys), retry.click(),
+  ]);
+  assert.equal(partial.status(), 409);
+  const failure = await partial.json();
+  assert.equal(failure.code, "batch_receipt_incomplete");
+  assert.equal(failure.detail, "积分价格已更新，请确认新价格后重新提交");
+  const hint = `fm-batch-receipt:${userId}:fm-batch-uid:${project.workspace}:${project.id}:${group.id}:${[...old.stages].sort().join(",")}`;
+  await expect.poll(() => page.evaluate(({ key, hint }) => [localStorage.getItem(key) === null, localStorage.getItem(hint)], { key, hint }))
+    .toEqual([true, claimed.uid]);
+  await expect(page.getByRole("button", { name: /确认冻结.*482 项/ })).toBeEnabled();
+  assert.equal(prechecks.at(-1), claimed.uid);
+  const holds = await platform.db.query(`SELECT j.public_id FROM canvas_job_links link JOIN documents d ON d.id=link.project_id
+    JOIN jobs j ON j.id=link.job_id JOIN ledger l ON l.job_id=j.id AND l.action='hold' WHERE d.public_id=$1`, [project.id]);
+  assert.deepEqual(holds.rows.map(r => Number(r.public_id)), [job.id]);
+  console.log("PASS /studio migrates an oversized partial receipt and explicitly quotes the 482 outstanding targets with one existing hold");
 }
 
 async function verifySharedLegacy(page: Page, platform: Platform, owner: StudioClient, origin: string, model: string) {
