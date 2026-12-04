@@ -491,7 +491,10 @@
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    border-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
 }
 .fm-ui-chip:not(:disabled):hover {
   background: var(--cv-selected);
@@ -502,7 +505,7 @@
 }
 .fm-ui-chevron {
   color: var(--cv-muted);
-  transition: transform 0.15s;
+  transition: transform var(--motion-feedback) var(--motion-ease);
   flex: none;
 }
 button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
@@ -539,7 +542,10 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   font-size: 12px;
   font-weight: 500;
   color: var(--cv-muted);
-  transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease),
+    box-shadow var(--motion-feedback) var(--motion-ease);
 }
 .fm-grid-seg button:not(:disabled):hover {
   color: var(--cv-text);
@@ -711,7 +717,9 @@ button.fm-cine-replay:hover {
   justify-content: space-between;
   gap: 6px;
   font-size: 12px;
-  transition: border-color 0.12s, background 0.12s;
+  transition:
+    border-color var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease);
 }
 .fm-cine-trigger:not(:disabled):hover,
 .fm-cine-trigger.open {

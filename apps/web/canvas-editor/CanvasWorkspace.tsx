@@ -157,7 +157,13 @@ import { chatRequest } from "./chat/api";
 import {ChatWorkspace} from "./chat/ChatWorkspace";
 import { chatSettingsPath } from "./chat/guidance";
 import { VideoVersions } from "./VideoVersions";
-import { cameraMotion } from "../app/motion";
+import {
+  cameraMotion,
+  noticeDuration,
+  settleIn,
+  useDialogExit,
+  usePresence,
+} from "../app/motion";
 import { AiStoryboard } from "./AiStoryboard";
 import type { Pack } from "../studio/state";
 import { CinematographyPanel } from "./CinematographyPanel";
@@ -169,6 +175,7 @@ import {
   resolveEffectiveGenerationMode,
 } from "./composer-options";
 import { GridCropModal } from "./GridCropModal";
+import { DismissModal } from "./dismiss-modal";
 import { PrecheckCostModal } from "./PrecheckCostModal";
 import { ReferencePromptInput } from "./ReferencePromptInput";
 import { FloatingCanvasAgent } from "./FloatingCanvasAgent";
@@ -225,11 +232,12 @@ function assetNodeTitle(name: string) {
 
 function useMediaEditSession<T>() {
   const [value, setValue] = useState<T | null>(null);
-  const current = useRef<{ value: T; controller: AbortController } | null>(null);
+  const sequence = useRef(0);
+  const current = useRef<{ value: T; controller: AbortController; id: number } | null>(null);
   useEffect(() => () => current.current?.controller.abort(), []);
   function show(next: T | null) {
     current.current?.controller.abort();
-    current.current = next === null ? null : { value: next, controller: new AbortController() };
+    current.current = next === null ? null : { value: next, controller: new AbortController(), id: ++sequence.current };
     setValue(next);
   }
   return [value, show, current] as const;
@@ -422,34 +430,56 @@ function RailButton({ caption, label, ...props }: Parameters<typeof IconButton>[
     <span className="wb-rail-label" aria-hidden="true">{caption ?? label}</span>
   </IconButton>;
 }
+/** How long after a node appears its element may still settle in on mount. */
+const NODE_ENTER_MS = 400;
+function DismissButton({
+  onClick,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  const dismiss = useContext(DismissModal);
+  return (
+    <button
+      type="button"
+      {...props}
+      onClick={(event) => (dismiss ? dismiss() : onClick?.(event))}
+    />
+  );
+}
 function Modal({
   title,
   children,
   onClose,
+  onDismiss,
   wide = false,
   onCanvas = false,
   suspended = false,
+  locked = false,
 }: {
   title: string;
   children: React.ReactNode;
   onClose: () => void;
+  onDismiss?: () => void;
   wide?: boolean;
   onCanvas?: boolean;
   suspended?: boolean;
+  /** Work in flight: X, Escape and the backdrop leave it open. */
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { dismiss, kept } = useDialogExit(ref, onClose, locked, onDismiss);
   useEffect(() => {
     if (suspended) ref.current?.close();
     else if (!ref.current?.open) ref.current?.showModal();
-  }, [suspended]);
+  }, [suspended, kept]);
   return (
     <dialog
       ref={ref}
+      data-motion-exit=""
       className={"cv-dialog " + (wide ? "wide " : "") + (onCanvas ? "wb-oncanvas" : "")}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       onClick={(e) => {
         if (e.target === ref.current) {
@@ -460,16 +490,16 @@ function Modal({
             e.clientY < r.top ||
             e.clientY > r.bottom
           )
-            onClose();
+            dismiss();
         }
       }}
       aria-label={title}
     >
       <div className="dialog-head">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} />
+        <IconButton icon={X} label="关闭" disabled={locked} onClick={dismiss} />
       </div>
-      {children}
+      <DismissModal.Provider value={dismiss}>{children}</DismissModal.Provider>
     </dialog>
   );
 }
@@ -673,6 +703,8 @@ type ContextValue = {
   setEditing: (id: string | null) => void;
   rerunGroup: (groupId: string) => void;
   ungroup: (groupId: string) => void;
+  /** True once, on a node's first mount, if it should settle in. */
+  takeEntrance: (id: string) => boolean;
 };
 const NodeContext = createContext<ContextValue>(null!);
 type NodeData = {
@@ -697,7 +729,11 @@ const ContentNode = memo(function ContentNode({
     Icon = n.workbench ? toolIcons[n.workbench.kind] : icons[n.type],
     isText = n.type === "text" || n.type === "sticky",
     isGroup = n.type === "group";
-  if (isGroup && n.stack_collapsed) return <div className="content-node wb-stack" onDoubleClick={() => ctx.openStack(n.id)}>
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ctx.takeEntrance(n.id)) settleIn(root.current);
+  }, []);
+  if (isGroup && n.stack_collapsed) return <div ref={root} className="content-node wb-stack" onDoubleClick={() => ctx.openStack(n.id)}>
     <div className="node-title"><Images size={14}/>{n.title}</div>
     <div className="wb-stack-cover">{data.cover ? <img src={mediaURL(data.cover)} alt="堆叠封面" draggable={false}/> : <Images size={36}/>}</div>
     <button className="nodrag wb-stack-open" aria-label="打开堆叠图库" onClick={() => ctx.openStack(n.id)}><Images size={15}/>堆叠 · {childCount ?? 0} 节点</button>
@@ -707,6 +743,7 @@ const ContentNode = memo(function ContentNode({
   if (isGroup) {
     return (
       <div
+        ref={root}
         className={
           "content-node kind-group fm-group-node" +
           (selected ? " selected" : "") +
@@ -765,6 +802,7 @@ const ContentNode = memo(function ContentNode({
   }
   return (
     <div
+      ref={root}
       className={
         "content-node kind-" +
         n.type +
@@ -949,6 +987,7 @@ export function CanvasWorkspace({
     [minimap, setMinimap] = useState(false),
     [showEdges, setShowEdges] = useState(true),
     [toast, setToast] = useState("");
+  const toastPresence = usePresence(toast);
   const [searchKind,setSearchKind]=useState("all"),[historyKind,setHistoryKind]=useState("all");
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
   const [expandedComposer,setExpandedComposer]=useState(false);
@@ -1049,15 +1088,23 @@ export function CanvasWorkspace({
     title?: string;
     stages?: PrecheckStage[];
   } | null>(null);
-  const [gridCropTarget, setGridCropTarget] = useState<{
+  const [gridCropTarget, setGridCropTarget, activeGridCrop] = useMediaEditSession<{
     nodeId: string;
     mediaId: string;
     layout: "2x2" | "3x3";
-  } | null>(null);
+  }>();
   const splittingGrid = useRef(false);
   const [cinePanelNodeId, setCinePanelNodeId] = useState<string | null>(null);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
   const [surface, setSurface] = useState<"canvas" | "document">("canvas");
+  // Coming back from the document fades the canvas in (motion.css); the first
+  // visit just shows it.
+  const [surfaceShown, setSurfaceShown] = useState({
+    surface,
+    returned: false,
+  });
+  if (surfaceShown.surface !== surface)
+    setSurfaceShown({ surface, returned: surface === "canvas" });
   const [scriptWorkspaceMounted, setScriptWorkspaceMounted] = useState(false);
   const [activeScript, setActiveScript] = useState<{
     id: string;
@@ -1444,7 +1491,7 @@ export function CanvasWorkspace({
   };
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 4500);
+    const timer = setTimeout(() => setToast(""), noticeDuration);
     return () => clearTimeout(timer);
   }, [toast]);
   const loadRuns = useCallback(
@@ -1457,6 +1504,7 @@ export function CanvasWorkspace({
       silent?: boolean;
       refreshStudio?: boolean;
     } = {}) => {
+      const assetsAtStart = studioRef.current.assets;
       return runsTrackerRef.current.runFetch(
         async () => {
           const [data, state] = await Promise.all([
@@ -1483,7 +1531,17 @@ export function CanvasWorkspace({
                 studioRef.current !== lastPolledStudioRef.current.value
               ) {
                 lastPolledStudioRef.current = { fp: nextFp, value: state };
-                setStudio(state);
+                setStudio(current => {
+                  if (
+                    current.assets === assetsAtStart ||
+                    current.workspace_id !== state.workspace_id ||
+                    current.me.id !== state.me.id
+                  ) return state;
+                  // A poll can finish after an upload receipt from the same workspace.
+                  const knownIds = new Set([...assetsAtStart, ...state.assets].map(asset => asset.id));
+                  const added = current.assets.filter(asset => !knownIds.has(asset.id));
+                  return added.length ? { ...state, assets: [...added, ...state.assets] } : state;
+                });
               }
             }
             setRunsLoaded(true);
@@ -1648,6 +1706,10 @@ export function CanvasWorkspace({
     },
     [doc.begin],
   );
+  // Nodes that appeared after the canvas loaded, until when their entrance may
+  // still start. A node takes its entrance on first mount, so one the
+  // virtualised canvas remounts while panning has already arrived.
+  const nodesEnteringRef = useRef(new Map<string, number>());
   const contextValue = useMemo(
     () => ({
       edit,
@@ -1699,6 +1761,11 @@ export function CanvasWorkspace({
         setSelected((cur) => cur.filter((id) => id !== groupId));
         notify("已解散工作流组");
       },
+      takeEntrance: (id: string) => {
+        const until = nodesEnteringRef.current.get(id);
+        nodesEnteringRef.current.delete(id);
+        return until !== undefined && performance.now() < until;
+      },
     }),
     [edit, doc.begin, doc.end, beginEditing, doc.ref, doc.flush, doc.change],
   );
@@ -1742,9 +1809,22 @@ export function CanvasWorkspace({
   }, [doc, selected]);
   const videoPort = true; // Timelines always accept video inputs.
   const stackOwners = useMemo(() => collapsedStackOwners(doc.value.document.nodes), [doc.value.document.nodes]);
+  const nodesSeededRef = useRef(false);
   const { nodes, hasLoadedImage } = useMemo(() => {
     const prevCache = rfNodeCacheRef.current;
     const nextCache = new Map<string, RFNode>();
+    // A node that appears after the canvas loaded (created, pasted, restored,
+    // or added by a teammate) settles in when its element first mounts
+    // (ContentNode). Bulk arrivals just appear.
+    const now = performance.now();
+    const entering = nodesEnteringRef.current;
+    for (const [id, until] of entering) if (until <= now) entering.delete(id);
+    if (nodesSeededRef.current) {
+      const fresh = doc.value.document.nodes.filter((n) => !prevCache.has(n.id));
+      if (fresh.length <= 24)
+        for (const n of fresh) entering.set(n.id, now + NODE_ENTER_MS);
+    }
+    nodesSeededRef.current = true;
     let loadedImage = false;
     const childCounts = new Map<string, number>();
     const covers = new Map<string,string>();
@@ -2380,12 +2460,13 @@ export function CanvasWorkspace({
     void flow.setViewport(gradePicker.viewport,cameraMotion());
     setGradePicker(null);
   }
-  const activeGuide=useRef(guided);
-  activeGuide.current=guided;
+  function guideIsOpen() {
+    const session = guidedSession.current;
+    return !!session && session.value === guided && !session.controller.signal.aborted;
+  }
   function dismissGuided() {
     if (guided && guided.tool !== "多角度" && guided.tool !== "全景")
       void flow.setViewport(guided.viewport, cameraMotion());
-    activeGuide.current = null;
     setGuided(null);
   }
   const editorAnchor = guided?.source ?? fusionNode;
@@ -2533,7 +2614,7 @@ export function CanvasWorkspace({
     placeDerived(source, asset, size, truncateCanvasLabel(source.title, 73) + " · " + label);
   }
   async function publishMediaEdit(file: File, size: { width: number; height: number }) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const signal = guidedSession.current?.controller.signal;
     const { source, media, tool } = guided;
     function checkSource() {
@@ -2545,18 +2626,17 @@ export function CanvasWorkspace({
     }
     checkSource();
     const asset = await importWorkbenchFile(file, file.type === "image/png" ? "canvas-png" : file.type === "video/mp4" ? "edited-video" : undefined, signal);
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     placeDerived(checkSource(), asset, size, truncateCanvasLabel(source.title, 68) + " · " + (tool === "视频修剪" ? "修剪" : tool));
-    activeGuide.current = null;
     setGuided(null);
     await doc.flush().catch((error: Error) => notify("编辑结果已保留在画布草稿中。" + error.message));
   }
   const frameUploads = useRef(new WeakMap<File, WorkAsset>());
   async function publishCapturedFrames(frames: ReadonlyArray<{ file: File; time: number }>, size: { width: number; height: number }) {
-    if (guided?.tool !== "截取帧" || activeGuide.current !== guided || !frames.length) return;
+    if (guided?.tool !== "截取帧" || !guideIsOpen() || !frames.length) return;
     const signal = guidedSession.current?.controller.signal;
     const { source, media } = guided;
-    const isOpen = () => aliveRef.current && activeGuide.current === guided;
+    const isOpen = () => aliveRef.current && guideIsOpen();
     const checkedSource = () => {
       const graph = ensureDerivedRoom(source.id, frames.length, frames.length);
       const latest = graph.nodes.find(node => node.id === source.id)!;
@@ -2633,7 +2713,10 @@ export function CanvasWorkspace({
     setCutout(null);
   }
   async function createReshoot(edit: ClipEdit, file: File, request: { prompt: string; start: number; end: number; signal: AbortSignal }) {
-    if (activeClipEdit.current?.value !== edit) return;
+    const session = activeClipEdit.current;
+    if (session?.value !== edit) return;
+    const signal = AbortSignal.any([request.signal, session.controller.signal]);
+    signal.throwIfAborted();
     if (!videoReferenceModel) throw new Error("当前工作区没有支持视频参考的模型");
     function checkSource(sourceRuns = runsRef.current) {
       const graph = ensureDerivedRoom(edit.nodeId, 2, 2);
@@ -2643,10 +2726,11 @@ export function CanvasWorkspace({
       return { graph, source };
     }
     const initial = checkSource();
-    const asset = await importWorkbenchFile(file, "edited-video", request.signal);
+    const asset = await importWorkbenchFile(file, "edited-video", signal);
     if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
     // Generated nodes may follow a newer job without changing the canvas revision.
     const sourceRuns = initial.source.use_media ? undefined : (await api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`)).runs;
+    signal.throwIfAborted();
     if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
     const { graph, source } = checkSource(sourceRuns);
     const reference = newNode("video", 0, 0, 1);
@@ -2934,7 +3018,7 @@ export function CanvasWorkspace({
     }
   }
   async function saveSizeBatch(batch: SizeBatch) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const { source, media } = guided;
     const validate = () => {
       const graph = ensureDerivedRoom(
@@ -2955,12 +3039,12 @@ export function CanvasWorkspace({
       const signal = guidedSession.current?.controller.signal;
       const attention = cropAttention(batch.image);
       for (const { preset } of batch.outputs) {
-        if (!aliveRef.current || activeGuide.current !== guided) return;
+        if (!aliveRef.current || !guideIsOpen()) return;
         const file = await renderSizedImage(batch.image, preset, attention);
         assets.set(preset.id, await importWorkbenchFile(file, largeCanvasPng(file), signal));
       }
     }
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     const graph = validate();
     const created: CanvasNode[] = [];
     for (const { preset, params } of batch.outputs) {
@@ -3124,7 +3208,7 @@ export function CanvasWorkspace({
   async function saveCommerce(order: CommerceRequest) {
     if (
       !guided ||
-      activeGuide.current !== guided ||
+      !guideIsOpen() ||
       !order.outputs.length ||
       !order.refs.length
     )
@@ -3164,7 +3248,6 @@ export function CanvasWorkspace({
       edges: [...d.edges, ...edges],
     }));
     const version = doc.editVersion.current;
-    activeGuide.current = null;
     setGuided(null);
     const ids = targets.map((n) => n.id);
     setSelected(ids);
@@ -3207,7 +3290,7 @@ export function CanvasWorkspace({
     }
   }
   async function savePoster(order: PosterRequest) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const { source, media } = guided;
     const {
       refs: [reference],
@@ -3237,7 +3320,6 @@ export function CanvasWorkspace({
       nodes: [...d.nodes, ...added],
       edges: [...d.edges, ...edges],
     }));
-    activeGuide.current = null;
     setGuided(null);
     selectOne(node.id);
     requestAnimationFrame(() => reveal(node));
@@ -3259,7 +3341,7 @@ export function CanvasWorkspace({
     }
   }
   async function saveGuided(prepared: PreparedImage) {
-    if (!guided || activeGuide.current !== guided) return;
+    if (!guided || !guideIsOpen()) return;
     const { source, tool } = guided;
     const count = prepared.prompt && prepared.file ? 2 : 1;
     const validateSource = () => {
@@ -3272,9 +3354,9 @@ export function CanvasWorkspace({
     const signal = guidedSession.current?.controller.signal;
     const { file, fullSizeTemplate } = prepared;
     const asset = file ? await importWorkbenchFile(file, largeCanvasPng(file), signal) : undefined;
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     const fullSizeAsset = fullSizeTemplate ? await importWorkbenchFile(fullSizeTemplate, "canvas-png", signal) : undefined;
-    if (!aliveRef.current || activeGuide.current !== guided) return;
+    if (!aliveRef.current || !guideIsOpen()) return;
     const g = validateSource();
     if (!prepared.prompt) {
       if (asset)
@@ -3769,9 +3851,71 @@ export function CanvasWorkspace({
       notify((e as Error).message);
     }
   };
+  // Escape closes one thing per press, newest first: a popover (the context
+  // menu, the connection menu, any open menu) wherever focus is; then, unless
+  // focus is in a field or the asset manager, which handle Escape themselves,
+  // the expanded composer folds and then a panel closes. True when it closed
+  // something; a press that finds nothing open clears the selection instead.
+  const closeLayer = (e: KeyboardEvent) => {
+    const targetEl = e.target as HTMLElement | null;
+    const focused = document.activeElement as HTMLElement | null;
+    // Focus inside a closing menu goes back to the node it was opened on.
+    const focusNode = (id: string, layer: string) => {
+      if (!focused?.closest?.(layer)) return;
+      workspaceRef.current
+        ?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
+        ?.focus({ preventScroll: true });
+    };
+    if (gradePicker) endGradePick();
+    else if (context) {
+      if (context.node) focusNode(context.node, ".context-menu");
+      setContext(null);
+    } else if (downstream) {
+      focusNode(downstream, ".downstream-menu");
+      setDownstream(null);
+    } else if (menu === "project") closeProjectMenu();
+    else if (menu === "model") closeModelMenu();
+    else if (menu) {
+      const pop = focused?.closest?.(".cv-menu");
+      if (pop) restoreChoiceMenuTriggerFocus(pop);
+      setMenu(null);
+    } else if (activeAudioEdit.current) closeAudioEdit();
+    else if (
+      targetEl?.closest?.(
+        'input,textarea,select,[contenteditable="true"],.wb-manager,.fm-floating-agent',
+      ) ||
+      !graphVisible ||
+      workbenchId
+    )
+      return false;
+    else if (expandedComposer) setExpandedComposer(false);
+    else if (panel) setPanel(null);
+    else return false;
+    return true;
+  };
   useEffect(() => {
+    const root = workspaceRef.current;
+    // Document capture gives nested menus first refusal. A native listener on
+    // the workspace runs afterward and before React Flow's node key handler.
+    const escapeOnNode = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented ||
+          !(e.target as HTMLElement)?.closest?.(".react-flow__node") ||
+          document.querySelector("dialog.fm-cine-panel[open]") || !closeLayer(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
     const keydown = (e: KeyboardEvent) => {
       if (document.querySelector("dialog.fm-cine-panel[open]")) return;
+      if (
+        e.key === "Escape" &&
+        !e.isComposing &&
+        !e.defaultPrevented &&
+        !(e.target as HTMLElement | null)?.closest?.("dialog") &&
+        closeLayer(e)
+      ) {
+        e.preventDefault();
+        return;
+      }
       if (activeAudioEdit.current && e.key === "Escape" && !menu) {
         e.preventDefault();
         closeAudioEdit();
@@ -3793,26 +3937,28 @@ export function CanvasWorkspace({
         targetEl?.closest?.(
           'input,textarea,select,[contenteditable="true"],dialog',
         )
-      )
-        return;
-      if (
-        !graphVisible || workbenchId ||
-        targetEl?.closest?.(".fm-floating-agent")
       ) {
-        if (e.key === "Escape") {
-          setMenu(null);
-          setContext(null);
-          setDownstream(null);
+        // Escape in the expanded composer's own fields folds it, once the
+        // field has had its turn (an open @ list closes first).
+        if (
+          e.key === "Escape" &&
+          !e.defaultPrevented &&
+          targetEl.closest(".wb-expanded-composer")
+        ) {
+          e.preventDefault();
+          setExpandedComposer(false);
         }
         return;
       }
+      if (
+        !graphVisible || workbenchId ||
+        targetEl?.closest?.(".fm-floating-agent")
+      )
+        return;
       const mod = e.metaKey || e.ctrlKey;
       const viewportShortcut = matchViewportFocusShortcut(e);
       if (e.key === "Escape") {
-        setExpandedComposer(false);setMenu(null);
-        setContext(null);
-        setDownstream(null);
-        setPanel(null);
+        // closeLayer found nothing open: this press clears the selection.
         setSelected([]);
         return;
       }
@@ -3856,8 +4002,12 @@ export function CanvasWorkspace({
       } else if (e.key.toLowerCase() === "v") setHand(false);
       else if (e.key.toLowerCase() === "h") setHand(true);
     };
+    root?.addEventListener("keydown", escapeOnNode, true);
     window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
+    return () => {
+      root?.removeEventListener("keydown", escapeOnNode, true);
+      window.removeEventListener("keydown", keydown);
+    };
   }, [
     selected,
     selectedEdges,
@@ -3867,6 +4017,7 @@ export function CanvasWorkspace({
     menu,
     closeProjectMenu,
     graphVisible, workbenchId, gradePicker,
+    expandedComposer, context, downstream, panel,
   ]);
   useEffect(() => {
     const click = (e: PointerEvent) => {
@@ -4712,6 +4863,7 @@ export function CanvasWorkspace({
       ref={workspaceRef}
       className="canvas-workspace"
       data-surface={surface}
+      data-surface-returned={surfaceShown.returned || undefined}
       data-manager-open={managerInset > 0 || undefined}
       data-image-editing={fusionNode || (guided && !gradePicker && guided.tool!=="多角度" && guided.tool!=="全景") ? "" : undefined}
       data-grade-picking={gradePicker ? "" : undefined}
@@ -4765,16 +4917,9 @@ export function CanvasWorkspace({
           );
           if (next >= 0) buttons[next]?.focus();
         }
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && closeLayer(e.nativeEvent)) {
           e.preventDefault();
           e.stopPropagation();
-          if (menu === "project") closeProjectMenu();
-          else {
-            restoreChoiceMenuTriggerFocus(pop);
-            setMenu(null);
-          }
-          setContext(null);
-          setDownstream(null);
         }
       }}
     >
@@ -6191,7 +6336,7 @@ export function CanvasWorkspace({
         </Modal>;
       })()}
       {gradePicker && <div className="wb-grade-picking" role="status">选择画布上的参考图<button onClick={()=>endGradePick()}>取消</button></div>}
-      {guided && <Modal suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={dismissGuided}>
+      {guided && <Modal key={guidedSession.current?.id} onDismiss={() => guidedSession.current?.controller.abort()} suspended={!!gradePicker} title={guided.tool === "多角度" ? "多角度编辑" : guided.tool === "全景" ? "全景取景" : guided.tool} wide onCanvas={guided.tool !== "全景"} onClose={dismissGuided}>
         {guided.tool === "全景" ? <PanoramaEdit media={guided.media} title={guided.source.title} panoramic={!!guided.source.panoramic && !guided.source.use_media} studio={studio} models={imageReferenceChoices} save={saveGuided}/> :
           guided.tool === "电商主图" || guided.tool === "商品套图" || guided.tool === "商品替换" ? <CommerceEdit key={guided.tool + guided.media} tool={guided.tool} media={guided.media} studio={studio} assets={workAssets} upload={importWorkbenchFile} models={imageReferenceChoices} save={saveCommerce} close={dismissGuided}/> :
           guided.tool === "动态海报" ? <AnimatedPoster key={guided.media} media={guided.media} studio={studio} models={posterModels} save={savePoster}/> :
@@ -6209,11 +6354,11 @@ export function CanvasWorkspace({
           <GuidedImageEdit media={guided.media} title={guided.source.title} tool={guided.tool} preserveRepaintSize save={saveGuided} studio={studio} models={imageReferenceChoices}/>}
       </Modal>}
       {poseInput&&<Modal title="深度动作捕捉" wide onClose={()=>setPoseInput(null)}><PoseCapture media={poseInput.media} apply={savePose}/></Modal>}
-      {cutout && <Modal title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
+      {cutout && <Modal key={activeCutout.current?.id} onDismiss={() => activeCutout.current?.controller.abort()} title={cutout.layers?"图层分离":"抠图"} wide onClose={()=>setCutout(null)}>
         <CutoutEditor matte={cutout.matte} media={cutout.media} title={cutout.source.title} layers={cutout.layers} save={publishCutout}/>
       </Modal>}
       {frameStudy && (() => {
-        return <Modal title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
+        return <Modal key={activeFrameStudy.current?.id} onDismiss={() => activeFrameStudy.current?.controller.abort()} title="视频拉片" wide onClose={()=>setFrameStudy(null)}>
           <Filmstrip media={frameStudy.media} save={async(frame,label)=>{
             const session = activeFrameStudy.current;
             if (session?.value !== frameStudy) return;
@@ -6224,7 +6369,7 @@ export function CanvasWorkspace({
           }}/>
         </Modal>;
       })()}
-      {clipEdit && <Modal title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
+      {clipEdit && <Modal key={activeClipEdit.current?.id} onDismiss={() => activeClipEdit.current?.controller.abort()} title={["片段重拍","视频编辑","字幕擦除","视频抠像"].includes(clipEdit.tool)?clipEdit.tool:clipEdit.kind==="video"?"编辑视频":"编辑音频"} wide onClose={()=>showClipEdit(null)}>
         <ClipEditor clip={clipEdit} referenceForm={videoReferenceModel ? studio.model_forms[videoReferenceModel] : undefined} publish={async(file,size,reshoot)=>{
           if (reshoot) return createReshoot(clipEdit, file, reshoot);
           const session = activeClipEdit.current;
@@ -6233,7 +6378,7 @@ export function CanvasWorkspace({
           if (activeClipEdit.current === session) showClipEdit(null);
         }}/>
       </Modal>}
-      {imageEdit && <Modal title="编辑图片" wide onClose={() => setImageEdit(null)}>
+      {imageEdit && <Modal key={activeImageEdit.current?.id} onDismiss={() => activeImageEdit.current?.controller.abort()} title="编辑图片" wide onClose={() => setImageEdit(null)}>
         <ImageEditor media={imageEdit.media} title={imageEdit.node.title} initial={imageEdit.tool} publish={async(file,size)=>{
           const session = activeImageEdit.current;
           if (session?.value !== imageEdit) return;
@@ -6324,9 +6469,9 @@ export function CanvasWorkspace({
           正在上传 {progress}%
         </div>
       )}
-      {toast && (
-        <div className="canvas-toast" role="status">
-          {toast}
+      {toastPresence.shown && (
+        <div className="canvas-toast" role="status" data-leaving={toastPresence.leaving || undefined}>
+          {toastPresence.shown}
         </div>
       )}
       {[...new Set([...activeTextNodes,...(single?.type==='text'?[single.id]:[])])].map(id=>{
@@ -6696,7 +6841,7 @@ export function CanvasWorkspace({
       </Modal>}
       {confirmCandidates && single && <Modal title="生成两个候选" onClose={() => setConfirmCandidates(false)}>
         <p>为“{single.title}”生成 2 个候选，共 {candidateCost} 积分。各候选独立完成，失败或取消的候选会退回积分。</p>
-        <div className="dialog-actions"><button className="secondary" onClick={() => setConfirmCandidates(false)}>取消</button>
+        <div className="dialog-actions"><DismissButton className="secondary">取消</DismissButton>
           <button className="primary" disabled={!canGenerate} onClick={() => void submit()}>确认生成 · {candidateCost}</button></div>
       </Modal>}
       {showCrop && firstFrame && (
@@ -6750,7 +6895,7 @@ export function CanvasWorkspace({
             ? resolveNodeTailContinuation(preview.node, preview.run)
             : null;
         return (
-        <Modal title={preview.node.title} wide onClose={() => {
+        <Modal title={preview.node.title} wide locked={extracting} onClose={() => {
           if (!extracting) { setPreview(null); setFrameError(""); }
         }}>
           <div className="media-preview">
@@ -6814,9 +6959,7 @@ export function CanvasWorkspace({
         <Modal title="重新载入画布？" onClose={() => setConfirm(null)}>
           <p>将载入团队最新版本。请先下载需要保留的本地修改。</p>
           <div className="dialog-actions">
-            <button className="secondary" onClick={() => setConfirm(null)}>
-              取消
-            </button>
+            <DismissButton className="secondary">取消</DismissButton>
             <button className="primary" onClick={() => confirm()}>
               重新载入
             </button>
@@ -6896,15 +7039,21 @@ export function CanvasWorkspace({
       )}
       {gridCropTarget && (
         <Modal
+          key={activeGridCrop.current?.id}
           title="宫格构图单格裁切"
           wide
+          onDismiss={() => activeGridCrop.current?.controller.abort()}
           onClose={() => setGridCropTarget(null)}
         >
           <GridCropModal
             mediaId={gridCropTarget.mediaId}
             defaultLayout={gridCropTarget.layout}
             onCrop={async (opts) => {
+              const session = activeGridCrop.current;
+              if (session?.value !== gridCropTarget) return false;
+              const { signal } = session.controller;
               await doc.flush();
+              if (signal.aborted) return false;
               const res = await api<{
                 asset_id: string;
                 width: number;
@@ -6913,6 +7062,7 @@ export function CanvasWorkspace({
                 `/api/canvases/${project.id}/nodes/${gridCropTarget.nodeId}/grid-crop`,
                 opts,
               );
+              if (signal.aborted) return false;
               const src = doc.ref.current.document.nodes.find(
                 (n) => n.id === gridCropTarget.nodeId,
               );
@@ -6973,6 +7123,7 @@ export function CanvasWorkspace({
                   ? `已裁切单格并设为 ${downstreamVideos.length} 个下游视频分镜的首帧`
                   : "已裁切单格为独立参考图 / 首帧节点",
               );
+              return true;
             }}
             onClose={() => setGridCropTarget(null)}
           />
@@ -7140,6 +7291,7 @@ export function CanvasWorkspace({
       {leaveFailure && (
         <Modal
           title="保存失败，仍要离开？"
+          locked={retryingLeave}
           onClose={() => {
             if (!leaveInFlight.current) setLeaveFailure(null);
           }}
@@ -7149,9 +7301,9 @@ export function CanvasWorkspace({
             ? "本地草稿已保留。画布或剧本文档仍可访问时，重新打开即可继续编辑。"
             : "浏览器无法保留本地草稿，离开后未保存的修改将丢失。"}</p>
           <div className="dialog-actions" style={{ flexWrap: "wrap" }}>
-            <button className="secondary" disabled={retryingLeave} onClick={() => setLeaveFailure(null)}>
+            <DismissButton className="secondary" disabled={retryingLeave}>
               取消
-            </button>
+            </DismissButton>
             <button
               className="secondary"
               disabled={retryingLeave}

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, ShieldAlert } from "lucide-react";
 import type { PrecheckResponse, PrecheckStage } from "./types";
 import { canvasBatchKey, canvasBatchUid } from "./api";
+import { DismissModal } from "./dismiss-modal";
 
 const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
   { id: "image", label: "图片生成" },
@@ -40,6 +41,7 @@ export function PrecheckCostModal({
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const dismiss = useContext(DismissModal) ?? onClose;
   // F010 (#9): Persist deterministic batch UID across retries AND page reloads
   // keyed by (workspace, project, nodes, stages) so lost responses recover the same receipt.
   const batchStorageKey = canvasBatchKey(workspace,projectId,nodeIds,stages);
@@ -275,7 +277,7 @@ export function PrecheckCostModal({
       ) : null}
 
       <div className="dialog-actions">
-        <button type="button" className="secondary" onClick={onClose}>
+        <button type="button" className="secondary" onClick={dismiss}>
           取消
         </button>
         <button

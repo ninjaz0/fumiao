@@ -29,6 +29,7 @@ import { ToolCatalog } from "./ToolCatalog";
 import { Library, isOwner, useLibrary, type LibraryFilter } from "./Library";
 import { deleteAssetPrompt } from "./media-metadata";
 import type {
+  AdminConfirm,
   AdminOpen,
   AdminRequest,
   SettingsDialogPresentation,
@@ -96,7 +97,7 @@ import {
   readDraftBackup,
   writeDraft,
   writeDraftBackup,
-  type Asset,
+  type AssetUploadReceipt,
   type DraftSession,
   type FrameSlot,
   type Pack,
@@ -105,7 +106,7 @@ import {
   type Space,
   type StudioState,
 } from "./state";
-import { reducedMotion, scrollMotion } from "../app/motion";
+import { exitDuration, noticeDuration, scrollMotion } from "../app/motion";
 import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
@@ -190,15 +191,36 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const leaving = useRef(false);
   const assetScroll = useRef(0);
   const viewVersion = useRef(0);
+  // Counts every dialog change, so slow work can tell whether the dialog it
+  // started under is still the one on screen.
+  const dialogVersion = useRef(0);
   const onLibraryRead = useRef<((before: StudioState, after: StudioState) => void) | null>(null);
   const scrollAfterRender = useRef<(() => void) | null>(null);
+  const pendingAsk = useRef<{
+    content: DialogContent;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
     setToastVisible(true);
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastVisible(false), 4200);
+    toastTimer.current = window.setTimeout(
+      () => setToastVisible(false),
+      noticeDuration,
+    );
   }, []);
+
+  // A question closed by Escape, the backdrop, X, Cancel or another dialog
+  // was answered "no", so whatever awaited it moves on.
+  useEffect(() => {
+    ++dialogVersion.current;
+    const pending = pendingAsk.current;
+    if (pending && dialog?.content !== pending.content) {
+      pendingAsk.current = null;
+      pending.resolve(false);
+    }
+  }, [dialog]);
 
   const library = useLibrary(state, notify);
   const job =
@@ -209,6 +231,32 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     detail && "image" in detail
       ? state?.assets.find(({ id }) => id === detail.image)
       : undefined;
+  // How #view last changed, for motion.css. Derived from what is on screen so
+  // every route there (sidebar, back, locate, picking) tells the same story.
+  // Broadest first: the first part that differs names the change.
+  const viewParts = [
+    page,
+    !!(job || image),
+    `${library.filter.tab}/${library.filter.scope}/${settingsTab}`,
+    `${library.selecting}/${!!referencePicking}`,
+  ] as const;
+  const [viewMotion, setViewMotion] = useState({
+    parts: viewParts,
+    motion: "page",
+  });
+  const viewChange = viewParts.findIndex(
+    (part, index) => part !== viewMotion.parts[index],
+  );
+  if (viewChange !== -1)
+    setViewMotion({
+      parts: viewParts,
+      motion: [
+        "page",
+        viewParts[1] ? "forward" : "back",
+        "swap",
+        "select",
+      ][viewChange],
+    });
 
   const studioPage = state?.studio_pages?.find((entry) => entry.key === page);
   const plugin = studioPage?.plugin;
@@ -330,8 +378,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     menuFocusTarget.current = null;
     setMenuShown(false);
     clearTimeout(menuTimer.current);
-    if (reducedMotion()) setMenuHidden(true);
-    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), 150);
+    // Unmount once the popover's exit transition has played.
+    const exit = exitDuration();
+    if (!exit) setMenuHidden(true);
+    else menuTimer.current = window.setTimeout(() => setMenuHidden(true), exit);
   }, []);
 
   const refresh = useCallback(
@@ -740,7 +790,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
     if (page === "library") assetScroll.current = scrollY;
     library.reset();
-    if (destination === "library") library.redrawLibrary();
+    if (destination === "library") library.arrive();
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
     const hasPageParam = (value: Page) =>
@@ -832,6 +882,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     summary: string,
     run: () => Promise<void>,
     opener: HTMLElement,
+    action?: Parameters<AdminConfirm>[4],
   ) {
     if (active.current?.me.role !== "admin") return;
     showDialog(
@@ -839,6 +890,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
+        action: action?.label,
+        danger: action?.tone === "danger",
         run: async () => {
           await run();
           void refresh();
@@ -930,16 +983,16 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     scrollAfterRender.current = () => scrollTo(0, assetScroll.current);
   }
 
-  function setFilter(filter: LibraryFilter) {
+  function setFilter(filter: LibraryFilter, remember?: keyof LibraryFilter) {
     showDetail(null);
-    library.choose(filter);
+    library.choose(filter, { remember });
   }
 
   function showResult(id: number, tab: LibraryFilter["tab"], locate = false) {
     showDetail(null);
     setPage("library");
     setReferencePicking(null);
-    library.choose({ tab, scope: "history" }, id);
+    library.choose({ tab, scope: "history" }, { highlight: id });
     scrollAfterRender.current = () => {
       if (locate)
         document
@@ -1054,6 +1107,30 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     closeMenu();
     setMenuHidden(true);
     setDialog({ content, opener, adminOnly });
+  }
+
+  /** Asks in the app's own dialog; any way out other than the action is a no. */
+  function ask(
+    title: string,
+    summary: string,
+    action: string,
+    opener = document.activeElement as HTMLElement | null,
+  ) {
+    pendingAsk.current?.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const content: DialogContent = {
+        kind: "confirm",
+        title,
+        summary,
+        action,
+        run: async () => {
+          pendingAsk.current = null;
+          resolve(true);
+        },
+      };
+      pendingAsk.current = { content, resolve };
+      showDialog(content, opener);
+    });
   }
 
   function actionButtons(jobId?: number, assetId?: string) {
@@ -1287,6 +1364,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         kind: "confirm",
         title,
         summary,
+        action: "删除",
+        danger: true,
         onCancel,
         run: async () => {
           try {
@@ -1437,6 +1516,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function submit(jobId?: number) {
     const space = active.current;
     const session = currentDraft.current;
+    const opener = document.activeElement as HTMLElement | null;
     if (
       !space ||
       !session ||
@@ -1472,6 +1552,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
     void mutate("submit", async () => {
       const originalView = viewVersion.current;
+      const originalDialog = dialogVersion.current;
       const keepCreating = page === "home" && !detail && !job;
       setSubmitting(true);
       try {
@@ -1485,8 +1566,27 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           offered = undefined;
           if (space.pricing.published?.some(p => p.model === job.model)) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
+            // Someone who paged on or opened another dialog while the quote
+            // was on its way has moved on: asking now would replace what
+            // they are looking at with a question about another job.
+            if (
+              originalView !== viewVersion.current ||
+              originalDialog !== dialogVersion.current ||
+              !sameSpace(space, active.current) ||
+              leaving.current
+            )
+              return;
             if (!offered) throw new Error("未取得当前报价，请重试");
-            if (!window.confirm(`重新生成最高使用 ${offered.max_charge} 积分？`)) return;
+            setSubmitting(false);
+            const confirmed = await ask(
+              `重新生成${kindLabel(job)} #${job.id}？`,
+              `最高使用 ${offered.max_charge} 积分。`,
+              "重新生成",
+              opener,
+            );
+            if (!confirmed || !sameSpace(space, active.current) || leaving.current)
+              return;
+            setSubmitting(true);
           }
         }
         const request = generationRequest(space, session, job, retryId, offered);
@@ -1528,6 +1628,22 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         setSubmitting(false);
       }
     });
+  }
+
+  function acceptUploadedAsset(space: StudioState, receipt: AssetUploadReceipt) {
+    const current = active.current;
+    if (!current || leaving.current || !sameSpace(space, current)) return null;
+    ++stateRead.current;
+    const next = {
+      ...current,
+      assets: [
+        { ...receipt, owner: space.me.id },
+        ...current.assets.filter(asset => asset.id !== receipt.id),
+      ],
+    };
+    active.current = next;
+    setState(next);
+    return next;
   }
 
   function upload(files: FileList, frame?: FrameSlot) {
@@ -1593,9 +1709,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           }
           if (kind !== "image" && (!h3 || frameMode))
             throw new Error("这个模式只接收图片");
-          const result = await api<
-            Asset & { first_frame?: boolean; resized?: boolean }
-          >(
+          const result = await api<AssetUploadReceipt>(
             String(space.workspace_id),
             kind === "image"
               ? "/api/assets"
@@ -1603,24 +1717,9 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             file,
           );
           const latest = currentDraft.current;
-          const refreshed = active.current;
-          if (
-            !latest ||
-            !refreshed ||
-            leaving.current ||
-            !sameSpace(space, refreshed)
-          )
-            return;
-          ++stateRead.current;
-          const withAsset = {
-            ...refreshed,
-            assets: [
-              { ...result, owner: space.me.id },
-              ...refreshed.assets.filter((asset) => asset.id !== result.id),
-            ],
-          };
-          active.current = withAsset;
-          setState(withAsset);
+          if (!latest) return;
+          const withAsset = acceptUploadedAsset(space, result);
+          if (!withAsset) return;
           if (result.first_frame) notify("动态图或多页图片已按首帧导入");
           else if (result.resized)
             notify(`图片已适配为 ${result.w} × ${result.h}`);
@@ -1771,7 +1870,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                   open={openMenu}
                 />
               )}
-              <main id="view" ref={view}>
+              <main id="view" ref={view} data-motion={viewMotion.motion}>
                 {job ? (
                   <JobDetail
                     state={state}
@@ -1813,7 +1912,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     remove={deleteAsset}
                   />
                 ) : page === "home" && !detail ? (
-                  <div className="home-view">
+                  // Keyed: pages that share a tag must still mount fresh to fade in.
+                  <div key="home" className="home-view">
                     <h1>
                       你好，今天想要<span>创作</span>什么？
                     </h1>
@@ -1821,10 +1921,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       {dockedComposer}
                     </div>
                     <section className="recent-section">
-                      <HistoryHeading open={state.jobs.length ? () => {
-                        navigate("library");
-                        library.choose({ tab: resultTab(state.jobs[0].kind), scope: "history" });
-                      } : undefined} />
+                      <HistoryHeading open={state.jobs.length || state.assets.length ? () => navigate("library") : undefined} />
                       <div id="recent-grid">
                         <History
                           state={state}
@@ -1837,9 +1934,14 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     </section>
                   </div>
                 ) : page === "tools" ? (
-                  <ToolCatalog state={state} openCanvas={openCanvas} openChat={() => navigate("chat")} />
+                  <ToolCatalog
+                    state={state}
+                    onUploaded={asset => acceptUploadedAsset(state, asset)}
+                    openCanvas={openCanvas}
+                    openChat={() => navigate("chat")}
+                  />
                 ) : page === "chat" ? (
-                  <div id="chat-root">
+                  <div key="chat" id="chat-root">
                     <ChatWorkspace
                       key={`${state.me.id}:${state.workspace_id}`}
                       userId={state.me.id}

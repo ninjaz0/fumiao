@@ -24,4 +24,6 @@ export type AdminConfirm = (
   summary: string,
   run: () => Promise<void>,
   opener: HTMLElement,
+  /** The button names the action; "danger" also focuses Cancel first. */
+  action?: { label: string; tone?: "danger" },
 ) => void;

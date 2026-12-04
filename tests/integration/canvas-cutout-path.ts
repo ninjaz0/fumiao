@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { verifyBasicUpscalePixelLimit, verifyGuidedImage } from "./canvas-finished-image-path.js";
+import { dismissDuringUpload } from "./canvas-dismiss-upload.js";
 import { verifyLargeImageEdits } from "./canvas-color-grade-path.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
@@ -90,6 +91,14 @@ export async function verifyCanvasCutout(
     .click({ position: { x: 25, y: 25 } });
   const read = async (): Promise<Project> =>
     (await request.get("/api/canvases/" + p.id, { headers })).json();
+  await page.getByRole("button", { name: "抠图", exact: true }).click();
+  const cutout = page.getByRole("dialog", { name: "抠图", exact: true });
+  await cutout.getByRole("button", { name: "补选", exact: true }).click();
+  await expect(cutout.getByLabel("主体选区")).toHaveJSProperty("width", 420);
+  await cutout.getByLabel("主体选区").click();
+  const before = await read();
+  await dismissDuringUpload(page, "抠图", "保存透明图片");
+  assert.equal((await read()).revision, before.revision);
   await closePendingCutout(page, read);
   const edit = page.getByRole("dialog", { name: "图层分离" }),
     mask = edit.getByLabel("主体选区"),

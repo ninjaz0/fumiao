@@ -77,6 +77,7 @@ import {
   storeScriptDraft,
   type ScriptDraftSession,
 } from "./script-drafts";
+import { scrollMotion } from "../app/motion";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
 import type { ScriptSyncSource } from "./useDocument";
@@ -2843,7 +2844,7 @@ function MarkdownScriptEditor({
       const domEl = container?.querySelector<HTMLElement>(
         `[data-block-id="${targetBlock.id}"]`,
       );
-      domEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      domEl?.scrollIntoView({ behavior: scrollMotion(), block: "center" });
     });
     const timer = setTimeout(() => {
       setHighlightedBlockId((cur) => (cur === targetBlock.id ? null : cur));

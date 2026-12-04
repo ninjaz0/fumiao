@@ -347,7 +347,7 @@ export function JobDetail({
                   ? "图片提示词"
                   : "视频提示词"}
           </div>
-          <p className="prompt-text fm-state-change" key={job.id}>
+          <p className="prompt-text fm-state-change" key={`prompt-${job.id}`}>
             {audio ? job.prompt : <Prompt state={state} job={job} />}
           </p>
           {audio ? (

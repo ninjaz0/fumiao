@@ -166,8 +166,8 @@
   background: var(--cv-text);
   opacity: 0.34;
   transition:
-    transform 0.13s ease,
-    opacity 0.13s ease;
+    transform var(--motion-feedback) var(--motion-ease),
+    opacity var(--motion-feedback) var(--motion-ease);
 }
 .wb-emotion-row[data-active] .wb-emotion-dot::before,
 .wb-emotion-dot:nth-child(2)::before {

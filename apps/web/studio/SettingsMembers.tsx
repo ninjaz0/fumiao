@@ -125,6 +125,7 @@ export function Members({
                           );
                         },
                         event.currentTarget,
+                        { label: "删除", tone: "danger" },
                       )
                     }
                   >

@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Clapperboard, RotateCcw, X } from "lucide-react";
+import { useDialogExit } from "../app/motion";
 import {
   CINEMATOGRAPHY_DIMENSIONS,
   buildCinematographyOptions,
@@ -36,6 +37,7 @@ export function CinematographyPanel({
   }
   const activeCount = countActiveCinematography(draft);
   const ref = useRef<HTMLDialogElement>(null);
+  const { dismiss, kept } = useDialogExit(ref, onClose);
   const applyButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
@@ -43,7 +45,7 @@ export function CinematographyPanel({
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();
-  }, []);
+  }, [kept]);
 
   function applyDraft() {
     const latestConflicts: CinematographySpec = {};
@@ -59,7 +61,7 @@ export function CinematographyPanel({
       return;
     }
     if (draft !== saved) onChange(draft);
-    onClose();
+    dismiss();
   }
 
   function editBaseline(key: CinematographyField, previous: FieldEdits): string {
@@ -92,11 +94,12 @@ export function CinematographyPanel({
   return (
     <dialog
       ref={ref}
+      data-motion-exit=""
       className="cv-dialog fm-cine-panel"
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        dismiss();
       }}
     >
       <div className="fm-cine-head">
@@ -109,7 +112,7 @@ export function CinematographyPanel({
           className="icon-button fm-cine-close"
           aria-label="关闭导演参数"
           title="关闭"
-          onClick={onClose}
+          onClick={dismiss}
         >
           <X size={18} />
         </button>
@@ -153,7 +156,7 @@ export function CinematographyPanel({
           重置
         </button>
         <div className="fm-cine-actions">
-          <button type="button" className="secondary" onClick={onClose}>
+          <button type="button" className="secondary" onClick={dismiss}>
             取消
           </button>
           <button

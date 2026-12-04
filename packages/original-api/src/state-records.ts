@@ -132,6 +132,9 @@ export class OriginalStateRecords {
       seconds: a.seconds,
       has_audio: Number(a.has_audio),
       name: a.name,
+      // When the file was added (an imported file keeps its original time),
+      // so the library can tell whether an upload or a job came last.
+      created: Math.floor(Number(a.object_modified)),
     }));
   }
   async archivedJobs(
