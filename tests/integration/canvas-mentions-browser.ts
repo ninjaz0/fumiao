@@ -98,9 +98,9 @@ async function composer(
   return { page, input, send, pick, switchTo, posted };
 }
 
-for (const keepTyping of [true, false]) {
-  test(`自动恢复历史对话时${keepTyping ? "延续消息输入焦点" : "保留用户移走的焦点"}`, async t => {
-    const { page, input } = await composer(t);
+for (const focused of ["输入框", "引用按钮", "外部控件"]) {
+  test(`自动恢复历史对话时保留${focused}的焦点`, async t => {
+    const { page, input, posted } = await composer(t);
     await page.evaluate(() => sessionStorage.clear());
     const historyURL = /\/api\/chats(?:\?|$)/;
     let release!: () => void;
@@ -112,19 +112,34 @@ for (const keepTyping of [true, false]) {
     const started = page.waitForRequest(historyURL);
     await page.reload();
     await started;
+    const mention = page.getByRole("button", { name: "引用剧本或画布节点" });
     const elsewhere = page.getByRole("button", { name: "离开画布" });
     const restored = page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats/" + first);
+    const originalInput = await input.elementHandle();
+    assert.ok(originalInput);
     try {
       await input.focus();
-      if (!keepTyping) await elsewhere.focus();
+      if (focused === "引用按钮") {
+        await page.keyboard.press("Tab");
+        await expect(mention).toBeFocused();
+      } else if (focused === "外部控件") await elsewhere.focus();
     } finally {
       release();
     }
     await restored;
-    if (keepTyping) {
+    await expect.poll(() => originalInput.evaluate(el => el.isConnected)).toBe(false);
+    if (focused === "输入框") {
       await page.keyboard.type("abc");
       await expect(input).toHaveValue("abc");
       await expect(input).toBeFocused();
+    } else if (focused === "引用按钮") {
+      await expect(mention).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("listbox")).toBeVisible();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(input).toHaveValue(label);
+      assert.equal(posted.length, 0);
     } else {
       await expect(elsewhere).toBeFocused();
     }

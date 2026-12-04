@@ -19,6 +19,7 @@ type Props = {
   references: CanvasReferences;
   draft: ChatDraft;
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  mentionButtonRef: (element: HTMLButtonElement | null) => void;
   field: ChatTextField;
   onDraft: (draft: ChatDraft, pasted?: boolean) => void;
 };
@@ -27,7 +28,7 @@ function selectionOf(el: HTMLTextAreaElement): DraftRange {
   return { start: el.selectionStart, end: el.selectionEnd };
 }
 
-export function CanvasMentionInput({ references, draft, inputRef, field, onDraft }: Props) {
+export function CanvasMentionInput({ references, draft, inputRef, mentionButtonRef, field, onDraft }: Props) {
   const { mentions } = draft;
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -227,7 +228,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
             field.onKeyDown?.(e);
           }}
         />
-        <button type="button" className="fm-chat-icon fm-agent-at" aria-label="引用剧本或画布节点"
+        <button ref={mentionButtonRef} type="button" className="fm-chat-icon fm-agent-at" aria-label="引用剧本或画布节点"
           title="引用剧本或画布节点（@）" aria-haspopup="listbox" aria-expanded={open}
           onMouseDown={e => e.preventDefault()} onClick={startMention}><AtSign size={16}/></button>
       </div>
