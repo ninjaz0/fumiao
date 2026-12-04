@@ -1,0 +1,280 @@
+/* Shared foundation for every Fumiao surface (home, sign-in, Studio, canvas).
+ *
+ * Studio pages name their colours --text/--line/--focus, canvas pages --cv-*.
+ * The --fm-* tokens below resolve to whichever family the page defines, so
+ * shared components read the same on both. Rules use :where() so a
+ * surface's own, more specific styles still win.
+ *
+ *   space   4 · 8 · 12 · 16 · 24 · 32 · 48
+ *   type    12 caption · 13 small · 14 body · 16 lead · 20 section · 24 page
+ *   radius  6 control-sm · 10 control · 14 card · 999 pill
+ *   control 28 compact · 34 default · 40 touch
+ */
+:root {
+  --fm-space-1: 4px;
+  --fm-space-2: 8px;
+  --fm-space-3: 12px;
+  --fm-space-4: 16px;
+  --fm-space-5: 24px;
+  --fm-space-6: 32px;
+  --fm-space-7: 48px;
+  --fm-text-caption: 12px;
+  --fm-text-small: 13px;
+  --fm-text-body: 14px;
+  --fm-text-lead: 16px;
+  --fm-text-section: 20px;
+  --fm-text-page: 24px;
+  --fm-radius-sm: 6px;
+  --fm-radius: 10px;
+  --fm-radius-card: 14px;
+  --fm-control-compact: 28px;
+  --fm-control: 34px;
+  --fm-control-touch: 40px;
+  --fm-fg: var(--text, var(--cv-text, #171717));
+  --fm-fg-secondary: var(--secondary, var(--cv-muted, #666));
+  --fm-fg-muted: var(--muted, var(--cv-muted, #8c8c8c));
+  --fm-surface: var(--surface, var(--cv-surface, #fff));
+  --fm-line: var(--line, var(--cv-line, rgba(0, 0, 0, 0.08)));
+  --fm-hover: var(--hover, var(--cv-hover, rgba(0, 0, 0, 0.05)));
+  --fm-focus: var(--focus, var(--cv-focus, #3686ad));
+  --fm-accent: var(--blue, var(--cv-focus, #3686ad));
+  --fm-danger: var(--danger, var(--cv-danger, #b44b44));
+  --fm-ok: #2f7d5b;
+  --fm-warn: #9a6a12;
+  --fm-ring: 0 0 0 2px var(--fm-focus);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --fm-ok: #7cc7a2;
+    --fm-warn: #e3b866;
+  }
+}
+:root[data-theme="dark"] {
+  --fm-ok: #7cc7a2;
+  --fm-warn: #e3b866;
+}
+
+/* One visible focus ring for keyboard users everywhere. Mouse clicks keep
+   :focus-visible off, so this never flashes on pointer use. */
+:where(
+    a,
+    button,
+    summary,
+    select,
+    [role="button"],
+    [role="tab"],
+    [role="option"],
+    [role="menuitem"],
+    [role="switch"],
+    [tabindex]:not([tabindex="-1"])
+  ):focus-visible {
+  outline: 2px solid var(--fm-focus);
+  outline-offset: 2px;
+}
+:where(input, textarea, [contenteditable="true"], [role="textbox"]):focus-visible {
+  outline: 2px solid var(--fm-focus);
+  outline-offset: 0;
+}
+:where(button, [role="button"]):disabled,
+:where([aria-disabled="true"]) {
+  cursor: not-allowed;
+}
+:where([aria-busy="true"]) {
+  cursor: progress;
+}
+
+/* Keyboard hints (⌘ Enter, /, Esc). */
+.fm-kbd {
+  display: inline-flex;
+  align-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--fm-line);
+  border-radius: 5px;
+  font: 500 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--fm-fg-secondary);
+  background: var(--fm-surface);
+}
+
+/* Page header: one title size and one action slot on every management page. */
+.fm-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--fm-space-4);
+  flex-wrap: wrap;
+  margin: 0 0 var(--fm-space-5);
+}
+.fm-page-head h1 {
+  margin: 0;
+  font-size: var(--fm-text-page);
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fm-fg);
+}
+.fm-page-head p {
+  margin: var(--fm-space-1) 0 0;
+  font-size: var(--fm-text-small);
+  line-height: 1.5;
+  color: var(--fm-fg-secondary);
+  max-width: 62ch;
+}
+.fm-page-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--fm-space-2);
+  flex-wrap: wrap;
+}
+
+/* Empty state: say what goes here and offer the next step. */
+.fm-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--fm-space-2);
+  min-height: 220px;
+  padding: var(--fm-space-6) var(--fm-space-5);
+  border: 1px dashed var(--fm-line);
+  border-radius: var(--fm-radius-card);
+  text-align: center;
+  color: var(--fm-fg-secondary);
+}
+.fm-empty > .icon,
+.fm-empty > svg {
+  width: 28px;
+  height: 28px;
+  margin-bottom: var(--fm-space-1);
+  color: var(--fm-fg-muted);
+}
+.fm-empty strong {
+  font-size: var(--fm-text-body);
+  font-weight: 600;
+  color: var(--fm-fg);
+}
+.fm-empty p {
+  margin: 0;
+  max-width: 44ch;
+  font-size: var(--fm-text-small);
+  line-height: 1.55;
+}
+.fm-empty-actions {
+  display: flex;
+  gap: var(--fm-space-2);
+  margin-top: var(--fm-space-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Status chips for jobs, saves and services. */
+.fm-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: var(--fm-text-caption);
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--fm-fg-secondary);
+  background: var(--fm-hover);
+}
+.fm-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+.fm-status[data-tone="active"] {
+  color: var(--fm-accent);
+  background: color-mix(in srgb, var(--fm-accent) 12%, transparent);
+}
+.fm-status[data-tone="active"]::before {
+  animation: fm-pulse 1.4s var(--motion-ease, ease) infinite;
+}
+.fm-status[data-tone="ok"] {
+  color: var(--fm-ok);
+  background: color-mix(in srgb, var(--fm-ok) 12%, transparent);
+}
+.fm-status[data-tone="danger"] {
+  color: var(--fm-danger);
+  background: color-mix(in srgb, var(--fm-danger) 12%, transparent);
+}
+.fm-status[data-tone="warn"] {
+  color: var(--fm-warn);
+  background: color-mix(in srgb, var(--fm-warn) 14%, transparent);
+}
+@keyframes fm-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fm-status[data-tone="active"]::before {
+    animation: none;
+  }
+}
+
+/* Counter badge on navigation items. */
+.fm-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: #fff;
+  background: var(--fm-accent);
+}
+/* The number lives in an attribute so it never changes a control's text. */
+.fm-count[data-count]::before {
+  content: attr(data-count);
+}
+
+.fm-visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Segmented control: a small set of mutually exclusive views or ranges. */
+.fm-segmented {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--fm-radius);
+  background: var(--fm-hover);
+}
+.fm-segmented > button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fm-fg-secondary);
+  font: inherit;
+  font-size: var(--fm-text-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fm-segmented > button:hover {
+  color: var(--fm-fg);
+}
+.fm-segmented > button[aria-pressed="true"] {
+  background: var(--fm-surface);
+  color: var(--fm-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}

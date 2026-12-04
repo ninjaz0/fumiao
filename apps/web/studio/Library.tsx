@@ -331,6 +331,14 @@ export function Library({
         className={`assets-view ${selecting ? "is-selecting" : ""} ${referencePicking ? "is-picking-reference" : ""}`}
         ref={surface}
       >
+        {!referencePicking && (
+          <header className="fm-page-head library-head">
+            <div>
+              <h1>资产</h1>
+              <p>当前空间生成和上传的全部作品与素材。</p>
+            </div>
+          </header>
+        )}
         <div className="asset-top">
           <div
             className="library-scopes"
@@ -432,10 +440,11 @@ export function Library({
                 {/* Nothing to pick in this view yet, so no 多选. */}
                 {library.hasVisible && (
                   <button
-                    className="quiet-button"
+                    className="secondary"
                     data-act="start-select"
                     onClick={library.start}
                   >
+                    <Icon name="check" />
                     多选
                   </button>
                 )}
@@ -469,7 +478,8 @@ export function Library({
           key={`${library.redraw}:${filter.scope}:${filter.tab}`}
         >
           {!groups.length && !visibleAssets.length && (
-              <div className="empty-state">
+              <div className="empty-state fm-empty">
+                <Icon name={filter.scope === "favorites" ? "star" : "library"} />
                 {filter.scope === "favorites"
                   ? "还没有收藏。在作品上点星标，就会收在这里"
                   : `生成或上传的${filters.find(([tab]) => tab === filter.tab)?.[1] ?? "作品"}会出现在这里`}

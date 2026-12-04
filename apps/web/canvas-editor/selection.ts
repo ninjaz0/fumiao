@@ -86,6 +86,37 @@ export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, widt
   return showsContent(overview) ? overview : fit(visible[0]);
 }
 
+/**
+ * First view of a canvas that has no saved camera: show the whole board inside
+ * the area left free by the header, the node rail and the bottom toolbar,
+ * never zooming past 100%.
+ */
+export function firstCanvasView(nodes: CanvasNode[], width: number, height: number): CanvasViewport | null {
+  const hidden = collapsedStackOwners(nodes);
+  const visible = nodes.filter(node => !hidden.has(node.id))
+    .map(node => ({ x: node.x, y: node.y, ...displayedNodeSize(node) }));
+  if (!visible.length) return null;
+  const phone = width <= 760;
+  // Phones keep the node rail on the left edge, so content starts beside it.
+  const left = phone ? 64 : 96, right = width - (phone ? 12 : 32);
+  const top = phone ? 112 : 88, bottom = height - (phone ? 96 : 88);
+  if (right - left < 80 || bottom - top < 80) return null;
+  const bounds = boundsOf(visible);
+  const fit = Math.min(1, (right - left) / bounds.width, (bottom - top) / bounds.height);
+  // Below ~45% text on a phone is unreadable; start on the top-left of the
+  // board instead and let people pan from there.
+  if (phone && fit < 0.45) {
+    const zoom = Math.min(1, Math.max(0.45, (right - left) / Math.max(...visible.map(n => n.width))));
+    return { zoom, x: left - bounds.x * zoom, y: top - bounds.y * zoom };
+  }
+  const zoom = Math.max(0.2, fit);
+  return {
+    zoom,
+    x: (left + right) / 2 - (bounds.x + bounds.width / 2) * zoom,
+    y: (top + bottom) / 2 - (bounds.y + bounds.height / 2) * zoom,
+  };
+}
+
 /** Positions in the saved document are absolute, including group members. */
 export function moveNodes(
   nodes: CanvasNode[],

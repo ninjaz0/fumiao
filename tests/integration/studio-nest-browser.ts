@@ -397,7 +397,7 @@ async function checkComposerCreditFeedback(
     await page.reload();
     await expect(status).toBeHidden();
     await expect(submit).toBeEnabled();
-    await expect(submit).toHaveAttribute("title", "生成");
+    await expect(submit).toHaveAttribute("title", /^生成（(Ctrl|⌘) \+ Enter）$/);
     await expect(submit).toHaveAttribute("aria-label", "生成");
   } finally {
     await page.close();

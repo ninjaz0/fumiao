@@ -1,0 +1,293 @@
+/* Studio design system layer. Loads after studio-polish.css and
+   studio-mobile.css and uses the shared tokens from app/foundation.css. */
+
+/* Buttons: one hierarchy everywhere.
+   primary   the single main action on a screen
+   secondary an alternative action, bordered
+   quiet     low-emphasis inline action */
+#app :is(button, a).secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--fm-control);
+  padding: 0 12px;
+  border: 1px solid var(--fm-line);
+  border-radius: var(--fm-radius);
+  background: var(--fm-surface);
+  color: var(--fm-fg);
+  font-size: var(--fm-text-small);
+  font-weight: 550;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    border-color var(--motion-feedback) var(--motion-ease);
+}
+#app :is(button, a).secondary:not(:disabled):hover {
+  background: var(--fm-hover);
+}
+#app :is(.primary, .secondary, .quiet-button) .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+#app :is(.primary, .secondary, .quiet-button):disabled {
+  opacity: 0.5;
+}
+#app :is(.primary, .secondary, .quiet-button)[aria-busy="true"] {
+  opacity: 0.75;
+}
+#app .quiet-button {
+  white-space: nowrap;
+}
+
+/* Page headers. */
+#app .management-view > .fm-page-head,
+#app .assets-view > .fm-page-head {
+  align-items: flex-end;
+  margin-bottom: var(--fm-space-5);
+}
+#app .management-view {
+  padding-top: var(--fm-space-7);
+}
+
+/* Navigation: live count of queued and running jobs. */
+.side nav button .fm-count {
+  margin-inline-start: auto;
+}
+.collapsed .side nav button .fm-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+}
+.side nav button {
+  position: relative;
+}
+.mobile-tabbar button {
+  position: relative;
+}
+.mobile-tabbar .fm-count {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 6px);
+  min-width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+/* Queue. */
+#app .job-row {
+  grid-template-columns: 44px minmax(0, 1fr) minmax(150px, 260px) minmax(84px, auto);
+  margin-inline: 0;
+  padding: 14px 12px;
+}
+#app .job-row .job-row-main > button {
+  font-weight: 500;
+}
+#app .job-row .job-progress {
+  justify-items: start;
+  gap: 4px;
+}
+#app .job-row .job-progress small {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#app .job-row[data-status="failed"] .job-progress small {
+  color: var(--fm-danger);
+}
+#app .job-actions {
+  gap: 4px;
+}
+#app .queue-ended {
+  margin-top: var(--fm-space-6);
+}
+#app .queue-ended h2 {
+  margin: 0 0 var(--fm-space-2);
+  font-size: var(--fm-text-body);
+  font-weight: 600;
+  color: var(--fm-fg-secondary);
+}
+#app .queue-view .list-surface > .fm-empty {
+  margin-top: var(--fm-space-4);
+}
+
+/* History empty state on the create page. */
+#app .recent-section .fm-empty {
+  min-height: 200px;
+}
+#app .history-shortcut {
+  display: block;
+  margin-top: var(--fm-space-1);
+  color: var(--fm-fg-muted);
+}
+
+@media (max-width: 767px) {
+  #app .management-view {
+    padding-top: 20px;
+  }
+  #app .job-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  #app .job-row .job-progress > .fm-status {
+    color: var(--fm-accent);
+  }
+  #app .job-row .job-progress > .fm-status[data-tone="danger"] {
+    color: var(--fm-danger);
+  }
+  #app .job-row .job-progress > .fm-status[data-tone="warn"] {
+    color: var(--fm-warn);
+  }
+  #app .fm-page-head h1 {
+    font-size: 20px;
+  }
+  .history-shortcut {
+    display: none !important;
+  }
+}
+
+/* Composer: when no model is available, show the way forward. */
+#app .composer .composer-setup-link {
+  gap: 6px;
+  color: var(--fm-accent);
+  font-weight: 550;
+}
+#app .composer .composer-setup-link .icon {
+  width: 14px;
+  height: 14px;
+}
+#app .composer .composer-setup-note {
+  color: var(--fm-fg-secondary);
+  font-size: var(--fm-text-caption);
+}
+
+/* Library: page title, a segmented control for the view (history /
+   favourites) and chips for the media type, so the two rows no longer look
+   like competing tab styles. */
+#app .assets-view > .library-head {
+  margin: var(--fm-space-7) 0 var(--fm-space-3);
+}
+#app .assets-view.is-picking-reference > .library-head {
+  display: none;
+}
+@media (min-width: 768px) {
+  #app .library-scopes {
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--fm-radius);
+    background: var(--fm-hover);
+  }
+  #app .library-scopes .top-tab {
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-size: var(--fm-text-small);
+    color: var(--fm-fg-secondary);
+  }
+  #app .library-scopes .top-tab.selected {
+    background: var(--fm-surface);
+    color: var(--fm-fg);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  #app .asset-filter {
+    gap: var(--fm-space-2);
+    height: auto;
+    padding: var(--fm-space-3) 0 var(--fm-space-4);
+  }
+  #app .asset-filter button {
+    height: 30px;
+    padding: 0 14px;
+    border: 1px solid var(--fm-line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fm-fg-secondary);
+    font-size: var(--fm-text-small);
+  }
+  #app .asset-filter button:hover {
+    background: var(--fm-hover);
+  }
+  #app .asset-filter button[aria-selected="true"] {
+    border-color: transparent;
+    background: var(--button, #000);
+    color: var(--on-button, #fff);
+    font-weight: 550;
+  }
+}
+#app .assets-view .asset-date {
+  margin: var(--fm-space-4) 0 var(--fm-space-3);
+  font-size: var(--fm-text-small);
+  font-weight: 600;
+  color: var(--fm-fg-secondary);
+}
+@media (max-width: 767px) {
+  #app .assets-view > .library-head {
+    margin-top: 16px;
+  }
+  #app .assets-view > .library-head p {
+    display: none;
+  }
+}
+
+/* Account menu theme switch shows the theme it switches to. */
+.theme-menu-item .switch-to-light,
+[data-theme="dark"] .theme-menu-item .switch-to-dark {
+  display: none;
+}
+[data-theme="dark"] .theme-menu-item .switch-to-light {
+  display: inline;
+}
+
+/* Failed jobs say why, in place, on cards and in the queue. */
+#app article[data-status="failed"] .asset-duration {
+  color: var(--fm-danger);
+}
+#app .pending-caption.failed-caption {
+  color: var(--fm-danger);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#app .job-row[data-status="failed"] .job-progress small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  line-height: 1.45;
+}
+#app .queue-view > .list-surface:has(> .fm-empty) {
+  border-top: 0;
+}
+
+/* Settings: stat numbers use the same face as the rest of the UI, and the
+   long pricing list is dense enough to scan. */
+.ledger-settings .console-stats dd {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.ledger-settings .price-settings .price-row:not(.published-price-row) {
+  padding: 6px 0;
+}
+.ledger-settings .price-settings .price-row input {
+  padding-block: 5px;
+}
+.ledger-settings .fm-chat-service .chat-service-empty {
+  min-height: 0;
+  margin-bottom: var(--fm-space-3);
+}
+/* Settings pages reuse .management-view; the settings shell already sets
+   their top spacing. */
+#app .settings-content .management-view {
+  padding-top: 0;
+}
+@media (max-width: 767px) {
+  .ledger-settings .observability-head {
+    margin-bottom: var(--fm-space-3);
+  }
+}

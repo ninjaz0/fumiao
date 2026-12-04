@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AdminRequest } from "./settings-admin";
+import { Icon } from "./Icon";
 
 export function OpenAISettings({
   configured,
@@ -121,7 +122,11 @@ export function ChatSettings({
       )}
       {!config && !error && <p role="status">正在读取对话服务…</p>}
       {config && !Object.keys(config.providers).length && (
-        <p>暂无已接入的对话服务</p>
+        <div className="fm-empty chat-service-empty">
+          <Icon name="chat" />
+          <strong>暂无已接入的对话服务</strong>
+          <p>在模型接入中添加对话模型，或接管一个兼容 OpenAI 的对话连接。</p>
+        </div>
       )}
       {Object.entries(config?.providers ?? {}).map(([id, provider]) => (
         <ChatProvider
