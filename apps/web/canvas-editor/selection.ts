@@ -41,7 +41,13 @@ export function collapsedStackOwners(nodes: CanvasNode[]) {
   return result;
 }
 
-export function boundsOf(nodes: CanvasNode[]) {
+export function displayedNodeSize(node: CanvasNode) {
+  return node.type === "group" && node.stack_collapsed
+    ? { width: 300, height: 220 }
+    : { width: node.width, height: node.height };
+}
+
+export function boundsOf(nodes: Pick<CanvasNode, "x" | "y" | "width" | "height">[]) {
   const x = Math.min(...nodes.map((n) => n.x));
   const y = Math.min(...nodes.map((n) => n.y));
   return {
@@ -56,7 +62,8 @@ type CanvasViewport = Point & { zoom: number };
 
 export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, width: number, height: number): CanvasViewport {
   const hidden = collapsedStackOwners(nodes);
-  const visible = nodes.filter(node => !hidden.has(node.id));
+  const visible = nodes.filter(node => !hidden.has(node.id))
+    .map(node => ({ x: node.x, y: node.y, ...displayedNodeSize(node) }));
   if (!visible.length) return view;
   const left = Math.min(64, width * 0.2), right = width - 16;
   const top = Math.min(108, height * 0.25), bottom = height - Math.min(80, height * 0.2);

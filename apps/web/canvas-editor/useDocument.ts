@@ -253,11 +253,17 @@ export function useDocument(project: Project, userId: number) {
     if (serial.current !== ack.current) return flush();
     return revision.current;
   }, [project.id, remember]);
-  const syncScript = useCallback(async (source: ScriptSyncSource, update: (document: Doc) => Doc) => {
+  const syncScript = useCallback(async (update: (document: Doc) => Doc, saveSource: () => Promise<ScriptSyncSource>) => {
     if (blocked.current) throw new Error("请先处理保存冲突");
     if (scriptGuard.current) await flush();
+    // Validate the candidate before writing generated shot IDs to the source script.
+    const base = ref.current.document;
+    const candidate = update(base);
+    const source = await saveSource();
+    if (blocked.current) throw new Error("请先处理保存冲突");
     const current = ref.current;
-    apply({ ...current, document: update(current.document) }, true, {
+    const document = current.document === base ? candidate : update(current.document);
+    apply({ ...current, document }, true, {
       script_id: source.id,
       script_revision: source.revision,
       script_name: source.name,

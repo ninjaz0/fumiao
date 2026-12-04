@@ -399,10 +399,11 @@ test("#26 history modal distinguishes loading, error, empty and list states with
     { kind: "empty", items: [], error: "" },
   );
   const audioRun = makeJob({ id: 21, kind: "audio", result: "voice-1" });
-  const shot = newNode("video", 0, 0, 1);
+  const shot = { ...newNode("video", 0, 0, 1), dialogue_lines: [{ id: "line-1", speaker: "甲", text: "台词" }] };
   const nodes = new Map([[shot.id, shot]]);
   assert.equal(historyNodeId({ ...audioRun, canvas_node: "voice:" + shot.id }, nodes), shot.id);
   assert.equal(historyNodeId({ ...audioRun, canvas_node: `dialogue:${shot.id}:line-1` }, nodes), shot.id);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: `dialogue:${shot.id}:deleted` }, nodes), undefined);
   assert.equal(historyNodeId({ ...audioRun, canvas_node: "voice:deleted" }, nodes), undefined);
   assert.deepEqual(
     resolveHistoryModalState({

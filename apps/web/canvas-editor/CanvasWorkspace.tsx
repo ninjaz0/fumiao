@@ -186,7 +186,7 @@ import {
   scriptSourceJump,
   storyboardChildTitle,
 } from "./script-fusion";
-import { boundsOf, cloneSelection, collapsedStackOwners, keepCanvasInView, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
+import { boundsOf, cloneSelection, collapsedStackOwners, displayedNodeSize, keepCanvasInView, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { NodeSearch } from "./NodeSearch";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { DirectAudio, DirectVideo } from "../app/media-playback";
@@ -961,7 +961,7 @@ export function CanvasWorkspace({
     [hand, setHand] = useState(false),
     [minimap, setMinimap] = useState(false),
     [showEdges, setShowEdges] = useState(true),
-    [toast, setToast] = useState("");
+    [toast, setToast] = useState<{ text: string; details?: string[] } | null>(null);
   const [historyKind,setHistoryKind]=useState("all");
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
   const [expandedComposer,setExpandedComposer]=useState(false);
@@ -1455,7 +1455,7 @@ export function CanvasWorkspace({
     }
   };
 
-  const notify = useCallback((text: string) => setToast(text), []);
+  const notify = useCallback((text: string, details?: string[]) => setToast({ text, details }), []);
   const { hasUnsavedChanges } = doc;
   const closeProjectMenu = useCallback(() => {
     if (projectMenu.current?.contains(document.activeElement))
@@ -1490,8 +1490,8 @@ export function CanvasWorkspace({
     }
   };
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 4500);
+    if (!toast || toast.details) return;
+    const timer = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(timer);
   }, [toast]);
   const loadRuns = useCallback(
@@ -1621,11 +1621,12 @@ export function CanvasWorkspace({
     const nodes = doc.ref.current.document.nodes;
     const node = innerWidth <= 760 && nodes.find(item => item.id === selected[0]);
     if (node) {
-      const zoom = Math.max(0.25, Math.min(1, (innerWidth - 112) / node.width));
+      const { width, height } = displayedNodeSize(node);
+      const zoom = Math.max(0.25, Math.min(1, (innerWidth - 112) / width));
       void flow.setViewport({
         zoom,
-        x: innerWidth * 0.55 - (node.x + node.width / 2) * zoom,
-        y: innerHeight * 0.3 - (node.y + node.height / 2) * zoom,
+        x: innerWidth * 0.55 - (node.x + width / 2) * zoom,
+        y: innerHeight * 0.3 - (node.y + height / 2) * zoom,
       });
     } else if (resized) {
       const current = flow.getViewport();
@@ -1831,7 +1832,7 @@ export function CanvasWorkspace({
         return prev;
       }
       const collapsed = n.type === "group" && n.stack_collapsed;
-      const size = collapsed ? {width:300,height:220} : {width:n.width,height:n.height};
+      const size = displayedNodeSize(n);
       const next: RFNode = {
         id: n.id,
         type: "content" as const,
@@ -2057,21 +2058,22 @@ export function CanvasWorkspace({
     measure();const observer=new ResizeObserver(measure);observer.observe(element);return()=>observer.disconnect();
   },[single?.id,editing,single?.type]);
   const reveal = (n: CanvasNode) => {
+    const { width, height } = displayedNodeSize(n);
     const vp = flow.getViewport();
     const zoom = Math.max(
       0.25,
       Math.min(
         vp.zoom,
         1,
-        (windowSize.w - managerInset - 112) / n.width,
-        (windowSize.h - 350) / n.height,
+        (windowSize.w - managerInset - 112) / width,
+        (windowSize.h - 350) / height,
       ),
     );
     void flow.setViewport(
       {
         zoom,
-        x: managerInset + (windowSize.w - managerInset) * 0.55 - (n.x + n.width / 2) * zoom,
-        y: Math.max(200, windowSize.h * 0.32) - (n.y + n.height / 2) * zoom,
+        x: managerInset + (windowSize.w - managerInset) * 0.55 - (n.x + width / 2) * zoom,
+        y: Math.max(200, windowSize.h * 0.32) - (n.y + height / 2) * zoom,
       },
       cameraMotion(),
     );
@@ -3872,7 +3874,8 @@ export function CanvasWorkspace({
       return;
     }
     const targetEl = e.target instanceof Element ? e.target : null;
-    if (targetEl?.closest(graphInputSelector)) return;
+    const composerButtonEscape = e.key === "Escape" && targetEl?.closest(".node-composer button");
+    if (!composerButtonEscape && targetEl?.closest(graphInputSelector)) return;
     if (!graphVisible || workbenchId) {
       if (e.key === "Escape") {
         setMenu(null);
@@ -4019,12 +4022,16 @@ export function CanvasWorkspace({
     setPanel("assets");
   }
 
-  function placeAssets(assets: CanvasAsset[], replacing: ReplaceTarget | null, drop?: { x: number; y: number }) {
+  async function placeAssets(assets: CanvasAsset[], replacing: ReplaceTarget | null, drop?: { x: number; y: number }) {
     if (!assets.length) return;
+    const source = replacing && doc.ref.current.document.nodes.find(n => n.id === replacing.id);
+    // A generation can finish without changing the document revision, including during a file upload.
+    const sourceRuns = source && !source.use_media ? await loadRuns({ refreshStudio: false }) : runsRef.current;
+    if (!aliveRef.current) return;
     const graph = doc.ref.current.document;
     const target = replacing && graph.nodes.find(n => n.id === replacing.id);
     if (replacing && !target) throw new Error("原节点已移除，素材仍在资产库中");
-    if (replacing && target && resolveNode(target, runsRef.current).media !== replacing.media)
+    if (replacing && target && resolveNode(target, sourceRuns).media !== replacing.media)
       throw new Error("节点素材已变更，请重新选择要替换的内容");
     if (target && (assets.length !== 1 || target.type !== assets[0].kind))
       throw new Error("请选择一个与节点类型一致的素材");
@@ -4065,18 +4072,27 @@ export function CanvasWorkspace({
     });
   }
 
+  const pendingImport = useRef<Promise<void> | null>(null);
+  function startImport(work: () => Promise<void>, onError: (message: string) => void = notify) {
+    if (leaveInFlight.current) return onError("正在切换项目，请稍候");
+    if (pendingImport.current) return onError("素材正在导入，请稍后再试");
+    const confirmUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", confirmUnload);
+    pendingImport.current = work().catch((error: Error) => onError(error.message)).finally(() => {
+      pendingImport.current = null;
+      window.removeEventListener("beforeunload", confirmUnload);
+    });
+  }
+
   function importAssetIds(ids: Set<string>, target: ReplaceTarget | null) {
-    const assets = assetItems.filter(asset => ids.has(asset.id));
-    try {
+    startImport(async () => {
+      const assets = assetItems.filter(asset => ids.has(asset.id));
       if (assets.length !== ids.size) throw new Error("所选素材已变更，请重新选择");
-      placeAssets(assets, target);
+      await placeAssets(assets, target);
       setPanel(null);
       setPickerTarget(null);
       setAssetSelection(new Set());
-    } catch (error) {
-      if (panel === "assets") setAssetError((error as Error).message);
-      else notify((error as Error).message);
-    }
+    }, panel === "assets" ? setAssetError : notify);
   }
   function actOnAssets(action: AssetAction, ids: string[]) {
     const document=doc.ref.current.document;
@@ -4145,16 +4161,14 @@ export function CanvasWorkspace({
     fileTarget.current = target;
     input.click();
   }
-  const uploading = useRef(false);
-  const uploadFiles = async (files: File[], target: ReplaceTarget | null = null, drop?: { x: number; y: number }) => {
-    if (!files.length) return;
-    if (uploading.current) return notify("素材正在上传，请稍后再试");
-    const graph = doc.ref.current.document;
-    if (target && !graph.nodes.some(n => n.id === target.id)) return notify("原节点已移除");
-    if (!target && graph.nodes.length + files.length > canvasNodeLimit)
-      return notify(`每张画布最多 ${canvasNodeLimit} 个节点`);
+  function uploadFiles(files: File[], target: ReplaceTarget | null = null, drop?: { x: number; y: number }) {
+    if (files.length) startImport(() => uploadAndPlaceFiles(files, target, drop));
+  }
 
-    uploading.current = true;
+  async function uploadAndPlaceFiles(files: File[], target: ReplaceTarget | null, drop?: { x: number; y: number }) {
+    const room = () => Math.max(0, canvasNodeLimit - doc.ref.current.document.nodes.length);
+    const limitMessage = `每张画布最多 ${canvasNodeLimit} 个节点`;
+    if (target && !doc.ref.current.document.nodes.some(n => n.id === target.id)) throw new Error("原节点已移除");
     const uploaded: CanvasAsset[] = [];
     const failures: string[] = [];
     let imageNote = "";
@@ -4166,8 +4180,10 @@ export function CanvasWorkspace({
         try {
           if (!kind) throw new Error("不支持该素材格式");
           if (target && target.kind !== kind) throw new Error("请选择与节点类型一致的素材");
+          if (kind === "image" && file.size > referenceImageByteLimit)
+            throw new Error(`每张图片不能超过 ${referenceImageByteLimit / (1 << 20)} MB`);
+          if (!target && uploaded.length >= room()) throw new Error(limitMessage);
           if (kind === "image") {
-            if (file.size > referenceImageByteLimit) throw new Error(`每张图片不能超过 ${referenceImageByteLimit / (1 << 20)} MB`);
             const asset = await upload(file, showProgress);
             if (asset.first_frame) imageNote = "动态图或多页图片已按首帧导入";
             else if (asset.resized) imageNote = `图片已适配为 ${asset.w} × ${asset.h}`;
@@ -4180,16 +4196,18 @@ export function CanvasWorkspace({
           failures.push(`${file.name}：${(error as Error).message}`);
         }
       }
-      placeAssets(uploaded, target, drop);
-      if (failures.length) notify((files.length > 1 ? `已导入 ${uploaded.length}/${files.length} 项。` : "") + failures[0]);
+      // Another edit may have used a slot while the last file was uploading.
+      if (!target) {
+        for (const asset of uploaded.splice(room())) failures.push(`${asset.title}：${limitMessage}，素材仍在资产库中`);
+      }
+      await placeAssets(uploaded, target, drop);
+      if (failures.length && files.length > 1) notify(`已导入 ${uploaded.length}/${files.length} 项。`, failures);
+      else if (failures.length) notify(failures[0]);
       else if (imageNote) notify(imageNote);
-    } catch (error) {
-      notify((error as Error).message);
     } finally {
-      uploading.current = false;
       setProgress(null);
     }
-  };
+  }
   async function requestCandidates(
     nid: string,
     count: number,
@@ -4548,6 +4566,7 @@ export function CanvasWorkspace({
     setRetryingLeave(true);
     setMenu(null);
     try {
+      await pendingImport.current;
       if (target.kind === "reload") {
         await (scriptWorkspaceRef.current?.flushAll() ?? Promise.resolve());
       } else {
@@ -6480,7 +6499,11 @@ export function CanvasWorkspace({
       )}
       {toast && (
         <div className="canvas-toast" role="status">
-          {toast}
+          {toast.text}
+          {toast.details && <>
+            <ul className="canvas-import-failures">{toast.details.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+            <button type="button" onClick={() => setToast(null)}>关闭提示</button>
+          </>}
         </div>
       )}
       {[...new Set([...activeTextNodes,...(single?.type==='text'?[single.id]:[])])].map(id=>{
@@ -6715,14 +6738,14 @@ export function CanvasWorkspace({
                 {historyState.items.filter(j=>historyKind==="all"||j.kind===historyKind).map((j) => (
                   <button
                     key={j.id}
-                    onClick={() => {
+                    onClick={async () => {
                       const source = historyNodeId(j, nodeById);
                       if (source) {
                         setPanel(null);
                         openCanvasNode(source);
                       } else if (j.result) {
                         try {
-                          placeAssets([{ id: j.result, kind: j.kind, title: names[j.kind] + " #" + j.id, w: j.width, h: j.height }], null);
+                          await placeAssets([{ id: j.result, kind: j.kind, title: names[j.kind] + " #" + j.id, w: j.width, h: j.height }], null);
                           setPanel(null);
                           setSurface("canvas");
                         } catch (error) {

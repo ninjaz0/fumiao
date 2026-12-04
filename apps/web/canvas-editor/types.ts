@@ -570,9 +570,11 @@ export function historyNodeId(job: Pick<Job, "kind" | "canvas_node">, nodes: Rea
   if (!link) return;
   if (nodes.has(link)) return link;
   if (job.kind !== "audio") return;
-  const shot = link.startsWith("voice:") ? link.slice(6) :
-    link.startsWith("dialogue:") ? link.slice(9, link.lastIndexOf(":")) : undefined;
-  if (shot && nodes.get(shot)?.type === "video") return shot;
+  const [, shotId] = link.split(":");
+  const shot = nodes.get(shotId);
+  if (shot?.type !== "video") return;
+  if (link === `voice:${shotId}` || shot.dialogue_lines?.some(line => link === `dialogue:${shotId}:${line.id}`))
+    return shotId;
 }
 
 export function resolveFocusTargets(

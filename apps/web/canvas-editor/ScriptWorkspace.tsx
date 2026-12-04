@@ -389,7 +389,7 @@ type ScriptWorkspaceProps = {
     activeScript: { id: string; path: string; body_md: string } | null,
   ) => void;
   onChangeCanvasDoc: (updater: (current: Doc) => Doc) => void;
-  onSyncCanvas: (source: ScriptSyncSource, updater: (current: Doc) => Doc) => Promise<unknown>;
+  onSyncCanvas: (updater: (current: Doc) => Doc, saveSource: () => Promise<ScriptSyncSource>) => Promise<unknown>;
   onEditCanvasNode: (
     nodeId: string,
     patch: Partial<CanvasNode>,
@@ -1640,23 +1640,27 @@ export const ScriptWorkspace = forwardRef<
     );
     const stamped = stampScriptShotIds(curSession.draftBody, preferredLines);
     const reviewedBody = stamped.changed ? stamped.markdown : curSession.draftBody;
-    if (stamped.changed) {
-      updateScriptDraft(syncModalDocId, reviewedBody, false);
-    }
-    await flushScript(syncModalDocId, { throwOnError: true });
-
-    const saved = sessionsRef.current[syncModalDocId];
-    if (!saved || saved.savedBody !== reviewedBody) throw changedDuringSync();
-    const freshBreakdown = parseScriptBreakdown(saved.savedBody, {
+    const freshBreakdown = parseScriptBreakdown(reviewedBody, {
       docId: syncModalDocId,
-      docPath: saved.detail.path,
+      docPath: curSession.detail.path,
     });
+    const saveSource = async (): Promise<ScriptSyncSource> => {
+      const current = sessionsRef.current[syncModalDocId];
+      if (!current || current.draftBody !== curSession.draftBody) throw changedDuringSync();
+      if (current.status === "conflict") throw new Error(current.error || "请先处理剧本保存冲突");
+      if (stamped.changed) updateScriptDraft(syncModalDocId, reviewedBody, false);
+      await flushScript(syncModalDocId, { throwOnError: true });
+      const saved = sessionsRef.current[syncModalDocId];
+      if (!saved || saved.savedBody !== reviewedBody || saved.draftBody !== reviewedBody ||
+          saved.detail.path !== curSession.detail.path) throw changedDuringSync();
+      return { id: syncModalDocId, revision: saved.revision, name: saved.detail.path };
+    };
 
     let focusTargets: string[] = [];
     let createdCount = 0;
     let updatedCount = 0;
 
-    await onSyncCanvas({ id: syncModalDocId, revision: saved.revision, name: saved.detail.path }, (current) => {
+    await onSyncCanvas((current) => {
       const synced = syncScriptBreakdownToCanvas(current, freshBreakdown, {
         ...options,
         runs: runsSnapshot.runs,
@@ -1669,7 +1673,7 @@ export const ScriptWorkspace = forwardRef<
       createdCount = synced.createdNodeIds.length;
       updatedCount = synced.updatedNodeIds.length;
       return synced.document;
-    });
+    }, saveSource);
 
     onNotify(
       `已融合同步至画布：新增 ${createdCount} 个节点，更新 ${updatedCount} 个节点`,
