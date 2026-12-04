@@ -174,7 +174,7 @@ export async function verifyAssistantUndoDuringCollaboration(
       const since = new URL(route.request().url()).searchParams.get("since");
       await route.fulfill({ json: { revision: Number(since) } });
     });
-    await agent.locator(".fm-chat-header").getByRole("button", { name: "新对话", exact: true }).click();
+    await agent.getByRole("button", { name: "新对话", exact: true }).click();
     await sendTwoRenamesWithDelayedReceipt(false);
     await expect(title).toHaveValue("海岸片场");
     await undoRename();
