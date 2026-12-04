@@ -195,7 +195,7 @@ import {
   scriptSourceJump,
   storyboardChildTitle,
 } from "./script-fusion";
-import { boundsOf, cloneSelection, collapsedStackOwners, displayedNodeSize, keepCanvasInView, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
+import { boundsOf, cloneSelection, collapsedStackOwners, displayedNodeSize, firstCanvasView, keepCanvasInView, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { NodeSearch } from "./NodeSearch";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { DirectAudio, DirectVideo } from "../app/media-playback";
@@ -4807,15 +4807,21 @@ export function CanvasWorkspace({
   const panelHeight = single?.type === "text" ? textPanelHeight : mediaPanelHeight;
   const defaultViewport = useMemo(() => {
     let view = { x: 200, y: 140, zoom: 1 };
+    let restored = false;
     try {
       const saved = JSON.parse(localStorage.getItem("fm-canvas-view-" + project.id) || "null");
       if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) &&
           Number.isFinite(saved.zoom) && saved.zoom >= 0.15 && saved.zoom <= 2.5) {
         view = { x: saved.x, y: saved.y, zoom: saved.zoom };
+        restored = true;
         // The user may have panned to open space to continue working there.
         if (saved.screenWidth === innerWidth && saved.screenHeight === innerHeight) return view;
       }
     } catch {}
+    // First visit on this device: frame the whole board instead of an
+    // arbitrary origin that can leave nodes under the header or off screen.
+    if (!restored)
+      return firstCanvasView(doc.ref.current.document.nodes, innerWidth, innerHeight) ?? view;
     return keepCanvasInView(doc.ref.current.document.nodes, view, innerWidth, innerHeight);
   }, [project.id, doc.ref]);
   const isValidConnection = useCallback(

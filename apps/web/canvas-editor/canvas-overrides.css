@@ -160,8 +160,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* The save status must stay readable; the title gives up width first. */
   #canvas-root .canvas-header .save-state {
     flex: none;
+    min-width: max-content;
+    white-space: nowrap;
+  }
+  #canvas-root .canvas-header .project-heading input[aria-label="画布名称"] {
+    flex: 1 1 0;
+    min-width: 48px;
   }
   #canvas-root .canvas-header .global-tools {
     flex: 0 1 auto;

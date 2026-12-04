@@ -105,7 +105,12 @@ export function ToolCatalog({
     );
   return (
     <section className="tool-catalog" aria-labelledby="tool-catalog-heading">
-      <h1 id="tool-catalog-heading" tabIndex={-1}>AI 工具</h1>
+      <header className="fm-page-head">
+        <div>
+          <h1 id="tool-catalog-heading" tabIndex={-1}>AI 工具</h1>
+          <p>选择一个工具，上传素材后会生成可继续编辑的画布。</p>
+        </div>
+      </header>
       <nav className="creative-groups" aria-label="工具分类">
         {(["全部", ...catalogGroups] as const).map((label) => (
           <button

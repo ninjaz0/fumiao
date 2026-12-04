@@ -46,19 +46,19 @@ import { SettingsBudgets } from "./SettingsBudgets";
 import { SettingsRedeem } from "./SettingsRedeem";
 
 const adminTabs = [
-  ["observability", "运营大盘", "sliders", "billing"],
-  ["plugins", "插件", "link", "services"],
-  ["modelAccess", "模型接入", "link", "services"],
+  ["observability", "运营大盘", "chart", "billing"],
+  ["plugins", "插件", "puzzle", "services"],
+  ["modelAccess", "模型接入", "plug", "services"],
   ["models", "模型管理", "model", "services"],
-  ["prices", "生成定价", "sliders", "billing"],
-  ["creditAdmin", "积分管理", "drive", "billing"],
-  ["redeemAdmin", "兑换码", "drive", "billing"],
+  ["prices", "生成定价", "tag", "billing"],
+  ["creditAdmin", "积分管理", "wallet", "billing"],
+  ["redeemAdmin", "兑换码", "ticket", "billing"],
   ["openai", "OpenAI", "picture", "services"],
   ["chatService", "对话服务", "chat", "services"],
-  ["workspaces", "团队空间", "library", "organization"],
-  ["team", "成员管理", "team", "organization"],
-  ["invites", "邀请码", "link", "organization"],
-  ["storage", "存储空间", "drive", "organization"],
+  ["workspaces", "团队空间", "team", "organization"],
+  ["team", "成员管理", "account", "organization"],
+  ["invites", "邀请码", "mail", "organization"],
+  ["storage", "存储空间", "database", "organization"],
 ] as const;
 
 export function Settings({
@@ -215,9 +215,9 @@ export function Settings({
   ];
   const sections = [
     ["profile", "个人资料", "account", "account"],
-    ["credits", "积分", "drive", "account"],
-    ["budgets", "预算控制", "sliders", "account"],
-    ["apiTokens", "API 与 MCP", "link", "account"],
+    ["credits", "积分", "wallet", "account"],
+    ["budgets", "预算控制", "gauge", "account"],
+    ["apiTokens", "API 与 MCP", "key", "account"],
     ...(!pages && legacyPanel && state.gpu_node_settings
       ? [["gpu", state.gpu_node_settings.title, "gpu", "account"] as const]
       : []),
