@@ -367,10 +367,12 @@ function ServiceForm({
 
 function PluginDrawer({
   plugin,
+  locked,
   close,
   children,
 }: {
   plugin: Plugin;
+  locked: boolean;
   close: () => void;
   children: ReactNode;
 }) {
@@ -393,10 +395,10 @@ function PluginDrawer({
       aria-labelledby={heading}
       onCancel={(event) => {
         event.preventDefault();
-        dismiss();
+        if (!locked) dismiss();
       }}
       onClick={(event) => {
-        if (event.target !== event.currentTarget) return;
+        if (locked || event.target !== event.currentTarget) return;
         const box = event.currentTarget.getBoundingClientRect();
         if (
           event.clientX < box.left ||
@@ -425,6 +427,7 @@ function PluginDrawer({
           type="button"
           className="plugin-drawer-close"
           aria-label="关闭插件设置"
+          disabled={locked}
           onClick={dismiss}
         >
           <X size={16} />
@@ -822,10 +825,10 @@ export function PluginSettings({
                   s.plugin_id === p.id && s.plugin_version === p.adapterVersion,
               );
             const action = (path: string, body: object, success?: string) =>
-              run(
-                () => call(base + path, { revision: p.revision, ...body }),
-                success,
-              );
+              run(async () => {
+                await call(base + path, { revision: p.revision, ...body });
+                setConfirmAction("");
+              }, success);
             const toggle = (
               <label className="plugin-inline">
                 <input
@@ -932,7 +935,7 @@ export function PluginSettings({
                     services !== undefined &&
                     pluginServices.length === 0;
                   return (
-                    <PluginDrawer key={drawerSession} plugin={p} close={closeDrawer}>
+                    <PluginDrawer key={drawerSession} plugin={p} locked={busy && !!confirmAction} close={closeDrawer}>
                       {error && (
                         <p
                           ref={drawerAlert}
@@ -1928,7 +1931,6 @@ export function PluginSettings({
                                       type="button"
                                       className="console-primary plugin-btn-sm"
                                       onClick={() => {
-                                        setConfirmAction("");
                                         void action(
                                           "rollback",
                                           { confirmPublisher: p.rollbackPublisher?.change ?? undefined },
@@ -1978,7 +1980,6 @@ export function PluginSettings({
                                 type="button"
                                 className="plugin-btn-danger-solid plugin-btn-sm"
                                 onClick={() => {
-                                  setConfirmAction("");
                                   void action(
                                     "state",
                                     { action: "remove" },

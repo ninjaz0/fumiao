@@ -455,6 +455,8 @@ export const ScriptWorkspace = forwardRef<
   } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [deletingTarget, setDeletingTarget] = useState<{
     item: ScriptDocumentSummary;
     guards: {
@@ -1409,6 +1411,8 @@ export const ScriptWorkspace = forwardRef<
   );
 
   const openDeleteDialog = (item: ScriptDocumentSummary) => {
+    if (deleteBusy) return;
+    setDeleteError("");
     const expectedRevision =
       sessionsRef.current[item.id]?.revision ?? item.revision;
     if (item.entry_type === "directory") {
@@ -1445,9 +1449,10 @@ export const ScriptWorkspace = forwardRef<
   };
 
   const handleConfirmDelete = async () => {
-    if (!deletingTarget) return;
+    if (!deletingTarget || deleteBusy) return;
     const { item: target, guards } = deletingTarget;
-    setDeletingTarget(null);
+    setDeleteBusy(true);
+    setDeleteError("");
     try {
       await scriptApi.remove(
         target.id,
@@ -1492,10 +1497,13 @@ export const ScriptWorkspace = forwardRef<
         if (leftTabKey && closedKeys.has(leftTabKey)) setLeftTabKey(null);
         if (rightTabKey && closedKeys.has(rightTabKey)) setRightTabKey(null);
       }
+      setDeletingTarget(null);
       onNotify(`已删除「${target.name}」`);
     } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "删除失败");
       await loadWorkspaceTree();
-      onNotify(e instanceof Error ? e.message : "删除失败");
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -2391,7 +2399,9 @@ export const ScriptWorkspace = forwardRef<
         <ScriptDeleteConfirm
           name={deletingTarget.item.name}
           directory={deletingTarget.item.entry_type === "directory"}
-          onCancel={() => setDeletingTarget(null)}
+          busy={deleteBusy}
+          error={deleteError}
+          onCancel={() => { if (!deleteBusy) setDeletingTarget(null); }}
           onConfirm={() => void handleConfirmDelete()}
         />
       )}
@@ -3873,11 +3883,15 @@ function CanvasNodeDocumentEditor({
 function ScriptDeleteConfirm({
   name,
   directory,
+  busy,
+  error,
   onCancel,
   onConfirm,
 }: {
   name: string;
   directory: boolean;
+  busy: boolean;
+  error: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -3910,17 +3924,19 @@ function ScriptDeleteConfirm({
             ? "将删除该文件夹及其内部剧本文档，画布上的已生成节点与媒体不受影响。"
             : "删除该剧本文档后，画布上已同步的镜头节点仍会保留。"}
         </p>
+        {error && <p className="error" role="alert">{error}</p>}
         <div className="fm-script-sync-actions">
           <button
             ref={cancel}
             type="button"
             className="secondary"
+            disabled={busy}
             onClick={onCancel}
           >
             取消
           </button>
-          <button type="button" className="primary danger" onClick={onConfirm}>
-            删除
+          <button type="button" className="primary danger" disabled={busy} aria-busy={busy} onClick={onConfirm}>
+            {busy ? "正在删除…" : "删除"}
           </button>
         </div>
       </div>

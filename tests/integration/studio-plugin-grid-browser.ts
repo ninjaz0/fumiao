@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
-import { chromium, expect, type Browser, type Page } from "@playwright/test";
+import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { settings, setTab } from "./studio-settings-browser.js";
 
 const harness = spawn(
@@ -143,4 +144,83 @@ test("plugin drawer and contributed settings page keep their own heading styles"
   const heading = page.locator(".plugin-page > .page-heading");
   await expect(heading).toHaveText(/GPU 实例/);
   await expect(heading).toHaveCSS("margin-bottom", "0px");
+});
+
+async function retryRemoval(dialog: Locator, confirm: Locator, endpoint: string) {
+  const requests: unknown[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(endpoint, async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await gate;
+      return route.fulfill({ status: 503, json: { detail: "移除请求暂时失败" } });
+    }
+    return route.continue();
+  });
+  try {
+    await confirm.click();
+    await expect(confirm).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.mouse.click(5, 5);
+    await expect(dialog).toBeVisible();
+    assert.equal(requests.length, 1);
+    release();
+    await expect(dialog.getByRole("alert")).toHaveText("移除请求暂时失败");
+    await confirm.click();
+    await expect(dialog).toHaveCount(0);
+    assert.deepEqual(requests, [requests[0], requests[0]]);
+  } finally {
+    release();
+    await page.unroute(endpoint);
+  }
+}
+
+test("the contributed GPU removal dialog locks Escape and the backdrop while removing an instance", async () => {
+  const origin = new URL(page.url()).origin;
+  const pair = await page.request.post("/api/plugins/gpu/pages/nodes/actions/pair", {
+    headers: { Origin: origin }, data: { payload: { name: "测试实例", models: ["breeze-tts-2"] } },
+  });
+  assert.equal(pair.status(), 200);
+  const code = / ([A-Za-z0-9_-]{43})$/.exec((await pair.json()).result.value)?.[1];
+  assert.ok(code);
+  const secret = randomBytes(32).toString("base64url");
+  const enrollment = await page.request.post("/agent/gpu/enroll", {
+    headers: { Authorization: "Bearer " + secret }, data: { code, secret },
+  });
+  assert.equal(enrollment.status(), 200);
+  await setTab(page, "plugins");
+  await setTab(page, "plugin:gpu:nodes");
+  await page.getByRole("button", { name: "移除", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "移除", exact: true });
+  await retryRemoval(dialog, dialog.getByRole("button", { name: /^(确定|处理中…)$/ }), "**/api/plugins/gpu/pages/nodes/actions/remove");
+  await expect(page.getByText("测试实例", { exact: true })).toHaveCount(0);
+});
+
+test("plugin removal stays open during submission and can retry a failed request in place", async () => {
+  await setTab(page, "plugins");
+  const card = page.locator(cards).filter({ hasText: "GPU 节点" });
+  await card.getByRole("button", { name: "设置", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: /GPU 节点/ });
+  await drawer.getByRole("button", { name: "移除插件", exact: true }).click();
+  await retryRemoval(drawer, drawer.getByRole("button", { name: "确认移除", exact: true }), "**/api/admin/plugins/*/state");
+  await expect(card).toHaveCount(0);
+});
+
+test("disabling a redeem code identifies that code and leaves the other code in its batch usable", async () => {
+  await setTab(page, "redeemAdmin");
+  const batch = "同批次的两张兑换码";
+  await page.getByLabel("批次名称").fill(batch);
+  await page.getByLabel("生成张数").fill("2");
+  await page.getByRole("button", { name: "批量生成" }).click();
+  const rows = page.locator(".ledger-card > div > div").filter({ has: page.getByText(batch, { exact: true }) });
+  await expect(rows).toHaveCount(2);
+  const [prefix, sibling] = await rows.locator("code").allTextContents();
+  const selected = rows.filter({ has: page.getByText(prefix, { exact: true }) });
+  await selected.getByRole("button", { name: "停用" }).click();
+  const dialog = page.getByRole("dialog", { name: "停用兑换码「" + prefix + "」？" });
+  await expect(dialog).toContainText("该兑换码立即失效");
+  await dialog.getByRole("button", { name: "停用", exact: true }).click();
+  await expect(selected).toContainText("已停用");
+  await expect(rows.filter({ has: page.getByText(sibling, { exact: true }) }).getByRole("button", { name: "停用" })).toBeEnabled();
 });

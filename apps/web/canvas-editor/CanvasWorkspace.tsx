@@ -227,17 +227,18 @@ function assetNodeTitle(name: string) {
 
 let mediaEditSessions = 0;
 function useMediaEditSession<T>() {
-  const [value, setValue] = useState<T | null>(null);
+  type Session = { value: T; controller: AbortController; id: number };
+  const [session, setSession] = useState<Session | null>(null);
   // `id` keys the session's dialog, so one opened while the last is fading out is
   // a fresh dialog that the old one's pending close cannot shut.
-  const current = useRef<{ value: T; controller: AbortController; id: number } | null>(null);
+  const current = useRef<Session | null>(null);
   useEffect(() => () => current.current?.controller.abort(), []);
-  function show(next: T | null) {
+  const show = useCallback((next: T | null) => {
     current.current?.controller.abort();
     current.current = next === null ? null : { value: next, controller: new AbortController(), id: ++mediaEditSessions };
-    setValue(next);
-  }
-  return [value, show, current] as const;
+    setSession(current.current);
+  }, []);
+  return [session?.value ?? null, show, current] as const;
 }
 
 const sourcePreviews: Partial<Record<CanvasMediaTool, string>> = {
@@ -436,6 +437,7 @@ function Modal({
   suspended = false,
   locked = false,
   onDismiss,
+  initialFocus,
 }: {
   title: string;
   children: React.ReactNode;
@@ -447,6 +449,7 @@ function Modal({
   locked?: boolean;
   /** Runs the moment the user closes it, before the exit fade ends. */
   onDismiss?: () => void;
+  initialFocus?: React.RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const exit = useDialogExit(ref, onClose);
@@ -456,8 +459,11 @@ function Modal({
   };
   useEffect(() => {
     if (suspended) ref.current?.close();
-    else if (!ref.current?.open) ref.current?.showModal();
-  }, [suspended]);
+    else if (ref.current && !ref.current.open) {
+      ref.current.showModal();
+      initialFocus?.current?.focus();
+    }
+  }, [suspended, initialFocus]);
   return (
     <dialog
       ref={ref}
@@ -973,13 +979,15 @@ export function CanvasWorkspace({
     [minimap, setMinimap] = useState(false),
     [showEdges, setShowEdges] = useState(true),
     [toast, setToast] = useState("");
+  const [searchSession, setSearchSession] = useState(0);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [searchKind,setSearchKind]=useState("all"),[historyKind,setHistoryKind]=useState("all");
   const [snap,setSnap]=useState(false),[scrollMode,setScrollMode]=useState<"pan"|"zoom">("pan");
   const [expandedComposer,setExpandedComposer]=useState(false);
   const [audioPreviewRate, setAudioPreviewRate] = useState(1);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [fromInput,setFromInput]=useState(false),[connectPoint,setConnectPoint]=useState<{x:number;y:number}|null>(null);
-  const [workbenchId,setWorkbenchId]=useState<string|null>(null);
+  const [workbenchId, setWorkbenchId, activeWorkbench] = useMediaEditSession<string>();
   const [stackGallery,setStackGallery]=useState<string|null>(null);
   const [archived, setArchived] = useState(project.archived_at != null);
   const [archivePending, setArchivePending] = useState(false);
@@ -2669,7 +2677,10 @@ export function CanvasWorkspace({
     setCutout(null);
   }
   async function createReshoot(edit: ClipEdit, file: File, request: { prompt: string; start: number; end: number; signal: AbortSignal }) {
-    if (activeClipEdit.current?.value !== edit) return;
+    const session = activeClipEdit.current;
+    if (session?.value !== edit) return;
+    const signal = AbortSignal.any([session.controller.signal, request.signal]);
+    signal.throwIfAborted();
     if (!videoReferenceModel) throw new Error("当前工作区没有支持视频参考的模型");
     function checkSource(sourceRuns = runsRef.current) {
       const graph = ensureDerivedRoom(edit.nodeId, 2, 2);
@@ -2679,11 +2690,13 @@ export function CanvasWorkspace({
       return { graph, source };
     }
     const initial = checkSource();
-    const asset = await importWorkbenchFile(file, "edited-video", request.signal);
-    if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
+    const asset = await importWorkbenchFile(file, "edited-video", signal);
+    signal.throwIfAborted();
+    if (!aliveRef.current) return;
     // Generated nodes may follow a newer job without changing the canvas revision.
     const sourceRuns = initial.source.use_media ? undefined : (await api<{ runs: Job[] }>(`/api/canvases/${project.id}/runs`)).runs;
-    if (!aliveRef.current || activeClipEdit.current?.value !== edit) return;
+    signal.throwIfAborted();
+    if (!aliveRef.current) return;
     const { graph, source } = checkSource(sourceRuns);
     const reference = newNode("video", 0, 0, 1);
     const placement = freePosition(graph.nodes, source.x + source.width + 90, source.y, 760, 240);
@@ -2800,7 +2813,7 @@ export function CanvasWorkspace({
     }));
   }
   async function closeFusion(id: string) {
-    setWorkbenchId((current) => (current === id ? null : current));
+    setWorkbenchId(null);
     const current = () =>
       doc.ref.current.document.nodes.find((n) => n.id === id);
     const node = current();
@@ -3078,6 +3091,7 @@ export function CanvasWorkspace({
       const jobs = await submitImageBatch(
         project.id,
         studio.workspace_id,
+        studio.me.id,
         revision,
         ids,
         batch,
@@ -3206,14 +3220,21 @@ export function CanvasWorkspace({
     setSelected(ids);
     setSelectedEdges([]);
     requestAnimationFrame(() => focusNodes([source.id, ...ids]));
+    let revision: number;
     try {
-      const revision = await doc.flush();
-      if (!aliveRef.current || !order.generate) return;
+      revision = await doc.flush();
+    } catch (error) {
+      if (aliveRef.current) notify(tool + "节点已保留。" + (error as Error).message);
+      return;
+    }
+    if (!aliveRef.current || !order.generate) return;
+    try {
       verifyBatchEdit(version);
       const { submitImageBatch } = await import("./workbench/multi-size");
       const jobs = await submitImageBatch(
         project.id,
         studio.workspace_id,
+        studio.me.id,
         revision,
         ids,
         {
@@ -3235,12 +3256,15 @@ export function CanvasWorkspace({
             tool +
             (jobs.skipped.length ? "。" + jobs.skipped[0].reason : ""),
         );
-        await fetchRuns();
       }
     } catch (error) {
-      if (aliveRef.current)
+      if (aliveRef.current) {
         notify(tool + "节点已保留。" + (error as Error).message);
+        setPrecheckTarget({ nodeIds: ids, title: tool + "生成", stages: ["image"] });
+      }
+      return;
     }
+    if (aliveRef.current) await fetchRuns();
   }
   async function savePoster(order: PosterRequest) {
     if (!guided || activeGuide.current !== guided) return;
@@ -5056,6 +5080,7 @@ export function CanvasWorkspace({
             label="搜索节点"
             onClick={() => {
               setFind("");setSearchKind("all");
+              setSearchSession(n => n + 1);
               setPanel("search");
             }}
           />
@@ -6307,7 +6332,8 @@ export function CanvasWorkspace({
       {graphVisible&&toolNode?.workbench&&(()=>{
         const data=toolNode.workbench, close=()=>setWorkbenchId(null);
         const change=(workbench:Workbench)=>edit(toolNode.id,{workbench});
-        if (data.kind === "layers" && data.fusion) {
+        const session = activeWorkbench.current;
+        if (data.kind === "layers" && data.fusion && session?.value === toolNode.id) {
           const board = data.fusion;
           const scale = Math.min(
             1,
@@ -6316,17 +6342,19 @@ export function CanvasWorkspace({
             Math.max(48, Math.min(294, windowSize.h - 240)) / board.height,
           );
           const dismiss = () => {
-            void closeFusion(toolNode.id);
+            if (activeWorkbench.current === session) void closeFusion(toolNode.id);
           };
           return (
             <Modal
-              key={toolNode.id}
+              key={session.id}
+              onDismiss={() => session.controller.abort()}
               title="多图融合"
               wide
               onCanvas
               onClose={dismiss}
             >
               <FusionEditor
+                signal={session.controller.signal}
                 data={data}
                 assets={workAssets}
                 studio={studio}
@@ -6556,12 +6584,12 @@ export function CanvasWorkspace({
         </Modal>
       )}
       {panel === "search" && (
-        <Modal title="搜索节点" onClose={() => setPanel(null)}>
+        <Modal key={searchSession} title="搜索节点" initialFocus={searchInput} onClose={() => setPanel(null)}>
           <div className="wb-filters">{["all","text","image","video","audio","subject","director","sticky"].map(k=><button key={k} aria-pressed={searchKind===k} onClick={()=>setSearchKind(k)}>{k==="all"?"全部":workbenchNames[k as WorkbenchKind]??names[k as Kind]}</button>)}</div>
           <div className="list-search">
             <Search size={17} />
             <input
-              autoFocus
+              ref={searchInput}
               placeholder="搜索名称或文本"
               aria-label="搜索名称或文本"
               value={find}
@@ -6905,6 +6933,7 @@ export function CanvasWorkspace({
           onClose={() => setPrecheckTarget(null)}
         >
           <PrecheckCostModal
+            userId={studio.me.id}
             workspace={project.workspace}
             projectId={project.id}
             revision={doc.revision.current}

@@ -1,6 +1,6 @@
 import type { MenuEntry } from "@fumiao/plugin-sdk/contributions";
 import {
-  Fragment,
+  createContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -51,6 +51,10 @@ export type AssetDialogState = {
   opener: HTMLElement | null;
   adminOnly?: boolean;
 };
+
+// A contributed settings confirmation uses the same dismissal lock as native
+// Studio confirmations. The action itself may still replace the dialog on success.
+export const SettingsDialogPending = createContext<(pending: boolean) => void>(() => {});
 
 export function openDialogFor(element: HTMLElement) {
   const dialog = element.closest("dialog");
@@ -271,7 +275,14 @@ export function AssetDialog({
     >
       <div id="dialog-body">
         {content?.kind === "settings" && (
-          <Fragment key={content.version}>{content.body}</Fragment>
+          <SettingsDialogPending.Provider key={content.version} value={pending => {
+            if (shownDialog.current === dialog) {
+              confirmationPending.current = pending;
+              setConfirming(pending);
+            }
+          }}>
+            {content.body}
+          </SettingsDialogPending.Provider>
         )}
         {dialog?.content.kind === "preview" &&
           (() => {

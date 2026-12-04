@@ -85,6 +85,10 @@ type BatchRunResponse = {
   exact_total_credits?: string;
   revision?: number;
 };
+function requireBatchPrecheck(condition: unknown, status: number, message: string): asserts condition {
+  if (!condition) throw new DomainError(status, message, "batch_precheck_required");
+}
+
 export class OriginalCanvasRuns {
   readonly canvases: OriginalCanvases;
   readonly generation: OriginalGeneration;
@@ -1206,8 +1210,8 @@ export class OriginalCanvasRuns {
 
       // 2. NEW submission: enforce expected_revision + mandatory server-bound precheck ticket!
       const { plan, shotIndexMap } = director ? { plan: [], shotIndexMap: new Map<string, number>() } : loadExecutionPlan(p);
-      requireValue(p.revision === body.expected_revision, 409, unclaimed(canvasConflict));
-      requireValue(
+      requireBatchPrecheck(p.revision === body.expected_revision, 409, unclaimed(canvasConflict));
+      requireBatchPrecheck(
         typeof body.precheck_token === "string" &&
           body.precheck_token.trim().length > 0,
         400,
@@ -1225,23 +1229,23 @@ export class OriginalCanvasRuns {
             WHERE token=$1 AND owner_id=$2 AND project_id=$3`,
           [body.precheck_token, user.id, p.id],
         );
-        requireValue(
+        requireBatchPrecheck(
           ticket,
           409,
           unclaimed("预检票据不存在或已失效，请重新预检后再确认提交"),
         );
-        requireValue(
+        requireBatchPrecheck(
           String(ticket.request_hash) === selectionHash &&
             Number(ticket.revision) === Number(p.revision),
           409,
           unclaimed("画布版本或选中节点/阶段与预检票据不一致，请重新预检"),
         );
-        requireValue(
+        requireBatchPrecheck(
           !ticket.budget_blocked,
           402,
           unclaimed("预检显示已超出预算硬上限，无法提交"),
         );
-        if (director) requireValue(
+        if (director) requireBatchPrecheck(
           ticket.director_items &&
           Number(ticket.price_revision) === body.price_revision &&
           (body.expected_total_credits === undefined ||
@@ -1362,7 +1366,7 @@ export class OriginalCanvasRuns {
           },
         );
         if (freshPrecheck.precheck_token !== body.precheck_token) {
-          requireValue(
+          requireBatchPrecheck(
             false,
             409,
             "画布节点状态、模型报价或可执行集合已发生变化，请重新预检后再确认提交",
@@ -1377,7 +1381,7 @@ export class OriginalCanvasRuns {
             max_charge: item.exact_credits,
           };
         }
-        requireValue(
+        requireBatchPrecheck(
           !Object.keys(nativeQuotes).length || Number(body.price_revision) === freshPrecheck.price_revision,
           409, "积分价格已更新，请重新预检",
         );
@@ -1388,14 +1392,14 @@ export class OriginalCanvasRuns {
           expectedCredits !== undefined &&
           freshPrecheck.summary.exact_total_credits !== String(expectedCredits)
         ) {
-          requireValue(
+          requireBatchPrecheck(
             false,
             409,
             `批量报价已变动（预期 ${expectedCredits} 积分，当前 ${freshPrecheck.summary.total_credits} 积分），请重新预检`,
           );
         }
         if (freshPrecheck.summary.budget_blocked) {
-          requireValue(
+          requireBatchPrecheck(
             false,
             402,
             freshPrecheck.summary.budget_blocks[0] || "已超出预算硬上限",

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, ShieldAlert } from "lucide-react";
 import type { PrecheckResponse, PrecheckStage } from "./types";
-import { canvasBatchKey, canvasBatchUid } from "./api";
+import { batchRequestKey, pendingBatch, quotedBatch, submitCanvasBatch, type BatchReceipt } from "./batch-submission";
 
 const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
   { id: "image", label: "图片生成" },
@@ -11,6 +11,7 @@ const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
 ];
 
 export function PrecheckCostModal({
+  userId,
   workspace,
   projectId,
   revision,
@@ -23,19 +24,14 @@ export function PrecheckCostModal({
   onSync,
   onBusyChange,
 }: {
+  userId: number;
   workspace: number;
   projectId: string;
   revision: number;
   nodeIds: string[];
   title?: string;
   initialStages?: PrecheckStage[];
-  onSubmitted: (result: {
-    submitted: { node: string; stage: PrecheckStage; job_id: number; line_id?: string }[];
-    skipped: { node: string; stage: PrecheckStage; reason: string; line_id?: string }[];
-    total_credits: number;
-    exact_total_credits?: string;
-    revision?: number;
-  }, expectedRevision: number) => void | Promise<void>;
+  onSubmitted: (result: BatchReceipt, expectedRevision: number) => void | Promise<void>;
   onClose: () => void;
   /** Opens credits so a short balance can be topped up without hunting. */
   onRecharge?: () => void;
@@ -46,7 +42,9 @@ export function PrecheckCostModal({
 }) {
   const [stages, setStages] = useState<PrecheckStage[]>(initialStages);
   // A quote only holds for the canvas revision, nodes and stages it was taken for.
-  const quoteKey = [revision, nodeIds.join(","), stages.join(",")].join("|");
+  const selection = { userId, workspace, projectId, nodeIds, stages };
+  const selectionKey = batchRequestKey(selection);
+  const quoteKey = JSON.stringify([selectionKey, revision]);
   const [quote, setQuote] = useState<{ key: string; data: PrecheckResponse } | null>(null);
   const data = quote?.key === quoteKey ? quote.data : null;
   const [loading, setLoading] = useState(true);
@@ -59,40 +57,21 @@ export function PrecheckCostModal({
   const busyChange = useRef(onBusyChange);
   busyChange.current = onBusyChange;
   useEffect(() => () => busyChange.current?.(false), []);
-  // F010 (#9): Persist deterministic batch UID across retries AND page reloads
-  // keyed by (workspace, project, nodes, stages) so lost responses recover the same receipt.
-  const batchStorageKey = canvasBatchKey(workspace,projectId,nodeIds,stages);
-  const batchUidRef = useRef<{ key: string; uid: string } | null>(null);
-  const getOrCreateBatchUid = () => {
-    if (batchUidRef.current?.key === batchStorageKey) {
-      return batchUidRef.current.uid;
-    }
-    const fresh = canvasBatchUid(batchStorageKey);
-    batchUidRef.current = { key: batchStorageKey, uid: fresh };
-    return fresh;
-  };
-  const clearBatchUid = () => {
-    batchUidRef.current = null;
-    try {
-      localStorage.removeItem(batchStorageKey);
-    } catch {
-      // Ignore storage errors.
-    }
-  };
+  const replay = useMemo(() => pendingBatch(selection), [selectionKey, attempt]);
+  const sending = useRef(false);
 
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    const key = [revision, nodeIds.join(","), stages.join(",")].join("|");
+    const key = quoteKey;
     const run = async () => {
       setQuoteError("");
-      if (!stages.length || !nodeIds.length) {
+      if (replay || !stages.length || !nodeIds.length) {
         setQuote(null);
         setLoading(false);
         return;
       }
       setLoading(true);
-      setError("");
       try {
         const res = await fetch(`/api/canvases/${projectId}/batch-precheck`, {
           method: "POST",
@@ -128,56 +107,38 @@ export function PrecheckCostModal({
       active = false;
       controller.abort();
     };
-  }, [workspace, projectId, revision, nodeIds.join(","), stages.join(","), attempt]);
+  }, [quoteKey, attempt, replay]);
 
   const toggleStage = (stage: PrecheckStage) => {
     // The batch being submitted keeps the stages it was quoted with.
-    if (submitting) return;
+    if (sending.current) return;
+    setError("");
     setStages((prev) =>
       prev.includes(stage) ? prev.filter((s) => s !== stage) : [...prev, stage],
     );
   };
 
   const confirm = async () => {
-    if (!data || submitting) return;
+    if ((!data && !replay) || sending.current) return;
+    sending.current = true;
     setSubmitting(true);
     busyChange.current?.(true);
     setError("");
-    const uid = getOrCreateBatchUid();
     try {
-      const res = await fetch(`/api/canvases/${projectId}/batch-runs`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Workspace-Id": String(workspace),
-        },
-        body: JSON.stringify({
-          expected_revision: revision,
-          price_revision: data.price_revision,
-          precheck_token: data.precheck_token,
-          expected_total_credits: (data.summary.exact_total_credits ?? data.summary.total_credits),
-          uid,
-          node_ids: nodeIds,
-          stages,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        if (res.status < 500) clearBatchUid();
-        throw new Error(
-          typeof json.detail === "string" ? json.detail : "批量提交失败",
-        );
-      }
-      clearBatchUid();
+      const body = replay ?? quotedBatch(selection, data!);
+      const json = await submitCanvasBatch(selection, body);
       try {
-        await onSubmitted(json, revision);
+        await onSubmitted(json, body.expected_revision);
       } catch {
         // Batch submission already succeeded on the server; close cleanly so the user does not double-submit.
       }
       onClose();
     } catch (e) {
       setError((e as Error).message);
+      setQuote(null);
+      setAttempt(n => n + 1);
     } finally {
+      sending.current = false;
       setSubmitting(false);
       busyChange.current?.(false);
     }
@@ -199,14 +160,10 @@ export function PrecheckCostModal({
   };
   const checking = loading || (!data && !quoteError && stages.length > 0);
 
-  const canSubmit =
-    !!data &&
-    !checking &&
-    !submitting &&
-    data.summary.runnable > 0 &&
-    data.summary.sufficient &&
-    !data.summary.budget_blocked &&
-    !data.stale_revision;
+  const canSubmit = !submitting && (!!replay || (
+    !!data?.precheck_token && !checking && data.summary.runnable > 0 &&
+    data.summary.sufficient && !data.summary.budget_blocked && !data.stale_revision
+  ));
 
   return (
     <div className="fm-precheck" aria-label={title}>
@@ -243,7 +200,11 @@ export function PrecheckCostModal({
         </p>
       )}
 
-      {!stages.length ? (
+      {replay ? (
+        <p className="fm-precheck-warning" role="status">
+          上次提交的回执待确认。重试将沿用已确认的 {replay.expected_total_credits} 积分报价。
+        </p>
+      ) : !stages.length ? (
         <p className="fm-precheck-empty" role="status">
           至少勾选一个环节，才能计算需要冻结的积分。
         </p>
@@ -371,7 +332,7 @@ export function PrecheckCostModal({
           <Play size={15} />
           {submitting
             ? "提交中…"
-            : data
+            : replay ? "重试原提交" : data
               ? `确认冻结 ${(data.summary.exact_total_credits ?? data.summary.total_credits)} 积分并提交 (${data.summary.runnable} 项)`
               : "确认提交"}
         </button>

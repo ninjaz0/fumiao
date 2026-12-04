@@ -38,6 +38,7 @@ const drawingTools = [
 type Menu = "center-add" | "toolbar-add" | "import" | "layer" | "output" | "mode" | "style" | "model" | "zoom";
 type LayerEdit = { item: TrackItem; tool: "智能改图" | "抠图" | "裁剪" };
 type Props = {
+  signal: AbortSignal;
   data: Workbench;
   assets: WorkAsset[];
   change: (value: Workbench) => void;
@@ -104,7 +105,7 @@ function sameBoard(a: Workbench, b: Workbench) {
 }
 
 export default function FusionEditor({
-  data, assets, change, upload, studio, models, onMerge, onGenerate, close, compact, deferRemoteRefresh, initialFull = false,
+  signal, data, assets, change, upload, studio, models, onMerge, onGenerate, close, compact, deferRemoteRefresh, initialFull = false,
 }: Props) {
   const items = data.items ?? [];
   const board = data.fusion;
@@ -124,6 +125,7 @@ export default function FusionEditor({
   const dragged = useRef("");
   const history = useRef<{ undo: Workbench[]; redo: Workbench[]; typing: boolean }>({ undo: [], redo: [], typing: false });
   const live = useRef(data), activeEdit = useRef(editing), working = useRef(false), alive = useRef(true);
+  const isOpen = () => alive.current && !signal.aborted;
   const chosen = items.find(i => i.id === selection);
   const selected = chosen?.id ?? board?.marks?.find(m => m.id === selection)?.id ?? null;
   const currentHistory = sameBoard(live.current, data) ? history.current : undefined;
@@ -210,10 +212,10 @@ export default function FusionEditor({
     try {
       await action();
     } catch (e) {
-      if (alive.current) setError(e instanceof Error ? e.message : "操作失败，请重试");
+      if (isOpen()) setError(e instanceof Error ? e.message : "操作失败，请重试");
     } finally {
       working.current = false;
-      if (alive.current) setBusy(false);
+      if (isOpen()) setBusy(false);
     }
   }
   function ensureSpace(count: number) {
@@ -226,7 +228,7 @@ export default function FusionEditor({
     let size;
     if (!live.current.items?.length && !live.current.fusion?.marks?.length) {
       const image = await loadRaster(added[0].id);
-      if (!alive.current) return;
+      if (!isOpen()) return;
       size = fusionDimensions(image.naturalWidth, image.naturalHeight);
     }
     ensureSpace(added.length);
@@ -253,10 +255,10 @@ export default function FusionEditor({
         throw new Error("融合画板仅支持图片");
       const added: WorkAsset[] = [];
       for (const file of files) {
-        if (!alive.current) return;
+        if (!isOpen()) return;
         added.push(await upload(file));
       }
-      if (alive.current) await addAssets(added);
+      if (isOpen()) await addAssets(added);
     });
   }
   function patchLayer(id: string, patch: Partial<TrackItem>) {
@@ -292,7 +294,7 @@ export default function FusionEditor({
   function fit(item: TrackItem) {
     void run(async () => {
       const im = await loadRaster(item.media);
-      if (!alive.current) return;
+      if (!isOpen()) return;
       const current = live.current;
       const layer = current.items?.find(i => i.id === item.id && i.media === item.media);
       if (!layer || !current.fusion) return;
@@ -308,28 +310,28 @@ export default function FusionEditor({
       const before = live.current;
       if (!surface.current || !before.fusion) throw new Error("画板尚未就绪");
       const file = await surface.current.flatten();
-      if (!alive.current) return;
+      if (!isOpen()) return;
       if (!sameBoard(live.current, before)) throw new Error("画板已更新，请重新导出");
       if (mode === "download") download(file);
-      else if (mode === "merge") await onMerge(file, () => alive.current);
+      else if (mode === "merge") await onMerge(file, isOpen);
       else await onGenerate({
         file, width: before.fusion.width, height: before.fusion.height,
         prompt: before.fusion.prompt?.trim() || "融合参考图中的图层，保持当前构图，统一色调、光影和质感。",
         model: generation.model || undefined, params: generation.params,
         authorization: mode === "draft" ? undefined : generation.authorization,
-      }, () => alive.current);
+      }, isOpen);
     });
   }
   function downloadLayer(item: TrackItem) {
     void run(async () => {
       if (!surface.current) throw new Error("画板尚未就绪");
       const file = await surface.current.layerFile(item.id);
-      if (alive.current) download(file);
+      if (isOpen()) download(file);
     });
   }
   async function replaceLayer(target: LayerEdit, file: File) {
     const asset = await upload(file, "canvas-png");
-    if (!alive.current || activeEdit.current !== target) return;
+    if (!isOpen() || activeEdit.current !== target) return;
     if (asset.kind !== "image") throw new Error("融合画板仅支持图片");
     if (!live.current.items?.some(i => i.id === target.item.id && i.media === target.item.media))
       throw new Error("图层已更改，请重新编辑");
@@ -337,7 +339,7 @@ export default function FusionEditor({
     setLayerEdit(null);
   }
   async function smartEdit(target: LayerEdit, prepared: PreparedImage) {
-    const isCurrent = () => alive.current && activeEdit.current === target;
+    const isCurrent = () => isOpen() && activeEdit.current === target;
     if (!isCurrent()) return;
     if (!live.current.items?.some(i => i.id === target.item.id && i.media === target.item.media))
       throw new Error("图层已更改，请重新编辑");

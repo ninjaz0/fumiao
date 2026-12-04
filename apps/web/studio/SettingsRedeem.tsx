@@ -83,8 +83,8 @@ export function SettingsRedeem({
 
   function disableCode(code: RedeemCodeRow, opener: HTMLElement) {
     confirm(
-      `停用兑换码「${code.name}」？`,
-      "停用后这批兑换码立即失效，已兑换的积分不受影响，且无法重新启用。",
+      `停用兑换码「${code.code_prefix}」？`,
+      "停用后该兑换码立即失效，已兑换的积分不受影响，且无法重新启用。",
       async () => {
         await api(null, `/api/admin/redeem-codes/${encodeURIComponent(code.id)}/disable`, {}, "POST");
         notify("兑换码已停用");

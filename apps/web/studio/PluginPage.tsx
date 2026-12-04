@@ -1,6 +1,7 @@
 import {
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -23,7 +24,7 @@ import type {
 } from "@fumiao/plugin-sdk/contributions";
 import { ApiError } from "../workspace-api";
 import { api } from "./api";
-import { openDialogFor } from "./AssetDialog";
+import { openDialogFor, SettingsDialogPending } from "./AssetDialog";
 import { Icon } from "./Icon";
 import { mediaURL } from "./state";
 import type { AdminOpen } from "./settings-admin";
@@ -414,6 +415,7 @@ function Confirmation({
   confirm: NonNullable<ViewButton["confirm"]>;
   run: (source: HTMLElement) => Promise<void>;
 }) {
+  const lockDialog = useContext(SettingsDialogPending);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
@@ -435,12 +437,15 @@ function Confirmation({
           aria-busy={busy}
           onClick={async (e) => {
             const source = e.currentTarget;
+            lockDialog(true);
             setBusy(true);
+            setError("");
             try {
               await run(source);
             } catch (cause) {
               setError((cause as Error).message);
             } finally {
+              lockDialog(false);
               setBusy(false);
             }
           }}
