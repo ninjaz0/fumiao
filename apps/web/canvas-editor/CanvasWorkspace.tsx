@@ -176,7 +176,8 @@ import {
 } from "./composer-options";
 import { GridCropModal } from "./GridCropModal";
 import { DismissModal } from "./dismiss-modal";
-import { PrecheckCostModal } from "./PrecheckCostModal";
+import { watchPendingBatches, type PendingBatch } from "./batch-submission";
+import { PrecheckCostModal, STAGE_LABELS } from "./PrecheckCostModal";
 import { ReferencePromptInput } from "./ReferencePromptInput";
 import { FloatingCanvasAgent } from "./FloatingCanvasAgent";
 import {
@@ -1103,7 +1104,15 @@ export function CanvasWorkspace({
     nodeIds: string[];
     title?: string;
     stages?: PrecheckStage[];
+    uid?: string;
   } | null>(null);
+  const [showPendingBatches, setShowPendingBatches] = useState(false);
+  const [pendingRequests, setPendingRequests] = useState<PendingBatch[]>([]);
+  useEffect(() => {
+    setShowPendingBatches(false);
+    setPrecheckTarget(null);
+    return watchPendingBatches({ userId: studio.me.id, workspace: project.workspace, projectId: project.id }, setPendingRequests);
+  }, [studio.me.id, project.workspace, project.id]);
   const [precheckSubmitting, setPrecheckSubmitting] = useState(false);
   const [gridCropTarget, setGridCropTarget, activeGridCrop] = useMediaEditSession<{
     nodeId: string;
@@ -5196,6 +5205,8 @@ export function CanvasWorkspace({
                 await fetchRuns();
               }} : undefined}
             save={(file, signal) => publishWorkbenchFile(keyframes, file, signal)} />}
+          {pendingRequests.length > 0 && <button type="button" className="secondary"
+            onClick={() => setShowPendingBatches(true)}>待确认的提交（{pendingRequests.length}）</button>}
           <span className="wb-utility-group">
           <IconButton
             icon={Search}
@@ -7047,6 +7058,22 @@ export function CanvasWorkspace({
           </div>
         </Modal>
       )}
+      {showPendingBatches && (
+        <Modal title="待确认的提交" onClose={() => setShowPendingBatches(false)}>
+          <div className="fm-project-switcher-list">
+            {pendingRequests.map(request => (
+              <button type="button" key={request.uid} onClick={() => {
+                setShowPendingBatches(false);
+                setPrecheckTarget({ nodeIds: request.node_ids, stages: request.stages, uid: request.uid });
+              }}>
+                <span>{request.node_ids.map(id => nodeById.get(id)?.title || id).join("、")}</span>
+                <small>{STAGE_LABELS.filter(stage => request.stages.includes(stage.id)).map(stage => stage.label).join("、")}
+                  {request.expected_total_credits !== undefined && ` · ${request.expected_total_credits} 积分`}</small>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
       {precheckTarget && (
         <Modal
           title={precheckTarget.title || "批量生成预检与积分确认"}
@@ -7059,6 +7086,7 @@ export function CanvasWorkspace({
             workspace={project.workspace}
             projectId={project.id}
             revision={doc.revision.current}
+            requestedUid={precheckTarget.uid}
             nodeIds={precheckTarget.nodeIds}
             title={precheckTarget.title}
             initialStages={precheckTarget.stages}
