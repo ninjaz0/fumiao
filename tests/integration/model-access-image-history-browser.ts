@@ -228,19 +228,23 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
   assert.equal(restored.draft.prompt, input.prompt);
   await detail(originalId);
   const again = page.getByRole("button", { name: "再次生成" });
+  // Studio asks in its own dialog, not window.confirm.
+  const modal = page.locator("#modal");
   const confirm = async (accept: boolean) => {
-    const dialog = page.waitForEvent("dialog", { timeout: 5000 });
-    const click = again.click();
-    const box = await dialog.catch(async (error) => {
-      throw new Error(
-        "未弹出积分确认：" + (await page.locator("#toast").textContent()),
-        { cause: error },
-      );
-    });
-    assert.match(box.message(), /最高使用 0\.25 积分/);
-    if (accept) await box.accept();
-    else await box.dismiss();
-    await click;
+    await again.click();
+    await expect(modal.locator("#modal-heading"))
+      .toHaveText("重新生成该图片？", { timeout: 5000 })
+      .catch(async (error) => {
+        throw new Error(
+          "未弹出积分确认：" + (await page.locator("#toast").textContent()),
+          { cause: error },
+        );
+      });
+    await expect(modal.getByText(/最高使用 0\.25 积分/)).toBeVisible();
+    await modal
+      .getByRole("button", { name: accept ? "重新生成" : "取消", exact: true })
+      .click();
+    await expect(modal).not.toHaveAttribute("open", "");
   };
   await confirm(false);
   assert.deepEqual(await credits(), opening);
