@@ -2,7 +2,10 @@ import { AtSign, FileText, Layers } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
 import type { ScriptDocumentSummary } from "@fumiao/web-compat/script-documents.js";
 import { scriptApi } from "../script-api";
-import { editChatDraft, restoreDraftSnapshot, type ChatDraft, type ChatReference, type DraftRange, type HistoryCommand } from "./mentions";
+import {
+  editChatDraft, restoreDraftSnapshot, type ChatDraft, type ChatReference, type DraftEdit,
+  type DraftMention, type DraftRange, type HistoryCommand, type NativeDraftSteps,
+} from "./mentions";
 
 type NodeSummary = { id: string; title: string };
 export type CanvasReferences = {
@@ -31,9 +34,10 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
   const nextSelection = useRef<DraftRange | null>(null);
   const selectionBeforeInput = useRef<DraftRange | undefined>(undefined);
   const lastTyping = useRef<{ text: string; caret: number } | null>(null);
-  // The browser owns commands for edits made in this live textarea. Restored
-  // drafts and programmatic picks have the same snapshots but no native stack.
-  const nativeSteps = useRef(new WeakSet<object>());
+  const compositionEdited = useRef(false);
+  const pickerEdit = useRef<DraftEdit | null>(null);
+  // Persisted snapshots survive remounts. Only edits on this textarea belong to its native stack.
+  const nativeSteps = useRef<NativeDraftSteps>(new WeakMap());
   const [range, setRange] = useState<{ start: number; end: number } | null>(null);
   const [active, setActive] = useState(0);
   const [scripts, setScripts] = useState<ScriptDocumentSummary[]>([]);
@@ -98,50 +102,54 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
     setRange({ start, end });
     setActive(0);
   };
-  const pick = (option: ChatReference) => {
-    if (!range || unavailable(option)) return;
-    const token = "@" + option.label + " ";
-    const text = field.value.slice(0, range.start) + token + field.value.slice(range.end);
-    const caret = range.start + token.length;
-    nextSelection.current = { start: caret, end: caret };
+  const replaceForPicker = (el: HTMLTextAreaElement, selection: DraftRange, insert: string, picked?: DraftMention) => {
+    const edit = { selection, picked };
+    const caret = selection.start + insert.length;
     lastTyping.current = null;
-    onDraft(editChatDraft(draft, text, caret, {
-      selection: range, picked: { kind: option.kind, id: option.id, label: option.label, start: range.start },
-    }));
+    // Changing the selection brackets this command so adjacent typing has its own undo unit.
+    el.select();
+    el.setSelectionRange(selection.start, selection.end);
+    pickerEdit.current = edit;
+    const native = document.execCommand?.("insertText", false, insert) ?? false;
+    if (pickerEdit.current) {
+      // Some editors do not emit input for scripted commands.
+      const text = native ? el.value : draft.text.slice(0, selection.start) + insert + draft.text.slice(selection.end);
+      nextSelection.current = { start: caret, end: caret };
+      onDraft(editChatDraft(draft, text, caret, edit, native ? nativeSteps.current : undefined));
+      pickerEdit.current = null;
+    }
+    if (native) {
+      el.setSelectionRange(selection.start, caret);
+      el.setSelectionRange(caret, caret);
+    }
+  };
+  const pick = (option: ChatReference) => {
+    const el = inputRef.current;
+    if (!el || !range || unavailable(option)) return;
+    el.focus();
+    replaceForPicker(el, range, "@" + option.label + " ", {
+      kind: option.kind, id: option.id, label: option.label, start: range.start,
+    });
     setRange(null);
-    inputRef.current?.focus();
   };
   const startMention = () => {
     const el = inputRef.current;
     if (!el) return;
     el.focus();
     if (range) { setRange(null); return; }
-    const start = el.selectionStart;
-    const text = field.value.slice(0, start) + "@" + field.value.slice(el.selectionEnd);
-    if (text.length > field.maxLength) return;
-    nextSelection.current = { start: start + 1, end: start + 1 };
-    lastTyping.current = null;
-    onDraft(editChatDraft(draft, text, start + 1, { selection: selectionOf(el) }));
+    const { start, end } = selectionOf(el);
+    if (field.value.length - (end - start) + 1 > field.maxLength) return;
+    replaceForPicker(el, { start, end }, "@");
     setRange({ start, end: start + 1 });
     setActive(0);
   };
   const restore = (command: HistoryCommand, selection: DraftRange, nativeText?: string) => {
-    const steps = draft.history?.[command] || [];
-    let index = steps.length - 1;
-    // Native editors can group several inputs into one undo transaction.
-    // Only traverse contiguous native edits, stopping at any explicit pick.
-    if (nativeText !== undefined) {
-      for (let i = index; i >= 0 && nativeSteps.current.has(steps[i]); i--) {
-        if (steps[i].text === nativeText) { index = i; break; }
-      }
-    }
-    const restored = restoreDraftSnapshot(draft, command, selection, index);
+    const restored = restoreDraftSnapshot(draft, command, selection, nativeSteps.current, nativeText);
     if (restored) {
-      const inverse = command === "undo" ? "redo" : "undo";
-      const step = restored.draft.history[inverse].at(-1);
-      if (step && nativeText === restored.draft.text) nativeSteps.current.add(step);
-      else nativeSteps.current = new WeakSet();
-      nextSelection.current = restored.selection;
+      if (nativeText === undefined) {
+        nativeSteps.current = new WeakMap();
+        nextSelection.current = restored.selection;
+      }
       onDraft(restored.draft);
     }
     lastTyping.current = null;
@@ -168,18 +176,22 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
               restore(event.inputType === "historyUndo" ? "undo" : "redo", selection || selectionOf(el), el.value);
               return;
             }
-            const typing = event.inputType === "insertText" && event.data?.length === 1 && selection?.start === selection?.end;
-            const coalesce = !!(typing && lastTyping.current?.text === draft.text && lastTyping.current.caret === selection?.start);
+            const edit = pickerEdit.current;
+            pickerEdit.current = null;
+            const typing = !edit && event.inputType === "insertText" && event.data?.length === 1 && selection?.start === selection?.end;
+            const coalesce = event.isComposing ? compositionEdited.current
+              : !!(typing && lastTyping.current?.text === draft.text && lastTyping.current.caret === selection?.start);
+            compositionEdited.current = event.isComposing;
             lastTyping.current = typing ? { text: el.value, caret: el.selectionStart } : null;
-            const next = editChatDraft(draft, el.value, el.selectionStart, { selection, coalesce });
-            const step = next.history?.undo.at(-1);
-            if (step) nativeSteps.current.add(step);
+            const next = editChatDraft(draft, el.value, el.selectionStart, edit ?? { selection, coalesce }, nativeSteps.current);
             onDraft(next, event.inputType === "insertFromPaste");
-            detect(el, event);
+            if (!edit) detect(el, event);
           }}
+          onCompositionEnd={() => { compositionEdited.current = false; }}
           onBlur={() => { setRange(null); lastTyping.current = null; }}
           onSelect={e => {
             const el = e.currentTarget;
+            if (el.selectionStart !== lastTyping.current?.caret || el.selectionEnd !== el.selectionStart) lastTyping.current = null;
             if (range && (el.selectionStart !== range.end || el.selectionEnd !== range.end)) setRange(null);
           }}
           onKeyDown={e => {
@@ -190,7 +202,7 @@ export function CanvasMentionInput({ references, draft, inputRef, field, onDraft
                 e.stopPropagation();
                 const command = key === "y" || e.shiftKey ? "redo" : "undo";
                 const step = draft.history[command].at(-1);
-                if (step && nativeSteps.current.has(step) && document.queryCommandEnabled(command)) return;
+                if (!step || (nativeSteps.current.has(step) && document.queryCommandEnabled(command))) return;
                 e.preventDefault();
                 restore(command, selectionOf(e.currentTarget));
                 return;
