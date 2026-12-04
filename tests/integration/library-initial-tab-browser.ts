@@ -139,28 +139,39 @@ try {
     console.log("Leaving the library and coming back keeps the tab the person picked");
 
     library = state => ({ jobs: [videoJob(state, now - 600)], assets: [] });
-    await page.goto("/studio");
-    await expect(page.getByRole("button", { name: "打开资产" })).toBeVisible();
-    let resume!: () => void;
-    refreshGate = new Promise(resolve => { resume = resolve; });
-    try {
-      const uploaded = page.waitForResponse(response => response.request().method() === "POST" &&
-        new URL(response.url()).pathname === "/api/assets");
-      await page.locator("#files").setInputFiles({ name: "最新上传.png", mimeType: "image/png", buffer: pixel });
-      const response = await uploaded;
-      assert.equal(response.status(), 200);
-      const receipt: Asset = await response.json();
-      const stored: StudioState = await (await context.request.get("/api/state")).json();
-      const added = stored.assets.find(asset => asset.id === receipt.id);
-      assert.ok(added?.created);
-      assert.equal(receipt.created, added.created);
-      await expect(page.locator('.composer [data-act="reference"]')).toHaveAttribute("aria-label", /已添加 1 个素材/);
-      await arrive("图片", true);
-    } finally {
-      refreshGate = undefined;
-      resume();
+    for (const entry of ["图片复刻", "首页"]) {
+      await page.goto("/studio");
+      await expect(page.getByRole("button", { name: "打开资产" })).toBeVisible();
+      const tool = entry === "图片复刻";
+      if (tool) {
+        await page.locator('nav [data-nav="tools"]').click();
+        await page.locator("#card-image-remake").click();
+      }
+      let resume!: () => void;
+      refreshGate = new Promise(resolve => { resume = resolve; });
+      try {
+        const uploaded = page.waitForResponse(response => response.request().method() === "POST" &&
+          new URL(response.url()).pathname === "/api/assets");
+        const input = tool ? page.locator('.creative-slot input[type="file"]').first() : page.locator("#files");
+        const name = entry + "新图片.png";
+        await input.setInputFiles({ name, mimeType: "image/png", buffer: pixel });
+        const response = await uploaded;
+        assert.equal(response.status(), 200);
+        const receipt: Asset = await response.json();
+        const stored: StudioState = await (await context.request.get("/api/state")).json();
+        const added = stored.assets.find(asset => asset.id === receipt.id);
+        assert.ok(added?.created);
+        assert.equal(receipt.created, added.created);
+        if (tool) await expect(page.locator(".creative-sources").getByText(name, { exact: true })).toBeVisible();
+        else await expect(page.locator('.composer [data-act="reference"]')).toHaveAttribute("aria-label", /已添加 1 个素材/);
+        await arrive("图片", !tool);
+        await expect(page.locator(`[data-asset-key="asset:${receipt.id}"]`)).toBeVisible();
+      } finally {
+        refreshGate = undefined;
+        resume();
+      }
+      console.log(entry + "上传后，工作区刷新前即可在图片标签看到该素材");
     }
-    console.log("A newly uploaded image opens the image tab before Studio refreshes");
   } finally {
     await page.unrouteAll({ behavior: "wait" });
     await context.close();

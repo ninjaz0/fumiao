@@ -19,7 +19,7 @@ import {
   type CreativeToolId,
   type ToolGroup,
 } from "@fumiao/web-compat/creative-tools";
-import type { StudioState } from "./state";
+import type { AssetUploadReceipt, StudioState } from "./state";
 import "./tool-catalog.css";
 import { StudioIntegrations } from "./creative/StudioIntegrations";
 
@@ -45,10 +45,12 @@ const featuredCovers: Partial<Record<CatalogId, string>> = {
 };
 export function ToolCatalog({
   state,
+  onUploaded,
   openChat,
   openCanvas,
 }: {
   state: StudioState;
+  onUploaded(asset: AssetUploadReceipt): void;
   openChat(): void;
   openCanvas(path: string): void;
 }) {
@@ -96,6 +98,7 @@ export function ToolCatalog({
         key={state.workspace_id + tool}
         id={tool}
         state={state}
+        onUploaded={onUploaded}
         back={() => choose()}
         openCanvas={openCanvas}
       />

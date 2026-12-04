@@ -82,6 +82,10 @@ export type Asset = {
   /** Unix seconds when the file was added; older servers leave it out. */
   created?: number;
 };
+export type AssetUploadReceipt = Omit<Asset, "owner"> & {
+  first_frame?: boolean;
+  resized?: boolean;
+};
 export type GpuNode = {
   id: number;
   name: string;

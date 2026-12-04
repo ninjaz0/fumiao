@@ -97,7 +97,7 @@ import {
   readDraftBackup,
   writeDraft,
   writeDraftBackup,
-  type Asset,
+  type AssetUploadReceipt,
   type DraftSession,
   type FrameSlot,
   type Pack,
@@ -1630,6 +1630,22 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     });
   }
 
+  function acceptUploadedAsset(space: StudioState, receipt: AssetUploadReceipt) {
+    const current = active.current;
+    if (!current || leaving.current || !sameSpace(space, current)) return null;
+    ++stateRead.current;
+    const next = {
+      ...current,
+      assets: [
+        { ...receipt, owner: space.me.id },
+        ...current.assets.filter(asset => asset.id !== receipt.id),
+      ],
+    };
+    active.current = next;
+    setState(next);
+    return next;
+  }
+
   function upload(files: FileList, frame?: FrameSlot) {
     const space = active.current;
     const session = currentDraft.current;
@@ -1693,9 +1709,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           }
           if (kind !== "image" && (!h3 || frameMode))
             throw new Error("这个模式只接收图片");
-          const result = await api<
-            Asset & { first_frame?: boolean; resized?: boolean }
-          >(
+          const result = await api<AssetUploadReceipt>(
             String(space.workspace_id),
             kind === "image"
               ? "/api/assets"
@@ -1703,24 +1717,9 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             file,
           );
           const latest = currentDraft.current;
-          const refreshed = active.current;
-          if (
-            !latest ||
-            !refreshed ||
-            leaving.current ||
-            !sameSpace(space, refreshed)
-          )
-            return;
-          ++stateRead.current;
-          const withAsset = {
-            ...refreshed,
-            assets: [
-              { ...result, owner: space.me.id },
-              ...refreshed.assets.filter((asset) => asset.id !== result.id),
-            ],
-          };
-          active.current = withAsset;
-          setState(withAsset);
+          if (!latest) return;
+          const withAsset = acceptUploadedAsset(space, result);
+          if (!withAsset) return;
           if (result.first_frame) notify("动态图或多页图片已按首帧导入");
           else if (result.resized)
             notify(`图片已适配为 ${result.w} × ${result.h}`);
@@ -1935,7 +1934,12 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     </section>
                   </div>
                 ) : page === "tools" ? (
-                  <ToolCatalog state={state} openCanvas={openCanvas} openChat={() => navigate("chat")} />
+                  <ToolCatalog
+                    state={state}
+                    onUploaded={asset => acceptUploadedAsset(state, asset)}
+                    openCanvas={openCanvas}
+                    openChat={() => navigate("chat")}
+                  />
                 ) : page === "chat" ? (
                   <div key="chat" id="chat-root">
                     <ChatWorkspace
