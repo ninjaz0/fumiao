@@ -150,6 +150,38 @@ test("局部重拍保留原片前后画面、时长与音轨，关键帧可以�
   }
 });
 
+test("画布在低帧率录制的两次采样之间仍会更新画面", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: `
+        import {recordCanvas} from './apps/web/canvas-editor/workbench/record-canvas';
+        window.paintTimes = async () => {
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          const times = [];
+          await recordCanvas(canvas, 1, (time) => {
+            ctx.fillStyle = 'rgb(' + Math.round(time * 255) + ',0,0)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            times.push(time);
+          }, new AbortController().signal, undefined, 1);
+          return times;
+        };`,
+    },
+    bundle: true,
+    write: false,
+  });
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const times = await page.evaluate(() =>
+    (window as unknown as { paintTimes(): Promise<number[]> }).paintTimes(),
+  );
+  // One capture interval spans the whole clip. Display refreshes still need fresh pictures.
+  assert.ok(times.filter((t) => t > 0.1 && t < 0.9).length >= 2, `paint times: ${times}`);
+});
+
 test("静音短片的时长从首帧进入编码器后起算", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "creative-duration-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
