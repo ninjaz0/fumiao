@@ -100,6 +100,12 @@ type Plugin = {
     error?: string;
   } | null;
 };
+type RollbackConfirmation = {
+  id: string;
+  revision: number;
+  target: string;
+  confirmPublisher?: string;
+};
 type Preview = {
   publisher?: Publisher;
   endpoint?: string;
@@ -461,9 +467,7 @@ export function PluginSettings({
   const [opened, setOpened] = useState(""),
     [editing, setEditing] = useState(""),
     [renamingModel, setRenamingModel] = useState(""),
-    [confirmAction, setConfirmAction] = useState<"" | "rollback" | "remove">(
-      "",
-    );
+    [confirmAction, setConfirmAction] = useState<"" | "remove" | RollbackConfirmation>("");
   const [pending, setPending] = useState<{
     file?: unknown;
     sha256?: string;
@@ -598,6 +602,17 @@ export function PluginSettings({
   const sameVersion =
     Boolean(pending) && existing?.version === pending?.preview.version;
   const expandedPlugin = plugins?.find((p) => p.id === opened);
+  useEffect(() => {
+    if (typeof confirmAction !== "object" || !expandedPlugin ||
+        expandedPlugin.id !== confirmAction.id || expandedPlugin.revision === confirmAction.revision) return;
+    setConfirmAction("");
+    if (expandedPlugin.version === confirmAction.target) {
+      setError("");
+      setMessage("已回到 " + confirmAction.target);
+    } else {
+      setError("插件状态已变更，请核对版本后重新确认回退。");
+    }
+  }, [confirmAction, expandedPlugin]);
   const showingInlineServiceError = Boolean(
     expandedPlugin && expandedPlugin.mode !== "pull",
   );
@@ -824,9 +839,12 @@ export function PluginSettings({
                 (s) =>
                   s.plugin_id === p.id && s.plugin_version === p.adapterVersion,
               );
-            const action = (path: string, body: object, success?: string) =>
+            const rollback = typeof confirmAction === "object" && confirmAction.id === p.id &&
+              confirmAction.revision === p.revision && confirmAction.target === p.previousVersion
+              ? confirmAction : null;
+            const action = (path: string, body: object, success?: string, revision = p.revision) =>
               run(async () => {
-                await call(base + path, { revision: p.revision, ...body });
+                await call(base + path, { revision, ...body });
                 setConfirmAction("");
               }, success);
             const toggle = (
@@ -1920,11 +1938,11 @@ export function PluginSettings({
                                 <code>{p.previousVersion}</code>
                                 ；回退将恢复上一版插件包与对应配置快照，不影响已受理任务。
                               </p>
-                              {confirmAction === "rollback" ? (
+                              {rollback ? (
                                 <div className="plugin-confirm-inline">
                                   {p.rollbackPublisher?.change && <PublisherInfo publisher={p.rollbackPublisher} />}
                                   <span>
-                                    确认回退到 {p.previousVersion}？
+                                    确认回退到 {rollback.target}？
                                   </span>
                                   <div className="plugin-form-actions">
                                     <button
@@ -1933,8 +1951,9 @@ export function PluginSettings({
                                       onClick={() => {
                                         void action(
                                           "rollback",
-                                          { confirmPublisher: p.rollbackPublisher?.change ?? undefined },
-                                          "已回到上一版",
+                                          { confirmPublisher: rollback.confirmPublisher },
+                                          "已回到 " + rollback.target,
+                                          rollback.revision,
                                         );
                                       }}
                                     >
@@ -1953,7 +1972,12 @@ export function PluginSettings({
                                 <button
                                   type="button"
                                   className="plugin-btn-sm"
-                                  onClick={() => setConfirmAction("rollback")}
+                                  onClick={() => {
+                                    if (p.previousVersion) setConfirmAction({
+                                      id: p.id, revision: p.revision, target: p.previousVersion,
+                                      confirmPublisher: p.rollbackPublisher?.change ?? undefined,
+                                    });
+                                  }}
                                 >
                                   回到 {p.previousVersion}
                                 </button>
