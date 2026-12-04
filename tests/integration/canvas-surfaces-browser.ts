@@ -180,6 +180,8 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   }
   assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
 
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await shot.click();
   const rail = page.getByRole("complementary", { name: "添加节点" });
   const textTool = rail.getByRole("button", { name: "添加文本", exact: true });
   const textCaption = rail.getByText("文本", { exact: true });
@@ -224,9 +226,15 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const { left, top, width, height } = range.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 };
   });
-  assert.ok(await page.evaluate(({ x, y }) =>
-    Boolean(document.elementFromPoint(x, y)?.closest('[aria-label="添加图片"]')), imageCaptionPoint),
-    "聚焦时点击工具名落在左栏工具上，而不是下方的节点操作条");
+  assert.ok(await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y)
+    .some(el => el.closest('button[aria-label="复制副本"]')), imageCaptionPoint),
+    "回归场景要求复制副本按钮正好位于图片文字下方");
+  await page.mouse.click(imageCaptionPoint.x, imageCaptionPoint.y);
+  await expect.poll(async () => (await canvases.get(f.admin, created.id)).document.nodes.map((n: CanvasNode) => n.type))
+    .toEqual(["text", "video", "image"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await canvases.get(f.admin, created.id)).document.nodes.length).toBe(2);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(textCaption).toHaveCSS("transition-duration", "0s");
   await page.emulateMedia({ reducedMotion: "no-preference" });
