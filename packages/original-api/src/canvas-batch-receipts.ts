@@ -1,4 +1,5 @@
 import { creditUnits, formatCredits } from "@fumiao/platform/credit-amount.js";
+import type { ConfirmedTaskQuote } from "@fumiao/platform/accept.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
 import { DomainError, hash } from "@fumiao/platform/security.js";
 import { uuid5 } from "@fumiao/platform/uuid.js";
@@ -9,6 +10,10 @@ import type { CanvasNode } from "./canvas-draft.js";
 
 type Selection = { node_ids: string[]; stages: PrecheckStage[]; director?: DirectorBatchSelection };
 type Item = { node: string; stage: PrecheckStage; line_id?: string };
+export type BatchTargetQuotes = Record<string, ConfirmedTaskQuote>;
+export function batchTargetKey(node: string, stage: PrecheckStage, line?: string) {
+  return JSON.stringify([node, stage, line ?? null]);
+}
 export type RetryTargets = Record<string, string[]>;
 export function retryTargetsFor(missing: Item[]): RetryTargets {
   const targets: RetryTargets = {};
@@ -45,17 +50,16 @@ export function matchesBatchStage(nodeType: string, stage: PrecheckStage) {
 
 // A legacy row has no token. If more than one historical quote could have
 // authorized its frozen set, only its linked jobs can be recovered by that UID.
-export async function matchesClaimTicket(
-  sql: Sql, owner: string, project: string, token: string, claim: Record<string, any>,
+export async function historicalClaimTicket(
+  sql: Sql, owner: string, project: string, claim: Record<string, any>,
 ) {
-  if (claim.response?.precheck_token) return token === claim.response.precheck_token;
-  const historical = await one(sql,
-    `SELECT bool_and(token=$1) AS matches FROM canvas_precheck_tickets WHERE owner_id=$2 AND project_id=$3
-       AND request_hash=$4 AND revision=$5 AND executable_keys <@ $6::text[] AND executable_keys @> $6::text[]
-       AND created_at <= $7::timestamptz`,
-    [token, owner, project, claim.request_hash, claim.expected_revision, claim.allowed_keys, claim.claimed_at],
+  const { rows } = await sql.query(
+    `SELECT token,price_revision,to_jsonb(t)->'target_quotes' AS target_quotes FROM canvas_precheck_tickets t WHERE owner_id=$1 AND project_id=$2
+       AND request_hash=$3 AND revision=$4 AND executable_keys <@ $5::text[] AND executable_keys @> $5::text[]
+       AND (CASE WHEN $7::text IS NULL THEN created_at <= $6::timestamptz ELSE token=$7 END) LIMIT 2`,
+    [owner, project, claim.request_hash, claim.expected_revision, claim.allowed_keys, claim.claimed_at, claim.response?.precheck_token ?? null],
   );
-  return historical?.matches === true;
+  return rows.length === 1 ? rows[0] : undefined;
 }
 
 // A legacy claim froze node/stage keys. Its original canvas revision also
