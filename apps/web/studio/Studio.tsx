@@ -191,6 +191,9 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const leaving = useRef(false);
   const assetScroll = useRef(0);
   const viewVersion = useRef(0);
+  // Counts every dialog change, so slow work can tell whether the dialog it
+  // started under is still the one on screen.
+  const dialogVersion = useRef(0);
   const onLibraryRead = useRef<((before: StudioState, after: StudioState) => void) | null>(null);
   const scrollAfterRender = useRef<(() => void) | null>(null);
   const pendingAsk = useRef<{
@@ -211,6 +214,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   // A question closed by Escape, the backdrop, X, Cancel or another dialog
   // was answered "no", so whatever awaited it moves on.
   useEffect(() => {
+    ++dialogVersion.current;
     const pending = pendingAsk.current;
     if (pending && dialog?.content !== pending.content) {
       pendingAsk.current = null;
@@ -1548,6 +1552,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
     void mutate("submit", async () => {
       const originalView = viewVersion.current;
+      const originalDialog = dialogVersion.current;
       const keepCreating = page === "home" && !detail && !job;
       setSubmitting(true);
       try {
@@ -1561,10 +1566,20 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           offered = undefined;
           if (space.pricing.published?.some(p => p.model === job.model)) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
+            // Someone who paged on or opened another dialog while the quote
+            // was on its way has moved on: asking now would replace what
+            // they are looking at with a question about another job.
+            if (
+              originalView !== viewVersion.current ||
+              originalDialog !== dialogVersion.current ||
+              !sameSpace(space, active.current) ||
+              leaving.current
+            )
+              return;
             if (!offered) throw new Error("未取得当前报价，请重试");
             setSubmitting(false);
             const confirmed = await ask(
-              `重新生成该${kindLabel(job)}？`,
+              `重新生成${kindLabel(job)} #${job.id}？`,
               `最高使用 ${offered.max_charge} 积分。`,
               "重新生成",
               opener,

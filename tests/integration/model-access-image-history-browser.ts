@@ -233,7 +233,7 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
   const confirm = async (accept: boolean) => {
     await again.click();
     await expect(modal.locator("#modal-heading"))
-      .toHaveText("重新生成该图片？", { timeout: 5000 })
+      .toHaveText(`重新生成图片 #${originalId}？`, { timeout: 5000 })
       .catch(async (error) => {
         throw new Error(
           "未弹出积分确认：" + (await page.locator("#toast").textContent()),
