@@ -23,12 +23,34 @@ async function checkTabBar(page: Page) {
   const tools = tabs.locator('[data-tab="tools"]');
   await tools.tap();
   const catalog = page.getByRole("region", { name: "AI 工具" });
-  await expect(catalog.getByRole("button")).toHaveCount(1);
+  await expect(catalog.locator(".tool-card strong")).toHaveText([
+    "AI 对话", "视频复刻", "数字人", "视频改画幅", "图片复刻", "妆造焕新", "图片翻译", "广告海报复刻",
+  ]);
+  const groups = catalog.getByRole("navigation", { name: "工具分类" });
+  await expect(groups.getByRole("button")).toHaveText(["全部", "精选", "视频", "图片", "营销与商品"]);
+  await groups.getByRole("button", { name: "图片", exact: true }).tap();
+  await expect(catalog.locator(".tool-card strong")).toHaveText(["图片复刻", "妆造焕新", "图片翻译"]);
+  const translate = catalog.getByRole("button", { name: "图片翻译", exact: true });
+  await translate.tap();
+  await expect(page.locator(".creative-launch")).toBeVisible();
+  await page.goBack();
+  await expect(translate).toBeFocused();
+  await page.goForward();
+  await page.locator(".creative-back").tap();
+  await expect(translate).toBeFocused();
+  await groups.getByRole("button", { name: "全部", exact: true }).tap();
   await catalog.getByRole("button", { name: "AI 对话", exact: true }).tap();
   await expect(page.locator("#chat-root")).toBeVisible();
   await expect(tools).toHaveAttribute("aria-current", "page");
   await tools.tap();
   await expect(catalog).toBeVisible();
+  const renderLink = new URL(page.url());
+  renderLink.searchParams.set("tool", "image-edit");
+  await page.goto(renderLink.href);
+  await expect(page.getByRole("heading", { name: "图片编辑", exact: true })).toBeVisible();
+  await page.locator(".creative-back").tap();
+  await expect(catalog.getByRole("heading", { name: "AI 工具", exact: true })).toBeFocused();
+  await expect(catalog.getByRole("button", { name: "图片编辑", exact: true })).toHaveCount(0);
   await tabs.locator('[data-tab="library"]').tap();
   await expect(tabs.locator('[data-tab="library"]')).toHaveAttribute("aria-current", "page");
   await expect(tabs.locator('[data-tab="home"]')).not.toHaveAttribute("aria-current", "page");

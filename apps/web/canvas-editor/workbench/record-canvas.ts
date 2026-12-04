@@ -1,8 +1,8 @@
-export function recordingFormat() {
+export function recordingFormat(audio = false) {
   if (typeof MediaRecorder === "undefined") return "";
   return (
     [
-      "video/mp4;codecs=avc1.42E01E",
+      ...(audio ? ["video/mp4;codecs=avc1.42E01E,mp4a.40.2"] : ["video/mp4;codecs=avc1.42E01E"]),
       "video/mp4",
       "video/webm;codecs=vp9,opus",
       "video/webm;codecs=vp8,opus",
@@ -20,8 +20,9 @@ export async function recordCanvas(
   signal: AbortSignal,
   audio?: MediaStreamTrack,
   fps = 30,
+  startPlayback?: () => Promise<void>,
 ) {
-  const mimeType = recordingFormat();
+  const mimeType = recordingFormat(!!audio);
   if (!mimeType || !canvas.captureStream)
     throw new Error("当前浏览器无法录制视频");
   signal.throwIfAborted();
@@ -34,7 +35,7 @@ export async function recordCanvas(
     return await new Promise<Blob>((resolve, reject) => {
       const recorder = new MediaRecorder(stream, {
         mimeType,
-        videoBitsPerSecond: 4_000_000,
+        videoBitsPerSecond: Math.min(4_000_000, Math.floor(460_000_000 / seconds)),
       });
       const stop = () => {
         if (recorder.state !== "inactive") recorder.stop();
@@ -43,6 +44,7 @@ export async function recordCanvas(
         signal.removeEventListener("abort", abort);
         document.removeEventListener("visibilitychange", visibilityChanged);
         cancelAnimationFrame(frame);
+        recorder.onstart = null;
         recorder.ondataavailable = null;
         recorder.onerror = null;
         recorder.onstop = null;
@@ -66,9 +68,17 @@ export async function recordCanvas(
       };
       signal.addEventListener("abort", abort, { once: true });
       document.addEventListener("visibilitychange", visibilityChanged);
-      const start = performance.now();
+      // The encoder may need the first drawn frame before it starts recording.
+      let start: number | undefined;
+      recorder.onstart = () => {
+        if (startPlayback) {
+          void startPlayback().then(() => { start = performance.now(); }, fail);
+        } else {
+          start = performance.now();
+        }
+      };
       const tick = () => {
-        const t = Math.min(seconds, (performance.now() - start) / 1000);
+        const t = start === undefined ? 0 : Math.min(seconds, (performance.now() - start) / 1000);
         try {
           if (document.hidden) throw new Error(visibilityError);
           draw(t);
@@ -76,7 +86,7 @@ export async function recordCanvas(
           fail(e);
           return;
         }
-        if (t >= seconds) stop();
+        if (t >= seconds) frame = requestAnimationFrame(stop);
         else frame = requestAnimationFrame(tick);
       };
       try {

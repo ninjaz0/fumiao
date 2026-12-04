@@ -47,14 +47,16 @@ export default function CutoutEditor({
   media,
   title,
   layers,
+  matte,
   save,
 }: {
   media: string;
   title: string;
   layers: boolean;
+  matte?: string;
   save: Save;
 }) {
-  const [mode, setMode] = useState<Mode>("point"),
+  const [mode, setMode] = useState<Mode>(matte ? "paint" : "point"),
     [radius, setRadius] = useState(5);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -85,8 +87,8 @@ export default function CutoutEditor({
   useEffect(() => {
     alive.current = true;
     let live = true;
-    void loadRaster(media)
-      .then((im) => {
+    void Promise.all([loadRaster(media), matte ? loadRaster(matte) : undefined])
+      .then(([im, initialMask]) => {
         if (!live) return;
         const factor = Math.min(
           1,
@@ -100,6 +102,18 @@ export default function CutoutEditor({
         source.current = im;
         base.current = c;
         mask.current = surface(c.width, c.height);
+        if (initialMask) {
+          const ctx=mask.current.getContext("2d")!;
+          ctx.drawImage(initialMask,0,0,c.width,c.height);
+          const pixels=ctx.getImageData(0,0,c.width,c.height);
+          for(let i=0;i<pixels.data.length;i+=4) {
+            const [r,g,b]=pixels.data.subarray(i,i+3);
+            pixels.data[i+3]=Math.round((r*.2126+g*.7152+b*.0722)*pixels.data[i+3]/255);
+            pixels.data[i]=62;pixels.data[i+1]=190;pixels.data[i+2]=242;
+          }
+          ctx.putImageData(pixels,0,0);
+          setVersion(v=>v+1);
+        }
         setReady(true);
         repaint();
       })
@@ -116,7 +130,7 @@ export default function CutoutEditor({
       mask.current = null;
       history.current = [];
     };
-  }, [media]);
+  }, [media,matte]);
   function snapshot() {
     const m = mask.current!,
       ctx = m.getContext("2d", { willReadFrequently: true })!;
@@ -236,7 +250,7 @@ export default function CutoutEditor({
   return (
     <div className="wb-frame-study">
       <div className="wb-frame-study-options">
-        {(Object.keys(modes) as Mode[]).map((k) => {
+        {(Object.keys(modes) as Mode[]).filter(k=>!matte || k!=="point").map((k) => {
           const Icon =
             k === "point" ? MousePointer2 : k === "paint" ? Brush : Eraser;
           return (

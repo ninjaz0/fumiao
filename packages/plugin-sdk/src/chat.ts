@@ -80,6 +80,8 @@ export type ChatRequest = {
   model: string;
   messages: ChatMessage[];
   tools?: ModelTool[];
+  /** A bounded, server-authorized JPEG for the last user turn. Never stored in conversation history. */
+  image?: string;
   config: Record<string, unknown>;
   signal: AbortSignal;
 };
@@ -102,3 +104,18 @@ export type ChatTitleRequest = {
 };
 export class ChatReplyError extends Error {}
 export class ChatProbeError extends Error {}
+
+// Attach private image bytes only after the host has selected the OpenAI endpoint.
+export function withChatImage(body: Record<string, unknown>, image: string, responses = false) {
+  const key = responses ? "input" : "messages";
+  const messages = body[key];
+  if (!Array.isArray(messages)) throw new ChatReplyError("此模型不支持参考图");
+  const last = messages.map(m => m?.role).lastIndexOf("user");
+  if (last < 0 || typeof messages[last].content !== "string")
+    throw new ChatReplyError("视觉消息缺少描述");
+  const text = messages[last].content;
+  const content = responses
+    ? [{type:"input_text",text}, {type:"input_image",image_url:image,detail:"low"}]
+    : [{type:"text",text}, {type:"image_url",image_url:{url:image,detail:"low"}}];
+  return {...body, [key]:messages.map((m,i)=>i===last ? {...m,content} : m)};
+}
