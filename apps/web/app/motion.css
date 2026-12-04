@@ -298,22 +298,23 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
 /* ---- Views ----------------------------------------------------------------
    Studio's main column records how its content last changed (Studio.tsx):
    #view[data-motion] = page | forward | back | swap | select.
-   Pages fade where they stand. They never travel: on phones they hold fixed
-   bars (the composer dock, the bulk toolbar) and moving an ancestor would
-   re-anchor those bars for the length of the animation.
+   A page fades where it stands when it is entered or returned to, and only
+   then: a later swap or select must not restart it, so its animation is
+   dropped rather than renamed. Pages never travel on phones, where they hold
+   fixed bars (the composer dock, the bulk toolbar) that moving an ancestor
+   would re-anchor for the length of the animation.
    Polling never remounts these children, so nothing replays on its own. */
-html #view > * {
+html #view:is([data-motion="page"], [data-motion="forward"], [data-motion="back"]) > * {
   animation: fm-fade var(--motion-enter) var(--motion-ease);
 }
-/* A detail is its own full-screen layer, so it can travel: it opens from the
-   right, the way the list drills in. */
-html #view[data-motion="forward"] > .detail-view {
-  --motion-from-x: 16px;
-  animation-name: fm-reveal;
-}
-/* Closing it brings the list back from the left. Wide layouts only, where no
-   fixed bar rides inside the list. */
+/* Wide layouts, where no fixed bar rides inside the content: a detail opens
+   from the right, the way the list drills in, and closing it brings the list
+   back from the left. */
 @media (min-width: 761px) {
+  html #view[data-motion="forward"] > .detail-view {
+    --motion-from-x: 16px;
+    animation-name: fm-reveal;
+  }
   html #view[data-motion="back"] > :not(.detail-view, .floating-composer) {
     --motion-from-x: -16px;
     animation-name: fm-reveal;
