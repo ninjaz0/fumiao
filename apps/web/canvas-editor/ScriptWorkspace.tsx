@@ -65,6 +65,7 @@ import {
   stampScriptShotIds,
   stripShotCommentMarkers,
   syncScriptBreakdownToCanvas,
+  preservesReviewedCanvasEdits,
   type ExportedUnsavedScript,
   type ScriptSyncOptions,
 } from "./script-fusion";
@@ -390,7 +391,7 @@ type ScriptWorkspaceProps = {
     activeScript: { id: string; path: string; body_md: string } | null,
   ) => void;
   onChangeCanvasDoc: (updater: (current: Doc) => Doc) => void;
-  onSyncCanvas: (source: ScriptSyncSource, updater: (current: Doc) => Doc) => Promise<unknown>;
+  onSyncCanvas: (updater: (current: Doc) => Doc, getSource: () => ScriptSyncSource) => Promise<unknown>;
   onEditCanvasNode: (
     nodeId: string,
     patch: Partial<CanvasNode>,
@@ -725,6 +726,38 @@ export const ScriptWorkspace = forwardRef<
       );
   }, [ensureScriptLoaded, externalOpenRequest, onNotify, openScriptTab]);
 
+  const queueScriptSave = useCallback(async (docId: string, execute: () => Promise<void>) => {
+    const prevChain = saveChainRef.current[docId] ?? Promise.resolve();
+    const next = prevChain.catch(() => {}).then(execute);
+    saveChainRef.current[docId] = next;
+    try {
+      await next;
+    } finally {
+      if (saveChainRef.current[docId] === next) delete saveChainRef.current[docId];
+    }
+  }, []);
+
+  const acceptScriptSave = useCallback((updated: ScriptDocumentDetail, submittedDraft: string) => {
+    const { body_md: savedBody, ...summary } = updated;
+    const docId = summary.id;
+    commitSessions((prev) => {
+      const latest = prev[docId];
+      if (!latest || latest.revision > updated.revision) return prev;
+      const draftBody = latest.draftBody === submittedDraft ? savedBody : latest.draftBody;
+      // A newer edit may still be based on the unmarked text. Keep it for explicit resolution.
+      const conflict = draftBody !== savedBody && (latest.status === "conflict" || submittedDraft !== savedBody);
+      const session: LoadedScriptState = {
+        ...latest, detail: updated, draftBody, savedBody, revision: updated.revision,
+        baseRevision: conflict ? latest.baseRevision : updated.revision,
+        status: conflict ? "conflict" : draftBody === savedBody ? "saved" : "dirty",
+        error: conflict ? "同步期间剧本有新的本地修改，草稿已保留，请选择保留哪一版" : "",
+      };
+      storeScriptDraft(userId, workspace, docId, buildPersistedScriptDraftForSession(session));
+      return { ...prev, [docId]: session };
+    });
+    setItems((prev) => prev.map((item) => item.id === docId && item.revision <= updated.revision ? summary : item));
+  }, [commitSessions, userId, workspace]);
+
   // Serialized per-document save queue with synchronous follow-up edit chaining
   const flushScript = useCallback(
     async (
@@ -775,89 +808,48 @@ export const ScriptWorkspace = forwardRef<
               expected_revision: expectedRev,
               body_md: bodySnapshot,
             });
-            let hasMoreEdits = false;
+            acceptScriptSave(updated, bodySnapshot);
+            if (sessionsRef.current[docId]?.status === "saved") return;
+          } catch (e: unknown) {
+            const httpStatus = (e as { status?: number })?.status;
+            const isConflict = httpStatus === 409;
+            const docName =
+              sessionsRef.current[docId]?.detail.name || "剧本文档";
+            const errMsg = isConflict
+              ? `剧本「${docName}」已被其他协作者修改，本地草稿已保留`
+              : e instanceof Error
+                ? e.message
+                : `剧本「${docName}」保存失败，本地草稿已保留`;
             commitSessions((prev) => {
               const latest = prev[docId];
               if (!latest) return prev;
-              hasMoreEdits = latest.draftBody !== bodySnapshot;
-              if (hasMoreEdits) {
-                storeScriptDraft(userId, workspace, docId, {
-                  draftBody: latest.draftBody,
-                  savedBody: bodySnapshot,
-                  baseRevision: updated.revision,
-                  updatedAt: Date.now(),
-                });
-              } else {
-                storeScriptDraft(userId, workspace, docId, null);
+              const nextStatus: LoadedScriptState["status"] = isConflict
+                ? "conflict"
+                : "error";
+              const nextPersisted = buildPersistedScriptDraftForSession({
+                draftBody: latest.draftBody,
+                savedBody: latest.savedBody,
+                baseRevision: latest.baseRevision,
+                revision: latest.revision,
+                status: nextStatus,
+              });
+              if (nextPersisted) {
+                storeScriptDraft(
+                  userId,
+                  workspace,
+                  docId,
+                  nextPersisted,
+                );
               }
-                return {
-                  ...prev,
-                  [docId]: {
-                    ...latest,
-                    detail: updated,
-                    savedBody: bodySnapshot,
-                    baseRevision: updated.revision,
-                    revision: updated.revision,
-                    status: hasMoreEdits ? "dirty" : "saved",
-                    error: "",
-                  },
-                };
-              });
-              setItems((prev) =>
-                prev.map((item) =>
-                  item.id === docId
-                    ? {
-                        ...item,
-                        revision: updated.revision,
-                        char_count: updated.char_count,
-                        line_count: updated.line_count,
-                        preview: updated.preview,
-                        updated: updated.updated,
-                      }
-                    : item,
-                ),
-              );
-              if (!hasMoreEdits) return;
-            } catch (e: unknown) {
-              const httpStatus = (e as { status?: number })?.status;
-              const isConflict = httpStatus === 409;
-              const docName =
-                sessionsRef.current[docId]?.detail.name || "剧本文档";
-              const errMsg = isConflict
-                ? `剧本「${docName}」已被其他协作者修改，本地草稿已保留`
-                : e instanceof Error
-                  ? e.message
-                  : `剧本「${docName}」保存失败，本地草稿已保留`;
-              commitSessions((prev) => {
-                const latest = prev[docId];
-                if (!latest) return prev;
-                const nextStatus: LoadedScriptState["status"] = isConflict
-                  ? "conflict"
-                  : "error";
-                const nextPersisted = buildPersistedScriptDraftForSession({
-                  draftBody: latest.draftBody,
-                  savedBody: latest.savedBody,
-                  baseRevision: latest.baseRevision,
-                  revision: latest.revision,
+              return {
+                ...prev,
+                [docId]: {
+                  ...latest,
                   status: nextStatus,
-                });
-                if (nextPersisted) {
-                  storeScriptDraft(
-                    userId,
-                    workspace,
-                    docId,
-                    nextPersisted,
-                  );
-                }
-                return {
-                  ...prev,
-                  [docId]: {
-                    ...latest,
-                    status: nextStatus,
-                    error: errMsg,
-                  },
-                };
-              });
+                  error: errMsg,
+                },
+              };
+            });
             if (options.throwOnError) {
               throw new Error(errMsg);
             }
@@ -866,18 +858,9 @@ export const ScriptWorkspace = forwardRef<
         }
       };
 
-      const prevChain = saveChainRef.current[docId] ?? Promise.resolve();
-      const nextPromise = prevChain.catch(() => {}).then(execute);
-      saveChainRef.current[docId] = nextPromise;
-      try {
-        await nextPromise;
-      } finally {
-        if (saveChainRef.current[docId] === nextPromise) {
-          delete saveChainRef.current[docId];
-        }
-      }
+      await queueScriptSave(docId, execute);
     },
-    [commitSessions, userId, workspace],
+    [acceptScriptSave, commitSessions, queueScriptSave, userId, workspace],
   );
 
   useEffect(() => {
@@ -1641,28 +1624,34 @@ export const ScriptWorkspace = forwardRef<
     );
     const stamped = stampScriptShotIds(curSession.draftBody, preferredLines);
     const reviewedBody = stamped.changed ? stamped.markdown : curSession.draftBody;
-    if (stamped.changed) {
-      updateScriptDraft(syncModalDocId, reviewedBody, false);
-    }
-    await flushScript(syncModalDocId, { throwOnError: true });
-
-    const saved = sessionsRef.current[syncModalDocId];
-    if (!saved || saved.savedBody !== reviewedBody) throw changedDuringSync();
-    const freshBreakdown = parseScriptBreakdown(saved.savedBody, {
+    const freshBreakdown = parseScriptBreakdown(reviewedBody, {
       docId: syncModalDocId,
-      docPath: saved.detail.path,
+      docPath: curSession.detail.path,
     });
+    const getSource = (): ScriptSyncSource => {
+      const current = sessionsRef.current[syncModalDocId];
+      if (!current || current.draftBody !== curSession.draftBody || current.detail.path !== curSession.detail.path)
+        throw changedDuringSync();
+      if (current.status === "conflict") throw new Error(current.error || "请先处理剧本保存冲突");
+      return {
+        id: syncModalDocId, revision: current.revision, name: current.detail.path,
+        markdown: current.savedBody === reviewedBody ? undefined : reviewedBody,
+        onSaved: (detail) => acceptScriptSave(detail, curSession.draftBody),
+      };
+    };
 
     let focusTargets: string[] = [];
     let createdCount = 0;
     let updatedCount = 0;
 
-    await onSyncCanvas({ id: syncModalDocId, revision: saved.revision, name: saved.detail.path }, (current) => {
+    const updateCanvas = (current: Doc) => {
       const synced = syncScriptBreakdownToCanvas(current, freshBreakdown, {
         ...options,
         runs: runsSnapshot.runs,
         runsKnown: runsSnapshot.runsKnown,
       });
+      if (!preservesReviewedCanvasEdits(canvasDoc, current, synced.document))
+        throw new Error("画布中的分镜或连线已修改，请重新检查同步预览");
       focusTargets =
         synced.shotNodeIds.length > 0
           ? synced.shotNodeIds
@@ -1670,6 +1659,9 @@ export const ScriptWorkspace = forwardRef<
       createdCount = synced.createdNodeIds.length;
       updatedCount = synced.updatedNodeIds.length;
       return synced.document;
+    };
+    await queueScriptSave(syncModalDocId, async () => {
+      await onSyncCanvas(updateCanvas, getSource);
     });
 
     onNotify(

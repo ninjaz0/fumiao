@@ -11,12 +11,13 @@ import { emptyStage, type Stage, type StageObject } from "@fumiao/web-compat/can
 import sharp from "sharp";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
-import { stampScriptShotIds } from "../../apps/web/canvas-editor/script-fusion.js";
+import { parseScriptBreakdown, stampScriptShotIds, syncScriptBreakdownToCanvas } from "../../apps/web/canvas-editor/script-fusion.js";
 import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
 import { assetClip } from "../../apps/web/canvas-editor/workbench/sequence.js";
 import { stageFrame } from "../../apps/web/canvas-editor/workbench/stage-animation.js";
 import type { createStageView } from "../../apps/web/canvas-editor/workbench/stage-renderer.js";
 import { chatsFixture } from "../helpers/chats.js";
+import { activateCanvasRunPlugins } from "../helpers/canvas-runs.js";
 import { wavFixture } from "../helpers/timing.js";
 
 test("旧画布直接进入画布，双标签可往返文档，保存保留历史镜头与导演台数据", async (t) => {
@@ -157,11 +158,20 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     ["list", 1440, 900],
   ] as const) {
     await page.evaluate((value) => localStorage.setItem("fm-canvas-view-mode", value), mode);
+    if (width === 320) await page.evaluate(id => {
+      localStorage.setItem("fm-canvas-view-" + id, JSON.stringify({ x: -8000, y: -5000, zoom: 1 }));
+    }, created.id);
     await page.setViewportSize({ width, height });
     await page.reload();
     await expect(nav.getByRole("tab")).toHaveText(["画布", "文档"]);
     await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    const searchTool = page.getByRole("button", { name: "搜索节点", exact: true });
+    assert.ok(await searchTool.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), `搜索按钮被其他工具遮挡 · ${width}px`);
     await expect(page.locator(".fm-view-switch, .fm-docked-storyboard, .fm-director-desk")).toHaveCount(0);
+    await expect(shot).toBeInViewport({ ratio: 0.1 });
     await shot.click();
     await expect(page.locator(".canvas-workspace")).toHaveAttribute("data-composer-open", "true");
     await expect(page.getByRole("button", { name: /镜头列表|在导演台查看/ })).toHaveCount(0);
@@ -175,12 +185,24 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await nav.getByRole("tab", { name: "文档" }).click();
     await expect(page.locator(".fm-doc-workspace")).toBeVisible();
     await expect(shot).toBeHidden();
-    await nav.getByRole("tab", { name: "画布" }).click();
+    await searchTool.click();
+    const search = page.getByRole("dialog", { name: "搜索节点" });
+    const query = search.getByRole("searchbox");
+    await expect(query).toBeFocused();
+    await query.fill("找不到这个节点");
+    await expect(search.getByRole("status")).toHaveText("没有匹配的节点");
+    await query.fill("  雨夜街道  ");
+    await query.press("Enter");
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
     await expect(shot).toBeVisible();
   }
   assert.ok(!submitted.some((path) => /batch|export|compose|generate/.test(path)));
 
   await page.setViewportSize({ width: 1280, height: 800 });
+  // Search centers the shot. Restore a view where its copy button sits beneath the image caption.
+  await page.evaluate(id => localStorage.setItem("fm-canvas-view-" + id,
+    JSON.stringify({ x: 200, y: 124, zoom: 1 })), created.id);
+  await page.reload();
   await shot.click();
   const rail = page.getByRole("complementary", { name: "添加节点" });
   const textTool = rail.getByRole("button", { name: "添加文本", exact: true });
@@ -756,6 +778,13 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await page.getByRole("button", { name: "已采用", exact: true }).click();
     await page.getByRole("button", { name: "跟随最新版本" }).click();
     await expect.poll(savedAudio).toMatchObject({ active_job: null, use_media: false });
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "生成历史", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "生成历史" });
+    await history.getByRole("button", { name: "音频", exact: true }).click();
+    await history.getByRole("button", { name: new RegExp("#" + third.public_id + " · 音频") }).click();
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('.react-flow__node[data-id="speech"]')).toHaveClass(/selected/);
   });
 
   await t.test("浏览器保存普通旧画布时移除之前写入的空标签和排序", async () => {
@@ -951,5 +980,228 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     }, project.id);
     assert.ok(draft.draft.document.nodes.some((node: CanvasNode) => node.extra_params?.script_doc_id === script.id));
     assert.deepEqual(await canvases.get(f.admin, project.id), project);
+  });
+  await t.test("容量不足时保留未写入镜头标记的剧本和画布版本", async () => {
+    const workspace = String(f.workspace.public_id);
+    const project = await canvases.create(f.admin, { title: "已用 399 个节点" }, workspace);
+    const nodes = Array.from({ length: 399 }, (_, i) => newNode("sticky", i * 40, 0, i + 1));
+    const seeded = await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision, document: { nodes, edges: [] },
+    });
+    const scripts = new OriginalScriptDocuments(f.p);
+    const script = await scripts.create(f.admin, {
+      path: "容量检查.md", canvas_id: project.id, body_md: "# EP01\n\n### S01 车站 夜 内\n\n△镜头扫过空站台。",
+    }, workspace);
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    const dialog = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("400");
+    const stored = await scripts.get(f.admin, script.id, workspace);
+    assert.equal(stored.body_md, script.body_md);
+    assert.equal(stored.revision, script.revision);
+    const canvas = await canvases.get(f.admin, project.id);
+    assert.equal(canvas.revision, seeded.revision);
+    assert.deepEqual(canvas.document, seeded.document);
+
+    await dialog.getByRole("button", { name: "关闭同步窗口" }).click();
+    await page.getByRole("button", { name: "原文", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "剧本文档原文编辑器" });
+    const edited = script.body_md + " 天快亮了。";
+    await editor.fill(edited);
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("400");
+    await expect(editor).toHaveValue(edited);
+    await expect.poll(async () => (await scripts.get(f.admin, script.id, workspace)).body_md).toBe(edited);
+    assert.equal((await scripts.get(f.admin, script.id, workspace)).revision, script.revision + 1);
+    assert.equal((await canvases.get(f.admin, project.id)).revision, seeded.revision);
+
+    // There is room at submit time. Hold the write while a collaborator fills it again.
+    const trimmed = await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: seeded.revision, document: { nodes: [nodes[0]], edges: [] },
+    });
+    const nodeCount = page.locator(".canvas-header .node-count");
+    await expect(nodeCount).toHaveText("节点 1");
+    const submitDuringEdit = async (edit: () => Promise<void>) => {
+      const path = "/api/canvases/" + project.id + "/document";
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route("**" + path, async route => {
+        await held;
+        await route.fallback();
+      });
+      try {
+        const writing = page.waitForRequest("**" + path);
+        await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+        await writing;
+        await edit();
+      } finally {
+        release();
+        await page.unroute("**" + path);
+      }
+    };
+    const sourceBeforeRace = await scripts.get(f.admin, script.id, workspace);
+    await submitDuringEdit(async () => {
+      await canvases.save(f.admin, project.id, {
+        title: project.title, expected_revision: trimmed.revision, document: { nodes, edges: [] },
+      });
+    });
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    assert.deepEqual(await scripts.get(f.admin, script.id, workspace), sourceBeforeRace);
+    const full = await canvases.get(f.admin, project.id);
+    assert.equal(full.revision, trimmed.revision + 1);
+    assert.deepEqual(full.document, seeded.document);
+    await expect(editor).toHaveValue(edited);
+    await expect(dialog.getByRole("alert")).toContainText("400");
+
+    // Retry with room and include another collaborator edit in the committed graph and undo baseline.
+    const available = await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: full.revision, document: { nodes: [nodes[0]], edges: [] },
+    });
+    await expect(nodeCount).toHaveText("节点 1");
+    await submitDuringEdit(async () => {
+      await canvases.save(f.admin, project.id, {
+        title: project.title, expected_revision: available.revision, document: { nodes: nodes.slice(0, 2), edges: [] },
+      });
+    });
+    await expect(dialog).toBeHidden();
+    const synced = await canvases.get(f.admin, project.id);
+    assert.ok(synced.document.nodes.some((n: CanvasNode) => n.id === nodes[1].id));
+    const marked = await scripts.get(f.admin, script.id, workspace);
+    assert.equal(marked.revision, sourceBeforeRace.revision + 1);
+    const markers = [...marked.body_md.matchAll(/<!-- fm-shot:([\w-]+) -->/g)];
+    assert.equal(markers.length, 1);
+    assert.ok(synced.document.nodes.some((n: CanvasNode) => n.extra_params?.script_shot_id === markers[0][1]));
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Control+z");
+    await expect(nodeCount).toHaveText("节点 2");
+    await expect.poll(async () => (await canvases.get(f.admin, project.id)).document.nodes.map((n: CanvasNode) => n.id))
+      .toEqual(nodes.slice(0, 2).map(n => n.id));
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(async () => (await canvases.get(f.admin, project.id)).document).toEqual(synced.document);
+
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await expect(editor).toHaveValue(marked.body_md);
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog).toBeHidden();
+    assert.deepEqual(await scripts.get(f.admin, script.id, workspace), marked);
+    const repeated = await canvases.get(f.admin, project.id);
+    assert.deepEqual(repeated.document.nodes.map((n: CanvasNode) => n.id), synced.document.nodes.map((n: CanvasNode) => n.id));
+
+    await page.reload();
+    const undo = page.getByRole("button", { name: "撤销画布操作" });
+    await expect(undo).toBeDisabled();
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    await dialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(dialog).toBeHidden();
+    const stable = await canvases.get(f.admin, project.id);
+    assert.deepEqual(stable.document, repeated.document);
+    await expect(undo).toBeDisabled();
+
+    // A reviewed source node itself changed. Replaying the sync would replace the collaborator's text.
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    const changedNodes = repeated.document.nodes.map((n: CanvasNode) =>
+      n.type === "text" && n.extra_params?.script_doc_id === script.id ? { ...n, text: "协作者的分镜提示词" } : n);
+    assert.ok(changedNodes.some((n: CanvasNode) => n.text === "协作者的分镜提示词"));
+    await submitDuringEdit(async () => {
+      await canvases.save(f.admin, project.id, {
+        title: project.title, expected_revision: stable.revision, document: { ...stable.document, nodes: changedNodes },
+      });
+    });
+    await expect(dialog.getByRole("alert")).toContainText("重新检查同步预览");
+    const kept = await canvases.get(f.admin, project.id);
+    assert.equal(kept.revision, stable.revision + 1);
+    assert.deepEqual(kept.document.nodes, changedNodes);
+    assert.deepEqual(await scripts.get(f.admin, script.id, workspace), marked);
+  });
+
+  await t.test("320px 宽视口使用折叠后的封面尺寸取景", async () => {
+    const project = await canvases.create(f.admin, { title: "折叠的宽堆栈" }, String(f.workspace.public_id));
+    const stack = { ...newNode("group", 4100, 600, 1), width: 3200, height: 1600, stack_collapsed: true };
+    await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision,
+      document: { nodes: [stack, { ...newNode("image", 7000, 800, 1), parent_id: stack.id }], edges: [] },
+    });
+    await page.setViewportSize({ width: 320, height: 812 });
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await expect(page.locator(".wb-stack")).toBeInViewport({ ratio: 0.9 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await t.test("同步删除首句后，生成历史可恢复该句音频并定位仍在镜头中的第二句", async () => {
+    await activateCanvasRunPlugins(f);
+    await ensureBuiltinEdgeTts(f.p);
+    const workspace = String(f.workspace.public_id);
+    const project = await canvases.create(f.admin, { title: "对白历史" }, workspace);
+    const script = await new OriginalScriptDocuments(f.p).create(f.admin, {
+      path: "发车.md", canvas_id: project.id,
+      body_md: "△列车进站。 <!-- fm-shot:sh_train -->\n站长：车到了。\n站长：请上车。",
+    }, workspace);
+    const { document, shotNodeIds: [shotId] } = syncScriptBreakdownToCanvas(
+      { schemaVersion: 1, nodes: [], edges: [] },
+      parseScriptBreakdown(script.body_md, { docId: script.id, docPath: script.path }), { videoModel: "" },
+    );
+    const seeded = await canvases.save(f.admin, project.id, {
+      title: project.title, expected_revision: project.revision, document,
+    });
+    const generated = await f.request("POST", `/api/canvases/${project.id}/nodes/${shotId}/dialogue`, {
+      expected_revision: seeded.revision, uid: crypto.randomUUID(),
+    });
+    assert.equal(generated.status, 200, JSON.stringify(generated.body));
+    const lines = document.nodes.find(node => node.id === shotId)!.dialogue_lines!;
+    const mediaIds: string[] = [];
+    for (const [i, line] of lines.entries()) {
+      const { id } = generated.body.items.find((item: { line_id: string }) => item.line_id === line.id);
+      const { rows: [job] } = await f.db.query("SELECT * FROM jobs WHERE public_id=$1", [id]);
+      const wav = wavFixture();
+      wav.writeInt16LE(i + 1, 44);
+      const audio = await f.p.upload(f.admin, f.workspace.id, wav, "audio/wav");
+      const { rows: [asset] } = await f.db.query("SELECT public_id FROM assets WHERE id=$1", [audio.id]);
+      await f.db.transaction(async sql => {
+        await sql.query("INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')", [job.id, audio.id]);
+        await f.p.settle(sql, job, "completed", { assets: [audio.id] });
+      });
+      line.audio_job = id;
+      mediaIds.push(asset.public_id);
+    }
+    const voiced = await canvases.save(f.admin, project.id, { title: project.title, expected_revision: seeded.revision, document });
+    const survivingLine = voiced.document.nodes.find(node => node.id === shotId)?.dialogue_lines?.[1];
+    assert.ok(survivingLine?.audio_job);
+
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("treeitem").filter({ hasText: script.name }).dblclick();
+    await page.getByRole("button", { name: "原文", exact: true }).click();
+    await page.getByRole("textbox", { name: "剧本文档原文编辑器" }).fill(script.body_md.replace("站长：车到了。\n", ""));
+    await page.getByRole("button", { name: "同步分镜到画布" }).click();
+    const sync = page.getByRole("dialog", { name: "从剧本拆解并同步至画布" });
+    await sync.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await expect(sync).toBeHidden();
+    const readGraph = async () => (await canvases.get(f.admin, project.id)).document;
+    const synced = await readGraph();
+    await page.reload();
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "生成历史", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "生成历史" });
+    await history.getByRole("button", { name: /车到了/ }).click();
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    await expect.poll(async () => (await readGraph()).nodes.filter((node: CanvasNode) => node.type === "audio")).toEqual([
+      expect.objectContaining({ media_id: mediaIds[0], use_media: true }),
+    ]);
+    const restored = await readGraph();
+    assert.deepEqual(restored.nodes.filter((node: CanvasNode) => node.type !== "audio"), synced.nodes);
+    assert.deepEqual(restored.nodes.find((node: CanvasNode) => node.id === shotId).dialogue_lines, [survivingLine]);
+    await nav.getByRole("tab", { name: "文档" }).click();
+    await page.getByRole("button", { name: "生成历史", exact: true }).click();
+    await history.getByRole("button", { name: /请上车/ }).click();
+    await expect(page.locator(`.react-flow__node[data-id="${shotId}"]`)).toHaveClass(/selected/);
+    assert.deepEqual(await readGraph(), restored);
   });
 });

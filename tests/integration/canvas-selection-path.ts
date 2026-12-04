@@ -160,8 +160,15 @@ export async function verifyCanvasSelection(
       ],
     ],
   );
-  await stack.getByRole("button", { name: "打开堆叠图库" }).click();
   const gallery = page.getByRole("dialog", { name: "堆叠 · 2 节点" });
+  await page.getByRole("button", { name: "搜索节点", exact: true }).click();
+  const query = page.getByRole("dialog", { name: "搜索节点" }).getByRole("searchbox");
+  await query.fill(image.title);
+  await query.press("Enter");
+  await expect(gallery.locator('figure[aria-current="true"]')).toContainText(image.title);
+  await page.keyboard.press("Escape");
+  await expect(picture).toBeHidden();
+  await stack.getByRole("button", { name: "打开堆叠图库" }).click();
   await expect(gallery.getByRole("img", { name: "双色参考" })).toBeVisible();
   await expect(gallery.getByText(input.text, { exact: true })).toBeVisible();
   await gallery.getByRole("button", { name: "展开堆叠到画布" }).click();
