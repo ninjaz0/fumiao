@@ -6650,7 +6650,7 @@ export function CanvasWorkspace({
         </div>
       )}
       {toastPresence.shown && (
-        <div key={toastPresence.version} className="canvas-toast" role="status" data-leaving={toastPresence.leaving || undefined}>
+        <div key={`toast-${toastPresence.version}`} className="canvas-toast" role="status" data-leaving={toastPresence.leaving || undefined}>
           {toastPresence.shown.text}
           {toastPresence.shown.details && <>
             <ul className="canvas-import-failures">{toastPresence.shown.details.map((reason, index) => <li key={index}>{reason}</li>)}</ul>

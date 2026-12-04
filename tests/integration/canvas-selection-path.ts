@@ -178,6 +178,8 @@ export async function verifyCanvasSelection(
   const editor = page.getByRole("dialog", { name: "编辑图片" });
   await editor.getByRole("button", { name: "旋转", exact: true }).click();
   await editor.getByRole("button", { name: "向右旋转 90°" }).click();
+  await expect(page.locator(".canvas-toast")).toHaveCount(0);
+  await expect(page.locator('dialog[open][aria-label="编辑图片"]')).toHaveCount(1);
   const preview = editor.locator("canvas");
   await expect
     .poll(() =>
