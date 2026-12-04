@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { chromium, expect, type Route } from "@playwright/test";
+import { chromium, expect, type Locator, type Route } from "@playwright/test";
 import { build } from "esbuild";
 
 const first = "1".repeat(32);
@@ -428,4 +428,194 @@ test("所选节点被移除时提示名称，发送时仅携带仍存在的同�
   await expect.poll(() => posted.length).toBe(1);
   assert.deepEqual(posted[0].context.node_ids, ["B"]);
   assert.equal(posted[0].text, label + label);
+});
+
+async function splitNativeTyping(input: Locator) {
+  // Chromium closes the undo unit even when selectionchange only reports the final caret.
+  await input.evaluate((el: HTMLTextAreaElement) => {
+    const end = el.selectionStart;
+    el.setSelectionRange(end - 1, end);
+    el.setSelectionRange(end, end);
+  });
+}
+
+for (const reload of [false, true]) {
+  test(`光标移回原位后，${reload ? "刷新后键盘" : "编辑菜单"}撤销只删除最后输入的字母`, async t => {
+    const { page, input, send, pick, posted } = await composer(t);
+    await pick(1);
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 2));
+    await input.press("x");
+    await input.press("ArrowLeft");
+    await input.press("ArrowRight");
+    await input.press("y");
+    await expect(input).toHaveValue("@视xy频 2 ");
+    if (reload) {
+      await page.reload();
+      await input.press("ControlOrMeta+z");
+    } else {
+      assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    }
+    await expect(input).toHaveValue("@视x频 2 ");
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.equal(posted[0].text, "@视x频 2 ");
+    assert.deepEqual(posted[0].context.node_ids || [], []);
+  });
+}
+
+for (const reload of [false, true]) {
+  test(`${reload ? "刷新后" : "在原编辑框中"}撤销引用后仍可用键盘撤销之前的输入，再重做同名节点 B`, async t => {
+    const { page, input, send, posted } = await composer(t);
+    await input.pressSequentially("hello @");
+    await page.getByRole("option", { name: /视频 2/ }).nth(1).click();
+    if (reload) await page.reload();
+    await input.press("ControlOrMeta+z");
+    await expect(input).toHaveValue("hello @");
+    if (!reload) assert.ok(await input.evaluate(() => document.queryCommandEnabled("undo")));
+    let prefix = "hello @";
+    let undos = 0;
+    while (prefix) {
+      await input.press("ControlOrMeta+z");
+      const restored = await input.inputValue();
+      assert.ok(restored.length < prefix.length && prefix.startsWith(restored), "键盘撤销应继续移除之前的输入");
+      prefix = restored;
+      undos++;
+    }
+    for (let i = 0; i < undos; i++) await input.press("ControlOrMeta+Shift+z");
+    await expect(input).toHaveValue("hello @");
+    await input.press("ControlOrMeta+Shift+z");
+    await expect(input).toHaveValue("hello " + label);
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.deepEqual(posted[0].context.node_ids, ["B"]);
+  });
+}
+
+test("从空草稿点击 @ 和同名节点 B 后，原生编辑菜单可以撤销与重做两次", async t => {
+  const { input, send, pick, posted } = await composer(t);
+  await pick(1);
+  for (const [command, value] of [["undo", "@"], ["undo", ""], ["redo", "@"], ["redo", label]]) {
+    assert.ok(await input.evaluate((_, cmd) => document.queryCommandEnabled(cmd), command), command);
+    assert.ok(await input.evaluate((_, cmd) => document.execCommand(cmd), command));
+    await expect(input).toHaveValue(value);
+  }
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.equal(posted[0].text, label);
+  assert.deepEqual(posted[0].context.node_ids, ["B"]);
+});
+
+test("替换同名引用后继续输入，编辑菜单可逐步撤销回原节点", async t => {
+  const { input, send, pick, posted } = await composer(t);
+  await pick(0);
+  await input.press("ControlOrMeta+a");
+  await pick(1);
+  await input.press("x");
+  for (const value of [label, "@", label]) {
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    await expect(input).toHaveValue(value);
+  }
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.deepEqual(posted[0].context.node_ids, ["A"]);
+});
+
+for (const committed of ["试", "视"]) {
+  test(`输入法多次更新为「${committed}」，一次撤销恢复被修改的同名引用`, async t => {
+    const { page, input, send, pick, posted } = await composer(t);
+    await pick(1);
+    await pick(0);
+    await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 2));
+    const ime = await page.context().newCDPSession(page);
+    await ime.send("Input.imeSetComposition", { text: "shi", selectionStart: 3, selectionEnd: 3 });
+    await ime.send("Input.imeSetComposition", { text: committed, selectionStart: 1, selectionEnd: 1 });
+    await ime.send("Input.insertText", { text: committed });
+    await expect(input).toHaveValue("@" + committed + "频 2 " + label);
+    if (committed === "试") await page.reload();
+    await input.press("ControlOrMeta+z");
+    await expect(input).toHaveValue(label + label);
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.deepEqual(posted[0].context.node_ids, ["B", "A"]);
+  });
+}
+
+test("超长粘贴替换一个同名引用，菜单撤销后刷新重做只发送保留的引用", async t => {
+  const { page, input, send, pick, posted } = await composer(t);
+  await pick(1);
+  await pick(0);
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 6));
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("x".repeat(12_000)));
+  await input.press("ControlOrMeta+v");
+  const clipped = "x".repeat(11_994) + label;
+  await expect(input).toHaveValue(clipped);
+  await expect(page.getByRole("alert")).toContainText("粘贴内容末尾 6 字未保留");
+  assert.ok(await input.evaluate(() => document.execCommand("undo")));
+  await expect(input).toHaveValue(label + label);
+  await page.reload();
+  await input.press("ControlOrMeta+Shift+z");
+  await expect(input).toHaveValue(clipped);
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.equal(posted[0].text, clipped);
+  assert.deepEqual(posted[0].context.node_ids, ["A"]);
+});
+
+test("浏览器在两次输入之间独立结束输入组时，撤销保留中间文本再恢复原节点", async t => {
+  const { input, send, pick, posted } = await composer(t);
+  await pick(1);
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 2));
+  await input.press("x");
+  await splitNativeTyping(input);
+  await input.press("y");
+  for (const value of ["@视x频 2 ", label]) {
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    await expect(input).toHaveValue(value);
+  }
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.deepEqual(posted[0].context.node_ids, ["B"]);
+});
+
+for (const retyped of [false, true]) {
+  test(`原生撤销到同名的中间文本时，${retyped ? "手动重输的标签保持普通文本" : "保留未修改的引用"}`, async t => {
+    const { page, input, send, pick, posted } = await composer(t);
+    await pick(1);
+    if (retyped) {
+      await input.press("ControlOrMeta+a");
+      await page.keyboard.insertText("@视频 ");
+      await input.press("2");
+      await input.press("Space");
+    } else {
+      await input.press("a");
+    }
+    await splitNativeTyping(input);
+    await input.press("x");
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+    await expect(input).toHaveValue(retyped ? label : label + "a");
+    await send.click();
+    await expect.poll(() => posted.length).toBe(1);
+    assert.deepEqual(posted[0].context.node_ids || [], retyped ? [] : ["B"]);
+  });
+}
+
+test("长草稿的中间快照已淘汰时，浏览器撤销保留原文且不会重绑更早的同名节点", async t => {
+  const { page, input, send, pick, posted } = await composer(t);
+  const prefix = "p".repeat(11_900) + " ";
+  await input.fill(prefix);
+  await pick(1);
+  await input.evaluate((el: HTMLTextAreaElement, start) => el.setSelectionRange(start, el.value.length), prefix.length);
+  await page.keyboard.insertText("@视频 ");
+  await input.press("2");
+  await input.press("Space");
+  await splitNativeTyping(input);
+  await input.pressSequentially("xxxxxxxx");
+  for (let i = 0; i < 8 && await input.inputValue() !== prefix + label; i++) {
+    assert.ok(await input.evaluate(() => document.execCommand("undo")));
+  }
+  await expect(input).toHaveValue(prefix + label);
+  await send.click();
+  await expect.poll(() => posted.length).toBe(1);
+  assert.deepEqual(posted[0].context.node_ids || [], []);
 });
