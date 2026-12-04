@@ -210,12 +210,34 @@ export async function readClaimedReceipt(s: BatchSelection, uid: string, revisio
   return receipt;
 }
 
-function forgetBatch(s: BatchSelection, key: string, uid: string) {
+function forgetBatch(s: BatchSelection, uid: string) {
   if (pendingBatch(s)?.uid !== uid) return;
   try {
-    localStorage.removeItem(key);
+    localStorage.removeItem(batchRequestKey(s));
   } catch {}
   window.dispatchEvent(new Event(changed));
+}
+
+async function requestSavedReceipt(s: BatchSelection, body: BatchRequest): Promise<BatchReceipt> {
+  try {
+    return await batchRequest<BatchReceipt>(s, "", body);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "batch_request_invalid") throw error;
+
+    // Schema validation runs before lookup. Migrate only after verifying this owner's claim.
+    const claim = await batchClaim(s, body.uid);
+    if (claim.status === "missing") {
+      forgetBatch(s, body.uid);
+      throw new Error("原提交未受理，请重新核对报价");
+    }
+    if (body.executable_keys) {
+      const { executable_keys: _ignored, ...approved } = body;
+      return batchRequest<BatchReceipt>(s, "", approved);
+    }
+    if (claim.status === "completed")
+      return readClaimedReceipt(s, body.uid, claim.expected_revision ?? body.expected_revision);
+    throw error;
+  }
 }
 
 export async function submitCanvasBatch(s: BatchSelection, body: BatchRequest) {
@@ -230,36 +252,19 @@ export async function submitCanvasBatch(s: BatchSelection, body: BatchRequest) {
   }
   let receipt: BatchReceipt;
   try {
-    receipt = await batchRequest<BatchReceipt>(s, "", body);
+    receipt = await requestSavedReceipt(s, body);
   } catch (error) {
-    if (!(error instanceof ApiError)) throw error;
-    if (error.code === "batch_precheck_required" || error.code === "batch_receipt_incomplete") {
+    if (error instanceof ApiError && (error.code === "batch_precheck_required" || error.code === "batch_receipt_incomplete")) {
       // A rejected replacement or an ambiguous old ticket can still have a
       // paid source claim. Keep its owner-scoped identity before releasing the envelope.
       const source = error.code === "batch_receipt_incomplete" ? body.uid : body.retry_of;
-      if (source && legacyUid(s) !== source) localStorage.setItem(receiptHint(s, legacyKey(s)), source);
-      forgetBatch(s, key, body.uid);
+      if (source) localStorage.setItem(receiptHint(s, legacyKey(s)), source);
+      forgetBatch(s, body.uid);
     }
-    if (error.code !== "batch_request_invalid") throw error;
-
-    // Schema validation runs before the claim lookup. Check whether an earlier
-    // version already accepted this UID before releasing any approved request.
-    const claim = await batchClaim(s, body.uid);
-    if (claim.status === "missing") {
-      forgetBatch(s, key, body.uid);
-      throw new Error("原提交未受理，请重新核对报价");
-    }
-    if (body.executable_keys) {
-      // Older clients echoed optional keys. The ticket and the claim own the
-      // executable targets; keep every signed field and the claimed UID.
-      const { executable_keys: _ignored, ...approved } = body;
-      receipt = await batchRequest<BatchReceipt>(s, "", approved);
-    } else if (claim.status === "completed") {
-      receipt = await readClaimedReceipt(s, body.uid, claim.expected_revision ?? body.expected_revision);
-    } else throw error;
+    throw error;
   }
   assertReceipt(receipt);
   acknowledgeLegacy(s, body.retry_of ?? body.uid);
-  forgetBatch(s, key, body.uid);
+  forgetBatch(s, body.uid);
   return receipt;
 }

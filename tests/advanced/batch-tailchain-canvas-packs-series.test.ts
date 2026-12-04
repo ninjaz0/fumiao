@@ -18,6 +18,7 @@ import { inspectDirectorShotInputs, resolveDirectorInput, resolveDirectorInputBa
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.js";
+import { OriginalSettings } from "@fumiao/original-api/settings.js";
 import { canvasRunsFixture } from "../helpers/canvas-runs.js";
 
 function generateValidMp4Bytes(): Buffer {
@@ -1903,6 +1904,46 @@ test("a legacy ticket without target prices preserves admitted jobs and requires
     expected_total_credits: "2", price_revision: fresh.price_revision });
   assert.deepEqual(receipt.submitted.map(row => row.node), ["b"]);
   assert.equal(receipt.exact_total_credits, "2");
+});
+
+test("catalog price publication between two batch jobs leaves the unpaid item available for a fresh quote", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const canvas = await f.project(["a", "b"].map(id => ({ id, type: "image", x: 0, y: 0, prompt: id })));
+  const selection = { expected_revision: 2, node_ids: ["a", "b"], stages: ["image"] };
+  const precheck = new OriginalBatchPrecheck(f.p);
+  const quote = await precheck.precheckCanvas(f.admin, canvas, selection);
+  assert.equal(quote.summary.exact_total_credits, "4");
+  const request = { ...selection, uid: randomUUID(), precheck_token: quote.precheck_token,
+    expected_total_credits: "4", price_revision: quote.price_revision };
+  const generate = f.runs.generate.bind(f.runs);
+  t.mock.method(f.runs, "generate", async (...args: Parameters<typeof generate>) => {
+    const result = await generate(...args);
+    if (args[2] === "a") {
+      const pricing = await f.catalog.prices();
+      await new OriginalSettings(f.p).prices(f.admin, {
+        expected_revision: pricing.revision,
+        values: Object.fromEntries(pricing.items.map(p => [p.key, p.model === quote.items[0].model ? 7 : p.amount])),
+      });
+    }
+    return result;
+  });
+  const holds = async () => (await f.db.query(`SELECT link.node, l.amount FROM ledger l JOIN canvas_job_links link ON link.job_id=l.job_id
+    WHERE l.action='hold' ORDER BY link.node`)).rows.map(r => [r.node, Number(r.amount)]);
+  await assert.rejects(f.runs.batchRun(f.admin, canvas, request), { status: 409, publicCode: "batch_receipt_incomplete" });
+  assert.equal((await f.runs.batchClaim(f.admin, canvas, request.uid)).status, "in_progress");
+  assert.deepEqual(await holds(), [["a", 2]]);
+  await assert.rejects(generate(f.admin, canvas, "b", { expected_revision: 2, price_revision: quote.price_revision, uid: randomUUID() }),
+    { status: 409, message: "积分价格已更新，请确认新价格后重新提交", publicCode: undefined });
+  const retry = { ...selection, retry_of: request.uid };
+  const fresh = await precheck.precheckCanvas(f.admin, canvas, retry);
+  assert.deepEqual(fresh.executable_keys, ["b:image"]);
+  assert.equal(fresh.summary.exact_total_credits, "7");
+  const approved = { ...retry, uid: randomUUID(), precheck_token: fresh.precheck_token, expected_total_credits: "7", price_revision: fresh.price_revision };
+  const remaining = await f.runs.batchRun(f.admin, canvas, approved);
+  assert.deepEqual(remaining.submitted.map(item => item.node), ["b"]);
+  assert.deepEqual(await f.runs.batchRun(f.admin, canvas, approved), remaining);
+  assert.deepEqual(await holds(), [["a", 2], ["b", 7]]);
 });
 
 test("dialogue tickets distinguish which line was authorized even at the same stage total", async (t) => {
