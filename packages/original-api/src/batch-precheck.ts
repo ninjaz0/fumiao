@@ -10,7 +10,7 @@ import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { DomainError, hash, requireValue } from "@fumiao/platform/security.js";
-import { canvasBatchRequestHash, readReplacementScope, retryTargetsFor } from "./canvas-batch-receipts.js";
+import { batchTargetKey, canvasBatchRequestHash, readReplacementScope, retryTargetsFor, type BatchTargetQuotes } from "./canvas-batch-receipts.js";
 export { canvasBatchItemUid, canvasBatchRequestHash } from "./canvas-batch-receipts.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalCanvases, canvasConflict } from "./canvases.js";
@@ -447,6 +447,10 @@ export class OriginalBatchPrecheck {
    * and exact credit cost in a single lock-free REPEATABLE READ READ ONLY transaction.
    */
   async precheckCanvas(user: OriginalActor, projectKey: string, value: unknown) {
+    return (await this.precheckForAdmission(user, projectKey, value)).result;
+  }
+
+  async precheckForAdmission(user: OriginalActor, projectKey: string, value: unknown) {
     const body = parseBody(value, canvasBatchFields(value, canvasBatchPrecheckFields), true) as {
       expected_revision: number | null;
       node_ids: string[];
@@ -456,7 +460,8 @@ export class OriginalBatchPrecheck {
     };
     if (body.director) body.director = normalizeDirectorSelection(body.director);
     const requestHash = canvasBatchRequestHash(body);
-    if (body.director) return this.directorPrecheck(user, projectKey, body.expected_revision, body.director, requestHash);
+    const targetQuotes: BatchTargetQuotes = {};
+    if (body.director) return { result: await this.directorPrecheck(user, projectKey, body.expected_revision, body.director, requestHash), targetQuotes };
     const snapshot = await this.p.db.transaction(async (sql) => {
       await sql.query(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
@@ -532,6 +537,7 @@ export class OriginalBatchPrecheck {
           let units = 0n;
           let model = "";
           let routeQuote: Pick<PrecheckItem, "price_revision_id" | "route_revision"> | undefined;
+          const lineQuotes: BatchTargetQuotes = {};
 
           if (staleRevision) {
             issues.push("画布已有新版本，提交前请先同步保存");
@@ -630,7 +636,9 @@ export class OriginalBatchPrecheck {
                   continue;
                 }
                 usedModels.add(lineModel);
-                lineCreditsSum += creditUnits(String(q.amount));
+                const lineUnits = creditUnits(String(q.exactAmount ?? q.amount));
+                lineCreditsSum += lineUnits;
+                lineQuotes[batchTargetKey(node.id, stage, line.id)] = { model: lineModel, max_charge: formatCredits(lineUnits) };
                 if (lineModel === "edge-tts") edgeLineCount++;
               }
               model = [...usedModels].join(", ");
@@ -646,6 +654,10 @@ export class OriginalBatchPrecheck {
             }
           }
 
+          if (status !== "blocked") {
+            if (stage === "dialogue") Object.assign(targetQuotes, lineQuotes);
+            else targetQuotes[batchTargetKey(node.id, stage)] = { model, max_charge: formatCredits(units), ...routeQuote };
+          }
           items.push({
             node_id: node.id,
             title: node.title || node.id,
@@ -688,10 +700,10 @@ export class OriginalBatchPrecheck {
           request_hash: requestHash,
           revision: Number(project.revision),
           price_revision: priceRevision,
-          // Keep integer precheck tickets issued before precision migration verifiable.
           total_credits: Number.isSafeInteger(Number(totalCredits)) && !totalCredits.includes(".")
             ? Number(totalCredits) : totalCredits,
           executable: executableItems,
+          target_quotes: Object.keys(targetQuotes).sort().map(key => [key, targetQuotes[key]]),
           ...(retryBasis && { retry_of: body.retry_of, retry_basis: retryBasis }),
         }),
       );
@@ -727,22 +739,18 @@ export class OriginalBatchPrecheck {
 
     // Persist server-bound precheck ticket outside the read-only snapshot transaction
     // so batchRun enforces the exact server-verified executable set & credit quote.
-    const hasTicketTable = Boolean(
-      (
-        await one(
-          this.p.db,
-          "SELECT to_regclass('canvas_precheck_tickets') IS NOT NULL AS ok",
-        )
-      )?.ok,
-    );
-    if (hasTicketTable) {
+    const ticketSchema = await one(this.p.db,
+      `SELECT to_regclass('canvas_precheck_tickets') IS NOT NULL AS present,
+              EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('canvas_precheck_tickets')
+                       AND attname='target_quotes' AND NOT attisdropped) AS stores_quotes`);
+    if (ticketSchema?.present) {
       await this.p.db.query(
         `INSERT INTO canvas_precheck_tickets(
            token, owner_id, project_id, revision, price_revision,
-           request_hash, executable_keys, total_credits, budget_blocked
+           request_hash, executable_keys, total_credits, budget_blocked${ticketSchema.stores_quotes ? ", target_quotes" : ""}
          )
-         VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8,$9)
-         ON CONFLICT (token) DO UPDATE SET created_at = now()`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8,$9${ticketSchema.stores_quotes ? ",$10::jsonb" : ""})
+         ON CONFLICT (token) DO NOTHING`,
         [
           snapshot.result.precheck_token,
           user.id,
@@ -753,10 +761,11 @@ export class OriginalBatchPrecheck {
           snapshot.result.executable_keys,
           snapshot.result.summary.exact_total_credits,
           snapshot.result.summary.budget_blocked,
+          ...(ticketSchema.stores_quotes ? [JSON.stringify(targetQuotes)] : []),
         ],
       );
     }
 
-    return snapshot.result;
+    return { result: snapshot.result, targetQuotes };
   }
 }

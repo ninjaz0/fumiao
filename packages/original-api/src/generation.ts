@@ -987,6 +987,7 @@ export class OriginalGeneration {
           nodeId: meta?.nodeId ?? null,
           executionKey: meta?.executionKey ?? uid,
           canvasImageSize: meta?.canvasImageSize,
+          confirmedQuote: meta?.confirmedQuote,
         },
       );
       const row = await one(
