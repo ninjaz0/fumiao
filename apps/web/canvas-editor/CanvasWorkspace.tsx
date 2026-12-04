@@ -115,7 +115,7 @@ import type { LucideIcon } from "lucide-react";
 import { referenceImageByteLimit } from "@fumiao/original-api/asset-limits";
 import { ApiError } from "../workspace-api";
 import { renderClip, api, upload, uploadH3, downloadJSON, workspaceURL, type CanvasExportFormat } from "./api";
-import { uploadReportURL, type UploadReport } from "./upload-report";
+import { prepareUploadReport, type UploadReport } from "./upload-report";
 import {
   directorAudioPromotion, directorCompletedAudioNodes, promoteOrdinaryCanvasAudio,
 } from "./canvas-audio";
@@ -1037,6 +1037,12 @@ export function CanvasWorkspace({
     retained: boolean;
   } | null>(null);
   const [retryingLeave, setRetryingLeave] = useState(false);
+  const [reportConfirmation, setReportConfirmation] = useState<{
+    report: UploadReport;
+    action: string;
+    created: boolean;
+    finish: (proceed: boolean) => void;
+  } | null>(null);
   const [headerBottom, setHeaderBottom] = useState(60);
   const [workspaceTop, setWorkspaceTop] = useState(60);
   const leaveInFlight = useRef(false);
@@ -4646,11 +4652,31 @@ export function CanvasWorkspace({
     );
   };
 
+  function confirmUploadReport(report: UploadReport, action: string, created = false) {
+    return new Promise<boolean>(resolve => {
+      setReportConfirmation({
+        report, action, created,
+        finish(proceed) {
+          setReportConfirmation(null);
+          resolve(proceed);
+        },
+      });
+    });
+  }
+
   const executeLeaveTarget = async (target: LeaveTarget, report?: UploadReport) => {
     if (target.kind === "reload") {
       scriptWorkspaceRef.current?.prepareLeave();
       doc.reload();
       return;
+    }
+    const namedReport = report && (target.kind !== "navigate" || target.path.startsWith("/canvas/"))
+      ? { ...report, text: `「${doc.ref.current.title}」${report.text}` } : null;
+    const handoff = namedReport && prepareUploadReport(initial.me.id, project.workspace, namedReport,
+      target.kind === "navigate" ? target.path : undefined);
+    if (namedReport && !handoff) {
+      const action = target.kind === "duplicate" ? "继续复制画布" : target.kind === "create" ? "继续新建画布" : "继续切换画布";
+      if (!(await confirmUploadReport(namedReport, action))) return;
     }
     let path: string;
     if (target.kind === "navigate") {
@@ -4661,10 +4687,10 @@ export function CanvasWorkspace({
       path = "/canvas/" + created.id;
     }
     let url = workspaceURL(path);
-    if (report && path.startsWith("/canvas/")) {
-      url = uploadReportURL(url, initial.me.id, project.workspace, {
-        ...report, text: `「${doc.ref.current.title}」${report.text}`,
-      });
+    if (handoff && namedReport) {
+      const withReport = handoff(url);
+      if (withReport) url = withReport;
+      else if (!(await confirmUploadReport(namedReport, "打开已创建的画布", true))) return;
     }
     scriptWorkspaceRef.current?.prepareLeave();
     doc.leave(url);
@@ -7399,7 +7425,18 @@ export function CanvasWorkspace({
         onCanvasRevision={doc.syncAssistantRevision}
         onNotify={notify}
       />}
-      {leaveFailure && (
+      {reportConfirmation && (
+        <Modal title="素材导入结果" onClose={() => reportConfirmation.finish(false)}>
+          <p>{reportConfirmation.report.text}</p>
+          <ul className="canvas-import-failures">{reportConfirmation.report.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>
+          <p>{reportConfirmation.created && "目标画布已创建，可从项目菜单打开。"}浏览器无法把这份报告带到目标画布，请在此查看失败文件。</p>
+          <div className="dialog-actions">
+            <button className="secondary" onClick={() => reportConfirmation.finish(false)}>留在当前画布</button>
+            <button className="primary" onClick={() => reportConfirmation.finish(true)}>{reportConfirmation.action}</button>
+          </div>
+        </Modal>
+      )}
+      {leaveFailure && !reportConfirmation && (
         <Modal
           title="保存失败，仍要离开？"
           locked={retryingLeave}

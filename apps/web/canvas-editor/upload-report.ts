@@ -5,13 +5,28 @@ export type UploadReport = { text: string; details: string[] };
 const storageKey = "fm-canvas-upload-report";
 const hashPrefix = "#upload-report-";
 
-export function uploadReportURL(path: string, userId: number, workspace: number, report: UploadReport) {
-  const url = new URL(path, location.origin);
-  url.hash = hashPrefix + crypto.randomUUID();
-  sessionStorage.setItem(storageKey, JSON.stringify({
-    userId, workspace, path: url.pathname, hash: url.hash, report,
+export function prepareUploadReport(userId: number, workspace: number, report: UploadReport, knownPath?: string) {
+  const hash = hashPrefix + crypto.randomUUID();
+  const store = (path: string) => sessionStorage.setItem(storageKey, JSON.stringify({
+    userId, workspace, path, hash, report,
   }));
-  return url.href;
+  try {
+    store(knownPath ?? location.pathname);
+    // Check the full report before creating a project. Only its eventual URL may claim it.
+    if (!knownPath) sessionStorage.removeItem(storageKey);
+  } catch {
+    return null;
+  }
+  return (destination: string) => {
+    const url = new URL(destination, location.origin);
+    try {
+      if (knownPath !== url.pathname) store(url.pathname);
+    } catch {
+      return null;
+    }
+    url.hash = hash;
+    return url.href;
+  };
 }
 
 // Only the project navigation that waited for this upload can claim its report.
