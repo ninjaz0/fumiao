@@ -9,6 +9,7 @@ import {
   formatRunsError,
   hasCanvasSelectionToolbar,
   hasDownloadableNodes,
+  historyNodeId,
   isCanvasComposerOpen,
   matchViewportFocusShortcut,
   newNode,
@@ -129,6 +130,32 @@ function makeJob(overrides: Partial<Job>): Job {
     ...overrides,
   };
 }
+
+test("dialogue history checks frozen speaker and text when an old canvas has reused the line ID", () => {
+  const shot = { ...newNode("video", 0, 0, 1), id: "shot", dialogue_lines: [
+    { id: "old-first-id", speaker: "站长", text: "请上车。" },
+  ] };
+  const nodes = new Map([[shot.id, shot]]);
+  const receipt = makeJob({ kind: "audio", canvas_node: "dialogue:shot:old-first-id", prompt: "请上车。" });
+  assert.equal(historyNodeId({ ...receipt, inputs: { speaker: "乘客", text: "请上车。" } }, nodes), undefined);
+  assert.equal(historyNodeId({ ...receipt, inputs: { speaker: "站长", text: "车到了。" } }, nodes), undefined);
+  assert.equal(historyNodeId({ ...receipt, prompt: "车到了。" }, nodes), undefined);
+  assert.equal(historyNodeId({ ...receipt, inputs: { speaker: "站长", text: "请上车。" } }, nodes), shot.id);
+  assert.equal(historyNodeId({ ...receipt, canvas_node: "voice:shot", prompt: "旧旁白" }, nodes), shot.id);
+  assert.equal(historyNodeId({ ...receipt, kind: "video", canvas_node: shot.id }, nodes), shot.id);
+});
+
+test("dialogue history can identify either take on a legacy shot with a duplicated line ID", () => {
+  const shot = { ...newNode("video", 0, 0, 1), id: "shot", dialogue_lines: [
+    { id: "shared-id", speaker: "乘客", text: "再见。" }, { id: "shared-id", speaker: "站长", text: "再见。" },
+  ] };
+  const receipt = makeJob({
+    kind: "audio", canvas_node: "dialogue:shot:shared-id", inputs: { speaker: "站长", text: "再见。" },
+  });
+  const nodes = new Map([[shot.id, shot]]);
+  assert.equal(historyNodeId(receipt, nodes), shot.id);
+  assert.equal(historyNodeId({ ...receipt, canvas_node: "dialogue:shot:deleted-id" }, nodes), undefined);
+});
 
 test("#103 createClipboardSnapshot ignores empty or unmatched selections without clearing prior clipboard", () => {
   const a = newNode("text", 100, 200, 1);
@@ -387,7 +414,7 @@ test("#26 history modal distinguishes loading, error, empty and list states with
     { kind: "error", items: [], error: "服务暂时不可用" },
   );
 
-  // Only a clean successful load with no non-audio runs shows empty state
+  // Only a clean successful load with no runs shows empty state
   assert.deepEqual(
     resolveHistoryModalState({
       runs: [],
@@ -397,7 +424,13 @@ test("#26 history modal distinguishes loading, error, empty and list states with
     }),
     { kind: "empty", items: [], error: "" },
   );
-  const audioRun = makeJob({ id: 21, kind: "audio", result: "voice-1" });
+  const audioRun = makeJob({ id: 21, kind: "audio", result: "voice-1", prompt: "台词" });
+  const shot = { ...newNode("video", 0, 0, 1), dialogue_lines: [{ id: "line-1", speaker: "甲", text: "台词" }] };
+  const nodes = new Map([[shot.id, shot]]);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: "voice:" + shot.id }, nodes), shot.id);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: `dialogue:${shot.id}:line-1` }, nodes), shot.id);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: `dialogue:${shot.id}:deleted` }, nodes), undefined);
+  assert.equal(historyNodeId({ ...audioRun, canvas_node: "voice:deleted" }, nodes), undefined);
   assert.deepEqual(
     resolveHistoryModalState({
       runs: [audioRun],
@@ -405,10 +438,10 @@ test("#26 history modal distinguishes loading, error, empty and list states with
       loaded: true,
       error: "",
     }),
-    { kind: "empty", items: [], error: "" },
+    { kind: "list", items: [audioRun], error: "" },
   );
 
-  // Successful runs render as list (filtering out audio) and keep surfacing poll errors if they occur later
+  // Successful runs keep all media types in submission order and keep surfacing poll errors if they occur later
   const imgRun = makeJob({ id: 22, kind: "image", result: "img-22" });
   assert.deepEqual(
     resolveHistoryModalState({
@@ -417,7 +450,7 @@ test("#26 history modal distinguishes loading, error, empty and list states with
       loaded: true,
       error: "",
     }),
-    { kind: "list", items: [imgRun], error: "" },
+    { kind: "list", items: [audioRun, imgRun], error: "" },
   );
   assert.deepEqual(
     resolveHistoryModalState({

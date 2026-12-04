@@ -41,7 +41,13 @@ export function collapsedStackOwners(nodes: CanvasNode[]) {
   return result;
 }
 
-export function boundsOf(nodes: CanvasNode[]) {
+export function displayedNodeSize(node: CanvasNode) {
+  return node.type === "group" && node.stack_collapsed
+    ? { width: 300, height: 220 }
+    : { width: node.width, height: node.height };
+}
+
+export function boundsOf(nodes: Pick<CanvasNode, "x" | "y" | "width" | "height">[]) {
   const x = Math.min(...nodes.map((n) => n.x));
   const y = Math.min(...nodes.map((n) => n.y));
   return {
@@ -50,6 +56,34 @@ export function boundsOf(nodes: CanvasNode[]) {
     width: Math.max(...nodes.map((n) => n.x + n.width)) - x,
     height: Math.max(...nodes.map((n) => n.y + n.height)) - y,
   };
+}
+
+type CanvasViewport = Point & { zoom: number };
+
+export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, width: number, height: number): CanvasViewport {
+  const hidden = collapsedStackOwners(nodes);
+  const visible = nodes.filter(node => !hidden.has(node.id))
+    .map(node => ({ x: node.x, y: node.y, ...displayedNodeSize(node) }));
+  if (!visible.length) return view;
+  const left = Math.min(64, width * 0.2), right = width - 16;
+  const top = Math.min(108, height * 0.25), bottom = height - Math.min(80, height * 0.2);
+  const showsContent = ({ x, y, zoom }: CanvasViewport) => visible.some(node => {
+    const x1 = x + node.x * zoom, y1 = y + node.y * zoom;
+    const w = node.width * zoom, h = node.height * zoom;
+    return Math.min(right, x1 + w) - Math.max(left, x1) >= Math.min(40, w) &&
+      Math.min(bottom, y1 + h) - Math.max(top, y1) >= Math.min(32, h);
+  });
+  if (showsContent(view)) return view;
+  const fit = (bounds: ReturnType<typeof boundsOf>) => {
+    const zoom = Math.max(0.15, Math.min(1, (right - left) / bounds.width, (bottom - top) / bounds.height));
+    return {
+      zoom,
+      x: (left + right) / 2 - (bounds.x + bounds.width / 2) * zoom,
+      y: (top + bottom) / 2 - (bounds.y + bounds.height / 2) * zoom,
+    };
+  };
+  const overview = fit(boundsOf(visible));
+  return showsContent(overview) ? overview : fit(visible[0]);
 }
 
 /** Positions in the saved document are absolute, including group members. */
