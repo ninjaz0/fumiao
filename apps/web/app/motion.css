@@ -6,6 +6,7 @@
  *   exit      the same surfaces leave (always faster than they came)     110ms  ease
  *   layout    something already on screen moves, resizes or expands      240ms  ease-move
  *   sheet     drawers, bottom sheets and side panels slide in / out  280 / 200ms  ease-sheet
+ *   locate    an outline marks the target of a jump, then fades        1200ms  ease
  *
  * Only transform, translate, scale and opacity animate on large surfaces. Pressing is
  * instant; releasing eases back. Reversible transitions beat one-shot keyframes so a
@@ -16,8 +17,10 @@
   --motion-enter: 180ms;
   --motion-exit: 110ms;
   --motion-layout: 240ms;
+  --motion-move: var(--motion-layout);
   --motion-sheet: 280ms;
   --motion-sheet-exit: 200ms;
+  --motion-locate: 1200ms;
   --motion-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
   --motion-ease-move: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
@@ -35,6 +38,19 @@
 ::view-transition-new(root) {
   animation-duration: 200ms;
   animation-timing-function: var(--motion-ease);
+}
+
+/* Offsets belong to the element that moves. Not inherited, so a panel's
+   entrance never leaks into the menus and notices it contains. */
+@property --motion-from-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --motion-from-y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
 @keyframes fm-reveal {
@@ -105,6 +121,23 @@ html video.fm-media-fade[data-loaded] {
   animation: fm-fade var(--motion-enter) var(--motion-ease);
 }
 
+/* Marks the item a jump or a finished job landed on, then gets out of the way.
+   With Reduce Motion the outline simply stays until the class is removed. */
+@keyframes fm-located {
+  0%,
+  35% {
+    outline-color: var(--motion-locate-color, var(--blue, #3b82f6));
+  }
+  to {
+    outline-color: transparent;
+  }
+}
+.fm-located {
+  outline: 2px solid var(--motion-locate-color, var(--blue, #3b82f6));
+  outline-offset: 3px;
+  animation: fm-located var(--motion-locate) var(--motion-ease) forwards;
+}
+
 html .stage .links path {
   animation-iteration-count: 2;
 }
@@ -141,6 +174,27 @@ html :is(.top-row .text-link, .top-row .icon-button, .cta-row .button) {
     opacity var(--motion-feedback) var(--motion-ease),
     box-shadow var(--motion-feedback) var(--motion-ease);
 }
+/* Baseline styles that still carry their own 100–160ms linear/ease timings.
+   Same kind of change, same timing: hover reveals and icon swaps are feedback. */
+html :where(.canvas-workspace, .project-list) a,
+html[data-session] :is(.nav a, .text-link) {
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
+}
+html[data-session] .button {
+  transition:
+    opacity var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease),
+    transform var(--motion-feedback) var(--motion-ease);
+}
+html .reference-handle.react-flow__handle {
+  transition: opacity var(--motion-feedback) var(--motion-ease);
+}
+html .cv-fast-switch span {
+  transition: transform var(--motion-feedback) var(--motion-ease);
+}
+
 /* Pressing answers at once and releasing eases back. Hit areas and focus outlines
    stay in place: positioned controls use `translate`, so `transform: none` only
    cancels the baseline 1px press shift. */
@@ -182,7 +236,9 @@ html :is(.chevron, .fm-choice-chevron, .fm-ui-chevron),
 html :is(.fm-chat-model-menu, .fm-chat-context-menu, .cv-menu) {
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
-html .cv-menu.context-menu {
+/* A context menu appears at the pointer and a submenu beside its item, so
+   both fade in place instead of rising. */
+html .cv-menu:is(.context-menu, .wb-grid-split-menu) {
   --motion-from-y: 0;
 }
 html :is(.fm-chat-model-menu, .cv-menu) {
@@ -213,15 +269,17 @@ html :is(.fm-chat-latest, .canvas-toast, .upload-progress, .save-banner, .fm-cha
     translate var(--motion-exit) var(--motion-ease);
 }
 /* Messages that appear after an action settle in instead of popping. */
-html
-  :where(#app, .canvas-workspace, .project-list, dialog, .fm-chat, .auth, #modal)
-  :is([role="alert"], .form-error, .dialog-error, .fm-chat-error, .fm-chat-notice) {
+html :where([role="alert"]):not(:empty, .save-banner),
+html :is(.form-error, .dialog-error, .fm-chat-error, .fm-chat-notice) {
   --motion-from-y: -3px;
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
 
-html dialog[open] {
+/* Keep the offset available after close() for the return transition. */
+html dialog {
   --motion-from-y: 8px;
+}
+html dialog[open] {
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
 html dialog[open]::backdrop {
@@ -346,8 +404,86 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
   }
 }
 
-/* Reduced motion: nothing slides, scales or fades. Loading glyphs keep turning so
-   work in progress never looks frozen. */
+/* ---- Views ----------------------------------------------------------------
+   Studio's main column records how its content last changed (Studio.tsx):
+   #view[data-motion] = page | forward | back | swap | select.
+   A page fades where it stands when it is entered or returned to, and only
+   then: a later swap or select must not restart it, so its animation is
+   dropped rather than renamed. Pages never travel on phones, where they hold
+   fixed bars (the composer dock, the bulk toolbar) that moving an ancestor
+   would re-anchor for the length of the animation.
+   Polling never remounts these children, so nothing replays on its own. */
+html #view:is([data-motion="page"], [data-motion="forward"], [data-motion="back"]) > * {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+/* Wide layouts, where no fixed bar rides inside the content: a detail opens
+   from the right, the way the list drills in, and closing it brings the list
+   back from the left. */
+@media (min-width: 761px) {
+  html #view[data-motion="forward"] > .detail-view {
+    --motion-from-x: 16px;
+    animation-name: fm-reveal;
+  }
+  html #view[data-motion="back"] > :not(.detail-view, .floating-composer) {
+    --motion-from-x: -16px;
+    animation-name: fm-reveal;
+  }
+}
+/* A tab or scope swaps only the content under it; a mode swaps the toolbar.
+   Arriving on the page animates the page alone, never both. */
+html #view[data-motion="swap"] :is(#library-grid, .settings-content),
+html #view[data-motion="select"] #selection-toolbar > * {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+html #view[data-motion="select"] #selection-toolbar > .bulk-toolbar {
+  --motion-from-y: 6px;
+  animation-name: fm-reveal;
+}
+
+/* Canvas list: the results under the tabs fade in once they are ready. The
+   loading line waits before it shows, so a quick switch never flashes it. */
+html .project-list #canvas-list-results > :is(.project-grid, .project-empty, .empty[role="status"]) {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+
+/* Select mode: the checks fade in where the card actions were. */
+@starting-style {
+  html .is-selecting .asset-checkbox {
+    opacity: 0;
+  }
+}
+
+/* script-workspace.css transitions the document on both open and close.
+   Returning to the canvas fades its own layers in place. */
+html
+  .canvas-workspace[data-surface-returned]
+  :is(.react-flow, .insert-toolbar, .viewport-dock) {
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+
+/* A busy action keeps its width: both labels share one cell and crossfade. */
+.fm-swap {
+  display: inline-grid;
+}
+.fm-swap > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--motion-feedback) var(--motion-ease),
+    visibility var(--motion-feedback);
+}
+.fm-swap[data-busy="true"] > :first-child,
+.fm-swap:not([data-busy="true"]) > :last-child {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@keyframes fm-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* Loading glyphs keep turning and the progress bar pulses in place. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-feedback: 0s;
@@ -372,5 +508,9 @@ html dialog:is(.ledger-invite-sheet, .console-account-sheet, .plugin-drawer) {
   html img.fm-media-fade,
   html video.fm-media-fade {
     opacity: 1;
+  }
+  html .loading-track span {
+    transform: none;
+    animation: fm-pulse 1.6s ease-in-out infinite !important;
   }
 }

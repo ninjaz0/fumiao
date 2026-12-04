@@ -134,6 +134,8 @@ export function ReferencePromptInput({
             e.preventDefault();
             applyCandidate(candidates[activeIdx] ?? candidates[0]);
           } else if (e.key === "Escape") {
+            // The list takes this Escape; the composer folds on the next.
+            e.preventDefault();
             setMentionQuery(null);
           }
         }}

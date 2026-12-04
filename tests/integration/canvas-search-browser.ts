@@ -164,6 +164,43 @@ test("canvas list can recover from a failed request", async () => {
   }
 });
 
+test("the canvas loading message still waits 400 ms with reduced motion", async () => {
+  const probeContext = await browser!.newContext({
+    baseURL: studioLogin.origin,
+    storageState: await page.context().storageState(),
+    viewport,
+    reducedMotion: "reduce",
+  });
+  const probe = await probeContext.newPage();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await probe.goto(page.url());
+    await expect(probe.getByRole("link", { name: "打开画布 " + title, exact: true })).toBeVisible();
+    await probe.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
+    await probe.clock.pauseAt(new Date("2026-01-01T12:00:01Z"));
+    const isArchive = (url: URL) => url.pathname === "/api/canvases" && url.searchParams.get("view") === "archived";
+    await probe.route(isArchive, async route => {
+      await pending;
+      await route.fulfill({ json: { projects: [] } });
+    });
+    const archived = probe.getByRole("tab", { name: "已归档", exact: true });
+    const loading = probe.getByText("正在加载画布…", { exact: true });
+    await Promise.all([probe.waitForRequest(request => isArchive(new URL(request.url()))), archived.press("Enter")]);
+    await expect(archived).toHaveAttribute("aria-selected", "true");
+    await probe.clock.runFor(399);
+    assert.equal(await loading.count(), 0);
+    await probe.clock.runFor(1);
+    await expect(loading).toBeVisible();
+    release();
+    await expect(probe.getByRole("heading", { name: "暂无已归档画布" })).toBeVisible();
+    await expect(loading).toHaveCount(0);
+  } finally {
+    release();
+    await probeContext.close();
+  }
+});
+
 test("canvas archive can be undone and restored after opening the original link", async () => {
   const cover = page.getByRole("link", {
     name: `打开画布 ${title}`,

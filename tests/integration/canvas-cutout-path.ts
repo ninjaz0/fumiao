@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { verifyBasicUpscalePixelLimit, verifyGuidedImage } from "./canvas-finished-image-path.js";
+import { dismissDuringUpload } from "./canvas-dismiss-upload.js";
 import { verifyLargeImageEdits } from "./canvas-color-grade-path.js";
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { newNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 export async function verifyCanvasCutout(
@@ -90,9 +91,18 @@ export async function verifyCanvasCutout(
     .click({ position: { x: 25, y: 25 } });
   const read = async (): Promise<Project> =>
     (await request.get("/api/canvases/" + p.id, { headers })).json();
-  // Closed without reopening first, then closed and reopened as 图层分离.
-  await closePendingCutout(page, read, false);
-  await closePendingCutout(page, read);
+  await openCutoutSelection(page);
+  const before = await read();
+  await dismissDuringUpload(page, "抠图", "保存透明图片");
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+  const afterDismiss = await read();
+  assert.equal(afterDismiss.revision, before.revision);
+  assert.deepEqual(afterDismiss.document, before.document);
+
+  await reopenLayersDuringUpload(page);
+  const afterReopen = await read();
+  assert.equal(afterReopen.revision, before.revision);
+  assert.deepEqual(afterReopen.document, before.document);
   const edit = page.getByRole("dialog", { name: "图层分离" }),
     mask = edit.getByLabel("主体选区"),
     exportLayers = edit.getByRole("button", { name: "保存主体与背景图层" });
@@ -150,50 +160,36 @@ export async function verifyCanvasCutout(
   await verifyBasicUpscalePixelLimit(page, origin, workspace);
 }
 
-async function closePendingCutout(page: Page, read: () => Promise<Project>, reopen = true) {
+async function openCutoutSelection(page: Page) {
   await page.getByRole("button", { name: "抠图", exact: true }).click();
   const cutout = page.getByRole("dialog", { name: "抠图", exact: true });
   await cutout.getByRole("button", { name: "补选", exact: true }).click();
   const mask = cutout.getByLabel("主体选区");
   await expect(mask).toHaveJSProperty("width", 420);
   await mask.click();
+  return cutout;
+}
+
+async function reopenLayersDuringUpload(page: Page) {
+  const cutout = await openCutoutSelection(page);
   const uploads = "**/api/assets*";
   let release!: () => void;
   let accepted = false, delivered = false;
   const hold = new Promise<void>(resolve => { release = resolve; });
-  await page.route(uploads, async route => {
+  async function holdReceipt(route: Route) {
     if (route.request().method() !== "POST") return route.fallback();
     const response = await route.fetch();
     assert.equal(response.status(), 200);
     accepted = true;
     await hold;
-    // A closed editor may already have aborted the request.
-    await route.fulfill({ response }).catch(() => {});
+    await route.fulfill({ response });
     delivered = true;
-  });
+  }
+  await page.route(uploads, holdReceipt);
   try {
     await cutout.getByRole("button", { name: "保存透明图片" }).click();
     await expect.poll(() => accepted, { timeout: 15000 }).toBe(true);
-    const before = reopen ? null : await read();
     await cutout.getByRole("button", { name: "关闭", exact: true }).click();
-    if (before) {
-      // Closed and not reopened: the accepted upload's receipt lands while the dialog
-      // is still fading out, and must leave the canvas as it was.
-      release();
-      await expect.poll(() => delivered).toBe(true);
-      await expect(cutout).toHaveCount(0);
-      await page.evaluate(() => new Promise<void>(resolve => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }));
-      // A late write shows on the canvas first, then reaches the server once the save settles.
-      await expect(page.locator(".react-flow__node")).toHaveCount(before.document.nodes.length);
-      await expect(page.locator(".canvas-header")).toContainText("已保存");
-      const after = await read();
-      assert.equal(after.document.nodes.length, before.document.nodes.length);
-      assert.equal(after.revision, before.revision);
-      console.log("PASS a cutout closed during its upload writes nothing when the receipt lands");
-      return;
-    }
     await page.getByRole("button", { name: "图层分离", exact: true }).click();
     release();
     await expect.poll(() => delivered).toBe(true);
@@ -201,10 +197,11 @@ async function closePendingCutout(page: Page, read: () => Promise<Project>, reop
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
     }));
     await expect(page.getByRole("dialog", { name: "图层分离", exact: true })).toBeVisible();
-    assert.equal((await read()).document.nodes.length, 1);
+    await expect(page.locator(".wb-summary .node-count")).toHaveText("节点 1");
+    await expect(page.locator(".save-state")).toHaveText("已保存");
   } finally {
     release();
-    await page.unroute(uploads);
+    await page.unroute(uploads, holdReceipt);
   }
   console.log("PASS a retired cutout upload cannot close or apply to a reopened layer editor");
 }

@@ -97,7 +97,7 @@ import {
   readDraftBackup,
   writeDraft,
   writeDraftBackup,
-  type Asset,
+  type AssetUploadReceipt,
   type DraftSession,
   type FrameSlot,
   type Pack,
@@ -106,7 +106,7 @@ import {
   type Space,
   type StudioState,
 } from "./state";
-import { motionMs, reducedMotion, scrollMotion } from "../app/motion";
+import { motionMs, noticeDuration, reducedMotion, scrollMotion } from "../app/motion";
 import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
@@ -179,7 +179,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const composerMenuAria = useRef<string>(undefined);
   const seenComposerMenus = useRef(new Set<ComposerMenu>());
   const retryIds = useRef(new Map<number, string>());
-  const pendingConfirm = useRef<((accepted: boolean) => void) | null>(null);
   const focusEditor = () =>
     view.current?.querySelector<HTMLElement>("#prompt")?.focus();
   const active = useRef<StudioState | null>(null);
@@ -193,14 +192,24 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const leaving = useRef(false);
   const assetScroll = useRef(0);
   const viewVersion = useRef(0);
+  // A regeneration quote expires when the dialog or displayed job changes.
+  const dialogVersion = useRef(0);
   const onLibraryRead = useRef<((before: StudioState, after: StudioState) => void) | null>(null);
   const scrollAfterRender = useRef<(() => void) | null>(null);
+  const pendingAsk = useRef<{
+    content: DialogContent;
+    jobId: number;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
     setToastVisible(true);
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToastVisible(false), 4200);
+    toastTimer.current = window.setTimeout(
+      () => setToastVisible(false),
+      noticeDuration,
+    );
   }, []);
 
   const library = useLibrary(state, notify);
@@ -208,10 +217,48 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     detail && "job" in detail
       ? state?.jobs.find(({ id }) => id === detail.job)
       : undefined;
+  const shownJobId = job?.id;
+  useLayoutEffect(() => {
+    ++dialogVersion.current;
+    const pending = pendingAsk.current;
+    if (!pending) return;
+    if (dialog?.content === pending.content) {
+      if (shownJobId === pending.jobId) return;
+      setDialog(null);
+    }
+    pendingAsk.current = null;
+    pending.resolve(false);
+  }, [dialog, shownJobId]);
   const image =
     detail && "image" in detail
       ? state?.assets.find(({ id }) => id === detail.image)
       : undefined;
+  // How #view last changed, for motion.css. Derived from what is on screen so
+  // every route there (sidebar, back, locate, picking) tells the same story.
+  // Broadest first: the first part that differs names the change.
+  const viewParts = [
+    page,
+    !!(job || image),
+    `${library.filter.tab}/${library.filter.scope}/${settingsTab}`,
+    `${library.selecting}/${!!referencePicking}`,
+  ] as const;
+  const [viewMotion, setViewMotion] = useState({
+    parts: viewParts,
+    motion: "page",
+  });
+  const viewChange = viewParts.findIndex(
+    (part, index) => part !== viewMotion.parts[index],
+  );
+  if (viewChange !== -1)
+    setViewMotion({
+      parts: viewParts,
+      motion: [
+        "page",
+        viewParts[1] ? "forward" : "back",
+        "swap",
+        "select",
+      ][viewChange],
+    });
 
   const studioPage = state?.studio_pages?.find((entry) => entry.key === page);
   const plugin = studioPage?.plugin;
@@ -753,7 +800,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
     if (page === "library") assetScroll.current = scrollY;
     library.reset();
-    if (destination === "library") library.redrawLibrary();
+    if (destination === "library") library.arrive();
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
     const hasPageParam = (value: Page) =>
@@ -956,16 +1003,16 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     scrollAfterRender.current = () => scrollTo(0, assetScroll.current);
   }
 
-  function setFilter(filter: LibraryFilter) {
+  function setFilter(filter: LibraryFilter, remember?: keyof LibraryFilter) {
     showDetail(null);
-    library.choose(filter);
+    library.choose(filter, { remember });
   }
 
   function showResult(id: number, tab: LibraryFilter["tab"], locate = false) {
     showDetail(null);
     setPage("library");
     setReferencePicking(null);
-    library.choose({ tab, scope: "history" }, id);
+    library.choose({ tab, scope: "history" }, { highlight: id });
     scrollAfterRender.current = () => {
       if (locate)
         document
@@ -1082,22 +1129,25 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     setDialog({ content, opener, adminOnly });
   }
 
-  /** Resolves true when the in-app confirmation is accepted, false when it is
-   *  cancelled or dismissed (Esc, backdrop, ✕). */
-  function askConfirm(
-    content: Omit<Extract<DialogContent, { kind: "confirm" }>, "kind" | "run">,
-  ): Promise<boolean> {
-    pendingConfirm.current?.(false);
-    return new Promise((resolve) => {
-      pendingConfirm.current = resolve;
-      showDialog({
+  function confirmRegeneration(
+    job: Job,
+    maxCharge: string,
+    opener: HTMLElement | null,
+  ) {
+    pendingAsk.current?.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const content: DialogContent = {
         kind: "confirm",
-        ...content,
+        title: `重新生成${kindLabel(job)} #${job.id}？`,
+        summary: `最高使用 ${maxCharge} 积分。实际按生成结果结算。`,
+        confirmLabel: "重新生成",
         run: async () => {
-          pendingConfirm.current = null;
+          pendingAsk.current = null;
           resolve(true);
         },
-      });
+      };
+      pendingAsk.current = { content, jobId: job.id, resolve };
+      showDialog(content, opener);
     });
   }
 
@@ -1491,6 +1541,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   function submit(jobId?: number) {
     const space = active.current;
     const session = currentDraft.current;
+    const opener = document.activeElement as HTMLElement | null;
     if (
       !space ||
       !session ||
@@ -1526,6 +1577,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
     void mutate("submit", async () => {
       const originalView = viewVersion.current;
+      const originalDialog = dialogVersion.current;
       const keepCreating = page === "home" && !detail && !job;
       setSubmitting(true);
       try {
@@ -1539,13 +1591,27 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           offered = undefined;
           if (space.pricing.published?.some(p => p.model === job.model)) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
+            // Someone who paged on or opened another dialog while the quote
+            // was on its way has moved on: asking now would replace what
+            // they are looking at with a question about another job.
+            if (
+              originalView !== viewVersion.current ||
+              originalDialog !== dialogVersion.current ||
+              !sameSpace(space, active.current) ||
+              leaving.current
+            )
+              return;
             if (!offered) throw new Error("未取得当前报价，请重试");
-            const accepted = await askConfirm({
-              title: "再次生成？",
-              summary: `本次最多使用 ${offered.max_charge} 积分，实际按生成结果结算。`,
-              confirmLabel: "再次生成",
-            });
-            if (!accepted) return;
+            setSubmitting(false);
+            const confirmed = await confirmRegeneration(job, offered.max_charge, opener);
+            if (
+              !confirmed ||
+              originalView !== viewVersion.current ||
+              !sameSpace(space, active.current) ||
+              leaving.current
+            )
+              return;
+            setSubmitting(true);
           }
         }
         const request = generationRequest(space, session, job, retryId, offered);
@@ -1587,6 +1653,22 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         setSubmitting(false);
       }
     });
+  }
+
+  function acceptUploadedAsset(space: StudioState, receipt: AssetUploadReceipt) {
+    const current = active.current;
+    if (!current || leaving.current || !sameSpace(space, current)) return null;
+    ++stateRead.current;
+    const next = {
+      ...current,
+      assets: [
+        { ...receipt, owner: space.me.id },
+        ...current.assets.filter(asset => asset.id !== receipt.id),
+      ],
+    };
+    active.current = next;
+    setState(next);
+    return next;
   }
 
   function upload(files: FileList, frame?: FrameSlot) {
@@ -1652,9 +1734,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           }
           if (kind !== "image" && (!h3 || frameMode))
             throw new Error("这个模式只接收图片");
-          const result = await api<
-            Asset & { first_frame?: boolean; resized?: boolean }
-          >(
+          const result = await api<AssetUploadReceipt>(
             String(space.workspace_id),
             kind === "image"
               ? "/api/assets"
@@ -1662,24 +1742,9 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             file,
           );
           const latest = currentDraft.current;
-          const refreshed = active.current;
-          if (
-            !latest ||
-            !refreshed ||
-            leaving.current ||
-            !sameSpace(space, refreshed)
-          )
-            return;
-          ++stateRead.current;
-          const withAsset = {
-            ...refreshed,
-            assets: [
-              { ...result, owner: space.me.id },
-              ...refreshed.assets.filter((asset) => asset.id !== result.id),
-            ],
-          };
-          active.current = withAsset;
-          setState(withAsset);
+          if (!latest) return;
+          const withAsset = acceptUploadedAsset(space, result);
+          if (!withAsset) return;
           if (result.first_frame) notify("动态图或多页图片已按首帧导入");
           else if (result.resized)
             notify(`图片已适配为 ${result.w} × ${result.h}`);
@@ -1830,7 +1895,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                   open={openMenu}
                 />
               )}
-              <main id="view" ref={view}>
+              <main id="view" ref={view} data-motion={viewMotion.motion}>
                 {job ? (
                   <JobDetail
                     state={state}
@@ -1877,7 +1942,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     remove={deleteAsset}
                   />
                 ) : page === "home" && !detail ? (
-                  <div className="home-view">
+                  // Keyed: pages that share a tag must still mount fresh to fade in.
+                  <div key="home" className="home-view">
                     <h1>
                       你好，今天想要<span>创作</span>什么？
                     </h1>
@@ -1885,10 +1951,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       {dockedComposer}
                     </div>
                     <section className="recent-section">
-                      <HistoryHeading open={state.jobs.length ? () => {
-                        navigate("library");
-                        library.choose({ tab: resultTab(state.jobs[0].kind), scope: "history" });
-                      } : undefined} />
+                      <HistoryHeading open={state.jobs.length || state.assets.length ? () => navigate("library") : undefined} />
                       <div id="recent-grid">
                         <History
                           state={state}
@@ -1901,9 +1964,14 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     </section>
                   </div>
                 ) : page === "tools" ? (
-                  <ToolCatalog state={state} openCanvas={openCanvas} openChat={() => navigate("chat")} />
+                  <ToolCatalog
+                    state={state}
+                    onUploaded={asset => acceptUploadedAsset(state, asset)}
+                    openCanvas={openCanvas}
+                    openChat={() => navigate("chat")}
+                  />
                 ) : page === "chat" ? (
-                  <div id="chat-root">
+                  <div key="chat" id="chat-root">
                     <ChatWorkspace
                       key={`${state.me.id}:${state.workspace_id}`}
                       userId={state.me.id}
@@ -2095,11 +2163,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         key={state?.me.id}
         dialog={dialog}
         admin={state?.me.role === "admin"}
-        onClose={() => {
-          pendingConfirm.current?.(false);
-          pendingConfirm.current = null;
-          setDialog(null);
-        }}
+        onClose={() => setDialog(null)}
         notify={notify}
         state={state}
         onFavorite={favorite}

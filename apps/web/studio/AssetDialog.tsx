@@ -10,7 +10,7 @@ import { Download, Favorite, ReferenceMedia } from "./AssetMedia";
 import { Icon } from "./Icon";
 import { isOwner } from "./Library";
 import { PREVIEW_LABELS, assetMetadataItems } from "./media-metadata";
-import type { SettingsDialogPresentation } from "./settings-admin";
+import type { ConfirmOptions, SettingsDialogPresentation } from "./settings-admin";
 import {
   assetDownloadFilename,
   type Asset,
@@ -35,17 +35,13 @@ export type DialogContent =
       version: number;
       presentation?: SettingsDialogPresentation;
     }
-  | {
+  | (ConfirmOptions & {
       kind: "confirm";
       title: string;
       summary: string;
       run: () => Promise<void>;
       onCancel?: () => void;
-      /** Names the action on the button, e.g. "删除". Defaults to "确定". */
-      confirmLabel?: string;
-      /** Destructive: red button, and focus starts on 取消 so Enter cannot destroy. */
-      tone?: "danger";
-    };
+    });
 export type AssetDialogState = {
   content: DialogContent;
   opener: HTMLElement | null;
@@ -144,15 +140,14 @@ export function AssetDialog({
       setPrevious(dialog);
       setConfirming(false);
       setDialogError("");
-      if (!element!.open) {
-        element!.showModal();
-        // A safe confirmation starts on its action; a destructive one on 取消.
-        if (dialog.content.kind === "confirm")
-          element!
-            .querySelector<HTMLElement>(
-              dialog.content.tone === "danger" ? "#back" : "#confirm",
-            )
-            ?.focus({ preventScroll: true });
+      if (!element!.open) element!.showModal();
+      // This also applies when a confirmation replaces an open preview.
+      if (dialog.content.kind === "confirm") {
+        element!
+          .querySelector<HTMLElement>(
+            dialog.content.tone === "danger" ? "#back" : "#confirm",
+          )
+          ?.focus({ preventScroll: true });
       } else if (!element!.contains(document.activeElement)) {
         element!
           .querySelector<HTMLElement>(
@@ -416,7 +411,10 @@ export function AssetDialog({
                 取消
               </button>
               <button className="primary" disabled={confirming} aria-label="执行" aria-busy={confirming}>
-                {confirming ? "处理中…" : "执行"}
+                <span className="fm-swap" data-busy={confirming}>
+                  <span>执行</span>
+                  <span aria-hidden="true">处理中…</span>
+                </span>
               </button>
             </div>
           </form>
@@ -454,9 +452,14 @@ export function AssetDialog({
                 aria-busy={confirming}
                 onClick={() => void confirm()}
               >
-                {confirming
-                  ? (content.tone === "danger" ? "正在" + (content.confirmLabel ?? "处理") + "…" : "处理中…")
-                  : (content.confirmLabel ?? "确定")}
+                <span className="fm-swap" data-busy={confirming}>
+                  <span>{content.confirmLabel ?? "确定"}</span>
+                  <span aria-hidden="true">
+                    {content.tone === "danger"
+                      ? "正在" + (content.confirmLabel ?? "处理") + "…"
+                      : "处理中…"}
+                  </span>
+                </span>
               </button>
             </div>
           </>

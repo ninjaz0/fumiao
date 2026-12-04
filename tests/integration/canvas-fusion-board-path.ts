@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { expect, request, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import sharp from "sharp";
+import { dismissDuringUpload } from "./canvas-dismiss-upload.js";
 import type { CanvasNode, Doc, Project } from "../../apps/web/canvas-editor/types.js";
 
 const width = 420,
@@ -473,6 +474,12 @@ async function verifyPendingFusion(
 
   const other = read().document.nodes.find((n) => n.workbench?.fusion && n.id !== fixture.id);
   assert.ok(other);
+  const nodeIds = read().document.nodes.map(node => node.id);
+  await fit(page);
+  await button(card(page, fixture.id), "打开图层编辑").click();
+  await dismissDuringUpload(page, "多图融合", "融合图片", false);
+  assert.deepEqual(read().document.nodes.map(node => node.id), nodeIds);
+  assert.equal(submissions(), count);
   await fit(page);
   await button(card(page, fixture.id), "打开图层编辑").click();
   const inline = inlineBoard(page);

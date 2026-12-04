@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, ShieldAlert } from "lucide-react";
 import type { PrecheckResponse, PrecheckStage } from "./types";
 import { batchRequestKey, pendingBatch, quotedBatch, submitCanvasBatch, type BatchReceipt } from "./batch-submission";
+import { DismissModal } from "./dismiss-modal";
 
 const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
   { id: "image", label: "图片生成" },
@@ -59,6 +60,7 @@ export function PrecheckCostModal({
   useEffect(() => () => busyChange.current?.(false), []);
   const replay = useMemo(() => pendingBatch(selection), [selectionKey, attempt]);
   const sending = useRef(false);
+  const dismiss = useContext(DismissModal) ?? onClose;
 
   useEffect(() => {
     let active = true;
@@ -319,7 +321,7 @@ export function PrecheckCostModal({
           type="button"
           className="secondary"
           disabled={submitting}
-          onClick={onClose}
+          onClick={dismiss}
         >
           取消
         </button>
