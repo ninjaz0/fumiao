@@ -33,11 +33,11 @@ export function useDialogExit(
   useLayoutEffect(() => () => pending.current?.(), []);
 
   const dismiss = useCallback(() => {
-    if (locked || pending.current) return;
     const dialog = ref.current;
-    const duration = dialog?.open && exitSupported() ? motionMs(token) : 0;
+    if (locked || pending.current || !dialog?.open || !dialog.isConnected) return;
+    const duration = exitSupported() ? motionMs(token) : 0;
     onDismiss?.();
-    dialog?.close();
+    dialog.close();
 
     function finish() {
       pending.current?.();

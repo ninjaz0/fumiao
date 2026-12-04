@@ -1105,11 +1105,11 @@ export function CanvasWorkspace({
     stages?: PrecheckStage[];
   } | null>(null);
   const [precheckSubmitting, setPrecheckSubmitting] = useState(false);
-  const [gridCropTarget, setGridCropTarget] = useState<{
+  const [gridCropTarget, setGridCropTarget, activeGridCrop] = useMediaEditSession<{
     nodeId: string;
     mediaId: string;
     layout: "2x2" | "3x3";
-  } | null>(null);
+  }>();
   const splittingGrid = useRef(false);
   const [cinePanelNodeId, setCinePanelNodeId] = useState<string | null>(null);
   const [pendingBgmJobId, setPendingBgmJobId] = useState<number | null>(null);
@@ -7128,15 +7128,21 @@ export function CanvasWorkspace({
       )}
       {gridCropTarget && (
         <Modal
+          key={activeGridCrop.current?.id}
           title="宫格构图单格裁切"
           wide
+          onDismiss={() => activeGridCrop.current?.controller.abort()}
           onClose={() => setGridCropTarget(null)}
         >
           <GridCropModal
             mediaId={gridCropTarget.mediaId}
             defaultLayout={gridCropTarget.layout}
             onCrop={async (opts) => {
+              const session = activeGridCrop.current;
+              if (session?.value !== gridCropTarget) return false;
+              const { signal } = session.controller;
               await doc.flush();
+              if (signal.aborted) return false;
               const res = await api<{
                 asset_id: string;
                 width: number;
@@ -7145,6 +7151,7 @@ export function CanvasWorkspace({
                 `/api/canvases/${project.id}/nodes/${gridCropTarget.nodeId}/grid-crop`,
                 opts,
               );
+              if (signal.aborted) return false;
               const src = doc.ref.current.document.nodes.find(
                 (n) => n.id === gridCropTarget.nodeId,
               );
@@ -7205,6 +7212,7 @@ export function CanvasWorkspace({
                   ? `已裁切单格并设为 ${downstreamVideos.length} 个下游视频分镜的首帧`
                   : "已裁切单格为独立参考图 / 首帧节点",
               );
+              return true;
             }}
             onClose={() => setGridCropTarget(null)}
           />
