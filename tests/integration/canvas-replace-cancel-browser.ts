@@ -110,7 +110,7 @@ async function canvasSession(t: TestContext, sharedTeam = false) {
     assert.ok(seeded.ok(), await seeded.text());
     return { ...project, ...await seeded.json() };
   };
-  const read = async (project: Project): Promise<Project> => {
+  const read = async (project: Pick<Project, "id">): Promise<Project> => {
     const response = await context.request.get("/api/canvases/" + project.id, { headers });
     assert.ok(response.ok(), await response.text());
     return response.json();
@@ -444,33 +444,128 @@ test("switching projects during a mixed drop reports each failure once in the de
   await expect(report).toHaveCount(0);
 });
 
-test("a different member opening the same destination cannot see the uploader's filenames", async t => {
-  const { context, headers, page, create, open } = await canvasSession(t, true);
-  const source = await create("团队上传来源");
-  const destination = await create("团队上传目的地");
-  const invite = await context.request.post("/api/invite-codes", { headers, data: {
-    name: "上传报告验证", expires: null, grant_credits: false, initial_credits: 0, team_id: source.workspace,
-  } });
-  assert.ok(invite.ok(), await invite.text());
-  const { code } = await invite.json();
-  const nickname = "另一位团队成员";
-  // Change the real session only once the source has saved and navigation has started.
-  await page.route(url => url.pathname === "/canvas/" + destination.id, async route => {
-    const registered = await context.request.post("/api/register", { headers: { Origin: baseURL }, data: {
-      name: "report-reader", nickname, password: crypto.randomUUID(), code,
+for (const fullStore of [false, true]) {
+  test(`a different member cannot see upload filenames with ${fullStore ? "full" : "available"} session storage`, async t => {
+    const { context, headers, page, create, open } = await canvasSession(t, true);
+    if (fullStore) await fillUploadReportStorage(page);
+    const source = await create(fullStore ? "存储已满的团队来源" : "团队上传来源");
+    const destination = await create(fullStore ? "存储已满的团队目的地" : "团队上传目的地");
+    const invite = await context.request.post("/api/invite-codes", { headers, data: {
+      name: "上传报告验证", expires: null, grant_credits: false, initial_credits: 0, team_id: source.workspace,
     } });
-    assert.ok(registered.ok(), await registered.text());
-    await route.continue();
-  }, { times: 1 });
-  await open(source);
-  await whileUploading(page, 1, [
-    { name: "可用.png", type: "image/png", bytes: [...await pngFile()] },
-    { name: "私有备注.txt", type: "text/plain", bytes: [] },
-  ], () => switchProject(page, destination));
-  await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(destination.title);
-  await expect(page.getByRole("button", { name: "账号设置" })).toHaveAttribute("title", nickname);
-  await expect(page.locator(".canvas-toast")).toHaveCount(0);
-});
+    assert.ok(invite.ok(), await invite.text());
+    const { code } = await invite.json();
+    const nickname = "另一位团队成员";
+    // Change the real session only once the source has saved and navigation has started.
+    await page.route(url => url.pathname === "/canvas/" + destination.id, async route => {
+      const registered = await context.request.post("/api/register", { headers: { Origin: baseURL }, data: {
+        name: fullStore ? "report-reader-full" : "report-reader", nickname, password: crypto.randomUUID(), code,
+      } });
+      assert.ok(registered.ok(), await registered.text());
+      await route.continue();
+    }, { times: 1 });
+    await open(source);
+    await whileUploading(page, 1, [
+      { name: "可用.png", type: "image/png", bytes: [...await pngFile()] },
+      { name: "私有备注.txt", type: "text/plain", bytes: [] },
+    ], () => switchProject(page, destination));
+    if (fullStore) {
+      const notice = page.getByRole("dialog", { name: "素材导入结果" });
+      await expect(notice.getByRole("listitem")).toHaveText(/私有备注\.txt：不支持/);
+      await notice.getByRole("button", { name: "继续切换画布" }).click();
+    }
+    await expect(page.getByRole("textbox", { name: "画布名称" })).toHaveValue(destination.title);
+    await expect(page.getByRole("button", { name: "账号设置" })).toHaveAttribute("title", nickname);
+    await expect(page.locator(".canvas-toast")).toHaveCount(0);
+  });
+}
+
+async function fillUploadReportStorage(page: Page, failFrom = 1) {
+  await page.addInitScript(failFrom => {
+    let writes = 0;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (this === sessionStorage && key === "fm-canvas-upload-report" && ++writes >= failFrom)
+        throw new DOMException("Upload report storage is full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+  }, failFrom);
+}
+
+for (const [availability, failFrom, retry] of [
+  ["available", 0, false], ["full", 1, false], ["full and the user retries", 1, true], ["full after creation", 2, false],
+] as const) {
+  test(`a mixed upload creates one copy and reports failures with storage ${availability}`, async t => {
+    const { context, headers, page, create, read } = await canvasSession(t);
+    const source = await create("上传期间复制 " + availability);
+    if (failFrom) await fillUploadReportStorage(page, failFrom);
+    await openFromStudio(page, source);
+    const addresses: string[] = [];
+    page.on("framenavigated", frame => {
+      if (frame === page.mainFrame()) addresses.push(decodeURI(frame.url()));
+    });
+    const duplicate = async () => {
+      await page.getByRole("button", { name: "项目菜单" }).click();
+      await page.getByRole("button", { name: "复制画布", exact: true }).click();
+    };
+    const copyPath = "/api/canvases/" + source.id + "/duplicate";
+    let requests = 0;
+    page.on("request", req => {
+      if (req.method() === "POST" && new URL(req.url()).pathname === copyPath) requests++;
+    });
+    const copied = page.waitForResponse(res => res.request().method() === "POST" && new URL(res.url()).pathname === copyPath);
+    await whileUploading(page, 1, [
+      { name: "封面.png", type: "image/png", bytes: [...await pngFile()] },
+      { name: "私有说明.txt", type: "text/plain", bytes: [] },
+    ], duplicate);
+    const title = page.getByRole("textbox", { name: "画布名称" });
+    const notice = page.getByRole("dialog", { name: "素材导入结果" });
+    if (failFrom) {
+      await expect(notice).toBeVisible();
+      assert.equal(requests, failFrom === 1 ? 0 : 1);
+      await expect(notice).toContainText(source.title);
+      await expect(notice).toContainText("已导入 1/2 项");
+      await expect(notice.getByRole("listitem")).toHaveText(/私有说明\.txt：不支持/);
+      if (retry) {
+        await notice.getByRole("button", { name: "留在当前画布" }).click();
+        await expect(title).toHaveValue(source.title);
+        await duplicate();
+      } else {
+        await notice.getByRole("button", { name: failFrom === 1 ? "继续复制画布" : "打开已创建的画布" }).click();
+      }
+    }
+    assert.ok((await copied).ok());
+    const copyTitle = source.title + " 副本";
+    const all = await context.request.get("/api/canvases", { headers });
+    assert.ok(all.ok());
+    const projects: Pick<Project, "id" | "title">[] = (await all.json()).projects;
+    const copies = projects.filter(p => p.title === copyTitle);
+    assert.equal(copies.length, 1, "only one copy should be created");
+    const [copy] = copies;
+    await expect(title).toHaveValue(copyTitle);
+    assert.equal(new URL(page.url()).pathname, "/canvas/" + copy.id);
+    const report = page.locator(".canvas-toast");
+    if (failFrom) await expect(report).toHaveCount(0);
+    else {
+      await expect(report).toContainText(source.title);
+      await expect(report).toContainText("已导入 1/2 项");
+      await expect(report.getByRole("listitem")).toHaveText(/私有说明\.txt：不支持/);
+    }
+    assert.deepEqual((await read(source)).document.nodes.map(n => n.title), ["封面.png"]);
+    assert.deepEqual((await read(copy)).document.nodes.map(n => n.title), ["封面.png"]);
+    assert.ok(addresses.every(url => !url.includes("私有说明.txt") && !url.includes("封面.png")));
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("fm-canvas-upload-report")), null);
+    await page.reload();
+    await expect(title).toHaveValue(copy.title);
+    await expect(report).toHaveCount(0);
+    await page.goBack();
+    await expect(title).toHaveValue(source.title);
+    await page.goForward();
+    await expect(title).toHaveValue(copyTitle);
+    await expect(report).toHaveCount(0);
+    assert.equal(requests, 1);
+  });
+}
 
 test("switching projects waits for the final upload and saves the whole batch in the source", async t => {
   const { page, create, open, read } = await canvasSession(t);
