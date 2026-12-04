@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, ShieldAlert } from "lucide-react";
 import type { PrecheckResponse, PrecheckStage } from "./types";
 import { batchRequestKey, ownedLegacyClaim, pendingBatch, quotedBatch, readClaimedReceipt, submitCanvasBatch, type BatchReceipt, type LegacyClaim } from "./batch-submission";
+import { DismissModal } from "./dismiss-modal";
 
 export const STAGE_LABELS: { id: PrecheckStage; label: string }[] = [
   { id: "image", label: "图片生成" },
@@ -67,6 +68,7 @@ export function PrecheckCostModal({
     (claim.expected_revision !== null && claim.expected_revision < revision));
   const recover = canReadReceipt(legacy);
   const sending = useRef(false);
+  const dismiss = useContext(DismissModal) ?? onClose;
 
   useEffect(() => {
     let active = true;
@@ -348,7 +350,7 @@ export function PrecheckCostModal({
           type="button"
           className="secondary"
           disabled={submitting}
-          onClick={onClose}
+          onClick={dismiss}
         >
           取消
         </button>

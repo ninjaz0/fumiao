@@ -36,11 +36,9 @@ const apiTimeout = 20_000;
 
 export async function verifyDirectorPreview(page: Page, readCanvas: () => Promise<Project>) {
   const dialog = page.getByRole("dialog", { name: "导演镜头参数" });
-  // The composer's own trigger, not the dialog's 导演参数-… controls that share the prefix.
   const trigger = page
     .locator(".node-composer")
-    .getByRole("button", { name: /^导演参数/ })
-    .and(page.locator("button:not(dialog button)"));
+    .getByRole("button", { name: /^导演参数(?:\s*\d+)?$/ });
   const video = async () => (await readCanvas()).document.nodes.find(({ type }) => type === "video");
   const openParameters = async () => {
     await trigger.click();

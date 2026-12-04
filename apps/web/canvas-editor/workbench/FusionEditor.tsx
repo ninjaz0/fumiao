@@ -124,8 +124,8 @@ export default function FusionEditor({
   const surface = useRef<FusionSurfaceHandle>(null), fileInput = useRef<HTMLInputElement>(null);
   const dragged = useRef("");
   const history = useRef<{ undo: Workbench[]; redo: Workbench[]; typing: boolean }>({ undo: [], redo: [], typing: false });
-  const live = useRef(data), activeEdit = useRef(editing), working = useRef(false), alive = useRef(true);
-  const isOpen = () => alive.current && !signal.aborted;
+  const live = useRef(data), activeEdit = useRef(editing), working = useRef(false);
+  const editor = useRef<HTMLElement>(null);
   const chosen = items.find(i => i.id === selection);
   const selected = chosen?.id ?? board?.marks?.find(m => m.id === selection)?.id ?? null;
   const currentHistory = sameBoard(live.current, data) ? history.current : undefined;
@@ -141,10 +141,10 @@ export default function FusionEditor({
     if (!sameBoard(live.current, data)) history.current = { undo: [], redo: [], typing: false };
     live.current = data;
   }, [data]);
-  useLayoutEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
+  function isOpen() {
+    // The native dialog closes before its exit animation unmounts the editor.
+    return !signal.aborted && editor.current?.closest("dialog")?.open === true;
+  }
   useEffect(() => {
     const mobile = window.matchMedia("(max-width: 580px)");
     const resize = () => setSidebar(!mobile.matches);
@@ -575,7 +575,7 @@ export default function FusionEditor({
   }
   const status = busy ? <span className="wb-fusion-status" role="status">处理中…</span> :
     error && !picking ? <p className="wb-fusion-status" role="alert">{error}</p> : null;
-  return <section className="wb-fusion-editor" aria-label="多图融合编辑器" onKeyDownCapture={keyDown}>
+  return <section ref={editor} className="wb-fusion-editor" aria-label="多图融合编辑器" onKeyDownCapture={keyDown}>
     {full ? <FusionDialog title="图层编辑" className="wb-fusion-fullscreen" close={switchView}>
       <div className="wb-fusion-full-body" data-fusion-full inert={busy} style={{ "--fusion-aspect": width / height, "--fusion-zoom": zoom } as CSSProperties}>
         <header className="wb-fusion-full-header">

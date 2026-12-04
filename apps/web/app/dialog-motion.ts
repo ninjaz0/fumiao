@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { motionMs } from "./motion";
 
@@ -11,40 +11,57 @@ function exitSupported() {
 }
 
 /**
- * Lets a `<dialog data-motion-exit>` that its owner unmounts on close play the
- * shared exit transition (app/motion.css) first. The returned function closes
- * the dialog visually, then calls `onClose` once the exit is over. If the owner
- * keeps the dialog mounted (it refused to close, e.g. while busy), the dialog
- * opens again instead of staying invisible.
+ * Cancel pending work and close natively on the first dismissal. Keep the owner
+ * mounted while it fades, and finish before the next pointer or keyboard action
+ * so the same dialog can be reopened immediately.
  */
 export function useDialogExit(
   ref: RefObject<HTMLDialogElement | null>,
   onClose: () => void,
-  token: "--motion-exit" | "--motion-sheet-exit" = "--motion-exit",
+  { locked = false, onDismiss, token = "--motion-exit" }: {
+    locked?: boolean;
+    onDismiss?: () => void;
+    token?: "--motion-exit" | "--motion-sheet-exit";
+  } = {},
 ) {
-  const timer = useRef(0);
+  const [kept, setKept] = useState(0);
+  const pending = useRef<(() => void) | null>(null);
   const latest = useRef(onClose);
   useLayoutEffect(() => {
     latest.current = onClose;
   });
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return useCallback(() => {
-    if (timer.current) return;
+  useLayoutEffect(() => () => pending.current?.(), []);
+
+  const dismiss = useCallback(() => {
     const dialog = ref.current;
-    const exit = dialog?.open && exitSupported() ? motionMs(token) : 0;
-    if (!dialog || !exit) {
-      latest.current();
+    if (locked || pending.current || !dialog?.open || !dialog.isConnected) return;
+    const duration = exitSupported() ? motionMs(token) : 0;
+    onDismiss?.();
+    dialog.close();
+
+    function finish() {
+      pending.current?.();
+      flushSync(() => {
+        latest.current();
+        // An owner that kept the dialog mounted can open it again.
+        setKept(count => count + 1);
+      });
+    }
+    if (!duration) {
+      finish();
       return;
     }
-    dialog.close();
-    timer.current = window.setTimeout(() => {
-      timer.current = 0;
-      // Apply the owner's close synchronously so a refusal is visible right away.
-      flushSync(() => latest.current());
-      const still = ref.current;
-      if (still?.isConnected && !still.open) still.showModal();
-    }, exit);
-  }, [ref, token]);
+    const timer = window.setTimeout(finish, duration);
+    window.addEventListener("pointerdown", finish, true);
+    window.addEventListener("keydown", finish, true);
+    pending.current = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointerdown", finish, true);
+      window.removeEventListener("keydown", finish, true);
+      pending.current = null;
+    };
+  }, [ref, locked, onDismiss, token]);
+  return { dismiss, kept };
 }
 
 /**

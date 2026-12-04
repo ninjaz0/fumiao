@@ -318,10 +318,10 @@
 #modal .buttons {
   justify-content: flex-end;
 }
-#modal .buttons .primary.danger {
+html #modal .buttons .primary.danger {
   border-color: transparent;
   background: var(--danger);
-  color: #fff;
+  color: var(--on-button);
 }
 #modal .buttons .primary.danger:not(:disabled):hover {
   background: color-mix(in srgb, var(--danger) 88%, #000);
@@ -494,11 +494,7 @@ html #toast.visible {
 .asset-card.new-result {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
-  animation: fm-result-located 900ms var(--motion-ease) forwards;
-}
-@keyframes fm-result-located {
-  30% { outline-color: var(--blue); }
-  to { outline-color: transparent; }
+  animation: fm-located var(--motion-locate) var(--motion-ease) forwards;
 }
 #app .model-switch > span,
 #popover .model-switch > span {
@@ -509,21 +505,7 @@ html #toast.visible {
   transition: transform var(--motion-feedback) var(--motion-ease);
 }
 
-/* A page, a filtered grid or a detail that replaced the previous one settles in.
-   Polling never remounts these, so the fade only follows the user's own move. */
-#app #view > :not(.detail-view),
-#app #library-grid {
-  animation: fm-fade var(--motion-enter) var(--motion-ease);
-}
-#app #view > .detail-view {
-  animation: fm-zoom-in var(--motion-enter) var(--motion-ease);
-}
-@keyframes fm-zoom-in {
-  from {
-    opacity: 0;
-    scale: 0.985;
-  }
-}
+/* The media can change while the same job detail stays open. */
 .detail-view :is(.video-stage, .audio-stage) > :is(.player, .detail-audio, .result-pending) {
   animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }
@@ -564,9 +546,4 @@ html #toast.visible {
 }
 #app .asset-checkbox[aria-checked="true"] .icon {
   scale: 1;
-}
-/* The batch bar slides up into place when selection starts. */
-#app .bulk-toolbar {
-  --motion-from-y: 6px;
-  animation: fm-reveal var(--motion-enter) var(--motion-ease);
 }

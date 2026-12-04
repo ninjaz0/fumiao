@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Crop, Grid2X2, Grid3X3 } from "lucide-react";
+import { DismissModal } from "./dismiss-modal";
 
 export function GridCropModal({
   mediaId,
@@ -14,7 +15,7 @@ export function GridCropModal({
     cols: 2 | 3;
     row: number;
     col: number;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [layout, setLayout] = useState<"2x2" | "3x3">(defaultLayout);
@@ -24,6 +25,8 @@ export function GridCropModal({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Inside the canvas Modal, Cancel and a finished crop leave with its exit.
+  const dismiss = useContext(DismissModal) ?? onClose;
   const size: 2 | 3 = layout === "2x2" ? 2 : 3;
 
   const cells: { row: number; col: number; index: number }[] = [];
@@ -98,7 +101,7 @@ export function GridCropModal({
           {selected.row + 1} 行第 {selected.col + 1} 列）
         </span>
         <div className="fm-grid-crop-btns">
-          <button type="button" className="secondary" onClick={onClose}>
+          <button type="button" className="secondary" onClick={dismiss}>
             取消
           </button>
           <button
@@ -109,13 +112,13 @@ export function GridCropModal({
               setBusy(true);
               setError("");
               try {
-                await onCrop({
+                const applied = await onCrop({
                   rows: size,
                   cols: size,
                   row: selected.row,
                   col: selected.col,
                 });
-                onClose();
+                if (applied) dismiss();
               } catch (e) {
                 setError((e as Error).message);
               } finally {

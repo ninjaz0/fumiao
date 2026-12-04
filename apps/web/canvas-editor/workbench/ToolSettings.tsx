@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { workbenchNames } from "@fumiao/web-compat/canvas-workbench";
+import { useDialogExit } from "../../app/dialog-motion";
 import type { CanvasNode } from "../types";
 import type { WorkAsset } from "./CompositionEditor";
 export const toolIcons = {
@@ -79,17 +80,22 @@ export default function ToolSettings({
     subject = kind === "subject",
     options = presets[kind as keyof typeof presets] ?? [],
     Icon = toolIcons[kind];
+  // X and Escape leave with the shared dialog exit, then return to the canvas.
+  const { dismiss, kept } = useDialogExit(dialog, close);
   useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, [kept]);
   return (
     <dialog
       className="wb-dialog wb-settings"
       ref={dialog}
+      data-motion-exit=""
       aria-label={workbenchNames[kind]}
       onCancel={(e) => {
+        // A file picker closed without a choice sends its own cancel here.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        close();
+        dismiss();
       }}
     >
       <header>
@@ -97,7 +103,7 @@ export default function ToolSettings({
           <Icon />
           {workbenchNames[kind]}
         </strong>
-        <button aria-label="返回画布" onClick={close}>
+        <button aria-label="返回画布" onClick={dismiss}>
           <X />
         </button>
       </header>

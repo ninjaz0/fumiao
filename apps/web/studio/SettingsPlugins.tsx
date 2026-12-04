@@ -383,7 +383,7 @@ function PluginDrawer({
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const dismiss = useDialogExit(dialog, close, "--motion-sheet-exit");
+  const { dismiss, kept } = useDialogExit(dialog, close, { locked, token: "--motion-sheet-exit" });
   const heading = useId();
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -392,7 +392,7 @@ function PluginDrawer({
     return () => {
       if (element.open) element.close();
     };
-  }, []);
+  }, [kept]);
   return (
     <dialog
       ref={dialog}

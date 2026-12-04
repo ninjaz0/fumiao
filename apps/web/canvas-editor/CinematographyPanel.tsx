@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Clapperboard, RotateCcw, X } from "lucide-react";
+import { useDialogExit } from "../app/dialog-motion";
 import {
   CINEMATOGRAPHY_DIMENSIONS,
   buildCinematographyOptions,
@@ -9,7 +10,6 @@ import {
 import { CinematographyPreview } from "./CinematographyPreview";
 import { OptionSelect } from "./OptionSelect";
 import type { CinematographySpec } from "./types";
-import { useDialogExit } from "../app/dialog-motion";
 
 type CinematographyField = keyof CinematographySpec;
 type FieldEdits = Partial<Record<CinematographyField, { before: string; after: string }>>;
@@ -37,7 +37,7 @@ export function CinematographyPanel({
   }
   const activeCount = countActiveCinematography(draft);
   const ref = useRef<HTMLDialogElement>(null);
-  const dismiss = useDialogExit(ref, onClose);
+  const { dismiss, kept } = useDialogExit(ref, onClose);
   const applyButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
 
@@ -45,7 +45,7 @@ export function CinematographyPanel({
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();
-  }, []);
+  }, [kept]);
 
   function applyDraft() {
     const latestConflicts: CinematographySpec = {};

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { expect, type Page } from "@playwright/test";
+import { holdJsonResponse } from "./canvas-dismiss-upload.js";
 import { newNode, type CanvasNode, type Project } from "../../apps/web/canvas-editor/types.js";
 
 async function checkSplitPixels(page: Page, src: string, ordered: string[], cols: number, rows: number) {
@@ -156,11 +157,16 @@ export async function verifyCanvasGridSplit(page: Page, read: () => Promise<Proj
     if (col) assert.ok(option.x >= matrix[i - 1].x + matrix[i - 1].w - 1);
     if (row) assert.ok(option.y >= matrix[i - 7].y + matrix[i - 7].h - 1);
   }
-  await page.keyboard.press("Escape");
-  await expect(grid).toHaveCount(0);
-  await expect(entry).toBeFocused();
-  await expect(more).toHaveAttribute("aria-expanded", "true");
-  await expect(picture).toHaveClass(/\bselected\b/);
+  for (const focus of [entry, picture]) {
+    await focus.focus();
+    await expect(grid).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(grid).toHaveCount(0);
+    await expect(entry).toBeFocused();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await expect(picture).toHaveClass(/\bselected\b/);
+    if (focus === entry) await entry.click();
+  }
 
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -225,11 +231,62 @@ export async function verifyLegacyGridCrop(page: Page, project: Project, headers
   const before = (await read()).document;
   await page.goto("/canvas/" + project.id + "?workspace=" + project.workspace);
   await page.locator('.react-flow__node[data-id="' + sheet.id + '"]').click();
-  await page.getByRole("button", { name: "宫格裁切", exact: true }).click();
+  // 取消 leaves with the shared dialog exit, like X and Escape: closed at
+  // once, unmounted when the exit ends (a key press ends it early).
+  const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const slowExit = await page.addStyleTag({ content: ":root { --motion-exit: 3s !important; }" });
+  const opener = page.getByRole("button", { name: "宫格裁切", exact: true });
+  const cropPath = path + "/nodes/" + sheet.id + "/grid-crop";
+  const initial = await read();
+  const nodeCount = page.locator(".wb-summary .node-count");
+  const initialCount = await nodeCount.innerText();
+  const leaving = page.locator('dialog[aria-label="宫格构图单格裁切"]');
+  try {
+    for (const releaseAt of ["during exit", "while reopening"]) {
+      const receipt = await holdJsonResponse(page, "POST", cropPath);
+      try {
+        await opener.click();
+        await leaving.getByRole("button", { name: "裁切为新参考图 / 首帧" }).click();
+        await expect.poll(() => receipt.evaluate(gate => gate.accepted()), { timeout: 15000 }).toBe(true);
+        await leaving.getByRole("button", { name: "取消", exact: true }).click();
+        await expect(leaving).not.toHaveAttribute("open", "");
+        await expect(leaving, "取消 plays the shared exit before it unmounts").toHaveCount(1);
+        if (releaseAt === "while reopening") {
+          await page.keyboard.press("Shift");
+          await expect(leaving).toHaveCount(0);
+          await opener.hover();
+          await page.mouse.down();
+        }
+        await receipt.evaluate(gate => gate.release());
+        await expect.poll(() => receipt.evaluate(gate => gate.processed())).toBe(true);
+        if (releaseAt === "while reopening") {
+          await page.mouse.up();
+          await expect(leaving).toHaveAttribute("open", "");
+          await page.keyboard.press("Shift");
+          await expect(leaving, "the old crop must not dismiss the new dialog").toHaveAttribute("open", "");
+        } else {
+          await expect(leaving).toHaveCount(1);
+          await page.keyboard.press("Shift");
+          await expect(leaving).toHaveCount(0);
+        }
+        await expect(nodeCount).toHaveText(initialCount);
+        const saved = await read();
+        assert.equal(saved.revision, initial.revision);
+        assert.deepEqual(saved.document, initial.document);
+      } finally {
+        await receipt.evaluate(gate => gate.restore());
+        await receipt.dispose();
+      }
+    }
+  } finally {
+    await slowExit.evaluate((style) => (style as HTMLStyleElement).remove());
+    await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
+  }
   const crop = page.getByRole("dialog", { name: "宫格构图单格裁切" });
   await expect(crop.getByRole("button", { name: /^选择第 \d+ 格$/ })).toHaveCount(4);
   await crop.getByRole("button", { name: "选择第 4 格" }).click();
-  const submitted = page.waitForResponse(r => r.url().endsWith(path + "/nodes/" + sheet.id + "/grid-crop"));
+  const submitted = page.waitForResponse(r => r.url().endsWith(cropPath));
   await crop.getByRole("button", { name: "裁切为新参考图 / 首帧" }).click();
   const result = await submitted;
   assert.equal(result.status(), 200);
@@ -246,5 +303,5 @@ export async function verifyLegacyGridCrop(page: Page, project: Project, headers
   assert.equal(after.edges.length, before.edges.length + 1);
   assert.ok(after.edges.some(e => e.id === oldEdge.id));
   assert.ok(after.edges.some(e => e.source === cropped.id && e.target === video.id));
-  console.log("PASS legacy 2×2 storyboard single-cell crop retains the preview and supplies the downstream first frame");
+  console.log("PASS legacy 2×2 crop: cancelled receipts preserve both dialogs and the graph; the confirmed cell supplies the downstream first frame");
 }

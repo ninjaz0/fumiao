@@ -228,21 +228,23 @@ test("成员从已交付的 MIME 格式图片重新编辑、确认再次生成�
   assert.equal(restored.draft.prompt, input.prompt);
   await detail(originalId);
   const again = page.getByRole("button", { name: "再次生成" });
-  // Repeating a paid generation asks in Studio's own dialog, quoting the cap first.
+  const title = `重新生成图片 #${originalId}？`;
   const confirm = async (accept: boolean) => {
     await again.click();
-    const box = page.getByRole("dialog", { name: "再次生成？" });
-    await box.waitFor({ timeout: 5000 }).catch(async (error) => {
+    const box = page.getByRole("dialog", { name: title, exact: true });
+    await box.waitFor({ state: "visible", timeout: 5000 }).catch(async (error) => {
       throw new Error(
         "未弹出积分确认：" + (await page.locator("#toast").textContent()),
         { cause: error },
       );
     });
-    await expect(box).toContainText(/本次最多使用 0\.25 积分/);
+    await expect(box.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await expect(box.getByText("最高使用 0.25 积分。实际按生成结果结算。", { exact: true })).toBeVisible();
     await expect(box.getByRole("button", { name: "取消", exact: true })).toBeEnabled();
     await box
-      .getByRole("button", { name: accept ? "再次生成" : "取消", exact: true })
+      .getByRole("button", { name: accept ? "重新生成" : "取消", exact: true })
       .click();
+    await expect(page.locator("#modal")).not.toHaveAttribute("open", "");
     await expect(box).toHaveCount(0);
   };
   await confirm(false);

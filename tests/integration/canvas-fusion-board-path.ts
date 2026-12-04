@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { expect, request, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import sharp from "sharp";
+import { dismissDuringUpload, holdJsonResponse } from "./canvas-dismiss-upload.js";
 import type { CanvasNode, Doc, Project } from "../../apps/web/canvas-editor/types.js";
 
 const width = 420,
@@ -473,6 +474,12 @@ async function verifyPendingFusion(
 
   const other = read().document.nodes.find((n) => n.workbench?.fusion && n.id !== fixture.id);
   assert.ok(other);
+  const nodeIds = read().document.nodes.map(node => node.id);
+  await fit(page);
+  await button(card(page, fixture.id), "打开图层编辑").click();
+  await dismissDuringUpload(page, "多图融合", "融合图片", false);
+  assert.deepEqual(read().document.nodes.map(node => node.id), nodeIds);
+  assert.equal(submissions(), count);
   await fit(page);
   await button(card(page, fixture.id), "打开图层编辑").click();
   const inline = inlineBoard(page);
@@ -491,9 +498,12 @@ async function verifyPendingFusion(
     await route.fallback();
   };
   await page.route(uploadRoute, holdUpload);
-  let pending: Request;
+  await page.bringToFront();
+  const state = await holdJsonResponse(page, "GET", "/api/state");
   try {
-    [pending] = await Promise.all([
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(() => state.evaluate(gate => gate.accepted()), { timeout: 15000 }).toBe(true);
+    const [pending] = await Promise.all([
       page.waitForRequest(uploadingPng),
       button(prompt, "融合图片").click(),
     ]);
@@ -503,22 +513,30 @@ async function verifyPendingFusion(
     await fit(page);
     await button(card(page, other.id), "打开图层编辑").click();
     await expect(button(inline, "融合图片")).toHaveAttribute("title", /至少 2 张/);
+    upload.resume();
+    const response = await pending.response();
+    assert.ok(response && response.ok());
+    const asset = await response.json();
+    // Seeing the upload in the other board's picker proves the browser handled the delayed response.
+    await button(inline.locator(".wb-fusion-preview"), "添加图片").click();
+    await button(inline, "从资产库添加").click();
+    const picker = page.getByRole("dialog", { name: "从资产库添加" });
+    const acceptedAsset = picker.locator('[data-asset-id="' + asset.id + '"]');
+    await expect(acceptedAsset).toBeVisible();
+    await state.evaluate(gate => gate.release());
+    await expect.poll(() => state.evaluate(gate => gate.processed())).toBe(true);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await acceptedAsset.isVisible(), true, "An older state read must retain the accepted upload");
+    assert.equal(submissions(), count);
+    await button(picker, "关闭资产库").click();
+    await button(inline, "关闭").click();
+    await expect(inline).toHaveCount(0);
   } finally {
     upload.resume();
     await page.unroute(uploadRoute, holdUpload);
+    await state.evaluate(gate => gate.restore());
+    await state.dispose();
   }
-  const response = await pending.response();
-  assert.ok(response && response.ok());
-  const asset = await response.json();
-  // Seeing the upload in the other board's picker proves the browser handled the delayed response.
-  await button(inline.locator(".wb-fusion-preview"), "添加图片").click();
-  await button(inline, "从资产库添加").click();
-  const picker = page.getByRole("dialog", { name: "从资产库添加" });
-  await expect(picker.locator('[data-asset-id="' + asset.id + '"]')).toBeVisible();
-  assert.equal(submissions(), count);
-  await button(picker, "关闭资产库").click();
-  await button(inline, "关闭").click();
-  await expect(inline).toHaveCount(0);
 }
 
 export async function verifyQuotedFusion(page: Page, fixture: FusionFixture, read: () => Project) {

@@ -44,6 +44,28 @@ const filters = [
   ["images", "图片"],
   ["audio", "语音"],
 ] as const;
+
+/**
+ * The tab that holds the newest work, whether a job or an upload made it.
+ * A tie goes to the first one seen (jobs, then uploads, each newest first);
+ * an upload without a time (from an older server) never outranks a job.
+ */
+function newestTab(state: StudioState): LibraryTab {
+  const results = new Set(state.jobs.map((job) => job.result));
+  let newest: { tab: LibraryTab; created: number } | undefined;
+  const consider = (tab: LibraryTab | undefined, created: number) => {
+    if (tab && (!newest || created > newest.created)) newest = { tab, created };
+  };
+  for (const job of state.jobs)
+    consider(filters.find(([tab]) => jobKind[tab] === job.kind)?.[0], job.created);
+  for (const asset of state.assets)
+    if (!results.has(asset.id))
+      consider(
+        filters.find(([tab]) => uploadKind[tab] === (asset.kind || "ref"))?.[0],
+        asset.created ?? Number.NEGATIVE_INFINITY,
+      );
+  return newest?.tab ?? "videos";
+}
 const scopes = [
   ["history", "生成历史"],
   ["favorites", "收藏夹"],
@@ -86,6 +108,8 @@ export function useLibrary(
   });
   const [selecting, setSelecting] = useState(false);
   const [redraw, setRedraw] = useState(0);
+  const preferenceKey = state && `${state.me.id}/${state.workspace_id}`;
+  const preference = useRef<Partial<LibraryFilter> & { key: string | null }>({ key: null });
   const [selected, setSelected] = useState<string[]>([]);
   const [highlight, setHighlight] = useState<number | null>(null);
   const [activity, setActivity] = useState<"favorite" | "download" | null>(
@@ -148,11 +172,15 @@ export function useLibrary(
     setSelecting(false);
     setSelected([]);
   }
-  function choose(next: LibraryFilter, result: number | null = null) {
+  function choose(next: LibraryFilter, options: { highlight?: number; remember?: keyof LibraryFilter } = {}) {
+    if (options.remember) {
+      const previous = preference.current.key === preferenceKey ? preference.current : {};
+      preference.current = { ...previous, key: preferenceKey, [options.remember]: next[options.remember] };
+    }
     reset();
     setRedraw((value) => value + 1);
     setFilter(next);
-    setHighlight(result);
+    setHighlight(options.highlight ?? null);
   }
   function toggle(key: string) {
     if (!records.has(key) || activity) return;
@@ -175,6 +203,11 @@ export function useLibrary(
     choose,
     redraw,
     redrawLibrary: () => setRedraw((value) => value + 1),
+    arrive: () => {
+      if (!state) return;
+      const saved = preference.current.key === preferenceKey ? preference.current : null;
+      choose({ tab: saved?.tab ?? newestTab(state), scope: saved?.scope ?? "history" });
+    },
     selecting,
     start: () => setSelecting(true),
     reset,
@@ -214,7 +247,7 @@ type LibraryActions = {
   batchFavorite: () => void;
   batchDownload: () => void;
   batchDelete: () => void;
-  filter: (next: LibraryFilter) => void;
+  filter: (next: LibraryFilter, field: keyof LibraryFilter) => void;
 };
 
 export function Library({
@@ -314,7 +347,7 @@ export function Library({
                 tabIndex={filter.scope === scope ? 0 : -1}
                 data-act="library-scope"
                 data-value={scope}
-                onClick={() => actions.filter({ ...filter, scope })}
+                onClick={() => actions.filter({ ...filter, scope }, "scope")}
               >
                 {label}
               </button>
@@ -425,7 +458,7 @@ export function Library({
                 aria-selected={filter.tab === tab}
                 tabIndex={filter.tab === tab ? 0 : -1}
                 data-tab={tab}
-                onClick={() => actions.filter({ ...filter, tab })}
+                onClick={() => actions.filter({ ...filter, tab }, "tab")}
               >
                 {label}
               </button>

@@ -20,7 +20,7 @@ export type AdminOpen = (
   presentation?: SettingsDialogPresentation,
 ) => void;
 export type ConfirmOptions = {
-  /** The action verb on the confirm button, e.g. "删除成员". */
+  /** The action on the confirm button, e.g. "删除成员". Defaults to "确定". */
   confirmLabel?: string;
   /** Destructive actions get a red button and start focus on 取消. */
   tone?: "danger";
