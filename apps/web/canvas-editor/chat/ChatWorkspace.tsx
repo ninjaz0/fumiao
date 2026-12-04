@@ -20,6 +20,10 @@ import {chatSettingsHref,hasAvailableChatModels} from './guidance';
 
 export type Message={id:number;role:'user'|'assistant';content:string;state:string;model:string;author_name:string;error?:string;turn?:string|null;context:string;reply_to:number|null};
 type Snapshot={conversation:Conversation;messages:Message[];accepted_turn?:string};
+type ConversationCreation = { draft: ChatDraft };
+// The unassigned draft and active selection are shared by editors in one tab.
+// A creation can finish after unmount, until a replacement editor claims its scope.
+const pendingCreations = new Map<string, ConversationCreation>();
 type PendingSend={cid:string;draftVersion?:string|null;body:{uid:string;model:string;text:string;expected_revision:number;price_revision:string|number;retry:number|null;context?:ChatContext;max_charge?:string}};
 type Config={default_model?:string;models:Record<string,{label:string;provider:string;billing?:"token";canvas_tools?:boolean}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
 export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
@@ -63,7 +67,8 @@ export function ChatWorkspace(props:Props){
  const forgetWrite=(id:number)=>saveWrites(current=>{const next={...current};delete next[id];return next});
  const deletedWasCurrent=useRef(false);
  const operationPending=useRef(false);
- const creatingConversation=useRef(false);
+ const creatingConversation=useRef<ConversationCreation|null>(null);
+ useLayoutEffect(()=>{pendingCreations.delete(scope)},[scope]);
  const initialHistory=useRef(true), cfgRef=useRef<Config|null>(null);
  const scroll=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),follow=useRef(true),alive=useRef(true),current=useRef(cid),pending=useRef<{signature:string;uid:string}|null>(null);
  const [pendingVersion,refreshPending]=useState(0);
@@ -87,6 +92,7 @@ export function ChatWorkspace(props:Props){
  }};
  const update=(s:Snapshot)=>{if(!alive.current||!acceptConversation(s.conversation))return;if(s.conversation.id===current.current)setData(s);setList(items=>[s.conversation,...items.filter(c=>c.id!==s.conversation.id)].sort((a,b)=>b.updated-a.updated));};
  const saveDraft=(next:ChatDraft,pasted=false)=>{
+  if(creatingConversation.current)creatingConversation.current.draft=next;
   setDraft(next);storeChatDraft(draftKey(current.current),next);setPendingDraft(null);
   if(!pasted&&next.text.length<DRAFT_LIMIT)setClipped(0);
  };
@@ -219,7 +225,7 @@ export function ChatWorkspace(props:Props){
   if(operationPending.current)return;
   operationPending.current=true;setError('');setBusy(true);
   try{await fn()}catch(e){if(alive.current)setError((e as Error).message)}
-  finally{operationPending.current=false;creatingConversation.current=false;if(alive.current)setBusy(false)}
+  finally{operationPending.current=false;if(alive.current)setBusy(false)}
  };
  const transmit=async(p:PendingSend,replay=false)=>{
   const {cid:sentId,body}=p;
@@ -264,12 +270,35 @@ export function ChatWorkspace(props:Props){
   const quote=retry?retryOffer.quote:offered.quote;
   if(waiting||!model||(!retry&&!draft.trim())||(native&&!quote))return;
   setPendingDraft(null);
-  let active=data;
-  creatingConversation.current=!active;
   const draftVersion=chatDraft.version??null;
-  const context=await props.getContext?.(retry?[]:contextMentions);
-  if(!active){active=await req<Snapshot>('/api/chats',{model,context});const saved=readChatDraft(draftKey(''));storeChatDraft(draftKey(active.conversation.id),saved);storeChatDraft(draftKey(''),{text:'',mentions:[]});current.current=active.conversation.id;setCid(active.conversation.id);sessionStorage.setItem(scope+'-active',active.conversation.id);setData(active)}
-  creatingConversation.current=false;
+  const getContext = () => props.getContext?.(retry ? [] : contextMentions);
+  let active = data, context: ChatContext | undefined;
+  if (active) {
+   context = await getContext();
+  } else {
+   const creation = { draft: chatDraft };
+   creatingConversation.current = creation;
+   pendingCreations.set(scope, creation);
+   try {
+    context = await getContext();
+    active = await req<Snapshot>('/api/chats', {model, context});
+    const id = active.conversation.id;
+    // History can expose the new ID before this editor receives the create response.
+    if (sessionStorage.getItem(draftKey(id)) === null) storeChatDraft(draftKey(id), creation.draft);
+    if (pendingCreations.get(scope) === creation && !current.current) {
+     storeChatDraft(draftKey(''), {text:'', mentions:[]});
+     sessionStorage.setItem(scope+'-active', id);
+     if (alive.current) {
+      current.current = id;
+      setCid(id);
+      setData(active);
+     }
+    }
+   } finally {
+    if (pendingCreations.get(scope) === creation) pendingCreations.delete(scope);
+    creatingConversation.current = null;
+   }
+  }
   const signature=JSON.stringify([active.conversation.id,model,draft,draftVersion,retry]);
   if(pending.current?.signature!==signature)pending.current={signature,uid:crypto.randomUUID()};
   const request={cid:active.conversation.id,draftVersion,body:{uid:pending.current.uid,model,text:retry?'':draft,expected_revision:active.conversation.revision,price_revision:config!.pricing.revision,...quote,retry:retry||null,context}};
@@ -335,7 +364,7 @@ export function ChatWorkspace(props:Props){
  };
  const headerTitle=compact?props.nodeTitle||'AI 写作':data?.conversation.title||'新对话';
  const historyButton=<button type="button" className="fm-chat-icon fm-chat-history-toggle" ref={historyToggle} aria-expanded={history} aria-label="对话历史" title="对话历史" onClick={()=>setHistory(!history)}><PanelLeft size={18}/></button>;
- const newChatButton=compact&&<button type="button" className="fm-chat-icon" aria-label="新对话" title="新对话" disabled={busy&&creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/></button>;
+ const newChatButton=compact&&<button type="button" className="fm-chat-icon" aria-label="新对话" title="新对话" disabled={!!creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/></button>;
  const chatHeader=(<header className="fm-chat-header">{historyButton}
     {rename!==null?<form className="fm-chat-rename" onSubmit={e=>{e.preventDefault();void safely(async()=>{update(await req('/api/chats/'+cid,{title:rename,expected_revision:data!.conversation.revision},'PATCH'));setRename(null)})}}><input autoFocus maxLength={80} aria-label="对话名称" value={rename} onChange={e=>setRename(e.target.value)}/><button className="fm-chat-icon" type="submit" disabled={busy||!rename.trim()} aria-label="保存名称"><Check size={16}/></button><button className="fm-chat-icon" type="button" onClick={()=>setRename(null)} aria-label="取消改名"><X size={16}/></button></form>:<h1 title={headerTitle}>{headerTitle}</h1>}
     <div className="fm-chat-header-actions">{data&&!compact&&rename===null&&<button type="button" className="fm-chat-icon" aria-label="重命名对话" disabled={busy} onClick={()=>setRename(data.conversation.title)}><Pencil size={16}/></button>}{data?.conversation.can_delete&&<button type="button" className="fm-chat-icon" aria-label="删除对话" disabled={running||busy} onClick={()=>void remove()}><Trash2 size={16}/></button>}{newChatButton}{props.onClose&&<button type="button" className="fm-chat-icon" aria-label="关闭 AI 写作" onClick={props.onClose}><X size={18}/></button>}</div>
@@ -343,8 +372,8 @@ export function ChatWorkspace(props:Props){
  return <div onKeyDown={e=>{if(e.key==='Escape'&&pendingDraft!==null){cancelPendingDraft();e.stopPropagation();return}if(e.key==='Escape'&&history){setHistory(false);e.stopPropagation()}}} data-history-overlay={historyOverlay||undefined} className={'fm-chat '+(compact?'fm-chat-compact ':'')+(history?'fm-chat-history-open':'')}>
   <aside className="fm-chat-history" aria-label="对话历史" inert={historyOverlay&&!history}>
    <div className="fm-chat-history-top"><h2>对话</h2><button type="button" className="fm-chat-icon" aria-label="关闭对话历史" ref={historyClose} onClick={()=>setHistory(false)}><X size={18}/></button></div>
-   <button type="button" className="fm-chat-new" disabled={busy&&creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/>新对话</button>
-   <ConversationList items={list} loading={listLoading} loadError={listError} selected={cid} busy={busy&&creatingConversation.current} onChoose={switchConversation} onRefresh={loadList} onDelete={removeConversation} onRename={async(item,title)=>{update(await req<Snapshot>('/api/chats/'+item.id,{title,expected_revision:item.revision},'PATCH'))}}/>
+   <button type="button" className="fm-chat-new" disabled={!!creatingConversation.current} onClick={()=>switchConversation('')}><Plus size={18}/>新对话</button>
+   <ConversationList items={list} loading={listLoading} loadError={listError} selected={cid} busy={!!creatingConversation.current} onChoose={switchConversation} onRefresh={loadList} onDelete={removeConversation} onRename={async(item,title)=>{update(await req<Snapshot>('/api/chats/'+item.id,{title,expected_revision:item.revision},'PATCH'))}}/>
   </aside>
   {historyOverlay&&history&&<button type="button" className="fm-chat-history-backdrop" aria-hidden="true" tabIndex={-1} onClick={()=>setHistory(false)}/>}
   <section className="fm-chat-main" aria-label="AI 对话" inert={historyOverlay&&history}>
