@@ -161,7 +161,9 @@ html
 html :is(.fm-chat-model-menu, .fm-chat-context-menu, .cv-menu) {
   animation: fm-reveal var(--motion-feedback) var(--motion-ease);
 }
-html .cv-menu.context-menu {
+/* A context menu appears at the pointer and a submenu beside its item, so
+   both fade in place instead of rising. */
+html .cv-menu:is(.context-menu, .wb-grid-split-menu) {
   --motion-from-y: 0;
 }
 html :is(.fm-chat-model-menu, .cv-menu) {
