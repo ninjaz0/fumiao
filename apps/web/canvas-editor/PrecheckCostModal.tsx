@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Play, ShieldAlert } from "lucide-react";
 import type { PrecheckResponse, PrecheckStage } from "./types";
+import { ApiError } from "../workspace-api";
 import { batchRequestKey, ownedLegacyClaim, pendingBatch, quotedBatch, readClaimedReceipt, submitCanvasBatch, type BatchReceipt, type LegacyClaim } from "./batch-submission";
 import { DismissModal } from "./dismiss-modal";
 
@@ -61,12 +62,14 @@ export function PrecheckCostModal({
   busyChange.current = onBusyChange;
   useEffect(() => () => busyChange.current?.(false), []);
   const pending = useMemo(() => pendingBatch(selection), [selectionKey, attempt]);
-  const replay = !requestedUid || pending?.uid === requestedUid ? pending : null;
+  const replay = !requestedUid || pending?.uid === requestedUid || pending?.retry_of === requestedUid ? pending : null;
   const [legacyOrder, setLegacyOrder] = useState<{ key: string; claim: LegacyClaim } | null>(null);
   const legacy = legacyOrder?.key === selectionKey ? legacyOrder.claim : null;
-  const canReadReceipt = (claim: LegacyClaim | null) => claim && (claim.status === "completed" ||
-    (claim.expected_revision !== null && claim.expected_revision < revision));
-  const recover = canReadReceipt(legacy);
+  const [incomplete, setIncomplete] = useState<{ key: string; uid: string } | null>(null);
+  const retryUid = incomplete?.key === quoteKey ? incomplete.uid : undefined;
+  const canReadReceipt = (claim: LegacyClaim | null) => claim && (claim.status === "completed" || claim.uid !== retryUid);
+  const recover = !replay && canReadReceipt(legacy);
+  const releasedUid = useRef<string | undefined>(undefined);
   const sending = useRef(false);
   const dismiss = useContext(DismissModal) ?? onClose;
 
@@ -86,7 +89,10 @@ export function PrecheckCostModal({
       try {
         const owned = await ownedLegacyClaim(selection);
         if (!active) return;
-        if (owned && (!requestedUid || owned.uid === requestedUid)) {
+        const matches = owned && (!requestedUid || owned.uid === requestedUid || owned.uid === retryUid);
+        if ((retryUid && owned?.uid !== retryUid) || (requestedUid && !matches && requestedUid !== releasedUid.current))
+          throw new Error("找不到此账号的待确认提交，请返回画布重新检查");
+        if (matches) {
           setLegacyOrder({ key: selectionKey, claim: owned });
           if (canReadReceipt(owned)) {
             setQuote(null);
@@ -99,11 +105,13 @@ export function PrecheckCostModal({
           headers: {
             "Content-Type": "application/json",
             "X-Workspace-Id": String(workspace),
+            "X-Canvas-Batch-Owner": String(userId),
           },
           body: JSON.stringify({
             expected_revision: revision,
             node_ids: nodeIds,
             stages,
+            ...(retryUid && { retry_of: retryUid }),
           }),
         });
         const json = await res.json();
@@ -111,6 +119,7 @@ export function PrecheckCostModal({
           throw new Error(
             typeof json.detail === "string" ? json.detail : "预检失败",
           );
+        if (json.retry_of !== retryUid) throw new Error("报价对应的原提交已变化，请重新查看回执");
         if (active) setQuote({ key, data: json });
       } catch (e) {
         // A failed check voids the earlier quote, even for a combination it once matched.
@@ -127,7 +136,7 @@ export function PrecheckCostModal({
       active = false;
       controller.abort();
     };
-  }, [quoteKey, attempt, replay, requestedUid]);
+  }, [quoteKey, attempt, replay, requestedUid, retryUid]);
 
   const toggleStage = (stage: PrecheckStage) => {
     // The batch being submitted keeps the stages it was quoted with.
@@ -150,7 +159,7 @@ export function PrecheckCostModal({
         expectedRevision = legacy.expected_revision;
         receipt = await readClaimedReceipt(selection, legacy.uid, expectedRevision ?? revision);
       } else {
-        const body = replay ?? quotedBatch(selection, data!, legacy);
+        const body = replay ?? quotedBatch(selection, data!);
         receipt = await submitCanvasBatch(selection, body);
         expectedRevision = body.expected_revision;
       }
@@ -161,6 +170,13 @@ export function PrecheckCostModal({
       }
       onClose();
     } catch (e) {
+      if (recover && legacy && e instanceof ApiError && e.code === "batch_receipt_incomplete")
+        setIncomplete({ key: quoteKey, uid: legacy.uid });
+      if (replay && e instanceof ApiError && e.code === "batch_receipt_incomplete" && !pendingBatch(selection))
+        setIncomplete({ key: quoteKey, uid: replay.uid });
+      if (replay?.retry_of && e instanceof ApiError && e.code === "batch_precheck_required")
+        setIncomplete({ key: quoteKey, uid: replay.retry_of });
+      if (replay && !replay.retry_of && !pendingBatch(selection)) releasedUid.current = replay.uid;
       setError((e as Error).message);
       setQuote(null);
       setAttempt(n => n + 1);
@@ -201,7 +217,7 @@ export function PrecheckCostModal({
             <input
               type="checkbox"
               checked={stages.includes(s.id)}
-              disabled={submitting || !!replay || !!recover}
+              disabled={submitting || !!replay || !!recover || !!retryUid}
               onChange={() => toggleStage(s.id)}
             />
             <span>{s.label}</span>
@@ -220,7 +236,7 @@ export function PrecheckCostModal({
           <button
             type="button"
             className="secondary"
-            onClick={() => setAttempt((n) => n + 1)}
+            onClick={() => { if (!requestedUid || requestedUid === retryUid) setIncomplete(null); setAttempt((n) => n + 1); }}
           >
             重新检查
           </button>
@@ -229,7 +245,7 @@ export function PrecheckCostModal({
 
       {recover ? (
         <p className="fm-precheck-warning" role="status">
-          {legacy?.status === "completed" ? "上次提交已受理，可查看原回执。" : "画布已更改，可恢复上次已受理任务的回执。"}
+          {legacy?.status === "completed" ? "上次提交已受理，可查看原回执。" : "可查看上次提交中已受理任务的原回执。"}
         </p>
       ) : replay ? (
         <p className="fm-precheck-warning" role="status">
@@ -243,6 +259,7 @@ export function PrecheckCostModal({
         <p className="fm-precheck-loading">正在检查节点状态与积分预算…</p>
       ) : data ? (
         <>
+          {data.retry_of && <p className="fm-precheck-warning" role="status">本次报价仅包含尚未受理的任务。确认后将结束原提交，并按此报价创建新提交。</p>}
           <div className="fm-precheck-summary">
             <div>
               <span className="fm-dot-ready">就绪 {data.summary.ready}</span>
