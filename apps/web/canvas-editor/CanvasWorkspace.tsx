@@ -1526,6 +1526,7 @@ export function CanvasWorkspace({
       silent?: boolean;
       refreshStudio?: boolean;
     } = {}) => {
+      const assetsAtStart = studioRef.current.assets;
       return runsTrackerRef.current.runFetch(
         async () => {
           const [data, state] = await Promise.all([
@@ -1552,7 +1553,17 @@ export function CanvasWorkspace({
                 studioRef.current !== lastPolledStudioRef.current.value
               ) {
                 lastPolledStudioRef.current = { fp: nextFp, value: state };
-                setStudio(state);
+                setStudio(current => {
+                  if (
+                    current.assets === assetsAtStart ||
+                    current.workspace_id !== state.workspace_id ||
+                    current.me.id !== state.me.id
+                  ) return state;
+                  // A poll can finish after an upload receipt from the same workspace.
+                  const knownIds = new Set([...assetsAtStart, ...state.assets].map(asset => asset.id));
+                  const added = current.assets.filter(asset => !knownIds.has(asset.id));
+                  return added.length ? { ...state, assets: [...added, ...state.assets] } : state;
+                });
               }
             }
             setRunsLoaded(true);
