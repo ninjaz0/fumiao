@@ -5,8 +5,16 @@ type DraftValue = { text: string; mentions: DraftMention[] };
 type Snapshot = DraftValue & { selection: DraftRange };
 export type HistoryCommand = "undo" | "redo";
 type DraftHistory = Record<HistoryCommand, Snapshot[]>;
-// Each mounted textarea also remembers intermediate states within a persisted typing or IME group.
-export type NativeDraftSteps = WeakMap<Snapshot, Snapshot[]>;
+type NativeResult = { text: string; selection: DraftRange };
+type NativeDraftHistory = {
+  groups: WeakMap<Snapshot, Snapshot[]>;
+  redoRanges: DraftRange[];
+  evictedRedoPrefix?: number;
+};
+const historyLimit = 50;
+export function createNativeDraftHistory(): NativeDraftHistory {
+  return { groups: new WeakMap(), redoRanges: [] };
+}
 export type ChatDraft = DraftValue & { version?: string; history?: DraftHistory };
 export type DraftEdit = { picked?: DraftMention; selection?: DraftRange; coalesce?: boolean };
 
@@ -60,7 +68,7 @@ export function storeChatDraft(key: string, { text, mentions, version, history }
 }
 
 function appendSnapshot(entries: Snapshot[], { text, mentions }: ChatDraft, selection: DraftRange) {
-  const result = [...entries.slice(-49), { text, mentions, selection: {
+  const result = [...entries.slice(1 - historyLimit), { text, mentions, selection: {
     start: Math.min(selection.start, text.length), end: Math.min(selection.end, text.length),
   } }];
   // Bound the space used by long pasted drafts as well as the number of edits.
@@ -72,9 +80,36 @@ function appendSnapshot(entries: Snapshot[], { text, mentions }: ChatDraft, sele
   return result;
 }
 
-function findNativeSnapshot(steps: Snapshot[], native: NativeDraftSteps, text: string, selection: DraftRange) {
+function mentionsOutsideEdit(previous: DraftValue, text: string, start: number, oldEnd: number) {
+  const delta = text.length - previous.text.length;
+  const mentions: DraftMention[] = [];
+  for (const mention of previous.mentions) {
+    if (mention.start + mention.label.length + 1 <= start) mentions.push(mention);
+    else if (mention.start >= oldEnd) mentions.push({ ...mention, start: mention.start + delta });
+  }
+  return mentions;
+}
+
+function findNativeSnapshot(draft: ChatDraft, command: HistoryCommand, native: NativeDraftHistory, result: NativeResult) {
+  const steps = draft.history![command];
+  const { text, selection } = result;
+  const oldEnd = selection.end - (text.length - draft.text.length);
+  let start = selection.start;
+  if (command === "undo") {
+    // Undo selects the restored range. Redo collapses it to its end, even after the caret moves.
+    if (native.redoRanges.length === historyLimit) {
+      const oldest = native.redoRanges.shift()!;
+      // Everything before this minimum survives every evicted redo.
+      native.evictedRedoPrefix = Math.min(native.evictedRedoPrefix ?? oldest.start, oldest.start);
+    }
+    native.redoRanges.push(selection);
+  } else {
+    const range = native.redoRanges.pop();
+    if (range) start = range.end === oldEnd ? range.start : 0;
+    else start = native.evictedRedoPrefix ?? 0;
+  }
   for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i], group = native.get(step);
+    const step = steps[i], group = native.groups.get(step);
     if (!group) break;
     // A completed IME replacement can have the same text as its pre-composition snapshot.
     if (step.text === text) return { snapshot: step, keep: i };
@@ -87,23 +122,26 @@ function findNativeSnapshot(steps: Snapshot[], native: NativeDraftSteps, text: s
     // A missing intermediate state could have the same text as an older draft with a different ID.
     if (group[0] !== step) break;
   }
-  // Chromium can undo beyond the recorded states. Keep its text without guessing an ID from a label.
-  return { snapshot: { text, mentions: [], selection }, keep: steps.length };
+  // Beyond the snapshot budget only carry current bindings across verified, untouched text.
+  const prefix = start <= oldEnd && start <= selection.end && draft.text.slice(0, start) === text.slice(0, start) ? start : 0;
+  const suffixStart = oldEnd >= prefix && draft.text.slice(oldEnd) === text.slice(selection.end) ? oldEnd : draft.text.length;
+  const mentions = mentionsOutsideEdit(draft, text, prefix, suffixStart);
+  return { snapshot: { text, mentions, selection }, keep: steps.length };
 }
 
 export function restoreDraftSnapshot(
-  draft: ChatDraft, command: HistoryCommand, selection: DraftRange, native: NativeDraftSteps, nativeText?: string,
+  draft: ChatDraft, command: HistoryCommand, selection: DraftRange, native: NativeDraftHistory, result?: NativeResult,
 ) {
   const history = draft.history;
   if (!history) return null;
   const steps = history[command];
-  const { snapshot, keep } = nativeText === undefined ? { snapshot: steps.at(-1), keep: steps.length - 1 }
-    : findNativeSnapshot(steps, native, nativeText, selection);
+  const { snapshot, keep } = result ? findNativeSnapshot(draft, command, native, result)
+    : { snapshot: steps.at(-1), keep: steps.length - 1 };
   if (!snapshot) return null;
   const back = command === "undo" ? "redo" : "undo";
   const inverse = appendSnapshot(history[back], draft, selection);
   const step = inverse.at(-1);
-  if (nativeText !== undefined && step) native.set(step, [step]);
+  if (result && step) native.groups.set(step, [step]);
   return {
     draft: {
       text: snapshot.text, mentions: snapshot.mentions, version: newDraftVersion(),
@@ -115,7 +153,7 @@ export function restoreDraftSnapshot(
 
 // Prefer the actual pre-input selection. For IME composition and collapsed
 // deletions the final caret disambiguates edits between identical labels.
-export function editChatDraft(previous: ChatDraft, text: string, caret: number, edit?: DraftEdit, native?: NativeDraftSteps): ChatDraft {
+export function editChatDraft(previous: ChatDraft, text: string, caret: number, edit?: DraftEdit, native?: NativeDraftHistory): ChatDraft {
   const { selection, picked, coalesce } = edit ?? {};
   if (text === previous.text && !picked && selection?.start === selection?.end) return previous;
   const version = newDraftVersion();
@@ -136,11 +174,7 @@ export function editChatDraft(previous: ChatDraft, text: string, caret: number, 
     const prefixLimit = Math.min(picked?.start ?? newEnd, oldEnd);
     while (start < prefixLimit && previous.text[start] === text[start]) start++;
   }
-  const mentions: DraftMention[] = [];
-  for (const mention of previous.mentions) {
-    if (mention.start + mention.label.length + 1 <= start) mentions.push(mention);
-    else if (mention.start >= oldEnd) mentions.push({ ...mention, start: mention.start + delta });
-  }
+  const mentions = mentionsOutsideEdit(previous, text, start, oldEnd);
   if (picked) {
     mentions.push(picked);
     mentions.sort((a, b) => a.start - b.start);
@@ -150,7 +184,11 @@ export function editChatDraft(previous: ChatDraft, text: string, caret: number, 
   const grouped = coalesce && prior.length > 0 && !previous.history?.redo.length;
   const undo = grouped ? prior : appendSnapshot(prior, previous, before);
   const step = undo.at(-1);
-  if (native && step) native.set(step, grouped ? appendSnapshot(native.get(step) ?? [step], previous, before) : [step]);
+  if (native) {
+    native.redoRanges.length = 0;
+    native.evictedRedoPrefix = undefined;
+    if (step) native.groups.set(step, grouped ? appendSnapshot(native.groups.get(step) ?? [step], previous, before) : [step]);
+  }
   return {
     text, mentions, version,
     history: { undo, redo: [] },
