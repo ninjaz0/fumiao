@@ -47,6 +47,7 @@ import {
   type CanvasValidationResources,
 } from "./canvas-validation.js";
 import { canvasTemplates } from "./canvas-templates.js";
+import { formatScriptDetail, scriptByPublicId, writeScriptBody } from "./script-records.js";
 const selectProject = `SELECT d.*,c.title AS original_title,c.document,c.created,c.updated,c.last_editor,c.archived_at,c.archive_change_id,
   w.public_id AS workspace_number,u.public_id AS owner_number,e.public_id AS editor_number
   FROM documents d JOIN workspaces w ON w.id=d.workspace_id JOIN users u ON u.id=d.owner_id
@@ -730,7 +731,19 @@ export class OriginalCanvases {
         409,
         canvasConflict,
       );
-      return this.saveLocked(sql, user, row, title, body.document, body.scriptGuard);
+      const update = body.scriptUpdate;
+      if (!update) return this.saveLocked(sql, user, row, title, body.document, body.scriptGuard);
+
+      // Take the write lock up front. Two canvases can synchronize the same script.
+      const source = await scriptByPublicId(sql, row.workspace_id, update.id, true);
+      requireValue(source.entry_type === "file", 404, "源剧本文档不存在或无权访问");
+      await this.library.access(sql, user, { kind: "asset", row: source }, row.workspace_id);
+      requireValue(source.revision === update.revision, 409, directorScriptConflict);
+      const marked = source.body_md === update.markdown
+        ? source
+        : await writeScriptBody(sql, user, source, update.markdown);
+      const saved = await this.saveLocked(sql, user, row, title, body.document);
+      return { ...saved, script: formatScriptDetail(marked, user) };
     });
   }
   async saveLocked(
