@@ -6,7 +6,7 @@ import type {
   Project,
 } from "../../apps/web/canvas-editor/types.js";
 
-async function openSizes(page: Page, source: CanvasNode) {
+export async function openSizes(page: Page, source: CanvasNode) {
   await page.locator(".canvas-workspace").focus();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Shift+1");
