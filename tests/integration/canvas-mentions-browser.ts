@@ -6,7 +6,6 @@ import { build } from "esbuild";
 
 const first = "1".repeat(32);
 const other = "2".repeat(32);
-const created = "3".repeat(32);
 const label = "@视频 2 ";
 const bundle = await build({
   stdin: {
@@ -17,13 +16,18 @@ const bundle = await build({
       const nodes = ["A","B"].map(id => ({id, title:"视频 2"}));
       function Canvas() {
         const [items, setItems] = useState(nodes);
-        const [instance, setInstance] = useState(0);
+        const [instance, setInstance] = useState<number|null>(0);
+        const [director, setDirector] = useState(false);
+        const [stageHost, setStageHost] = useState(null);
         return <><button onClick={()=>setItems(nodes.slice(1))}>删除节点 A</button>
-          <button onClick={()=>setInstance(n=>n+1)}>重开助手</button>
-          <FloatingCanvasAgent key={instance} visible isAdmin workspace={1} userId={1} projectId="canvas"
+          <button onClick={()=>setInstance(null)}>离开画布</button>
+          <button onClick={()=>setInstance(n=>(n??0)+1)}>重开助手</button>
+          <button onClick={()=>setDirector(true)}>进入导演台</button>
+          {director && <div ref={setStageHost}/>}
+          {instance!==null && <FloatingCanvasAgent key={instance} portalHost={stageHost} visible isAdmin workspace={1} userId={1} projectId="canvas"
             allowedModels={["fixed"]} canvasNodes={items} selectedNodes={[]} activeScript={null}
             runs={new Map()} getCanvasRevision={async()=>7} onCanvasRevision={async()=>{}}
-            onCanvasSend={()=>{}} onClose={()=>{}} onRecharge={()=>{}} onApplyChatToCanvas={async()=>{}} /></>;
+            onCanvasSend={()=>{}} onClose={()=>{}} onRecharge={()=>{}} onApplyChatToCanvas={async()=>{}} />}</>;
       }
       createRoot(document.getElementById("root")).render(<Canvas/>);
     `,
@@ -34,7 +38,7 @@ const bundle = await build({
 
 type Posted = { uid: string; text: string; model: string; context: { node_ids?: string[] } };
 
-async function composer(t: test.TestContext, onPost?: (route: Route, count: number) => Promise<"lost" | void>) {
+async function composer(t: test.TestContext, onPost?: (route: Route, count: number) => Promise<"lost" | void>, onCreate?: (id: string) => Promise<void>) {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -57,7 +61,9 @@ async function composer(t: test.TestContext, onPost?: (route: Route, count: numb
     if (path === "/api/workspace/scripts") return route.fulfill({ json: { items: [] } });
     if (path === "/api/chats") {
       if (route.request().method() === "GET") return route.fulfill({ json: { conversations: ids.map(conversation) } });
+      const created = crypto.randomUUID().replaceAll("-", "");
       ids.unshift(created);
+      await onCreate?.(created);
       return route.fulfill({ json: { conversation: conversation(created), messages: [] } });
     }
     if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: ": live\n\n" });
@@ -248,6 +254,100 @@ test("新会话创建期间编辑同名引用，回执后重开能发送新草�
   await expect.poll(() => posted.length).toBe(2);
   assert.deepEqual(posted[1].context.node_ids, ["B"]);
 });
+
+for (const order of [[0, 1], [1, 0]]) {
+  test(`画布和导演台分别创建对话，${order[0] ? "导演台" : "画布"}先收到创建回执时仍能恢复各自的引用草稿`, async t => {
+    const creations: { id: string; release: () => void }[] = [];
+    const destinations: string[] = [];
+    const { page, input, send, pick, posted } = await composer(t, async route => {
+      destinations.push(new URL(route.request().url()).pathname.split("/")[3]);
+    }, id => new Promise<void>(release => { creations.push({ id, release }); }));
+    t.after(() => creations.forEach(c => c.release()));
+    const newChat = page.getByTitle("新对话", { exact: true });
+    const history = page.getByRole("button", { name: "对话历史", exact: true });
+    const edits = ["画布草稿", "导演台草稿"];
+    for (const i of [0, 1]) {
+      if (i === 1) {
+        await page.getByRole("button", { name: "进入导演台" }).click();
+        await expect(page.locator(".fm-floating-agent[data-stage]")).toBeVisible();
+      }
+      await newChat.click();
+      await input.fill("");
+      await pick(i);
+      await send.click();
+      await expect.poll(() => creations.length).toBe(i + 1);
+      await input.press("End");
+      await page.keyboard.insertText(edits[i]);
+    }
+    for (const i of order) {
+      const receipt = page.waitForResponse("**/api/chats/" + creations[i].id + "/messages");
+      creations[i].release();
+      await receipt;
+    }
+    const ids = creations.map(c => c.id);
+    assert.deepEqual(destinations, order.map(i => ids[i]));
+    assert.deepEqual(posted.map(p => [p.text, p.context.node_ids]), order.map(i => [label, [i ? "B" : "A"]]));
+    assert.notEqual(posted[0].uid, posted[1].uid);
+
+    await page.reload();
+    const row = (i: number) => page.locator(`[data-conversation="${ids[i]}"] .fm-chat-conversation-open`);
+    await history.click();
+    await expect(row(1)).toHaveAttribute("aria-current", "page");
+    for (const i of [1, 0]) {
+      if (i === 0) await history.click();
+      await row(i).click();
+      await expect(input).toHaveValue(label + edits[i]);
+      await input.press("ControlOrMeta+z");
+      await expect(input).toHaveValue(label);
+      await send.click();
+      await expect(input).toHaveValue("");
+      assert.equal(destinations.at(-1), ids[i]);
+      assert.deepEqual(posted.at(-1)?.context.node_ids, [i ? "B" : "A"]);
+    }
+    assert.equal(posted.length, 4);
+    assert.equal(new Set(posted.map(p => p.uid)).size, 4);
+  });
+}
+
+for (const editFromHistory of [false, true]) {
+  test(`创建回执返回前${editFromHistory ? "从历史打开新对话并改稿" : "离开画布"}，重开仍能确认原请求并找回后续草稿`, async t => {
+    let release!: () => void;
+    const creation = new Promise<void>(resolve => { release = resolve; });
+    t.after(() => release());
+    const { page, input, send, pick, switchTo, posted } = await composer(t, async (route, n) => {
+      if (n === 1) {
+        await route.abort("failed");
+        return "lost";
+      }
+    }, () => creation);
+    await page.getByTitle("新对话", { exact: true }).click();
+    await pick(0);
+    const started = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/chats");
+    await send.click();
+    await started;
+    await input.fill("");
+    await pick(1);
+    await page.getByRole("button", { name: "离开画布" }).click();
+    await expect(input).toHaveCount(0);
+    if (editFromHistory) {
+      await page.getByRole("button", { name: "重开助手" }).click();
+      await switchTo("新建的对话");
+      await pick(0);
+    }
+    const lost = page.waitForEvent("requestfailed", r => r.url().endsWith("/messages"));
+    release();
+    await lost;
+    await page.reload();
+    await page.getByRole("button", { name: "确认上次发送" }).click();
+    await expect(send).toBeEnabled();
+    assert.deepEqual(posted[1], posted[0]);
+    assert.deepEqual(posted[0].context.node_ids, ["A"]);
+    await expect(input).toHaveValue(label);
+    await send.click();
+    await expect(input).toHaveValue("");
+    assert.deepEqual(posted[2].context.node_ids, [editFromHistory ? "A" : "B"]);
+  });
+}
 
 test("重开助手并确认 A 后，迟到的原回执仍保留 B 的待确认请求", async t => {
   let release!: () => void;
