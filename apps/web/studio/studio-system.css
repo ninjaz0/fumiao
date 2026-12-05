@@ -27,6 +27,10 @@
 #app :is(button, a).secondary:not(:disabled):hover {
   background: var(--fm-hover);
 }
+/* Destructive secondary actions (删除技能 and the like) keep their colour. */
+#app :is(button, a).secondary.danger {
+  color: var(--fm-danger);
+}
 #app :is(.primary, .secondary, .quiet-button) .icon {
   width: 15px;
   height: 15px;

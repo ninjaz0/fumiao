@@ -466,8 +466,8 @@ export function Queue({
                     title={canEdit(state, job) ? "带着原参数回到创作页" : "当前没有可用模型"}
                     onClick={() => edit(job.id)}
                   >
-                    <Icon name="repeat" />
-                    重新生成
+                    <Icon name="edit" />
+                    重新编辑
                   </button>
                 )}
               </JobRow>
