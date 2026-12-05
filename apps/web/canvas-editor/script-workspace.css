@@ -30,6 +30,8 @@
 }
 
 .fm-surface-switcher > button {
+  position: relative;
+  z-index: 1;
   min-height: 28px;
   padding: 4px 13px;
   border-radius: 999px;
@@ -38,7 +40,9 @@
   color: var(--cv-muted);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  flex: 1 1 0;
   transition:
     background-color var(--motion-feedback) var(--motion-ease),
     color var(--motion-feedback) var(--motion-ease);
@@ -49,8 +53,25 @@
   background: var(--cv-hover);
 }
 
-.fm-surface-switcher > button.active {
+/* The selected pill slides between 画布 and 文档 instead of jumping. Both
+   segments share the width equally, so half the track is one segment. */
+.fm-surface-switcher::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 4px);
+  border-radius: 999px;
   background: var(--cv-button);
+  transition: translate var(--motion-layout) var(--motion-ease-move);
+}
+.canvas-workspace[data-surface="document"] .fm-surface-switcher::before {
+  translate: calc(100% + 2px) 0;
+}
+.fm-surface-switcher > button.active,
+.fm-surface-switcher > button.active:hover {
+  background: transparent;
   color: var(--cv-on-button);
 }
 
@@ -128,8 +149,23 @@
   overflow: hidden;
 }
 
+/* The document dissolves in over the canvas and back out, never a hard cut. */
+.fm-doc-workspace {
+  transition:
+    opacity var(--motion-exit) var(--motion-ease),
+    display var(--motion-exit) allow-discrete;
+}
+.fm-doc-workspace:not([hidden]) {
+  transition-duration: var(--motion-enter);
+}
 .fm-doc-workspace[hidden] {
   display: none;
+  opacity: 0;
+}
+@starting-style {
+  .fm-doc-workspace:not([hidden]) {
+    opacity: 0;
+  }
 }
 
 /* Left Workspace File & Node Tree */
@@ -1187,6 +1223,15 @@
   display: grid;
   place-items: center;
   padding: 16px;
+  animation: fm-fade var(--motion-enter) var(--motion-ease);
+}
+/* The card rises with its backdrop, like the shared <dialog> entrance. */
+.fm-modal-backdrop > * {
+  --motion-from-y: 8px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+.fm-modal-backdrop > :focus {
+  outline: none;
 }
 
 .fm-script-sync-dialog,
@@ -1591,7 +1636,33 @@
   background: var(--cv-surface);
   box-shadow: var(--cv-shadow);
 }
-.fm-floating-agent[hidden] { display: none; }
+/* Grows out of the assistant button in the corner and folds back into it. */
+.fm-floating-agent {
+  transform-origin: bottom right;
+  transition:
+    opacity var(--motion-exit) var(--motion-ease),
+    scale var(--motion-exit) var(--motion-ease),
+    translate var(--motion-exit) var(--motion-ease),
+    display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+.fm-floating-agent:not([hidden]) {
+  transition-duration: var(--motion-sheet);
+  transition-timing-function: var(--motion-ease-sheet);
+}
+.fm-floating-agent[hidden] {
+  display: none;
+  opacity: 0;
+  scale: 0.96;
+  translate: 0 8px;
+}
+@starting-style {
+  .fm-floating-agent:not([hidden]) {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 8px;
+  }
+}
 .fm-floating-agent-head {
   display: flex;
   align-items: center;
@@ -1603,6 +1674,7 @@
 .fm-agent-drag {
   display: flex;
   flex: 1;
+  min-width: 0;
   height: 100%;
   align-items: center;
   gap: 7px;
@@ -1612,6 +1684,22 @@
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+.fm-agent-drag > svg, .fm-agent-drag strong { flex: none; }
+.fm-agent-drag strong { font-size: 14px; font-weight: 600; }
+.fm-agent-header-actions { display: flex; align-items: center; gap: 2px; }
+.fm-agent-header-actions .fm-chat-icon, .fm-floating-agent-head > .icon-button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--cv-muted);
+}
+.fm-agent-header-actions button:hover, .fm-floating-agent-head > .icon-button:hover {
+  color: var(--cv-text);
+  background: var(--cv-hover);
 }
 .fm-agent-drag:active { cursor: grabbing; }
 .fm-agent-resize-handle {
@@ -1639,107 +1727,71 @@
   flex-direction: column;
 }
 
-.fm-agent-context-strip {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--cv-line);
-  background: var(--cv-bg);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+.fm-agent-prompt { position: relative; min-width: 0; }
+.fm-agent-prompt-field { display: flex; align-items: flex-start; gap: 4px; }
+.fm-floating-agent .fm-agent-prompt-field textarea {
+  min-width: 0;
+  flex: 1;
+  max-height: clamp(56px, calc(var(--agent-height) * .5 - 84px), 180px);
 }
-
-.fm-agent-ctx-chip {
-  max-width: 150px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--cv-surface);
-  border: 1px solid var(--cv-line);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.fm-agent-prompt-field .fm-agent-at { color: var(--cv-muted); }
+.fm-agent-prompt-field .fm-agent-at:is(:hover, [aria-expanded=true]) { background: var(--cv-hover); color: var(--cv-text); }
+.fm-agent-draft-context {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--cv-muted);
+  font-size: 11px;
+}
+.fm-agent-draft-context span {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.fm-agent-ctx-chip.pinned {
-  background: var(--tag-blue);
-}
-
-.fm-agent-mention-wrap {
-  position: relative;
-  margin-left: auto;
-}
-
-.fm-agent-mention-btn {
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
   background: var(--cv-hover);
-  font-size: 11.5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
 }
-
-.fm-agent-mention-btn:hover {
-  background: var(--cv-selected);
-}
-
+.fm-agent-draft-context svg { display: inline; margin-right: 4px; vertical-align: -2px; }
 .fm-agent-mention-popover {
   position: absolute;
-  top: calc(100% + 6px);
+  bottom: calc(100% + 6px);
+  left: 0;
   right: 0;
-  width: 250px;
-  max-height: 280px;
+  z-index: 6;
+  max-height: clamp(60px, calc(var(--agent-height) * .5 - 80px), 230px);
+  padding: 4px;
   overflow: auto;
-  padding: 6px;
-  border-radius: 10px;
+  overscroll-behavior: contain;
   border: 1px solid var(--cv-line);
+  border-radius: 10px;
   background: var(--cv-surface);
+  color: var(--cv-text);
   box-shadow: var(--cv-shadow);
-  z-index: 45;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
-
-.fm-mention-group-label {
-  padding: 5px 8px 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--cv-muted);
-}
-
-.fm-mention-empty {
-  padding: 4px 8px;
-  font-size: 11.5px;
-  color: var(--cv-muted);
-}
-
-.fm-agent-mention-popover > button {
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 6px;
+.fm-agent-mention-popover [role=option] {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
   text-align: left;
 }
-
-.fm-agent-mention-popover > button:hover {
-  background: var(--cv-hover);
-}
-
-.fm-agent-mention-popover > button > span {
+.fm-agent-mention-popover [role=option]:is(:hover, [aria-selected=true]) { background: var(--cv-hover); }
+.fm-agent-mention-popover [aria-disabled=true] { opacity: .55; }
+.fm-agent-mention-popover [role=option] span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fm-agent-mention-popover :is(small, svg, p) { color: var(--cv-muted); }
+.fm-agent-mention-popover p { margin: 4px 8px; font-size: 12px; }
 
 .fm-agent-chat-host {
   flex: 1;
@@ -1779,6 +1831,7 @@
   box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.65);
 }
 
+/* A jump target is ringed, then the ring fades, like a located result in Studio. */
 .fm-rich-jump-highlight {
   --motion-locate-color: var(--cv-accent, #3b82f6);
   outline: 2px solid var(--motion-locate-color);

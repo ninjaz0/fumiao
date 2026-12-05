@@ -950,6 +950,31 @@ button.fm-cine-replay:hover {
   font-weight: 500;
   white-space: nowrap;
 }
+/* The canvas assistant marks which models can edit the canvas before one is picked. */
+.fm-chat-model-menu > button > .fm-chat-model-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fm-chat-model-option > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fm-chat-model-capability {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--chat-hover);
+  color: var(--chat-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+.fm-chat-model-capability[data-chat-only] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--chat-line);
+}
 .fm-agent-chat-host .fm-chat-empty-actions {
   display: flex;
   justify-content: center;
@@ -979,20 +1004,10 @@ button.fm-cine-replay:hover {
   padding: 4px;
   font-weight: 500;
 }
-.fm-agent-chat-host .fm-chat-compact .fm-chat-header {
-  height: 44px;
-  padding: 6px 8px 6px 6px;
-}
-.fm-agent-chat-host .fm-chat-compact .fm-chat-header h1 {
-  font-size: 13.5px;
-}
 .fm-agent-chat-host .fm-chat-compact .fm-chat-icon {
   width: 30px;
   height: 30px;
   padding: 6px;
-}
-.fm-floating-agent-chat:has(.fm-chat-empty-unavailable) .fm-agent-context-strip {
-  display: none;
 }
 .fm-agent-chat-host .fm-chat-compact:has(.fm-chat-empty-unavailable) .fm-chat-composer {
   background: transparent;
@@ -1045,8 +1060,114 @@ button.fm-cine-replay:hover {
   background: var(--cv-hover);
 }
 
+.project-list-state {
+  margin: 4px 8px;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+
+.wb-stack-gallery figure[aria-current="true"] {
+  outline: 2px solid var(--cv-text);
+  outline-offset: -2px;
+}
+
+@media (max-width: 600px) {
+  #canvas-root .canvas-header .project-heading {
+    flex: 1;
+  }
+  #canvas-root .canvas-header .project-heading input {
+    max-width: none;
+  }
+  #canvas-root .canvas-header .global-tools {
+    position: absolute;
+    right: 8px;
+    top: calc(100% + 6px);
+    overflow: visible;
+    padding: 1px 2px;
+    gap: 0;
+    border: 1px solid var(--cv-line);
+    border-radius: 10px;
+    background: var(--cv-surface);
+  }
+  #canvas-root .fm-surface-switcher {
+    left: 8px;
+    transform: none;
+  }
+  #canvas-root .wb-share-panel {
+    top: calc(var(--fm-workspace-top) + 4px);
+  }
+}
+
+/* The save status is only pressable when a save failed. */
+.canvas-workspace .save-state[aria-disabled="true"] {
+  cursor: default;
+}
+.canvas-workspace .save-state[aria-disabled="true"]:is(:hover, :active) {
+  background: transparent;
+  opacity: 1;
+}
+
+/* Empty search results say so and offer the way back. */
+.source-list > .empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 12px;
+  color: var(--cv-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Precheck problems carry their own way out (top up, re-sync). */
+.fm-precheck-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.fm-precheck-action > button {
+  flex: none;
+}
+
+/* Selection tools appear beside what was picked; switching between nodes of the
+   same kind keeps them in place instead of replaying the entrance. */
+.canvas-workspace :is(.selection-toolbar, .multi-toolbar, .node-composer) {
+  --motion-from-y: 4px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+
+/* Small popovers inside editors grow in like every other menu; a hover tooltip
+   waits a beat so passing over the button does not flash it. */
+:is(
+  .wb-commerce-popover,
+  .wb-fusion-menu,
+  .wb-upscale-pop,
+  .wb-grade-menu,
+  .fm-mention-menu,
+  .fm-asset-insert-popover,
+  .fm-agent-mention-popover,
+  .wb-count-menu
+) {
+  --motion-from-y: 3px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease);
+}
+.wb-fusion-submit:hover > [role="tooltip"] {
+  --motion-from-y: 3px;
+  animation: fm-reveal var(--motion-enter) var(--motion-ease) 300ms backwards;
+}
+
 #canvas-root .cv-tool-film { display:flex; align-items:center; gap:4px; }
 #canvas-root .cv-tool-film button { display:inline-flex; align-items:center; gap:5px; padding:6px 10px; border-radius:8px; white-space:nowrap; }
 #canvas-root .cv-tool-film button:disabled { opacity:.58; }
 #canvas-root .cv-tool-film [role="alert"], #canvas-root .cv-tool-model-status { position:absolute; top:66px; right:12px; max-width:min(390px,calc(100vw - 24px)); padding:9px 13px; border-radius:10px; color:var(--cv-text); background:var(--cv-panel,#fff); box-shadow:0 2px 10px #0002; font-size:12px; z-index:8; }
 .cv-tool-film select { border: 1px solid var(--line, #dadce1); border-radius: 8px; background: var(--panel, #fff); color: inherit; font: inherit; padding: 5px 2px; }
+
+.canvas-import-failures {
+  max-height: 30vh;
+  overflow: auto;
+  margin: 6px 0;
+  padding-inline-start: 1.5em;
+  text-align: start;
+  overflow-wrap: anywhere;
+}

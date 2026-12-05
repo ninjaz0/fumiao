@@ -1,6 +1,8 @@
+import { canvasEdgeLimit } from "@fumiao/plugin-sdk/canvas-limits";
 import type { Workbench } from "@fumiao/web-compat/canvas-workbench.js";
 import type { CanvasExtension, CanvasNodeEntry } from "@fumiao/plugin-sdk/canvas-nodes";
 import {acceptsCanvasEdge,canvasSourceKind} from "@fumiao/plugin-sdk/canvas-ports";
+import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import {
   mediaDownloadFilename,
   normalizeMediaMime,
@@ -47,6 +49,7 @@ export type PrecheckResponse = {
   stale_revision: boolean;
   price_revision: number;
   precheck_token?: string;
+  retry_of?: string;
   executable_keys?: string[];
   items: PrecheckItem[];
   summary: {
@@ -172,7 +175,7 @@ export type Job = {
   audio_settings?: import("@fumiao/web-compat/director.js").DirectorVoiceSettings;
   model_label?: string;
   batch?:{uid:string;index:number;count:number}|null;
-  inputs?: {director_basis?:string;text?:string;instruction?:string;model?:string;voice_id?:string|null;pack_id?:string|null;prompt?:string;refs?:string[];params?:Params;asset_packs?:{id:string;revision:number}[]};
+  inputs?: {director_basis?:string;speaker?:string;text?:string;instruction?:string;model?:string;voice_id?:string|null;pack_id?:string|null;prompt?:string;refs?:string[];params?:Params;asset_packs?:{id:string;revision:number}[]};
   actual?: {width:number;height:number;duration?:number;flow_media_id?:string;flow_source_job?:number};
   id: number;
   canvas_node?: string;
@@ -315,6 +318,7 @@ export function connectionError(
   from?: string | null,
   to?: string | null,
 ): string {
+  if (doc.edges.length >= canvasEdgeLimit) return `每张画布最多 ${canvasEdgeLimit} 条参考连线`;
   const a = doc.nodes.find((n) => n.id === source),
     b = doc.nodes.find((n) => n.id === target);
   if (!a || !b || source === target || !acceptsCanvasEdge(a, b, from, to))
@@ -334,6 +338,7 @@ export function connectionError(
     )
   )
     return "已经连接";
+  const imageLimit = b.workbench?.kind === "layers" || b.workbench?.kind === "timeline" ? 64 : 9;
   if (
     canvasSourceKind(a, from) === "image" &&
     doc.edges.filter(
@@ -343,9 +348,9 @@ export function connectionError(
           doc.nodes.find((n) => n.id === e.source)!,
           e.sourcePort,
         ) === "image",
-    ).length >= (["layers","timeline"].includes(b.workbench?.kind??"") ? 64 : 9)
+    ).length >= imageLimit
   )
-    return "最多连接 9 张参考图片";
+    return `最多连接 ${imageLimit} 张参考图片`;
   const seen = new Set<string>();
   const stack = [target];
   while (stack.length) {
@@ -537,7 +542,7 @@ export function formatRunsError(error: unknown): string {
 }
 
 export type HistoryModalState =
-  | { kind: "list"; items: Job[]; error: string }
+  | { kind: "list"; items: readonly Job[]; error: string }
   | { kind: "error"; items: []; error: string }
   | { kind: "loading"; items: []; error: "" }
   | { kind: "empty"; items: []; error: "" };
@@ -548,7 +553,7 @@ export function resolveHistoryModalState(input: {
   loaded: boolean;
   error: string;
 }): HistoryModalState {
-  const items = input.runs.filter((j) => j.kind !== "audio");
+  const items = input.runs;
   const error = input.error.trim();
   if (items.length > 0) {
     return { kind: "list", items, error };
@@ -560,6 +565,28 @@ export function resolveHistoryModalState(input: {
     return { kind: "loading", items: [], error: "" };
   }
   return { kind: "empty", items: [], error: "" };
+}
+
+export function historyNodeId(
+  job: Pick<Job, "kind" | "canvas_node" | "inputs"> & { prompt?: string },
+  nodes: ReadonlyMap<string, CanvasNode>,
+) {
+  const link = job.canvas_node;
+  if (!link) return;
+  if (nodes.has(link)) return link;
+  if (job.kind !== "audio") return;
+  const [, shotId] = link.split(":");
+  const shot = nodes.get(shotId);
+  if (shot?.type !== "video") return;
+  if (link === `voice:${shotId}`) return shotId;
+  // Older script syncs could assign a deleted line's ID to the next speaker or utterance.
+  const speaker = job.inputs?.speaker;
+  const text = job.inputs?.text || job.prompt;
+  if (shot.dialogue_lines?.some(line =>
+    link === `dialogue:${shotId}:${line.id}` &&
+    (typeof speaker !== "string" || speaker.trim() === line.speaker.trim()) &&
+    (!text || pythonStrip(text) === pythonStrip(line.text))
+  )) return shotId;
 }
 
 export function resolveFocusTargets(

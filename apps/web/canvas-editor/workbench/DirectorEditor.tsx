@@ -76,8 +76,10 @@ type Shared = {
   upload(file: File): Promise<WorkAsset>;
   assistant(): void;
   agentHost(element: HTMLDivElement | null): void;
-  onOutput(file: File): Promise<void>;
-  archive(file: File): Promise<void>;
+  /** Both stop before writing once `signal` aborts, and call `commit` right
+      before the write that can no longer be taken back. */
+  onOutput(file: File, signal: AbortSignal, commit: () => void): Promise<void>;
+  archive(file: File, signal: AbortSignal, commit: () => void): Promise<void>;
   onClose(): void;
   flush(): Promise<unknown>;
   saved: string;
@@ -87,7 +89,6 @@ type Mode = "static" | "dynamic";
 export default function DirectorEditor({ workbench, save, ...shared }: Props) {
   const mode = workbench.mode ?? "static";
   const [switching, setSwitching] = useState(false);
-  const [confirmed, confirm] = useState(false);
   const scene =
     mode === "static"
       ? workbench.scene!
@@ -116,7 +117,6 @@ export default function DirectorEditor({ workbench, save, ...shared }: Props) {
         }
       : (previous ?? emptyStage());
     setSwitching(false);
-    confirm(false);
     save({ ...workbench, mode: "dynamic", rehearsal: dynamic });
   }
   return (
@@ -134,34 +134,23 @@ export default function DirectorEditor({ workbench, save, ...shared }: Props) {
       onTab={(next) => {
         if (next === mode) return;
         if (next === "static") save({ ...workbench, mode: next });
-        else {
-          confirm(false);
-          setSwitching(true);
-        }
+        // Nothing to overwrite yet: bring the static layout along without asking.
+        else if (!workbench.rehearsal) switchMode(true);
+        else setSwitching(true);
       }}
       cancelSwitch={() => setSwitching(false)}
       switching={
         switching && (
           <div className="wb-veil">
             <section role="alertdialog" aria-label="同步预演场景">
-              <h2>将静态预演场景应用于动态预演？</h2>
-              <p>同步角色、道具和机位。已有角色的动态姿势和时间轴会保留。</p>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(e) => confirm(e.target.checked)}
-                />
-                确认覆盖动态预演场景
-              </label>
+              <h2>把静态预演的布置带到动态预演？</h2>
+              <p>同步角色、道具和机位的位置。已有角色的动态姿势和时间轴会保留。</p>
               <div className="wb-actions">
                 <button onClick={() => setSwitching(false)}>取消</button>
                 <button onClick={() => switchMode(false)}>
-                  不同步，直接切换
+                  保留动态场景
                 </button>
-                <button disabled={!confirmed} onClick={() => switchMode(true)}>
-                  覆盖并切换
-                </button>
+                <button onClick={() => switchMode(true)}>同步并切换</button>
               </div>
             </section>
           </div>
@@ -224,6 +213,12 @@ function DirectorScene({
     [playing, setPlaying] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  // Recording and uploading can still be stopped without touching the canvas;
+  // saving starts the write and only reports progress.
+  const [output_, setOutput] = useState<{
+    target: "canvas" | "takes";
+    phase: "recording" | "uploading" | "saving";
+  } | null>(null);
   const abort = useRef<AbortController | null>(null),
     operation = useRef(false),
     clipboard = useRef<StageObject | null>(null);
@@ -538,6 +533,8 @@ function DirectorScene({
     setError("");
     const controller = new AbortController();
     abort.current = controller;
+    const target = archiveOnly ? "takes" : "canvas";
+    setOutput({ target, phase: video ? "recording" : "uploading" });
     try {
       const shot = stage.cameras?.find((c) => c.id === shootCamera);
       const shotStage = (s: Stage) =>
@@ -573,11 +570,14 @@ function DirectorScene({
         blob = await renderer.capture(stage.ratio);
       }
       controller.signal.throwIfAborted();
+      setOutput({ target, phase: "uploading" });
       const ext = video ? (blob.type === "video/mp4" ? "mp4" : "webm") : "png";
       await (archiveOnly ? archive : onOutput)(
         new File([blob], (video ? "导演台运镜" : "导演台取景") + "." + ext, {
           type: blob.type,
         }),
+        controller.signal,
+        () => setOutput({ target, phase: "saving" }),
       );
       if (archiveOnly) {
         setCaptureMode(null);
@@ -585,12 +585,22 @@ function DirectorScene({
       }
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
+      else if (view.current) setError("已停止录制，画布没有变化");
     } finally {
       operation.current = false;
       setBusy(false);
+      setOutput(null);
       view.current?.update(latest.current, selected, mode);
     }
   }
+  const outputLabel = (target: "canvas" | "takes") =>
+    output_?.target !== target
+      ? null
+      : output_.phase === "recording"
+        ? `正在录制 ${Math.min(100, Math.round((time / Math.max(duration, 0.001)) * 100))}%`
+        : output_.phase === "uploading"
+          ? "正在上传…"
+          : "正在保存…";
   return (
     <dialog
       ref={dialog}
@@ -1859,21 +1869,37 @@ function DirectorScene({
             disabled={busy}
             onClick={() => void output(captureMode === "video", true)}
           >
-            {busy ? "处理中…" : "保存到镜头素材"}
+            {outputLabel("takes") ?? "保存到镜头素材"}
           </button>
           <button
             disabled={busy}
             onClick={() => void output(captureMode === "video")}
           >
-            {captureMode === "video" ? "录制到画布" : "拍照到画布"}
+            {outputLabel("canvas") ??
+              (captureMode === "video" ? "录制到画布" : "拍照到画布")}
           </button>
-          <button
-            aria-label="关闭拍摄设置"
-            disabled={busy}
-            onClick={() => setCaptureMode(null)}
-          >
-            <X />
-          </button>
+          {output_?.phase === "saving" ? (
+            // The write has started; say so instead of offering a Stop that cannot hold.
+            <span className="wb-capture-status" role="status">
+              正在保存，无法停止
+            </span>
+          ) : busy && captureMode === "video" ? (
+            // A long take can be stopped instead of waited out, until its save begins.
+            <button
+              className="wb-capture-stop"
+              onClick={() => abort.current?.abort()}
+            >
+              停止录制
+            </button>
+          ) : (
+            <button
+              aria-label="关闭拍摄设置"
+              disabled={busy}
+              onClick={() => setCaptureMode(null)}
+            >
+              <X />
+            </button>
+          )}
         </div>
       )}
       {switching}

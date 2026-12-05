@@ -119,13 +119,22 @@ export async function verifyCanvasGridSplit(page: Page, read: () => Promise<Proj
     Math.abs(anchor.x - (popup.x + popup.width)),
   );
   assert.ok(sideGap < 32, "the submenu opens alongside the More Tools entry");
-  const presetBoxes = [];
-  for (const n of [2, 3, 4, 5]) {
-    await expect(preset(n)).toBeEnabled();
-    const bounds = await preset(n).boundingBox();
-    assert.ok(bounds);
-    presetBoxes.push(bounds);
-  }
+  // The submenu settles in (app/motion.css); measure its rows once it has landed.
+  await grid.evaluate((el) =>
+    Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
+  for (const n of [2, 3, 4, 5]) await expect(preset(n)).toBeEnabled();
+  // All four rows from one frame, so they are compared at the same moment.
+  const presetBoxes = await grid.evaluate((el) =>
+    [2, 3, 4, 5].map((n) => {
+      const button = [...el.querySelectorAll("button")].find(
+        (b) => b.getAttribute("aria-label") === `${n} × ${n}` || b.textContent?.trim() === `${n} × ${n}`,
+      );
+      if (!button) throw new Error(`missing ${n} × ${n} preset`);
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return { x, y, width, height };
+    }),
+  );
   for (let i = 1; i < presetBoxes.length; i++) {
     assert.ok(Math.abs(presetBoxes[0].y - presetBoxes[i].y) <= 1);
     assert.ok(presetBoxes[i].x >= presetBoxes[i - 1].x + presetBoxes[i - 1].width - 1);

@@ -105,7 +105,7 @@ export function ToolCatalog({
     );
   return (
     <section className="tool-catalog" aria-labelledby="tool-catalog-heading">
-      <h1 id="tool-catalog-heading" tabIndex={-1}>AI工具</h1>
+      <h1 id="tool-catalog-heading" tabIndex={-1}>AI 工具</h1>
       <nav className="creative-groups" aria-label="工具分类">
         {(["全部", ...catalogGroups] as const).map((label) => (
           <button

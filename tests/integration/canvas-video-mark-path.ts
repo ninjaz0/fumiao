@@ -338,7 +338,7 @@ export async function verifyVideoFrameMarks(
   }
   await pick();
   await toolbar.getByRole("button", { name: "局部重拍", exact: true }).click();
-  const retake = page.getByRole("dialog", { name: "片段重拍", exact: true });
+  const retake = page.getByRole("dialog", { name: "局部重拍", exact: true });
   await expect(retake.getByRole("toolbar", { name: "标记工具" })).toHaveCount(0);
   await retake.getByRole("button", { name: "关闭", exact: true }).click();
   console.log("PASS frame-specific video marks, touch and keyboard geometry, trim-relative instructions, private reference pixels and audio, H3-compatible frame rate and duration, canceled upload and replaced sources");

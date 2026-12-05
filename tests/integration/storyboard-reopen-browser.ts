@@ -154,6 +154,27 @@ try {
     } catch (error) { console.error(error); failures.push(error); }
   }
   assert.equal(failures.length, 0, "Legacy in-flight generation regression failures");
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  message = { id: 105, role: "assistant", state: "complete", content: JSON.stringify([shot]) };
+  activeTurn = null;
+  revision = 4;
+  eventSnapshots = undefined;
+  await page.getByRole("tab", { name: "文档", exact: true }).click();
+  await open.click();
+  await expect(title).toHaveValue(shot.title);
+  const fullTitle = "湖".repeat(80);
+  await title.fill(fullTitle);
+  await dialog.getByRole("combobox", { name: "分镜生成链路" }).selectOption("grid_preview");
+  await dialog.getByRole("button", { name: "采用分镜，不生成视频", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".save-state")).toHaveText("已保存");
+  const persisted = await (await context.request.get(`/api/canvases/${id}`, { headers })).json();
+  const nodes: { type: string; title: string }[] = persisted.document.nodes;
+  assert.equal(nodes.find(n => n.type === "video")?.title, fullTitle);
+  assert.match(nodes.find(n => n.type === "text")!.title, / · 文案$/);
+  assert.match(nodes.find(n => n.type === "image")!.title, / · 宫格预览$/);
+  assert.ok(nodes.every(n => [...n.title].length <= 80));
 
 } finally {
   await browser?.close();

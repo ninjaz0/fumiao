@@ -322,6 +322,8 @@ try {
     await expect(page.locator(".global-tools").getByRole("button", {name:/创作助手|提案箱/})).toHaveCount(0);
     await launcher.click();
     const agentPanel = page.locator(".fm-floating-agent");
+    // The assistant settles in when it opens; measure its resting box.
+    await agentPanel.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
     const initial = await agentPanel.boundingBox();
     assert.ok(initial && initial.x >= 0 && initial.x + initial.width <= 375 && initial.y + initial.height <= 812);
     await expect(agentPanel.getByRole("tab")).toHaveCount(0);
@@ -515,7 +517,7 @@ try {
     await expect(syncDialog).toContainText(fileAName);
     // First sync in grid_preview mode so grid_preview nodes exist on canvasA with media_id=null & active_job=null
     await syncDialog.getByLabel("生成链路").selectOption("grid_preview");
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
     await expect(page.locator(".canvas-header")).toContainText("已保存", {
       timeout: 5000,
@@ -589,11 +591,12 @@ try {
     await syncMainScript.click();
     await expect(syncDialog).toContainText(fileAName);
     await syncDialog.getByLabel("生成链路").selectOption("omni_ref");
-    // Click submit WHILE initial /runs request is STILL held in flight (and setBusy(true) state update is pending)!
+    // Click submit WHILE initial /runs request is STILL held in flight, and release it only
+    // once the submission is really waiting on it (the button reads 正在同步… and is disabled).
     const clickSubmitPromise = syncDialog
-      .getByRole("button", { name: "一键落图并查看画布" })
+      .getByRole("button", { name: "同步并查看画布" })
       .click();
-    await page.waitForTimeout(80);
+    await expect(syncDialog.getByRole("button", { name: "正在同步…" })).toBeDisabled();
     runsInterceptMode = "passthrough";
     releaseHeldRuns!();
     await clickSubmitPromise;
@@ -621,7 +624,7 @@ try {
     await page.getByRole("tab", { name: "文档" }).click();
     await syncMainScript.click();
     await syncDialog.getByLabel("生成链路").selectOption("grid_preview");
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
     await expect(page.locator(".canvas-header")).toContainText("已保存", {
       timeout: 5000,
@@ -646,7 +649,7 @@ try {
     await syncMainScript.click();
     await expect(syncDialog).toContainText(fileAName);
     await syncDialog.getByLabel("生成链路").selectOption("omni_ref");
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(syncDialog).toHaveCount(0);
     await expect(page.locator(".canvas-header")).toContainText("已保存", {
       timeout: 5000,
@@ -1013,7 +1016,7 @@ try {
     await verifyMultiToolbarAtViewport("1080x800", 1080, 800);
     await verifyMultiToolbarAtViewport("1440x900", 1440, 900);
     await launcher.click();
-    await expect(agentPanel.getByText("已选 3 个节点", { exact: true })).toBeVisible();
+    await expect(agentPanel.locator(".fm-chat-composer").getByText("已选 3 个节点", { exact: true })).toBeVisible();
     await agentPanel.getByRole("button", { name: "收起 AI 创作助手" }).click();
     const multiBarFinal = page.getByRole("toolbar", { name: "多选批量操作" });
     await multiBarFinal.getByRole("button", {name:"编组",exact:true}).click();
@@ -1034,7 +1037,7 @@ try {
     await expect(page.getByRole("tab", { selected: true }).filter({ hasText: fileBName })).toBeVisible();
     await syncScript.click();
     await expect(syncDialog).toContainText(fileBName);
-    await syncDialog.getByRole("button", { name: "一键落图并查看画布" }).click();
+    await syncDialog.getByRole("button", { name: "同步并查看画布" }).click();
     await expect(page.getByRole("tab", { name: "画布", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect.poll(async () => {
       const response = await context.request.get(`/api/canvases/${newCanvasId}`, { headers });
@@ -1043,12 +1046,35 @@ try {
     }).toBe(true);
 
     if (!externalOrigin) {
+      let releaseConfig!: () => void;
+      const configReady = new Promise<void>(resolve => { releaseConfig = resolve; });
+      await page.route("**/api/chat/config", async route => {
+        await configReady;
+        await route.continue();
+      }, { times: 1 });
       await launcher.click();
       const input = agentPanel.getByRole("textbox", { name: "发送消息" });
-      await input.fill("给当前画布加一个灯塔镜头并生成视频");
+      await expect(agentPanel.locator(".fm-floating-agent-head").getByRole("button", { name: "新对话" })).toBeVisible();
+      try {
+        await input.fill("请参考@" + fileAName);
+        await expect(agentPanel.getByRole("option", { name: new RegExp(fileAName) })).toBeVisible();
+      } finally {
+        releaseConfig();
+      }
+      await expect(agentPanel.getByRole("button", { name: /^对话模型：/ })).toBeVisible();
+      await expect(input).toBeFocused();
+      await input.press("Enter");
+      await expect(input).toHaveValue("请参考@" + fileAName + " ");
+      await page.reload();
+      await launcher.click();
+      await expect(input).toHaveValue("请参考@" + fileAName + " ");
+      await input.press("End");
+      await input.pressSequentially("给当前画布加一个灯塔镜头并生成视频");
+      const accepted = page.waitForRequest(req => req.method() === "POST" && /\/api\/chats\/[^/]+\/messages$/.test(req.url()));
       await agentPanel
         .getByRole("button", { name: "发送", exact: true })
         .click();
+      assert.ok((await accepted).postDataJSON().context.script_ids.includes(docA.id));
       await expect(
         page.getByRole("textbox", { name: "节点名称 新灯塔镜头", exact: true }),
       ).toHaveCount(1, { timeout: 20000 });
@@ -1115,6 +1141,7 @@ try {
         )
         .toBeTruthy();
       const video = (await runs()).find((run) => run.status === "done")!;
+      await expect(agentPanel.locator(".fm-chat-bill")).toHaveCount(0);
       assert.notEqual(video.result, imported);
       const media = await context.request.get("/media/" + video.result, {
         headers: { ...headers, range: "bytes=0-15" },

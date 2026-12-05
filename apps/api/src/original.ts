@@ -380,6 +380,10 @@ class OriginalApi {
   ) {
     return this.batchPrecheck.directorInputs(req.actor, key, node);
   }
+  @Get("api/canvases/:key/batch-runs/:uid")
+  canvasBatchClaim(@Req() req: AuthRequest, @Param("key") key: string, @Param("uid") uid: string) {
+    return this.canvasRuns.batchClaim(req.actor, key, uid);
+  }
   @Post("api/canvases/:key/batch-runs")
   @HttpCode(200)
   runCanvasBatch(
@@ -1219,6 +1223,9 @@ export async function createOriginalApp(
           requestQuery(req),
         );
         req.actor = await authenticate(req, path);
+        const expectedOwner = req.get("X-Canvas-Batch-Owner");
+        if (expectedOwner !== undefined && expectedOwner !== String(req.actor.public_id))
+          throw new DomainError(409, "登录账号已切换，请重新打开画布");
         // Match the decoded FastAPI path, preserving escaped project IDs for Express.
         req.url =
           path.split("/").map(encodeURIComponent).join("/") +

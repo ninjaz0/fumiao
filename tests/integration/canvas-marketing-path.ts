@@ -127,10 +127,7 @@ async function captureMarketingRequests(page: Page, read: () => Project) {
       assert.equal(body.expected_revision, project.revision);
       assert.equal(body.price_revision, priceRevision);
       assert.equal(body.expected_total_credits, ticket.total);
-      assert.deepEqual(
-        body.executable_keys,
-        request.node_ids.map((id) => id + ":image"),
-      );
+      assert.ok(!Object.hasOwn(body, "executable_keys"));
       assert.ok(body.uid);
       const nodes = body.node_ids.map((id) => {
         const n = project.document.nodes.find((node) => node.id === id);

@@ -24,8 +24,10 @@ export function ConversationList({items,loading,loadError,selected,busy,onChoose
    if(!popup.current?.contains(e.target as Node)&&!opener.current?.contains(e.target as Node))close();
   };
   const moved=()=>close();
-  document.addEventListener('pointerdown',outside);window.addEventListener('resize',moved);window.addEventListener('scroll',moved,true);
-  return()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('resize',moved);window.removeEventListener('scroll',moved,true)};
+  // Only a scroll that carries the trigger away closes the menu; a reply streaming into the message list does not.
+  const scrolled=(e:Event)=>{const source=e.target;if(!(source instanceof Node)||source.contains(opener.current))close()};
+  document.addEventListener('pointerdown',outside);window.addEventListener('resize',moved);window.addEventListener('scroll',scrolled,true);
+  return()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('resize',moved);window.removeEventListener('scroll',scrolled,true)};
  },[menu]);
  useEffect(()=>{if(menu&&(!target||busy))close()},[menu,target,busy]);
  useEffect(()=>{if(editing){input.current?.focus();input.current?.select()}},[editing?.id]);

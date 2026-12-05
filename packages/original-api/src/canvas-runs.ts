@@ -5,6 +5,7 @@ import { directorBatchUnclaimed, directorTargetKey, keepsDirectorMedia, type Dir
 import { canvasShotOrder, tailParentNode } from "@fumiao/plugin-sdk/canvas-ports.js";
 import type { Platform } from "@fumiao/platform/platform.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
+import type { ConfirmedTaskQuote } from "@fumiao/platform/accept.js";
 import { enforceAgentPolicyInTx } from "@fumiao/platform/agent-policy.js";
 import { DomainError, hash, requireValue } from "@fumiao/platform/security.js";
 import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
@@ -62,6 +63,10 @@ import {
   parseCanvasRunJson,
 } from "./canvas-values.js";
 import { OriginalCanvases, canvasConflict } from "./canvases.js";
+import {
+  batchStages, batchTargetKey, historicalClaimTicket, matchesBatchStage, readBatchProgress, readReplacementScope, retryTargetsFor,
+  type BatchRunResponse, type BatchTargetQuotes, type RetryTargets,
+} from "./canvas-batch-receipts.js";
 import { OriginalGeneration } from "./generation.js";
 import { activeCanvasJobStates, readCanvasTail } from "./canvas-tail.js";
 import { OriginalState } from "./state.js";
@@ -78,13 +83,10 @@ type Run = {
   expected_revision: number | bigint;
   price_revision: number | bigint | null;
 };
-type BatchRunResponse = {
-  submitted: { node: string; stage: PrecheckStage; job_id: number; line_id?: string }[];
-  skipped: { node: string; stage: PrecheckStage; reason: string; line_id?: string }[];
-  total_credits: number;
-  exact_total_credits?: string;
-  revision?: number;
-};
+function requireBatchPrecheck(condition: unknown, status: number, message: string): asserts condition {
+  if (!condition) throw new DomainError(status, message, "batch_precheck_required");
+}
+
 export class OriginalCanvasRuns {
   readonly canvases: OriginalCanvases;
   readonly generation: OriginalGeneration;
@@ -265,7 +267,8 @@ export class OriginalCanvasRuns {
     user: OriginalActor,
     nid: string,
     body: Run,
-    { allowBusy = false, seedOffset = 0, retainBatchMedia = false } = {},
+    { allowBusy = false, seedOffset = 0, retainBatchMedia = false, confirmedQuote }:
+      { allowBusy?: boolean; seedOffset?: number; retainBatchMedia?: boolean; confirmedQuote?: ConfirmedTaskQuote | null } = {},
   ) {
     const old = await this.previous(sql, user, body.uid);
     if (old) {
@@ -370,6 +373,7 @@ export class OriginalCanvasRuns {
         nodeId: nid,
         executionKey: `canvas-run:${p.id}:${nid}:${body.uid}`,
         tailParentJobId: pendingTailParentJobId,
+        confirmedQuote,
         canvasImageSize: node.output_size,
         expectedRefs: body.expected_refs,
       },
@@ -468,14 +472,16 @@ export class OriginalCanvasRuns {
     project: string,
     node: string,
     value: unknown,
-    { retainBatchMedia = false } = {},
+    { retainBatchMedia = false, verifyClaim, confirmedQuote }:
+      { retainBatchMedia?: boolean; verifyClaim?: (sql: Sql) => Promise<void>; confirmedQuote?: ConfirmedTaskQuote | null } = {},
   ) {
     const body = parseBody(value, canvasRunFields, true) as Run;
     await this.prewarmNodeH3References(user, project, node, body);
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
+      await verifyClaim?.(sql);
       await this.ownerLock(sql, user);
-      return this.createOn(sql, p, user, node, body, { retainBatchMedia });
+      return this.createOn(sql, p, user, node, body, { retainBatchMedia, confirmedQuote });
     });
   }
   async candidates(
@@ -551,10 +557,13 @@ export class OriginalCanvasRuns {
     project: string,
     nid: string,
     value: unknown,
+    verifyClaim?: (sql: Sql) => Promise<void>,
+    confirmedQuote?: ConfirmedTaskQuote | null,
   ) {
     const body = parseBody(value, canvasRunFields, true) as Run;
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
+      await verifyClaim?.(sql);
       await this.ownerLock(sql, user);
       const uid = uuid5(body.uid, "narration"),
         nodeName = "voice:" + nid,
@@ -607,6 +616,7 @@ export class OriginalCanvasRuns {
           projectId: String(p.id),
           nodeId: nid,
           executionKey: `canvas-narration:${p.id}:${nid}:${uid}`,
+          confirmedQuote,
         },
       );
       await this.link(sql, p, user, nodeName, uid, result.id, {
@@ -701,12 +711,15 @@ export class OriginalCanvasRuns {
     project: string,
     nid: string,
     value: unknown,
+    { lineIds, verifyClaim, targetQuotes }:
+      { lineIds?: string[]; verifyClaim?: (sql: Sql) => Promise<void>; targetQuotes?: BatchTargetQuotes } = {},
   ) {
     const body = parseBody(value, canvasDialogueRunFields, true) as Run & {
       line_id?: string;
     };
     return this.p.db.transaction(async (sql) => {
       const p = await this.canvases.project(sql, user, project, true);
+      await verifyClaim?.(sql);
       await this.ownerLock(sql, user);
       requireValue(p.revision === body.expected_revision, 409, canvasConflict);
       const doc = parseCanvasDocument(canvasDocumentJson(p.document)),
@@ -718,7 +731,7 @@ export class OriginalCanvasRuns {
       );
       const targets = body.line_id
         ? node.dialogue_lines.filter((l) => l.id === body.line_id)
-        : node.dialogue_lines.filter((l) => pythonStrip(l.text));
+        : node.dialogue_lines.filter((l) => pythonStrip(l.text) && (!lineIds || lineIds.includes(l.id)));
       requireValue(targets.length > 0, 400, "未找到可合成的对白台词");
       let bindings: CanvasSubmissionModels | null = null;
       let catalog: Awaited<ReturnType<StudioCatalog["catalog"]>> | null = null;
@@ -830,6 +843,7 @@ export class OriginalCanvasRuns {
             projectId: String(p.id),
             nodeId: nid,
             executionKey: `canvas-dialogue:${p.id}:${nid}:${line.id}:${uid}`,
+            confirmedQuote: targetQuotes && (targetQuotes[batchTargetKey(nid, "dialogue", line.id)] ?? null),
           },
         );
         await this.link(sql, p, user, nodeName, uid, submitted.id, {
@@ -934,6 +948,24 @@ export class OriginalCanvasRuns {
     };
   }
 
+  // A UID-only browser hint carries no owner. Only expose a claim inside the
+  // authenticated user's accessible project, and never dispatch work on lookup.
+  async batchClaim(user: OriginalActor, projectKey: string, uid: string) {
+    const body = parseBody({ uid }, { uid: { kind: "uuid" } });
+    return this.p.db.transaction(async sql => {
+      const project = await this.canvases.project(sql, user, projectKey);
+      const row = await one(sql,
+        `SELECT status, expected_revision,
+                COALESCE(response->>'exact_total_credits', response->>'total_credits') AS total_credits
+           FROM canvas_batch_runs WHERE owner_id=$1 AND project_id=$2 AND uid=$3`,
+        [user.id, project.id, body.uid],
+      );
+      if (!row) return { status: "missing" };
+      return { status: row.status, expected_revision: row.expected_revision,
+        ...(row.status === "completed" && { total_credits: row.total_credits }) };
+    });
+  }
+
   /**
    * F007 + F010: Partial workflow group / multi-node batch rerun (`POST /api/canvases/:key/batch-runs`).
    * Expands group nodes into children and submits only requested stages (`image`, `video`,
@@ -947,8 +979,11 @@ export class OriginalCanvasRuns {
       director?: DirectorBatchSelection;
       precheck_token?: string;
       expected_total_credits?: number | string;
-      executable_keys?: string[];
+      receipt_only?: boolean;
+      retry_of?: string;
     };
+    if (body.retry_of && !body.receipt_only)
+      requireBatchPrecheck(body.uid !== body.retry_of && body.precheck_token, 409, "补交剩余任务需要新的提交编号和预检票据");
     const director = body.director && normalizeDirectorSelection(body.director);
     const selectionHash = canvasBatchRequestHash({ ...body, director });
     const requestHash = director ? hash(JSON.stringify({
@@ -986,6 +1021,17 @@ export class OriginalCanvasRuns {
 
     type NodeQuote = { price_revision: number; price_revision_id: string; route_revision: string; max_charge: string };
     let nativeQuotes: Partial<Record<string, NodeQuote>> = {};
+    let targetQuotes: BatchTargetQuotes = {};
+    let signedPriceRevision = body.price_revision;
+    let retryTargets: RetryTargets | undefined;
+    const reclaimStale = (sql: Sql, projectUuid: string) => one(
+      sql,
+      `UPDATE canvas_batch_runs SET updated_at=now(), claim_id=$4
+        WHERE owner_id=$1 AND project_id=$2 AND uid=$3 AND status='in_progress' AND request_hash=$5
+          AND updated_at < now() - interval '60 seconds'
+        RETURNING expected_revision, allowed_keys, response`,
+      [user.id, projectUuid, body.uid, claimId, requestHash],
+    );
     const waitOrReclaim = async (
       projectUuid: string,
     ): Promise<
@@ -1000,7 +1046,7 @@ export class OriginalCanvasRuns {
       while (Date.now() < deadline) {
         const row = await one(
           this.p.db,
-          `SELECT request_hash, status, response, expected_revision, allowed_keys,
+          `SELECT request_hash, status, response, expected_revision, allowed_keys, created_at::text AS claimed_at,
                   (updated_at < now() - interval '60 seconds') AS stale
              FROM canvas_batch_runs
             WHERE owner_id=$1 AND project_id=$2 AND uid=$3`,
@@ -1019,18 +1065,21 @@ export class OriginalCanvasRuns {
           };
         }
         if (row.stale) {
-          const reclaimed = await one(
-            this.p.db,
-            `UPDATE canvas_batch_runs
-                SET updated_at = now(), claim_id=$4
-              WHERE owner_id=$1 AND project_id=$2 AND uid=$3
-                AND status = 'in_progress'
-                AND updated_at < now() - interval '60 seconds'
-             RETURNING expected_revision, allowed_keys, response`,
-            [user.id, projectUuid, body.uid, claimId],
-          );
+          const historical = !director && !row.response?.target_quotes && row.expected_revision != null
+            ? await historicalClaimTicket(this.p.db, user.id, projectUuid, row) : undefined;
+          const proven = row.response?.target_quotes ?? historical?.target_quotes ?? row.response?.native_quotes;
+          const otherTicket = body.precheck_token && body.precheck_token !== (row.response?.precheck_token ?? historical?.token);
+          if (!director && row.expected_revision != null && (row.response?.needs_requote || otherTicket || !Object.keys(proven ?? {}).length)) {
+            const response = await this.p.db.transaction(async sql =>
+              readInterruptedReceipt(sql, await this.canvases.project(sql, user, projectKey, true)));
+            return { mode: "completed", response };
+          }
+          const reclaimed = await reclaimStale(this.p.db, projectUuid);
           if (reclaimed) {
             nativeQuotes = reclaimed.response?.native_quotes ?? {};
+            targetQuotes = reclaimed.response?.target_quotes ?? historical?.target_quotes ?? {};
+            signedPriceRevision = reclaimed.response?.price_revision ?? historical?.price_revision ?? signedPriceRevision;
+            retryTargets = reclaimed.response?.retry_targets;
             return {
               mode: "reclaimed",
               expectedRevision:
@@ -1155,6 +1204,23 @@ export class OriginalCanvasRuns {
       });
     };
 
+    const readInterruptedReceipt = async (sql: Sql, project: Record<string, any>) => {
+      requireValue(!director, 409, "该提交仍在处理中，请稍后查看回执");
+      // Reclaim and seal in one transaction. A partial lookup rolls back the
+      // lease, so a later, explicitly approved order can proceed immediately.
+      const reclaimed = await reclaimStale(sql, project.id);
+      requireValue(reclaimed, 409, "该提交仍在处理中，请稍后查看回执");
+      requireValue(reclaimed.expected_revision != null && project.revision >= reclaimed.expected_revision,
+        409, "无法核实原提交的画布版本，请使用原确认请求重试");
+      const allowed = new Set<string>(reclaimed.allowed_keys);
+      if (project.revision !== reclaimed.expected_revision) return recoverEditedBatch(sql, project.id, allowed);
+      const progress = await readBatchProgress(sql, user.id, project, body.uid, body.stages, loadExecutionPlan(project).plan,
+        allowed, reclaimed.response?.retry_targets);
+      if (progress.missing.length)
+        throw new DomainError(409, "原提交仍有未受理的任务，请核对剩余任务的报价", "batch_receipt_incomplete");
+      return complete(sql, project.id, progress.receipt);
+    };
+
     // 1. Check persisted `canvas_batch_runs` row FIRST (BEFORE revision/precheck checks!)
     // so retries of completed OR still-in-progress batches with the same business `uid`
     // NEVER fail with 409 on a later canvas edit and NEVER seal a partial half-receipt.
@@ -1179,10 +1245,10 @@ export class OriginalCanvasRuns {
             409,
             "该批量提交 UID 已被用于不同的节点或阶段集合",
           );
-          if (String(persisted.status) === "completed") {
+          if (String(persisted.status) === "completed" || body.receipt_only) {
             return {
               kind: "completed" as const,
-              replayResponse: persisted.response as BatchRunResponse,
+              replayResponse: persisted.status === "completed" ? persisted.response as BatchRunResponse : await readInterruptedReceipt(sql, p),
               projectUuid: String(p.id),
               hasRunsTable: true,
               plan: [] as ReturnType<typeof expandGroupNodeIds>,
@@ -1204,10 +1270,11 @@ export class OriginalCanvasRuns {
         }
       }
 
+      requireBatchPrecheck(!body.receipt_only, 409, "没有找到已受理的原提交，请重新核对报价");
       // 2. NEW submission: enforce expected_revision + mandatory server-bound precheck ticket!
+      requireBatchPrecheck(p.revision === body.expected_revision, 409, unclaimed(canvasConflict));
       const { plan, shotIndexMap } = director ? { plan: [], shotIndexMap: new Map<string, number>() } : loadExecutionPlan(p);
-      requireValue(p.revision === body.expected_revision, 409, unclaimed(canvasConflict));
-      requireValue(
+      requireBatchPrecheck(
         typeof body.precheck_token === "string" &&
           body.precheck_token.trim().length > 0,
         400,
@@ -1225,23 +1292,23 @@ export class OriginalCanvasRuns {
             WHERE token=$1 AND owner_id=$2 AND project_id=$3`,
           [body.precheck_token, user.id, p.id],
         );
-        requireValue(
+        requireBatchPrecheck(
           ticket,
           409,
           unclaimed("预检票据不存在或已失效，请重新预检后再确认提交"),
         );
-        requireValue(
+        requireBatchPrecheck(
           String(ticket.request_hash) === selectionHash &&
             Number(ticket.revision) === Number(p.revision),
           409,
           unclaimed("画布版本或选中节点/阶段与预检票据不一致，请重新预检"),
         );
-        requireValue(
+        requireBatchPrecheck(
           !ticket.budget_blocked,
           402,
           unclaimed("预检显示已超出预算硬上限，无法提交"),
         );
-        if (director) requireValue(
+        if (director) requireBatchPrecheck(
           ticket.director_items &&
           Number(ticket.price_revision) === body.price_revision &&
           (body.expected_total_credits === undefined ||
@@ -1278,8 +1345,8 @@ export class OriginalCanvasRuns {
        WHERE owner_id=$1 AND project_id=$2 AND uid=$3 AND claim_id=$4 AND status='in_progress' RETURNING uid`,
       [user.id, init.projectUuid, body.uid, claimId],
     ));
-    const claim = (keys: Set<string>, initialResponse: Record<string, unknown> = {}) => one(
-      this.p.db,
+    const claim = (sql: Sql, keys: Set<string>, initialResponse: Record<string, unknown> = {}) => one(
+      sql,
       `INSERT INTO canvas_batch_runs(
          owner_id, project_id, uid, request_hash, status,
          expected_revision, allowed_keys, response, updated_at, claim_id
@@ -1291,7 +1358,7 @@ export class OriginalCanvasRuns {
     if (director) {
       requireValue(init.hasRunsTable, 503, "批量回执尚未启用");
       let allowed = init.serverAllowedKeys;
-      if (init.kind !== "new" || !(await claim(allowed ?? new Set()))) {
+      if (init.kind !== "new" || !(await claim(this.p.db, allowed ?? new Set()))) {
         const outcome = await waitOrReclaim(init.projectUuid);
         if (outcome.mode === "completed") return outcome.response;
         allowed = outcome.allowedKeys;
@@ -1337,6 +1404,7 @@ export class OriginalCanvasRuns {
     let allowedKeys = new Set<string>();
     let effectiveExpectedRevision: number | bigint = body.expected_revision;
     let resume = init.kind === "in_progress";
+    let retryBasis: string | undefined;
     if (!resume) {
       // 3. Re-verify fresh read-only precheck right before claiming `in_progress` so
       // concurrent price changes, busy jobs, or budget exhaustion are caught cleanly.
@@ -1352,35 +1420,30 @@ export class OriginalCanvasRuns {
       };
 
       try {
-        const freshPrecheck = await new OriginalBatchPrecheck(this.p).precheckCanvas(
+        const { result: freshPrecheck, targetQuotes: confirmed } = await new OriginalBatchPrecheck(this.p).precheckForAdmission(
           user,
           projectKey,
           {
             expected_revision: body.expected_revision,
             node_ids: body.node_ids,
             stages: body.stages,
+            ...(body.retry_of && { retry_of: body.retry_of }),
           },
         );
         if (freshPrecheck.precheck_token !== body.precheck_token) {
-          requireValue(
+          requireBatchPrecheck(
             false,
             409,
             "画布节点状态、模型报价或可执行集合已发生变化，请重新预检后再确认提交",
           );
         }
-        for (const item of freshPrecheck.items) {
-          if (item.status === "blocked" || !item.route_revision || !item.price_revision_id) continue;
-          nativeQuotes[item.node_id + ":" + item.stage] = {
-            price_revision: freshPrecheck.price_revision,
-            route_revision: item.route_revision,
-            price_revision_id: item.price_revision_id,
-            max_charge: item.exact_credits,
-          };
-        }
-        requireValue(
-          !Object.keys(nativeQuotes).length || Number(body.price_revision) === freshPrecheck.price_revision,
+        targetQuotes = confirmed;
+        requireBatchPrecheck(
+          (!Object.values(targetQuotes).some(q => q.route_revision) && body.price_revision == null) ||
+            Number(body.price_revision) === freshPrecheck.price_revision,
           409, "积分价格已更新，请重新预检",
         );
+        signedPriceRevision = freshPrecheck.price_revision;
         const expectedCredits =
           body.expected_total_credits ?? init.serverTotalCredits;
         if (
@@ -1388,14 +1451,14 @@ export class OriginalCanvasRuns {
           expectedCredits !== undefined &&
           freshPrecheck.summary.exact_total_credits !== String(expectedCredits)
         ) {
-          requireValue(
+          requireBatchPrecheck(
             false,
             409,
             `批量报价已变动（预期 ${expectedCredits} 积分，当前 ${freshPrecheck.summary.total_credits} 积分），请重新预检`,
           );
         }
         if (freshPrecheck.summary.budget_blocked) {
-          requireValue(
+          requireBatchPrecheck(
             false,
             402,
             freshPrecheck.summary.budget_blocks[0] || "已超出预算硬上限",
@@ -1403,6 +1466,10 @@ export class OriginalCanvasRuns {
         }
         allowedKeys =
           init.serverAllowedKeys ?? new Set(freshPrecheck.executable_keys);
+        if (body.retry_of) {
+          requireBatchPrecheck(freshPrecheck.summary.sufficient && allowedKeys.size, 409, "请重新核对剩余任务的积分报价");
+          if ("retry_basis" in freshPrecheck && typeof freshPrecheck.retry_basis === "string") retryBasis = freshPrecheck.retry_basis;
+        }
       } catch (err) {
         if (!(await checkConcurrentTwin())) throw err;
         resume = true;
@@ -1410,7 +1477,27 @@ export class OriginalCanvasRuns {
 
       // Persist the original executable targets before dispatching any jobs.
       if (!resume && init.hasRunsTable) {
-        const claimed = await claim(allowedKeys, { native_quotes: nativeQuotes });
+        const priorUid = body.retry_of;
+        const snapshot = { target_quotes: targetQuotes, price_revision: signedPriceRevision, precheck_token: body.precheck_token };
+        const claimed = priorUid ? await this.p.db.transaction(async sql => {
+          const project = await this.canvases.project(sql, user, projectKey, true);
+          if (await one(sql, "SELECT uid FROM canvas_batch_runs WHERE owner_id=$1 AND project_id=$2 AND uid=$3",
+            [user.id, project.id, body.uid])) return null;
+          requireBatchPrecheck(project.revision === body.expected_revision, 409, canvasConflict);
+          const progress = await readReplacementScope(sql, user.id, project, priorUid, body, plan, true);
+          requireBatchPrecheck(progress.basis === retryBasis, 409, "原提交的进度已变化，请重新核对报价");
+          retryTargets = retryTargetsFor(progress.missing);
+          for (const item of progress.missing) {
+            progress.receipt.skipped.push({ ...item, reason: "原提交未受理此项，剩余任务已按新报价确认" });
+          }
+          const inserted = await claim(sql, allowedKeys, { ...snapshot, retry_targets: retryTargets });
+          if (inserted) await sql.query(
+            `UPDATE canvas_batch_runs SET status='completed',response=$4::jsonb,updated_at=now()
+              WHERE owner_id=$1 AND project_id=$2 AND uid=$3`,
+            [user.id, project.id, priorUid, JSON.stringify(progress.receipt)],
+          );
+          return inserted;
+        }) : await claim(this.p.db, allowedKeys, snapshot);
         resume = !claimed;
       }
     }
@@ -1439,15 +1526,7 @@ export class OriginalCanvasRuns {
     const submitted: BatchRunResponse["submitted"] = [];
     const skipped: BatchRunResponse["skipped"] = [];
 
-    const stageOrder: PrecheckStage[] = [
-      "image",
-      "video",
-      "narration",
-      "dialogue",
-    ];
-    const requestedStages = stageOrder.filter((s) => body.stages.includes(s));
-
-    for (const stage of requestedStages) {
+    for (const stage of batchStages.filter(s => body.stages.includes(s))) {
       // Order video shots by storyboard shot sequence so tail-frame parents ALWAYS submit before children!
       const orderedNodes =
         stage === "video"
@@ -1459,15 +1538,10 @@ export class OriginalCanvasRuns {
           : plan;
 
       for (const node of orderedNodes) {
-        if (stage === "image" && node.type !== "image") continue;
-        if (stage === "video" && node.type !== "video") continue;
-        if (
-          (stage === "narration" || stage === "dialogue") &&
-          node.type !== "video"
-        )
-          continue;
-
-        if (!allowedKeys.has(`${node.id}:${stage}`)) {
+        if (!matchesBatchStage(node.type, stage)) continue;
+        const key = node.id + ":" + stage;
+        if (retryTargets && !retryTargets[key]) continue;
+        if (!allowedKeys.has(key)) {
           skipped.push({
             node: node.id,
             stage,
@@ -1476,19 +1550,18 @@ export class OriginalCanvasRuns {
           continue;
         }
 
-        if (init.hasRunsTable) {
-          await refreshClaim(this.p.db);
-        }
-
+        // Fence the lease in the same project-locked transaction that creates the job.
+        const verifyClaim = init.hasRunsTable ? refreshClaim : undefined;
+        const native = nativeQuotes[key];
+        const confirmedQuote = targetQuotes[batchTargetKey(node.id, stage)] ?? native ?? null;
         const uid = itemUid(node.id, stage);
         try {
           if (stage === "image" || stage === "video") {
             const res = await this.generate(user, projectKey, node.id, {
               expected_revision: effectiveExpectedRevision,
-              price_revision: body.price_revision,
-              ...nativeQuotes[node.id + ":" + stage],
+              price_revision: native?.price_revision ?? signedPriceRevision,
               uid,
-            }, { retainBatchMedia: true });
+            }, { retainBatchMedia: true, verifyClaim, confirmedQuote });
             submitted.push({ node: node.id, stage, job_id: res.id });
           } else if (stage === "narration") {
             if (!pythonStrip(node.narration_text)) {
@@ -1501,9 +1574,9 @@ export class OriginalCanvasRuns {
             }
             const res = await this.narrate(user, projectKey, node.id, {
               expected_revision: effectiveExpectedRevision,
-              price_revision: body.price_revision,
+              price_revision: signedPriceRevision,
               uid,
-            });
+            }, verifyClaim, confirmedQuote);
             submitted.push({ node: node.id, stage, job_id: res.id });
           } else if (stage === "dialogue") {
             const lines = (node.dialogue_lines ?? []).filter((l) =>
@@ -1519,9 +1592,9 @@ export class OriginalCanvasRuns {
             }
             const res = await this.narrateDialogue(user, projectKey, node.id, {
               expected_revision: effectiveExpectedRevision,
-              price_revision: body.price_revision,
+              price_revision: signedPriceRevision,
               uid,
-            });
+            }, { lineIds: retryTargets?.[key], verifyClaim, targetQuotes });
             for (const item of res.items) {
               submitted.push({
                 node: node.id,
@@ -1532,6 +1605,16 @@ export class OriginalCanvasRuns {
             }
           }
         } catch (err) {
+          if (err instanceof DomainError && err.publicCode === "batch_receipt_incomplete") {
+            // This target's transaction rolled back. Preserve earlier links and let a
+            // new explicit quote immediately take over only the unadmitted targets.
+            if (init.hasRunsTable) ensureClaim(await one(this.p.db,
+              `UPDATE canvas_batch_runs SET response=response || '{"needs_requote":true}'::jsonb,
+                  updated_at=now()-interval '61 seconds' WHERE owner_id=$1 AND project_id=$2 AND uid=$3
+                  AND claim_id=$4 AND status='in_progress' RETURNING uid`,
+              [user.id, init.projectUuid, body.uid, claimId]));
+            throw err;
+          }
           skipped.push({
             node: node.id,
             stage,

@@ -7,7 +7,8 @@ import { hasStudioPackages } from "./studio-plugin-profile.js";
 import { randomUUID } from "node:crypto";
 import type { Platform, Actor } from "./platform.js";
 import { one, type Sql } from "./db.js";
-import { requireValue } from "./security.js";
+import { DomainError, requireValue } from "./security.js";
+import { creditUnits } from "./credit-amount.js";
 import { capacity, JOB_RESERVE } from "./capacity.js";
 import { checkAndRecordBudget } from "./budgets.js";
 import {
@@ -15,7 +16,16 @@ import {
   recordAgentProposalExecution,
 } from "./agent-policy.js";
 
+export type ConfirmedTaskQuote = {
+  model?: string;
+  max_charge: string;
+  route_revision?: string;
+  price_revision_id?: string;
+};
+
 export type AcceptTaskMeta = {
+  /** A batch target must have its own signed quote. Null identifies an unproven historical target. */
+  confirmedQuote?: ConfirmedTaskQuote | null;
   canvasImageSize?: CanvasImageSize;
   projectId?: string | null;
   nodeId?: string | null;
@@ -130,6 +140,15 @@ export async function acceptTask(
   }
   const nodeId = meta?.nodeId ?? null;
   const executionKey = meta?.executionKey ?? input.key;
+  const confirmed = meta?.confirmedQuote;
+  if (confirmed !== undefined) {
+    // Historical native quotes identify the catalog model by its frozen route revision.
+    const sameModel = confirmed?.model ? confirmed.model === model.catalog_id : Boolean(nativeRoute && confirmed?.route_revision);
+    if (!confirmed || !sameModel || confirmed.route_revision !== nativeRoute?.routeRevisionId ||
+        confirmed.price_revision_id !== nativeRoute?.priceRevisionId || creditUnits(String(quote.amount)) > creditUnits(confirmed.max_charge)) {
+      throw new DomainError(409, "未受理任务的模型、线路或积分已变更，请重新核对剩余任务的报价", "batch_receipt_incomplete");
+    }
+  }
   // F031: Authoritative in-transaction Agent execution policy check BEFORE holding wallet funds.
   const verifiedProposal =
     user.tokenId || user.agentAction

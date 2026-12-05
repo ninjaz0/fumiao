@@ -206,12 +206,6 @@
     opacity: 1;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .wb-image-text-panel {
-    --motion-from-y: 4px;
-    animation: fm-reveal var(--motion-enter) var(--motion-ease);
-  }
-  .wb-image-text-box {
-    transition: background-color var(--motion-feedback) var(--motion-ease);
-  }
+.wb-image-text-box {
+  transition: background-color var(--motion-feedback) var(--motion-ease);
 }
