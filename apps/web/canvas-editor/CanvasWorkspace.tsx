@@ -7508,7 +7508,6 @@ export function CanvasWorkspace({
         }}
         onCanvasSend={doc.prepareAssistantUndo}
         onCanvasRevision={doc.syncAssistantRevision}
-        onNotify={notify}
       />}
       {reportConfirmation && (
         <Modal title="素材导入结果" onClose={() => reportConfirmation.finish(false)}>

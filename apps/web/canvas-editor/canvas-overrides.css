@@ -1011,20 +1011,10 @@ button.fm-cine-replay:hover {
   padding: 4px;
   font-weight: 500;
 }
-.fm-agent-chat-host .fm-chat-compact .fm-chat-header {
-  height: 44px;
-  padding: 6px 8px 6px 6px;
-}
-.fm-agent-chat-host .fm-chat-compact .fm-chat-header h1 {
-  font-size: 13.5px;
-}
 .fm-agent-chat-host .fm-chat-compact .fm-chat-icon {
   width: 30px;
   height: 30px;
   padding: 6px;
-}
-.fm-floating-agent-chat:has(.fm-chat-empty-unavailable) .fm-agent-context-strip {
-  display: none;
 }
 .fm-agent-chat-host .fm-chat-compact:has(.fm-chat-empty-unavailable) .fm-chat-composer {
   background: transparent;
