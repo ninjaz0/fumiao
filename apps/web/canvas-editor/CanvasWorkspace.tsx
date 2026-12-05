@@ -5948,7 +5948,8 @@ export function CanvasWorkspace({
             onKeyDown={generateShortcut}
           />}
           {flowModel?.mode==='extend'&&<label className="cv-flow-source">来源视频<select aria-label="画布续写来源视频" value={single.params.flow_source_job||''} onChange={e=>patchParams({flow_source_job:Number(e.target.value)||null})}><option value="">请选择已完成的 Flow 视频</option>{flowSources.map(j=><option key={j.id} value={j.id}>#{j.id} · {j.prompt.slice(0,42)}</option>)}</select></label>}
-          {(flowInputError||h3InputError)&&<p className="cv-flow-hint" role="status">{flowInputError||h3InputError}</p>}
+          {/* The composer message below already carries the hint when it blocks generation. */}
+          {(flowInputError||h3InputError)&&(flowInputError||h3InputError)!==generationBlock&&<p className="cv-flow-hint" role="status">{flowInputError||h3InputError}</p>}
           {nativeMedia && form && <div className="fm-dynamic-form-fields" role="group" aria-label="模型专属参数">
             <ParameterFields form={form} keepHistorical values={nativeValues} change={values => {
               const { seconds, ...options } = values;

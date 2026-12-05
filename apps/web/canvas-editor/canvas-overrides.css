@@ -468,6 +468,249 @@
     grid-row: 2;
   }
 }
+
+/* Generator references, mode chips, prompt and toolbar share one left edge.
+   Scrolling strips keep 3px of room for focus rings without indenting the
+   first card. */
+.node-composer .cv-h3-inputs {
+  padding: 0 0 10px;
+}
+.node-composer :is(.cv-h3-strip, .reference-list) {
+  margin: -3px -3px 0;
+  padding: 3px;
+  gap: 8px;
+  scrollbar-width: thin;
+}
+.node-composer .reference-list {
+  margin-bottom: 7px;
+}
+.node-composer :is(.cv-h3-frames, .cv-h3-slot-wrap) {
+  gap: 8px;
+}
+.node-composer .cv-h3-card {
+  width: 72px;
+  height: 72px;
+}
+.node-composer .cv-h3-card > button:first-child {
+  position: relative;
+  border: 0;
+  background: var(--cv-hover);
+  color: var(--cv-muted);
+}
+/* A hairline on top of the thumbnail keeps light images apart from the panel. */
+.node-composer .cv-h3-card > button:first-child::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cv-text) 10%, transparent);
+  pointer-events: none;
+  transition: background-color var(--motion-feedback) var(--motion-ease);
+}
+.node-composer .cv-h3-card > button:first-child:not(:disabled):hover::after {
+  background: rgb(0 0 0 / 8%);
+}
+/* The name sits on the picture instead of covering its lower edge. */
+.node-composer .cv-h3-card > button > span {
+  z-index: 1;
+  left: 4px;
+  right: auto;
+  bottom: 4px;
+  max-width: calc(100% - 8px);
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 56%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.node-composer .cv-h3-remove {
+  z-index: 2;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: rgb(0 0 0 / 56%);
+  color: #fff;
+  transition:
+    opacity var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease);
+}
+.node-composer .cv-h3-remove:not(:disabled):hover {
+  background: rgb(0 0 0 / 76%);
+}
+.node-composer .cv-h3-remove:disabled {
+  opacity: 0.5;
+}
+@media (hover: hover) {
+  .node-composer .cv-h3-card:not(:hover, :focus-within) .cv-h3-remove {
+    opacity: 0;
+  }
+}
+/* Empty frame slots and the add tile read as drop targets. */
+.node-composer :is(.cv-h3-add, .cv-h3-card > button[data-empty]) {
+  width: 72px;
+  height: 72px;
+  gap: 4px;
+  border: 1px dashed color-mix(in srgb, var(--cv-text) 22%, transparent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--cv-muted);
+  font-size: 12px;
+  transition:
+    border-color var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
+}
+.node-composer .cv-h3-card > button[data-empty] {
+  flex-direction: column;
+}
+.node-composer .cv-h3-card > button[data-empty]::after {
+  content: none;
+}
+.node-composer .cv-h3-card > button[data-empty] > span {
+  position: static;
+  max-width: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.node-composer :is(.cv-h3-add, .cv-h3-card > button[data-empty]):not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--cv-text) 40%, transparent);
+  background: var(--cv-hover);
+  color: var(--cv-text);
+}
+.node-composer :is(.cv-h3-add, .cv-h3-card > button[data-empty]) svg {
+  width: 18px;
+  height: 18px;
+}
+.node-composer .cv-h3-add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.node-composer .cv-h3-swap {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--cv-muted);
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
+}
+.node-composer .cv-h3-swap:not(:disabled):hover {
+  background: var(--cv-hover);
+  color: var(--cv-text);
+}
+.node-composer .cv-h3-swap svg {
+  width: 16px;
+  height: 16px;
+}
+.node-composer :is(.cv-h3-mention, .cv-h3-sound) {
+  justify-content: center;
+  gap: 3px;
+  /* Buttons shrink to their text even as flex boxes; span the tile instead. */
+  width: 100%;
+  height: 24px;
+  margin-top: 4px;
+  border-radius: 6px;
+  color: var(--cv-muted);
+  line-height: 1;
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
+}
+.node-composer .cv-h3-sound {
+  margin-top: 0;
+  cursor: pointer;
+}
+.node-composer :is(.cv-h3-mention:not(:disabled), .cv-h3-sound):hover,
+.node-composer .cv-h3-sound:has(:checked) {
+  color: var(--cv-text);
+}
+.node-composer :is(.cv-h3-mention:not(:disabled), .cv-h3-sound):hover {
+  background: var(--cv-hover);
+}
+.node-composer .cv-h3-sound input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--cv-text);
+}
+.node-composer .cv-h3-inputs > p {
+  margin: 6px 0 0;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.node-composer .cv-h3-inputs > p.error {
+  color: var(--cv-danger);
+}
+/* Connected nodes use the same tile radius and a dashed add button. */
+.node-composer .reference-chip {
+  border-radius: 10px;
+}
+.node-composer .add-reference {
+  width: 40px;
+  height: 48px;
+  border: 1px dashed color-mix(in srgb, var(--cv-text) 22%, transparent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--cv-muted);
+  transition:
+    border-color var(--motion-feedback) var(--motion-ease),
+    background-color var(--motion-feedback) var(--motion-ease),
+    color var(--motion-feedback) var(--motion-ease);
+}
+.node-composer .add-reference:hover {
+  border-color: color-mix(in srgb, var(--cv-text) 40%, transparent);
+  background: var(--cv-hover);
+  color: var(--cv-text);
+}
+/* Both mode chips share padding, weight and the label-to-chevron gap. */
+.node-composer .fm-composer-wave3-bar {
+  padding: 0 0 8px;
+}
+.node-composer .fm-composer-wave3-bar .fm-ui-chip {
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  font-weight: 400;
+}
+.node-composer .fm-composer-wave3-bar .fm-ui-chip > .fm-ui-chevron {
+  margin-inline-start: -2px;
+}
+/* The prompt grows with its text, so it needs no resize grip. */
+.node-composer .composer-prompt {
+  height: auto;
+  resize: none;
+  field-sizing: content;
+}
+@media (min-width: 761px) {
+  .node-composer .composer-prompt {
+    min-height: 72px;
+  }
+}
+.canvas-workspace .node-composer.wb-expanded-composer .composer-prompt {
+  min-height: min(240px, 32vh);
+  max-height: min(520px, 56vh);
+}
+.node-composer .cv-flow-hint {
+  margin: 2px 6px 0;
+}
+.node-composer .cv-flow-source {
+  padding: 4px 6px;
+}
+.node-composer .composer-bottom .icon-button svg {
+  width: 16px;
+  height: 16px;
+}
 .fm-option-wrap {
   position: relative;
   display: inline-flex;
