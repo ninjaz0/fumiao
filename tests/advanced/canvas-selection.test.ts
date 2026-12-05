@@ -204,6 +204,13 @@ test("a canvas opened without a saved camera frames every node clear of the head
   const shifted = firstCanvasView([wide], 1440, 900)!;
   assert.equal(shifted.zoom, 1);
   assert.equal(shifted.x + wide.width, 1440 - 32, "moves in only as far as the board needs");
+  const group = newNode("group", 0, 0, 1);
+  const row = [group, ...Array.from({ length: 40 }, (_, i) => newNode("video", 1500 + i * 300, 400, i + 1))];
+  assert.deepEqual(
+    firstCanvasView(row, 1440, 900),
+    { zoom: 1, x: 200, y: 140 },
+    "a board too wide to show whole opens on its first nodes, not an arbitrary middle",
+  );
   const phone = firstCanvasView(nodes, 390, 844)!;
   assert.ok(phone.zoom >= 0.45, "phones keep text readable");
   const first = nodes[0];

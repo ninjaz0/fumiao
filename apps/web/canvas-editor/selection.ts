@@ -89,7 +89,7 @@ export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, widt
 /**
  * First view of a canvas that has no saved camera: show the whole board inside
  * the area left free by the header, the node rail and the bottom toolbar,
- * never zooming past 100%.
+ * never zooming past 100%. A board too large for that starts at its top-left.
  */
 export function firstCanvasView(nodes: CanvasNode[], width: number, height: number): CanvasViewport | null {
   const hidden = collapsedStackOwners(nodes);
@@ -103,27 +103,30 @@ export function firstCanvasView(nodes: CanvasNode[], width: number, height: numb
   if (right - left < 80 || bottom - top < 80) return null;
   const bounds = boundsOf(visible);
   const fit = Math.min(1, (right - left) / bounds.width, (bottom - top) / bounds.height);
-  // Below ~45% text on a phone is unreadable; start on the top-left of the
-  // board instead and let people pan from there.
-  if (phone && fit < 0.45) {
+  // A board that does not fit above 20% on a desktop (45% on a phone, where
+  // text is unreadable below that) starts on its top-left at a readable zoom,
+  // and people pan from there. Centring it would open on an arbitrary middle
+  // part with the board's first nodes out of reach.
+  if (fit < (phone ? 0.45 : 0.2)) {
     const zoom = Math.min(1, Math.max(0.45, (right - left) / Math.max(...visible.map(n => n.width))));
-    return { zoom, x: left - bounds.x * zoom, y: top - bounds.y * zoom };
+    // Desktop starts where the default camera put the board's corner.
+    const [x, y] = phone ? [left, top] : [200, 140];
+    return { zoom, x: x - bounds.x * zoom, y: y - bounds.y * zoom };
   }
-  // A desktop board that fits at 100% starts where the default camera put it
-  // (200, 140), moved in only as far as needed to stay inside the free area.
-  // Adding a node drops it near the middle of the screen and then centres it,
-  // so centring a small board here would push its nodes behind the rail.
+  // A desktop board that fits at 100% also starts at (200, 140), moved in only
+  // as far as needed to stay inside the free area. Adding a node drops it near
+  // the middle of the screen and then centres it, so centring a small board
+  // here would push its nodes behind the rail.
   if (!phone && fit === 1)
     return {
       zoom: 1,
       x: Math.min(200, right - bounds.width) - bounds.x,
       y: Math.min(140, bottom - bounds.height) - bounds.y,
     };
-  const zoom = Math.max(0.2, fit);
   return {
-    zoom,
-    x: (left + right) / 2 - (bounds.x + bounds.width / 2) * zoom,
-    y: (top + bottom) / 2 - (bounds.y + bounds.height / 2) * zoom,
+    zoom: fit,
+    x: (left + right) / 2 - (bounds.x + bounds.width / 2) * fit,
+    y: (top + bottom) / 2 - (bounds.y + bounds.height / 2) * fit,
   };
 }
 
