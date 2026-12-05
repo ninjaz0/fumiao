@@ -109,6 +109,16 @@ export function firstCanvasView(nodes: CanvasNode[], width: number, height: numb
     const zoom = Math.min(1, Math.max(0.45, (right - left) / Math.max(...visible.map(n => n.width))));
     return { zoom, x: left - bounds.x * zoom, y: top - bounds.y * zoom };
   }
+  // A desktop board that fits at 100% starts where the default camera put it
+  // (200, 140), moved in only as far as needed to stay inside the free area.
+  // Adding a node drops it near the middle of the screen and then centres it,
+  // so centring a small board here would push its nodes behind the rail.
+  if (!phone && fit === 1)
+    return {
+      zoom: 1,
+      x: Math.min(200, right - bounds.width) - bounds.x,
+      y: Math.min(140, bottom - bounds.height) - bounds.y,
+    };
   const zoom = Math.max(0.2, fit);
   return {
     zoom,

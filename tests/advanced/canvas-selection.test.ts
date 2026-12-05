@@ -195,7 +195,15 @@ test("a canvas opened without a saved camera frames every node clear of the head
     assert.ok(top + node.height * desktop.zoom <= 900 - 88 + 0.5);
   }
   const single = firstCanvasView([newNode("image", 4000, 4000, 1)], 1440, 900)!;
-  assert.equal(single.zoom, 1, "never zooms past 100%");
+  assert.deepEqual(
+    single,
+    { zoom: 1, x: 200 - 4000, y: 140 - 4000 },
+    "never zooms past 100% and keeps a small board where the default camera puts it",
+  );
+  const wide = { ...newNode("text", 0, 0, 1), width: 1250 };
+  const shifted = firstCanvasView([wide], 1440, 900)!;
+  assert.equal(shifted.zoom, 1);
+  assert.equal(shifted.x + wide.width, 1440 - 32, "moves in only as far as the board needs");
   const phone = firstCanvasView(nodes, 390, 844)!;
   assert.ok(phone.zoom >= 0.45, "phones keep text readable");
   const first = nodes[0];
