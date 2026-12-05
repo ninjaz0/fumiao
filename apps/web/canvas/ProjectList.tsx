@@ -701,7 +701,7 @@ export default function ProjectList({
                   </a>
                   <div className="project-card-info">
                     <a href={workspaceURL("/canvas/" + p.id, workspace)}>
-                      <strong>{p.title}</strong>
+                      <strong title={p.title}>{p.title}</strong>
                       <span>
                         {p.count} 个节点 · {archivedView && "归档于 "}
                         {new Date(

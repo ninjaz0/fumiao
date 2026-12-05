@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { Chevron, Icon } from "./Icon";
-import { estimateTime } from "./History";
+import { estimateTime, shortcutKey } from "./History";
 import { dockNotice } from "./composer-dock";
 import { ReferenceMedia } from "./AssetMedia";
 import type { ComposerMenu } from "./ComposerMenu";
@@ -695,8 +695,8 @@ export function Composer({
           </button>
           {state.studio_plugins && !hasAvailableModel && (
             state.me.role === "admin"
-              ? <button className="parameter-button" onClick={managePlugins}>前往配置生成模型</button>
-              : <span>请联系管理员开通模型</span>
+              ? <button className="parameter-button composer-setup-link" onClick={managePlugins}><Icon name="settings" />前往配置生成模型</button>
+              : <span className="composer-setup-note">暂无可用模型，请联系管理员开通</span>
           )}
           <button
             className={`model-name parameter-button${available ? "" : " model-unavailable"}`}
@@ -833,7 +833,8 @@ export function Composer({
               className={`generate-button${submitting ? " working" : ""}`}
               data-act="submit"
               aria-label={submitReason ? `生成（${submitReason}）` : "生成"}
-              title={submitReason || "生成"}
+              title={submitReason || `生成（${shortcutKey()} + Enter）`}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
               disabled={!!submitReason}
               aria-busy={submitting}
               onClick={submit}

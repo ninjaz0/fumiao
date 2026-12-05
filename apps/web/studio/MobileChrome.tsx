@@ -70,11 +70,13 @@ export function MobileTabBar({
   hidden,
   inert,
   navigate,
+  active = 0,
 }: {
   page: string;
   hidden: boolean;
   inert?: boolean;
   navigate: (destination: Destination) => void;
+  active?: number;
 }) {
   return (
     <nav className="mobile-tabbar" aria-label="主要页面" hidden={hidden} inert={inert}>
@@ -83,10 +85,18 @@ export function MobileTabBar({
           key={id}
           data-tab={id}
           aria-current={page === id ? "page" : undefined}
+          aria-label={id === "queue" && active ? `${label}，${active} 个进行中` : undefined}
           onClick={() => navigate(id)}
         >
           <Icon name={icon} />
           <span>{tabLabels[id] ?? label}</span>
+          {id === "queue" && active > 0 && (
+            <span
+              className="fm-count"
+              aria-hidden="true"
+              data-count={active > 99 ? "99+" : active}
+            />
+          )}
         </button>
       ))}
     </nav>

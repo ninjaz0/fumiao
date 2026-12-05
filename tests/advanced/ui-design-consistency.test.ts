@@ -117,7 +117,7 @@ test("Settings tabs remove redundant general tab, rename budgets nav, drop Comfy
   assert.doesNotMatch(studio, /"general"/);
 
   assert.doesNotMatch(settings, /预算与风控/);
-  assert.match(settings, /\["budgets",\s*"预算控制",\s*"sliders",\s*"account"\]/);
+  assert.match(settings, /\["budgets",\s*"预算控制",\s*"gauge",\s*"account"\]/);
   assert.match(settings, /key === "openai"/);
   assert.match(settings, /key === "chatService"/);
 

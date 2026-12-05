@@ -15,6 +15,8 @@ export const primaryDestinations = [
   ["library", "资产", "library"],
   ["queue", "任务队列", "queue"],
 ] as const;
+export const activeJobCount = (state: StudioState) =>
+  state.jobs.filter(({ status }) => status === "queued" || status === "running").length;
 export type Destination = (typeof primaryDestinations)[number][0] | PluginPageEntry["key"];
 export type SidebarMenu = "workspaces" | "account";
 export type Menu = SidebarMenu | "detail-more";
@@ -73,6 +75,7 @@ export function Sidebar({
 }) {
   const space = state.workspaces.find(({ id }) => id === state.workspace_id)!;
   const name = displayName(state.me);
+  const active = activeJobCount(state);
   const destinations = [
     ...primaryDestinations,
     ...(state.studio_pages ?? []).map(p => [p.key, p.title, p.icon] as const),
@@ -140,14 +143,21 @@ export function Sidebar({
             <button
               key={id}
               data-nav={id}
-              title={label}
-              aria-label={label}
+              title={id === "queue" && active ? `${label}（${active} 个进行中）` : label}
+              aria-label={id === "queue" && active ? `${label}，${active} 个进行中` : label}
               className={page === id ? "active" : ""}
               aria-current={page === id ? "page" : undefined}
               onClick={() => navigate(id)}
             >
               <Icon name={icon} />
               <span className="nav-label">{label}</span>
+              {id === "queue" && active > 0 && (
+                <span
+                  className="fm-count"
+                  aria-hidden="true"
+                  data-count={active > 99 ? "99+" : active}
+                />
+              )}
             </button>
           ))}
         </nav>
@@ -209,6 +219,19 @@ export function MenuContents({
         <button className="menu-item" data-nav="settings" onClick={settings}>
           <Icon name="settings" />
           设置
+        </button>
+        <button
+          className="menu-item theme-menu-item"
+          data-act="toggle-theme"
+          onClick={() =>
+            window.setFumiaoTheme?.(
+              document.documentElement.dataset.theme === "dark" ? "light" : "dark",
+            )
+          }
+        >
+          <Icon name="moon" />
+          <span className="switch-to-dark">深色模式</span>
+          <span className="switch-to-light">浅色模式</span>
         </button>
         <button className="menu-item" data-act="logout" onClick={logout}>
           <Icon name="logout" />

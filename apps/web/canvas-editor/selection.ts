@@ -86,6 +86,50 @@ export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, widt
   return showsContent(overview) ? overview : fit(visible[0]);
 }
 
+/**
+ * First view of a canvas that has no saved camera: show the whole board inside
+ * the area left free by the header, the node rail and the bottom toolbar,
+ * never zooming past 100%. A board too large for that starts at its top-left.
+ */
+export function firstCanvasView(nodes: CanvasNode[], width: number, height: number): CanvasViewport | null {
+  const hidden = collapsedStackOwners(nodes);
+  const visible = nodes.filter(node => !hidden.has(node.id))
+    .map(node => ({ x: node.x, y: node.y, ...displayedNodeSize(node) }));
+  if (!visible.length) return null;
+  const phone = width <= 760;
+  // Phones keep the node rail on the left edge, so content starts beside it.
+  const left = phone ? 64 : 96, right = width - (phone ? 12 : 32);
+  const top = phone ? 112 : 88, bottom = height - (phone ? 96 : 88);
+  if (right - left < 80 || bottom - top < 80) return null;
+  const bounds = boundsOf(visible);
+  const fit = Math.min(1, (right - left) / bounds.width, (bottom - top) / bounds.height);
+  // A board that does not fit above 20% on a desktop (45% on a phone, where
+  // text is unreadable below that) starts on its top-left at a readable zoom,
+  // and people pan from there. Centring it would open on an arbitrary middle
+  // part with the board's first nodes out of reach.
+  if (fit < (phone ? 0.45 : 0.2)) {
+    const zoom = Math.min(1, Math.max(0.45, (right - left) / Math.max(...visible.map(n => n.width))));
+    // Desktop starts where the default camera put the board's corner.
+    const [x, y] = phone ? [left, top] : [200, 140];
+    return { zoom, x: x - bounds.x * zoom, y: y - bounds.y * zoom };
+  }
+  // A desktop board that fits at 100% also starts at (200, 140), moved in only
+  // as far as needed to stay inside the free area. Adding a node drops it near
+  // the middle of the screen and then centres it, so centring a small board
+  // here would push its nodes behind the rail.
+  if (!phone && fit === 1)
+    return {
+      zoom: 1,
+      x: Math.min(200, right - bounds.width) - bounds.x,
+      y: Math.min(140, bottom - bounds.height) - bounds.y,
+    };
+  return {
+    zoom: fit,
+    x: (left + right) / 2 - (bounds.x + bounds.width / 2) * fit,
+    y: (top + bottom) / 2 - (bounds.y + bounds.height / 2) * fit,
+  };
+}
+
 /** Positions in the saved document are absolute, including group members. */
 export function moveNodes(
   nodes: CanvasNode[],

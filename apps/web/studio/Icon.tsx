@@ -1,5 +1,17 @@
 // SVG path data from the pinned studio bundle.
 const paths = {
+  // Settings sections (one distinct glyph per page).
+  puzzle: "M4 4h7v7H4zM13 13h7v7h-7zM4 13h7v7H4zM16.5 3.5l4 4-4 4-4-4z",
+  plug: "M9 3v5m6-5v5M6 8h12v3a6 6 0 01-12 0zM12 17v4",
+  chart: "M4 20V10m6 10V4m6 16v-7m4 7H2",
+  tag: "M3 12V4h8l10 10-8 8zM7.5 7.5h.01",
+  wallet: "M3 7h15a3 3 0 013 3v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM3 7l12-3v3M16 14h.01",
+  gauge: "M12 14l4-4M3.5 18a10 10 0 1117 0",
+  key: "M14.5 9.5a5 5 0 10-1.4 3.6L20 20m-3-3l2-2m-4.5-6.5h.01",
+  ticket: "M3 7h18v3a2 2 0 000 4v3H3v-3a2 2 0 000-4zM14 7v10",
+  mail: "M3 6h18v12H3zM3 6l9 7 9-7",
+  database: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  alert: "M12 3l10 18H2zM12 10v5M12 18h.01",
   gpu: "M6 6h12v12H6z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4",
   drive: "M4 5h16l2 10v4H2v-4z M3 14h18 M16 17h2",
   sun: "M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19",

@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { originalUI, studioMediaOrigins } from "@fumiao/web-compat/ui";
 import { initializeHomepage } from "../home/bootstrap";
 import { homepageMember } from "../home/session";
+import "./foundation.css";
 import "./motion.css";
 import "./choice-menu.css";
 export const metadata = {
