@@ -3,6 +3,8 @@
 :root {
   --cv-accent: #3686ad;
   --cv-accent-soft: rgba(54, 134, 173, 0.12);
+  /* Quiet fill for tool buttons, previews and highlighted cells on panels. */
+  --cv-soft: #f3f3f3;
   --cv-ok: #3686ad;
   --cv-warn: #9a6b2f;
   --cv-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23707070' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -11,6 +13,7 @@
 :root[data-theme="dark"] {
   --cv-accent: #68a8db;
   --cv-accent-soft: rgba(104, 168, 219, 0.16);
+  --cv-soft: #2e2e2e;
   --cv-ok: #68a8db;
   --cv-warn: #d4a56a;
   --cv-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b2b2b2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -1413,4 +1416,67 @@ button.fm-cine-replay:hover {
   padding-inline-start: 1.5em;
   text-align: start;
   overflow-wrap: anywhere;
+}
+
+/* Canvas chrome. The baseline stylesheet loads after these overrides, so
+   rules here carry one more class than the baseline rule they replace. */
+
+/* The tag button sits over the end of the title row; keep the colour dots clear of it. */
+.content-node:has(> .wb-node-tag) > .node-title {
+  padding-inline-end: 26px;
+}
+
+@media (min-width: 761px) {
+  /* The minimap starts on the dock's left edge instead of React Flow's 15px panel inset. */
+  .canvas-workspace .react-flow__panel.react-flow__minimap {
+    margin: 0;
+  }
+  /* With the minimap open, the rail centres between the header and the map
+     (scrolling when short) instead of running underneath the map. */
+  .canvas-workspace:has(.react-flow__minimap) .insert-toolbar {
+    top: calc(50% - 79px);
+    --wb-rail-height: calc(100dvh - 302px);
+  }
+  .canvas-workspace[data-manager-open] .react-flow__panel.react-flow__minimap {
+    left: calc(var(--wb-manager-width) + 12px) !important;
+  }
+}
+
+/* A check marks the current choice at the row's end, like the shortcut hints. */
+.cv-menu > button > svg.lucide-check:last-child {
+  flex: none;
+  margin-left: auto;
+}
+.cv-menu.zoom-menu > button > svg:first-child:not(.lucide-check) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* Search fields in dialogs fill the dialog instead of the list page's 320px. */
+.cv-dialog .list-search {
+  max-width: none;
+  margin-bottom: 12px;
+}
+
+/* AI storyboard: the checkbox sits beside its label, and status text keeps a
+   gap before its action. */
+.ai-storyboard .fm-storyboard-check input {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--cv-text);
+}
+.ai-storyboard > p[role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+  color: var(--cv-muted);
+  font-size: 13px;
+}
+.ai-storyboard > p[role="status"] > button {
+  color: var(--cv-text);
 }

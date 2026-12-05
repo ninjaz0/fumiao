@@ -909,3 +909,138 @@ test(
     }
   },
 );
+
+test(
+  "Canvas chrome keeps tags, menus, the minimap and the mobile assistant clear of each other",
+  { timeout: 60_000 },
+  async () => {
+    const root = process.cwd();
+    const sheets = await Promise.all(
+      [
+        "apps/web/canvas-editor/canvas-overrides.css",
+        "apps/web/canvas-editor/script-workspace.css",
+        "apps/web/canvas-editor/workbench/workbench.css",
+        "apps/web/app/choice-menu.css",
+        // The baseline stylesheet loads after the bundled overrides in the app.
+        "baseline/production/static/canvas.css",
+      ].map((file) => readFile(join(root, file), "utf8")),
+    );
+    const icon = '<svg width="16" height="16" viewBox="0 0 24 24"></svg>';
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" />${sheets.map((css) => `<style>${css}</style>`).join("\n")}</head>
+<body style="margin:0">
+  <div id="canvas-root">
+    <div class="canvas-workspace" data-surface="canvas" style="position:relative;height:100vh;overflow:hidden">
+      <aside class="insert-toolbar" aria-label="添加节点"><div class="wb-rail-scroll">
+        ${Array.from({ length: 11 }, (_, i) => `<button class="icon-button" aria-label="工具 ${i + 1}">${icon}</button>`).join("")}
+        <div class="menu-divider"></div><button class="icon-button" aria-label="上传素材">${icon}</button>
+      </div></aside>
+      <div class="react-flow__panel react-flow__minimap" style="bottom:64px;left:12px;width:200px;height:150px"></div>
+      <footer class="viewport-dock">
+        <button class="icon-button" aria-label="撤销">${icon}</button><button class="icon-button" aria-label="重做">${icon}</button>
+        <span class="dock-divider"></span>
+        <button class="icon-button" aria-label="选择">${icon}</button><button class="icon-button" aria-label="小地图">${icon}</button>
+        <button class="icon-button" aria-label="连线">${icon}</button><span class="dock-divider"></span>
+        <span class="menu-trigger"><button class="zoom-button" aria-label="缩放菜单">100%</button></span>
+      </footer>
+      <button class="fm-agent-orb" aria-label="AI 创作助手"><span class="fm-agent-orb-dot"></span><span class="fm-agent-orb-label">AI 创作助手</span></button>
+      <div style="position:absolute;left:420px;top:160px;width:320px;height:240px">
+        <div class="content-node kind-sticky selected tag-yellow" style="--zoom:1">
+          <div class="node-title">${icon}<input aria-label="节点名称 便签" value="便签" /><span class="tag-dot yellow"></span></div>
+          <button class="wb-node-tag menu-trigger nodrag" aria-label="为 便签 添加标签">${icon}</button>
+          <div class="node-content"></div>
+        </div>
+      </div>
+      <div class="cv-menu context-menu" style="left:820px;top:80px">
+        <button>${icon}复制<span>⌘C</span></button>
+        <details class="wb-context-media" open>
+          <summary>${icon}素材操作${icon}</summary>
+          <div><button>替换内容</button><button>编辑图片</button><button>在图层编辑器中打开</button><button>在多轨编辑器中打开</button></div>
+        </details>
+        <button>${icon}下载</button>
+      </div>
+      <div class="cv-menu project-menu fm-project-switcher-menu" style="left:420px;top:520px">
+        <div class="fm-project-switcher-search">${icon}<input aria-label="搜索工作区画布" placeholder="搜索并切换工作区画布…" /></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/`;
+    const box = async (locator: { boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> }) => {
+      const value = await locator.boundingBox();
+      assert.ok(value);
+      return value;
+    };
+
+    let browser: Browser | undefined;
+    try {
+      browser = await chromium.launch({ headless: true });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.goto(url);
+
+      // Panels that use the quiet fill get one in both themes.
+      const soft = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--cv-soft").trim());
+      const lightSoft = await soft();
+      assert.ok(lightSoft, "--cv-soft is defined for the light theme");
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+      const darkSoft = await soft();
+      assert.ok(darkSoft && darkSoft !== lightSoft, "--cv-soft has its own dark value");
+      await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+
+      // The tag button no longer covers the colour dot at the end of the title row.
+      const dot = await box(page.locator(".tag-dot"));
+      const tag = await box(page.getByRole("button", { name: "为 便签 添加标签" }));
+      assert.ok(dot.x + dot.width <= tag.x, `tag dot ends (${dot.x + dot.width}) before the tag button (${tag.x})`);
+
+      // The nested asset actions list one per row and keep the menu narrow.
+      const menu = await box(page.locator(".context-menu"));
+      assert.ok(menu.width < 260, `context menu stays narrow, got ${menu.width}`);
+      const rows = await page.locator(".wb-context-media > div > button").evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const { top, width } = button.getBoundingClientRect();
+          return { top: Math.round(top), width: Math.round(width) };
+        }),
+      );
+      assert.equal(new Set(rows.map((row) => row.top)).size, rows.length, "each asset action has its own row");
+      assert.equal(new Set(rows.map((row) => row.width)).size, 1, "asset actions span the submenu");
+      await expect(page.locator(".wb-context-media > summary")).toHaveCSS("display", "flex");
+
+      // The minimap sits on the dock's edge and the rail ends above it.
+      const minimap = await box(page.locator(".react-flow__minimap"));
+      const dock = await box(page.locator(".viewport-dock"));
+      const rail = await box(page.locator(".insert-toolbar"));
+      assert.equal(minimap.x, dock.x, "minimap starts on the dock's left edge");
+      assert.ok(rail.y + rail.height <= minimap.y, `rail (${rail.y + rail.height}) ends above the minimap (${minimap.y})`);
+
+      // The switcher field shows one focus ring around the rounded field.
+      await page.getByRole("textbox", { name: "搜索工作区画布" }).focus();
+      await expect(page.getByRole("textbox", { name: "搜索工作区画布" })).toHaveCSS("outline-style", "none");
+      await expect(page.locator(".fm-project-switcher-search")).toHaveCSS("outline-style", "solid");
+
+      // On a phone with the composer open, the assistant orb sits beside the dock.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".canvas-workspace").evaluate((el) => el.setAttribute("data-composer-open", "true"));
+      const orb = await box(page.getByRole("button", { name: "AI 创作助手" }));
+      const phoneDock = await box(page.locator(".viewport-dock"));
+      const zoom = await box(page.getByRole("button", { name: "缩放菜单" }));
+      assert.ok(phoneDock.x + phoneDock.width <= orb.x, `dock (${phoneDock.x + phoneDock.width}) stops before the orb (${orb.x})`);
+      assert.ok(zoom.x + zoom.width <= orb.x, "the zoom percentage stays visible");
+      assert.ok(Math.abs(orb.y + orb.height / 2 - (phoneDock.y + phoneDock.height / 2)) <= 1, "the orb is centred in the dock's row");
+    } finally {
+      try {
+        await browser?.close();
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  },
+);
