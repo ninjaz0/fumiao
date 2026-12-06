@@ -95,6 +95,24 @@
 
 <a id="capabilities"></a>
 
+### 安装和使用 CLI
+
+使用 Node.js 24 或更高版本。在仓库根目录打包，再安装本地生成的压缩包。
+
+```sh
+pnpm --filter @fumiao/cli pack --pack-destination /tmp
+npm install --global /tmp/fumiao-cli-0.2.0.tgz
+fumiao --help
+```
+
+将 `FUMIAO_STUDIO_URL` 设为 Studio 的站点地址。在 Studio 创建工作区 API Token，再通过环境变量 `FUMIAO_TOKEN` 提供给 CLI。运行 `fumiao operations` 查看可用操作及其权限范围。账号登录、媒体导出和完整配置见 [CLI 使用指南](apps/cli/README.md)。
+
+```sh
+export FUMIAO_STUDIO_URL=https://studio.example.com
+fumiao canvases list
+fumiao jobs get 42
+```
+
 ### 2.1 多模态创作、资产库与任务队列
 
 | 模块 | 核心特性 |

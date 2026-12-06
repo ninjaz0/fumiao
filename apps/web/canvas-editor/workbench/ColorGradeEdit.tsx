@@ -26,7 +26,7 @@ import {
   referenceLook,
   sampleColors,
   type ColorGrade,
-} from "./color-grade";
+} from "@fumiao/plugin-sdk/canvas-color-grade";
 import "./color-grade.css";
 import { loadRaster, png, renderEdits } from "./raster-edit";
 import type { WorkAsset } from "./CompositionEditor";

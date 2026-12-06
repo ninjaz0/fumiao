@@ -725,7 +725,7 @@ test("F035: REST allowlist and OpenAPI spec stay 1-to-1 with real NestJS control
     ["GET", `/api/canvases/${created.id}/graph`],
     ["GET", "/api/series"],
     ["POST", "/api/generate/video"],
-    ["GET", "/api/jobs"],
+    ["GET", "/api/jobs/123/meta"],
     ["POST", "/api/state"],
   ] as const) {
     const resp = await fetch(`${http.url}${p}`, { method: m, headers });

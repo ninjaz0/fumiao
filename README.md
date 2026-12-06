@@ -94,6 +94,24 @@ Fumiao (弗淼) is a self-hosted, multi-model AI creative studio for individuals
 
 <a id="capabilities"></a>
 
+### Install and use the CLI
+
+Use Node.js 24 or later. From the repository root, pack the CLI and install the local archive.
+
+```sh
+pnpm --filter @fumiao/cli pack --pack-destination /tmp
+npm install --global /tmp/fumiao-cli-0.2.0.tgz
+fumiao --help
+```
+
+Set `FUMIAO_STUDIO_URL` to your Studio origin. Create a workspace API Token in Studio and set it as `FUMIAO_TOKEN` in your shell. Use `fumiao operations` to find available commands and their scopes. For account login, media export examples, and setup details, see the [CLI guide](apps/cli/README.md).
+
+```sh
+export FUMIAO_STUDIO_URL=https://studio.example.com
+fumiao canvases list
+fumiao jobs get 42
+```
+
 ### 2.1 Multimodal creation, asset library and job queue
 
 | Module | Key features |

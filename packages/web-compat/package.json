@@ -8,6 +8,10 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@noble/hashes": "catalog:"
+    "@noble/hashes": "catalog:",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@types/three": "catalog:"
   }
 }

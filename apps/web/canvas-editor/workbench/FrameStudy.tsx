@@ -1,3 +1,4 @@
+import { waitMedia } from "@fumiao/web-compat/browser-media";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Film, Grid2X2, RotateCcw, X } from "lucide-react";
 import { loadRaster } from "./raster-edit";
@@ -296,39 +297,7 @@ export function PanoramaView({ media, save }: Props) {
   );
 }
 
-export function waitMedia(
-  v: HTMLMediaElement,
-  event: string,
-  signal: AbortSignal,
-) {
-  return new Promise<void>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout>;
-    const clear = () => {
-      v.removeEventListener(event, done);
-      v.removeEventListener("error", fail);
-      signal.removeEventListener("abort", abort);
-      clearTimeout(timer);
-    };
-    const done = () => {
-        clear();
-        resolve();
-      },
-      fail = () => {
-        clear();
-        const message = v instanceof HTMLVideoElement ? "视频帧读取失败" : "音频读取失败";
-        reject(new Error(message));
-      },
-      abort = () => {
-        clear();
-        reject(new DOMException("已取消", "AbortError"));
-      };
-    timer = setTimeout(fail, 12000);
-    if (signal.aborted) return abort();
-    v.addEventListener(event, done, { once: true });
-    v.addEventListener("error", fail, { once: true });
-    signal.addEventListener("abort", abort, { once: true });
-  });
-}
+export { waitMedia };
 type Sample = { time: number; image: HTMLCanvasElement };
 const frameTime = (t: number) =>
   Math.floor(t / 60) + ":" + (t % 60).toFixed(2).padStart(5, "0");

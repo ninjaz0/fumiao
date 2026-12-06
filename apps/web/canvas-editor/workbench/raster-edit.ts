@@ -1,3 +1,6 @@
+import { png } from "@fumiao/web-compat/canvas-rendering";
+import { loadRaster } from "@fumiao/web-compat/browser-media";
+
 export type Point = { x: number; y: number };
 export type CropRect = Point & { width: number; height: number };
 export type RasterEdit =
@@ -103,21 +106,7 @@ export function renderEdits(
   return current;
 }
 
-export async function loadRaster(media: string) {
-  const image = new Image();
-  image.src = "/media/" + encodeURIComponent(media);
-  await image.decode();
-  return image;
-}
-
-export function png(canvas: HTMLCanvasElement) {
-  return new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("图片导出失败"))),
-      "image/png",
-    ),
-  );
-}
+export { loadRaster, png };
 
 export async function copyRaster(media: string) {
   if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined")
