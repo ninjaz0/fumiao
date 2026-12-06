@@ -18,6 +18,7 @@ import {chatFreshness} from './freshness';
 import {noticeDuration,scrollMotion} from '../../app/motion';
 import {usePresence} from '../../app/presence';
 import {chatSettingsHref,hasAvailableChatModels} from './guidance';
+import {readDirectorPlan,type ApplyDirectorPlan} from '../workbench/director-plan';
 
 export type Message={id:number;role:'user'|'assistant';content:string;state:string;model:string;author_name:string;error?:string;turn?:string|null;context:string;reply_to:number|null};
 type Snapshot={conversation:Conversation;messages:Message[];accepted_turn?:string};
@@ -30,9 +31,9 @@ type ConversationCreation = {
 const pendingCreations = new Map<string, ConversationCreation>();
 type PendingSend={cid:string;draftVersion?:string|null;body:{uid:string;model:string;text:string;expected_revision:number;price_revision:string|number;retry:number|null;context?:ChatContext;max_charge?:string}};
 type Config={default_model?:string;models:Record<string,{label:string;provider:string;billing?:"token";canvas_tools?:boolean}>;pricing:{revision:number;items:{key:string;amount:number|null}[]};credits:{available:number;exact?:{available:string}}};
-export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
+export type ChatContext={project:string;node:string;expected_revision:number;canvas_assistant?:boolean;director_node?:string;selected_node_ids?:string[];writeback?:boolean;script_ids?:string[];node_ids?:string[]};
 export type ApplyOptions={automatic?:boolean;expectedRevision?:number;expectedText?:string;targetNode?:string;targetProject?:string;uid?:string};
-type Props={onPose?:(reply:string)=>Promise<void>;allowedModels?:string[];draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;stage?:boolean;headerActionsHost?:HTMLElement|null;references?:CanvasReferences;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(firstRevision:number,lastRevision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:(mentions:readonly ChatReference[])=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
+type Props={onPose?:(reply:string)=>Promise<void>;allowedModels?:string[];draftSuggestion?:{id:string;text:string};workspace:number;userId:number;isAdmin?:boolean;configureLabel?:string;configureHref?:string;onConfigureModels?:(event:MouseEvent<HTMLButtonElement|HTMLAnchorElement>)=>void;compact?:boolean;director?:{revision:number;apply:ApplyDirectorPlan};headerActionsHost?:HTMLElement|null;references?:CanvasReferences;onConversationTitle?:(title:string)=>void;inline?:boolean;onActivityChange?:(active:boolean)=>void;onCanvasSend?:(revision:number)=>void;onCanvasRevision?:(firstRevision:number,lastRevision:number)=>Promise<void>;canvasRuns?:ReadonlyMap<number,Job>;project?:string;node?:string;nodeTitle?:string;getContext?:(mentions:readonly ChatReference[])=>Promise<ChatContext>;onApply?:(cid:string,message:Message,mode:'new'|'replace',options?:ApplyOptions)=>Promise<void>;onClose?:()=>void;openCanvas?:(event:MouseEvent<HTMLAnchorElement>)=>void;onRecharge?:()=>void};
 function Markdown({text}:{text:string}){
  const html=useMemo(()=>DOMPurify.sanitize(marked.parse(text,{async:false,gfm:true,breaks:true}) as string,{ALLOWED_TAGS:['p','br','strong','em','del','ul','ol','li','blockquote','pre','code','h1','h2','h3','h4','hr','a','table','thead','tbody','tr','th','td'],ALLOWED_ATTR:['href','title'],ALLOW_DATA_ATTR:false,ALLOWED_URI_REGEXP:/^(?:https?:|mailto:)/i}),[text]);
  return <div className="fm-chat-prose" dangerouslySetInnerHTML={{__html:html}} onClick={e=>{const a=(e.target as HTMLElement).closest('a');if(a){e.preventDefault();if(/^https?:|^mailto:/i.test(a.href))window.open(a.href,'_blank','noopener,noreferrer')}}}/>;
@@ -62,7 +63,8 @@ function useConversationControl<T extends HTMLElement>() {
 }
 
 export function ChatWorkspace(props:Props){
- const {workspace,userId,compact,inline,project,node}=props;
+ const {workspace,userId,compact,inline,project,node,director}=props;
+ const stage=Boolean(director);
  const [narrow,setNarrow]=useState(false);
  const historyToggle=useRef<HTMLButtonElement>(null),historyClose=useRef<HTMLButtonElement>(null);
  const wasOverlayOpen=useRef(false);
@@ -247,6 +249,20 @@ export function ChatWorkspace(props:Props){
  useEffect(() => {
   if (editedRevision) void receiveRevision.current?.(firstEditedRevision, editedRevision).catch(e => { if(alive.current) setError(e.message); });
  }, [firstEditedRevision, editedRevision, project]);
+ const directorReplies = useMemo(() => {
+  const replies = new Map<number, { basis: string; response: NonNullable<ReturnType<typeof readDirectorPlan>> }>();
+  if (!stage || !data) return replies;
+  const sources = new Map(data.messages.filter(m => m.role === 'user').map(m => [m.id, m]));
+  for (const message of data.messages) {
+   if (message.role !== 'assistant' || message.state !== 'complete' || message.reply_to === null) continue;
+   const source = JSON.parse(sources.get(message.reply_to)?.context || '{}');
+   const basis = source.director_stage?.basis;
+   if (source.project !== project || source.director_stage?.node !== node || typeof basis !== 'string') continue;
+   const response = readDirectorPlan(message.content);
+   if (response) replies.set(message.id, { basis, response });
+  }
+  return replies;
+ }, [data?.messages, project, node, stage]);
  const running=!!data?.conversation.active_turn;
  const activeWork=busy||!!inheritedCreation||running||applying||Object.keys(writes).length>0;
  useEffect(()=>{props.onConversationTitle?.(data?.conversation.title || "")},[data?.conversation.title,props.onConversationTitle]);
@@ -262,7 +278,7 @@ export function ChatWorkspace(props:Props){
  const missingNode=(m:ChatReference)=>!!refs&&m.kind==='node'&&!nodeIds.has(m.id);
  const missingLabels=[...new Set(mentions.filter(missingNode).map(m=>m.label))];
  const contextMentions=mentions.filter(m=>!missingNode(m));
- const quoteKey=JSON.stringify([workspace,model,cid,revision,project,node,config?.pricing.revision,balance,
+ const quoteKey=JSON.stringify([workspace,model,cid,revision,project,node,config?.pricing.revision,balance,director?.revision,
   refs?.script?.id,refs?.selected.map(n=>n.id),contextMentions.map(m=>[m.kind,m.id])]);
  const quoteFor=async(text:string,retry?:number)=>req<ChatQuote>('/api/chat/quote',{cid:cid||null,model,text,retry,context:await props.getContext?.(retry?[]:contextMentions)});
  const offered=useChatQuote(native&&!waiting&&!running&&draft.trim()?JSON.stringify([quoteKey,draft]):null,()=>quoteFor(draft));
@@ -460,7 +476,7 @@ export function ChatWorkspace(props:Props){
  const field:ChatTextField={
   ref:attachPrompt,
   'aria-label':'发送消息',value:draft,maxLength:DRAFT_LIMIT,rows:2,onPaste:measurePaste,
-  placeholder:noModels?'暂无可用模型':refs?(props.stage?'描述场景、走位和运镜，@ 引用剧本或节点…':'输入消息，@ 引用剧本或节点…'):compact?'说说你的修改想法…':'发送消息…',
+  placeholder:noModels?'暂无可用模型':refs?(stage?'描述场景、走位和运镜，@ 引用剧本或节点…':'输入消息，@ 引用剧本或节点…'):compact?'说说你的修改想法…':'发送消息…',
   onChange:e=>updateDraft(e.currentTarget.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste',e.currentTarget.selectionStart),
   onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}},
  };
@@ -482,8 +498,11 @@ export function ChatWorkspace(props:Props){
    {props.headerActionsHost===undefined?chatHeader:props.headerActionsHost&&createPortal(<>{historyButton}{newChatButton}</>,props.headerActionsHost)}
    <div className="fm-chat-scroll" ref={scroll} onScroll={()=>{const e=scroll.current!;follow.current=e.scrollHeight-e.scrollTop-e.clientHeight<80;if(follow.current)setNewBelow(false)}}>
     <div className="fm-chat-messages">
-     {(loading||(!config&&!error))&&!data?<p className="fm-chat-empty-note" role="status">正在载入对话…</p>:!data?.messages.length?(noModels?<div className="fm-chat-empty fm-chat-empty-unavailable" role="status"><MessageSquare size={28} strokeWidth={1.5}/><h2>暂无可用对话模型</h2><p>{canConfigure?'当前空间暂无可用对话模型，请前往设置完成配置或开通模型权限。':'当前空间暂无可用对话模型，请联系管理员开通。'}</p>{canConfigure&&<div className="fm-chat-empty-actions">{renderConfigureAction(true)}</div>}</div>:<div className="fm-chat-empty"><MessageSquare size={28} strokeWidth={1.5}/><h2>{props.stage?'让想象在导演台成形':props.onCanvasRevision?'想在画布上做些什么？':compact?'想怎样修改这段文字？':'从一个想法开始'}</h2><p>{props.onCanvasRevision?'可以调整节点和连线、修改镜头，或生成视频。':compact?'回复完成后更新节点文字，可撤销。':'构思故事、打磨文案，或整理下一支视频的提示词。'}</p><div className="fm-chat-starters">{(props.onCanvasRevision?['帮我整理画布布局','用当前镜头生成视频']:compact?['润色这段文字','改写成视频提示词']:['帮我构思一段视频脚本','把灵感整理成拍摄提纲']).map(s=><button type="button" key={s} onClick={()=>applyPresetDraft(s)}>{s}<ArrowUp size={14}/></button>)}</div></div>):data.messages.map((m,index)=><article key={m.id} className={'fm-chat-message '+m.role}>
-      {m.role==='user'?<><div className="fm-chat-author">{m.author_name||'你'}</div><div className="fm-chat-bubble">{m.content}</div>{JSON.parse(m.context||'{}').node&&<small className="fm-chat-context-tag"><FileText size={13}/>含节点文字</small>}</>:<><div className="fm-chat-author">{config?.models[m.model]?.label||({'deepseek-flash':'DeepSeek Flash','gpt-4.1':'GPT-4.1'}[m.model]||m.model)}</div>{m.content?<Markdown text={m.content}/>:m.state==='running'?<p className="fm-chat-wait fm-state-change" role="status"><LoaderCircle size={15} className="fm-chat-spinner"/>正在回复</p>:null}{m.state!=='running'&&m.state!=='complete'&&<p className="fm-chat-incomplete fm-state-change">{m.error||(m.state==='stopped'?'已停止，积分已退回':'回复中断，积分已退回')}</p>}
+     {(loading||(!config&&!error))&&!data?<p className="fm-chat-empty-note" role="status">正在载入对话…</p>:!data?.messages.length?(noModels?<div className="fm-chat-empty fm-chat-empty-unavailable" role="status"><MessageSquare size={28} strokeWidth={1.5}/><h2>暂无可用对话模型</h2><p>{canConfigure?'当前空间暂无可用对话模型，请前往设置完成配置或开通模型权限。':'当前空间暂无可用对话模型，请联系管理员开通。'}</p>{canConfigure&&<div className="fm-chat-empty-actions">{renderConfigureAction(true)}</div>}</div>:<div className="fm-chat-empty"><MessageSquare size={28} strokeWidth={1.5}/><h2>{stage?'设计走位与运镜':props.onCanvasRevision?'想在画布上做些什么？':compact?'想怎样修改这段文字？':'从一个想法开始'}</h2><p>{stage?'描述场景或路线，采用方案后会打开动态预演。':props.onCanvasRevision?'可以调整节点和连线、修改镜头，或生成视频。':compact?'回复完成后更新节点文字，可撤销。':'构思故事、打磨文案，或整理下一支视频的提示词。'}</p><div className="fm-chat-starters">{(stage?['让主角沿折线路线走到画面右侧','设计一个 4 秒的环绕镜头']:props.onCanvasRevision?['帮我整理画布布局','用当前镜头生成视频']:compact?['润色这段文字','改写成视频提示词']:['帮我构思一段视频脚本','把灵感整理成拍摄提纲']).map(s=><button type="button" key={s} onClick={()=>applyPresetDraft(s)}>{s}<ArrowUp size={14}/></button>)}</div></div>):data.messages.map((m,index)=>{
+     const route=directorReplies.get(m.id);
+     const body=route?.response.summary ?? m.content;
+     return <article key={m.id} className={'fm-chat-message '+m.role}>
+      {m.role==='user'?<><div className="fm-chat-author">{m.author_name||'你'}</div><div className="fm-chat-bubble">{m.content}</div>{stage?<small className="fm-chat-context-tag"><FileText size={13}/>含预演场景</small>:JSON.parse(m.context||'{}').node&&<small className="fm-chat-context-tag"><FileText size={13}/>含节点文字</small>}</>:<><div className="fm-chat-author">{config?.models[m.model]?.label||({'deepseek-flash':'DeepSeek Flash','gpt-4.1':'GPT-4.1'}[m.model]||m.model)}</div>{body?<Markdown text={body}/>:route?.response.plan?<p>已生成动态预演方案</p>:m.state==='running'?<p className="fm-chat-wait fm-state-change" role="status"><LoaderCircle size={15} className="fm-chat-spinner"/>正在回复</p>:null}{m.state!=='running'&&m.state!=='complete'&&<p className="fm-chat-incomplete fm-state-change">{m.error||(m.state==='stopped'?'已停止，积分已退回':'回复中断，积分已退回')}</p>}
        {props.onCanvasRevision && canvasUpdates.get(m.id)?.map(a => a.video
          ? <CanvasVideoAction key={a.video.node} action={a} workspace={workspace} userId={userId} runs={props.canvasRuns}
              onRetry={async uid => {
@@ -494,8 +513,10 @@ export function ChatWorkspace(props:Props){
                return result.canvas_revision;
              }} />
          : <small className="fm-chat-written" key={a.call}><Check size={14}/>已更新画布</small>)}
-       <div className="fm-chat-message-actions">{m.content&&<button type="button" aria-label="复制回答" title={copied===m.id?'已复制':'复制回答'} onClick={()=>void copy(m)}>{copied===m.id?<Check className="fm-state-change" size={16}/>:<Copy className="fm-state-change" size={16}/>}</button>}{m.state==='complete'&&<>{props.onPose && m.content && <button type="button" disabled={busy} onClick={()=>void safely(()=>props.onPose!(m.content))}>将动作应用到导演台</button>}{updatedMessage===m.id&&<span className="fm-chat-written fm-state-change"><Check size={14}/>已更新文字</span>}{props.onApply&&(()=>{const src=data.messages.find(item=>item.id===m.reply_to);let ctx:any={};try{ctx=JSON.parse(src?.context||'{}')}catch{}return Boolean(ctx.node&&typeof ctx.text==='string'&&(!project||!ctx.project||ctx.project===project))?<button type="button" disabled={busy||applying} onClick={()=>void adopt(m,'replace')}>替换文字</button>:null})()}<button type="button" disabled={busy} onClick={()=>void adopt(m,'new')}><Plus size={14}/>{compact?'新建文本节点':'放入画布'}</button>{applied?.message===m.id&&<a href={'/canvas/'+applied.id+'?workspace='+workspace} onClick={props.openCanvas}>打开画布<ExternalLink size={13}/></a>}</>}{index===data.messages.length-1&&['failed','stopped','interrupted'].includes(m.state)&&<button type="button" disabled={!canRetry} onClick={()=>void send(m.id)}><RotateCcw size={14}/>重试{native&&retryOffer.quote&&` · 最高 ${retryOffer.quote.max_charge} 积分`}</button>}</div>{bills.filter(b=>b.message===m.id||(b.superseded&&b.user_message===m.reply_to)).map(b=><ChatBill key={b.turn} bill={b}/>)}</>}
-     </article>)}{billError}
+       <div className="fm-chat-message-actions">{m.content&&<button type="button" aria-label="复制回答" title={copied===m.id?'已复制':'复制回答'} onClick={()=>void copy(m)}>{copied===m.id?<Check className="fm-state-change" size={16}/>:<Copy className="fm-state-change" size={16}/>}</button>}{m.state==='complete'&&<>{director && route && (route.response.plan
+         ? <button type="button" disabled={busy||running} onClick={()=>void safely(()=>director.apply(route.response.plan!,route.basis))}>应用到动态预演</button>
+         : <small>方案格式无效，可以请助手重新生成</small>)}{props.onPose && m.content && <button type="button" disabled={busy} onClick={()=>void safely(()=>props.onPose!(m.content))}>将动作应用到导演台</button>}{updatedMessage===m.id&&<span className="fm-chat-written fm-state-change"><Check size={14}/>已更新文字</span>}{props.onApply&&(()=>{const src=data.messages.find(item=>item.id===m.reply_to);let ctx:any={};try{ctx=JSON.parse(src?.context||'{}')}catch{}return Boolean(ctx.node&&typeof ctx.text==='string'&&(!project||!ctx.project||ctx.project===project))?<button type="button" disabled={busy||applying} onClick={()=>void adopt(m,'replace')}>替换文字</button>:null})()}{!stage&&<button type="button" disabled={busy} onClick={()=>void adopt(m,'new')}><Plus size={14}/>{compact?'新建文本节点':'放入画布'}</button>}{applied?.message===m.id&&<a href={'/canvas/'+applied.id+'?workspace='+workspace} onClick={props.openCanvas}>打开画布<ExternalLink size={13}/></a>}</>}{index===data.messages.length-1&&['failed','stopped','interrupted'].includes(m.state)&&<button type="button" disabled={!canRetry} onClick={()=>void send(m.id)}><RotateCcw size={14}/>重试{native&&retryOffer.quote&&` · 最高 ${retryOffer.quote.max_charge} 积分`}</button>}</div>{bills.filter(b=>b.message===m.id||(b.superseded&&b.user_message===m.reply_to)).map(b=><ChatBill key={b.turn} bill={b}/>)}</>}
+     </article>})}{billError}
     </div>
    </div>
    {latestCue.shown&&<button key={"latest"+latestCue.version} type="button" className="fm-chat-latest fm-chat-icon" aria-label="查看最新回复" data-leaving={latestCue.leaving||undefined} aria-hidden={latestCue.leaving||undefined} tabIndex={latestCue.leaving?-1:undefined} onClick={e=>{follow.current=true;scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:scrollMotion()});setNewBelow(false);refocus(e)}}><ArrowDown size={18}/></button>}
