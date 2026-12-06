@@ -165,6 +165,90 @@ test("image edits return the oriented crop and enforce private workspace access"
     ],
   );
 
+  const sized = await send(tokenHeaders, {
+    resize: { width: 1200, height: 1600 },
+  });
+  assert.equal(sized.status, 200, sized.ok ? undefined : await sized.text());
+  const sizedImage = await sharp(
+    Buffer.from(await sized.arrayBuffer()),
+  ).metadata();
+  assert.equal(sizedImage.width, 1200);
+  assert.equal(sizedImage.height, 1600);
+
+  const laidOut = await send(tokenHeaders, {
+    resize: { width: 6, height: 4, fit: "fill" },
+    canvas: { width: 40, height: 30, x: 2, y: 2 },
+    strokes: [
+      {
+        color: "#f00000",
+        weight: 0.1,
+        path: [
+          { x: 0.25, y: 0.5 },
+          { x: 0.75, y: 0.5 },
+        ],
+      },
+    ],
+  });
+  assert.equal(
+    laidOut.status,
+    200,
+    laidOut.ok ? undefined : await laidOut.text(),
+  );
+  const layout = await sharp(Buffer.from(await laidOut.arrayBuffer()))
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.equal(layout.info.width, 40);
+  assert.equal(layout.info.height, 30);
+  assert.equal(layout.info.channels, 4);
+  const pixel = (x: number, y: number) => [
+    ...layout.data.subarray((y * 40 + x) * 4, (y * 40 + x + 1) * 4),
+  ];
+  assert.deepEqual(pixel(1, 1), [0, 0, 0, 0]);
+  assert.equal(pixel(2, 2)[3], 255);
+  assert.deepEqual(pixel(20, 15), [240, 0, 0, 255]);
+  assert.equal(pixel(8, 2)[3], 0);
+
+  const contained = await send(session, {
+    resize: { width: 30, height: 30, fit: "contain" },
+  });
+  assert.equal(
+    contained.status,
+    200,
+    contained.ok ? undefined : await contained.text(),
+  );
+  const containedPixels = await sharp(
+    Buffer.from(await contained.arrayBuffer()),
+  )
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.equal(containedPixels.info.width, 30);
+  assert.equal(containedPixels.info.height, 30);
+  assert.equal(containedPixels.data[3], 0);
+  assert.equal(containedPixels.data[15 * 30 * 4 + 3], 255);
+
+  assert.equal(
+    (await send(session, { resize: { width: 800, height: 1200 } })).status,
+    400,
+  );
+  assert.equal(
+    (await send(session, { canvas: { width: 5, height: 3, x: 3 } })).status,
+    400,
+  );
+  assert.equal(
+    (await send(session, { canvas: { width: 8192, height: 8192 } })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await send(session, {
+        strokes: [
+          { color: "url(/outside)", weight: 0.02, path: [{ x: 0.5, y: 0.5 }] },
+        ],
+      })
+    ).status,
+    400,
+  );
+
   const reference = await sharp({
     create: {
       width: 2,

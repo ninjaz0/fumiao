@@ -8,7 +8,7 @@
 
 ```sh
 pnpm --filter @fumiao/cli pack --pack-destination /tmp
-npm install --global /tmp/fumiao-cli-0.1.0.tgz
+npm install --global /tmp/fumiao-cli-0.2.0.tgz
 fumiao --help
 ```
 
@@ -42,18 +42,28 @@ fumiao assets frame ASSET_ID --time 1.25 --output frame.png
 fumiao assets image-edit ASSET_ID --data '{"rotation":90}' --output rotated.png
 fumiao assets ocr ASSET_ID
 fumiao assets layers --data-file layers.json --output composite.png
-fumiao assets timeline --data-file timeline.json --output timeline.mp4
+fumiao assets timeline --data-file timeline.json --subtitles-file subtitles.srt --output timeline.mp4
+fumiao assets cutout ASSET_ID --data '{"x":0.5,"y":0.5,"output":"subject"}' --output subject.png
+fumiao assets film --data-file film.json --output film.mp4
+fumiao assets fusion --data-file fusion.json --output fusion.png
+fumiao assets director-photo --data-file scene.json --output photo.png
 ```
 
-`layers.json` 指定输出尺寸和图层顺序，例如 `{"width":1280,"height":720,"layers":[{"asset":"ASSET_ID"}]}`。图片编辑也接受 `grade.manual`、`grade.lut`、`grade.preset` 和 `grade.reference`。参考图使用同一工作区内的素材 ID。
+`layers.json` 指定输出尺寸和图层顺序，例如 `{"width":1280,"height":720,"layers":[{"asset":"ASSET_ID"}]}`。图片编辑也接受 `grade.manual`、`grade.lut`、`grade.preset` 和 `grade.reference`。参考图使用同一工作区内的素材 ID。图片编辑接受 `resize`（目的宽高及适应方式）、`canvas`（透明扩边宽高和原图位置）和 `strokes`（颜色、笔宽及归一化坐标）。
 
 二进制结果可写入文件。媒体下载跟随 HTTPS 签名链接时使用签名本身授权。需要继续支付时，用 `--redirect-url` 取得服务器返回的结账链接，并在支付后读取订单状态。
 
-`timeline.json` 指定输出宽高、帧率和素材片段。片段通过素材 ID 选择输入。时间以秒为单位。
+`timeline.json` 指定输出宽高、帧率和素材片段。片段通过素材 ID 选择输入。时间以秒为单位。片段也可指定 `rotation`、`crop`、`flipX`、`flipY`、`hidden` 和 `caption`。全局字幕可以内嵌到 `subtitles`，也可以通过 `--subtitles-file` 指定 SRT 或 WebVTT。
 
 ```json
 {"width":1280,"height":720,"fps":24,"clips":[{"asset":"ASSET_ID","kind":"video","at":0,"start":1,"duration":4,"track":0}]}
 ```
+
+抠图支持选点、前景和背景分离、蒙版导出，以及用同工作区的 `matte` 素材和归一化画笔继续修边。
+
+创作影片的 JSON 通过 `tool` 选择生成、重拍、剪辑等操作。提供 `grid` 素材 ID、`gridSide`（2 或 4）和 `film`（时长、画幅、局部替换区间）。编辑既有影片时附上 `video` 素材 ID。数字人可用 `audio` 和 `portrait`。融合导出从 `workbench` 读取现有融合画布数据。传入 `layer` 可仅导出该图层。导演台拍照从 `scene` 读取现有场景，`camera` 可选择已保存的相机。
+
+服务端在隔离 Chromium 运行抠图和浏览器渲染算法。Docker 镜像内含这些依赖。直接启动服务时，可通过 `FUMIAO_CHROMIUM_PATH` 指定 Chromium 可执行文件。
 
 ## 调用命令目录中的接口
 
@@ -73,4 +83,4 @@ fumiao api POST /api/assets --file cover.png
 
 命令目录来自 Studio 的 HTTP 控制器，包括画布、生成与任务、资产、对话、剧本、团队、插件、积分、账单和管理操作。算力节点沿用节点协议，支付供应商沿用各自的回调。
 
-浏览器仍负责部分创作工具的渲染，包括时间线字幕和旋转裁切、创作影片的补帧与局部编辑、3D 导演台场景录制，以及依赖浏览器模型的前景分割。支持相同结果需要这些工具的服务端处理接口。路由目录校验只核对现有 HTTP 路由，发布前要用对应角色执行目标流程。
+3D 导演台视频录制按交付范围排除，导演台静态照片可通过 CLI 导出。命令目录的校验从真实控制器取路由，媒体操作另用专门用例检查输出像素、音轨和权限。

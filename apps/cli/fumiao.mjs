@@ -38,6 +38,10 @@ const aliases = {
   "assets frame": ["POST", "/api/assets/:key/clip", "key"],
   "assets image-edit": ["POST", "/api/assets/:key/image-edit", "key"],
   "assets ocr": ["POST", "/api/assets/:key/text-recognition", "key"],
+  "assets cutout": ["POST", "/api/assets/:key/cutout", "key"],
+  "assets fusion": ["POST", "/api/assets/fusion/render"],
+  "assets film": ["POST", "/api/assets/film/render"],
+  "assets director-photo": ["POST", "/api/assets/director/photo"],
   "assets timeline": ["POST", "/api/assets/timeline/render"],
   "assets layers": ["POST", "/api/assets/layers/render"],
   "chats list": ["GET", "/api/chats"],
@@ -75,11 +79,12 @@ Options:
   --redirect-url               输出服务器响应的跳转 URL，供用户继续结账等操作
   --approved-proposal ID       传递已有的生成提案批准编号
   --time SECONDS               assets frame 的截帧时间
+  --subtitles-file FILE        assets timeline 使用 SRT 或 WebVTT 文件
   --accept TYPE                设置 Accept 响应格式
   --range RANGE                请求媒体字节范围，例如 bytes=0-4095
   --mcp-session ID             传递 MCP 会话 ID
   --response-headers           将媒体范围和 MCP 会话等响应头写到标准错误
-  --timeout SECONDS            请求时限，默认 180 秒
+  --timeout SECONDS            请求时限，默认 180 秒，影片渲染默认 430 秒
 
 环境变量：FUMIAO_STUDIO_URL、FUMIAO_WORKSPACE、FUMIAO_TOKEN
 `);
@@ -142,6 +147,7 @@ async function run() {
       "approved-proposal": { type: "string" },
       timeout: { type: "string" },
       time: { type: "string" },
+      "subtitles-file": { type: "string" },
       accept: { type: "string" },
       range: { type: "string" },
       json: { type: "boolean" },
@@ -164,7 +170,10 @@ async function run() {
     values.url || process.env.FUMIAO_STUDIO_URL || "http://localhost:3000",
   );
   const workspace = values.workspace || process.env.FUMIAO_WORKSPACE;
-  const seconds = Number(values.timeout ?? 180);
+  const filmRender =
+    (command === "assets" && name === "film") ||
+    (command === "api" && positionals[2] === "/api/assets/film/render");
+  const seconds = Number(values.timeout ?? (filmRender ? 430 : 180));
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 86400)
     throw new Error("--timeout 应为 0 到 86400 秒之间的正数");
   const timeout = Math.max(1, Math.round(seconds * 1000));
@@ -225,7 +234,27 @@ async function run() {
     if (values.data !== undefined) throw new Error("截帧使用 --time 指定时间");
     values.data = JSON.stringify({ output: "png", time: Number(values.time) });
   }
-  const { body, headers } = await bodyFor(values);
+  const { body: requestBody, headers } = await bodyFor(values);
+  let body = requestBody;
+  if (values["subtitles-file"]) {
+    if (
+      template !== "/api/assets/timeline/render" ||
+      typeof body !== "string"
+    ) {
+      throw new Error("--subtitles-file 需要时间线 JSON 请求体");
+    }
+    const recipe = JSON.parse(body);
+    if (
+      !recipe ||
+      typeof recipe !== "object" ||
+      Array.isArray(recipe) ||
+      recipe.subtitleFile !== undefined
+    ) {
+      throw new Error("请提供时间线对象并选择一种字幕文件输入方式");
+    }
+    const subtitleFile = await readFile(values["subtitles-file"], "utf8");
+    body = JSON.stringify({ ...recipe, subtitleFile });
+  }
   if (values.accept) headers.Accept = values.accept;
   if (values.range) headers.Range = values.range;
   if (values["mcp-session"]) headers["Mcp-Session-Id"] = values["mcp-session"];

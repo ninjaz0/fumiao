@@ -19,6 +19,12 @@ import {
   sampleColors,
   type ColorGrade,
 } from "@fumiao/plugin-sdk/canvas-color-grade.js";
+import {
+  canvasAttentionCrop,
+  canvasAttentionSize,
+  canvasCropAttention,
+  validCanvasImageSize,
+} from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { DomainError, requireValue } from "./security.js";
 import type { Storage } from "./storage.js";
 
@@ -57,6 +63,40 @@ const cropSchema = z.strictObject({
   width: z.int().positive(),
   height: z.int().positive(),
 });
+const outputDimensions = {
+  width: z.int().positive().max(8192),
+  height: z.int().positive().max(8192),
+};
+const withinPixelLimit = ({
+  width,
+  height,
+}: {
+  width: number;
+  height: number;
+}) => width * height <= referenceImagePixelLimit;
+const resizeSchema = z
+  .strictObject({
+    ...outputDimensions,
+    fit: z.enum(["attention", "contain", "fill"]).default("attention"),
+  })
+  .refine(withinPixelLimit)
+  .refine((size) => size.fit !== "attention" || validCanvasImageSize(size));
+const canvasSchema = z
+  .strictObject({
+    ...outputDimensions,
+    x: z.int().nonnegative().optional(),
+    y: z.int().nonnegative().optional(),
+  })
+  .refine(withinPixelLimit);
+const normalized = z.number().min(0).max(1);
+const strokeSchema = z.strictObject({
+  color: z.string().regex(/^#[\da-fA-F]{6}$/),
+  weight: z.number().positive().max(0.1),
+  path: z
+    .array(z.strictObject({ x: normalized, y: normalized }))
+    .min(1)
+    .max(1024),
+});
 const imageEditSchema = z.strictObject({
   rotation: z
     .union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)])
@@ -65,6 +105,17 @@ const imageEditSchema = z.strictObject({
   flipVertical: z.boolean().default(false),
   crop: cropSchema.optional(),
   grade: gradeSchema.optional(),
+  resize: resizeSchema.optional(),
+  canvas: canvasSchema.optional(),
+  strokes: z
+    .array(strokeSchema)
+    .max(128)
+    .refine(
+      (strokes) =>
+        strokes.reduce((points, stroke) => points + stroke.path.length, 0) <=
+        8192,
+    )
+    .default([]),
 });
 
 const rasterFormats = new Set(["png", "jpeg", "webp", "gif", "heif", "avif"]);
@@ -257,6 +308,102 @@ async function gradedImage(
   });
 }
 
+function strokeOverlay(
+  strokes: z.infer<typeof strokeSchema>[],
+  width: number,
+  height: number,
+) {
+  const shapes = strokes.map(({ color, weight, path }) => {
+    const line = Math.max(1, Math.min(width, height) * weight);
+    if (path.length === 1) {
+      const [{ x, y }] = path;
+      return `<circle cx="${x * width}" cy="${y * height}" r="${line / 2}" fill="${color}"/>`;
+    }
+    const points = path
+      .map(({ x, y }) => `${x * width},${y * height}`)
+      .join(" ");
+    return `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="${line}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  });
+  return Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${shapes.join("")}</svg>`,
+  );
+}
+
+async function renderImageLayout(
+  image: Sharp,
+  { resize, canvas, strokes }: ReturnType<typeof parseCanvasImageEdit>,
+  signal: AbortSignal,
+) {
+  const { data, info } = await image
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .timeout({ seconds: 30 })
+    .toBuffer({ resolveWithObject: true });
+  signal.throwIfAborted();
+  let { width, height } = info;
+  const output = sharp(data, { raw: { width, height, channels: 4 } });
+  if (resize) {
+    const { fit } = resize;
+    if (
+      fit === "attention" &&
+      width * resize.height !== height * resize.width
+    ) {
+      const sample = await output
+        .clone()
+        .resize(canvasAttentionSize, canvasAttentionSize, { fit: "fill" })
+        .raw()
+        .timeout({ seconds: 30 })
+        .toBuffer();
+      signal.throwIfAborted();
+      const crop = canvasAttentionCrop(
+        { width, height },
+        resize,
+        canvasCropAttention(sample),
+      );
+      const croppedWidth = Math.max(1, Math.round(crop.width));
+      const croppedHeight = Math.max(1, Math.round(crop.height));
+      output.extract({
+        left: Math.max(0, Math.min(width - croppedWidth, Math.round(crop.x))),
+        top: Math.max(0, Math.min(height - croppedHeight, Math.round(crop.y))),
+        width: croppedWidth,
+        height: croppedHeight,
+      });
+    }
+    output.resize(resize.width, resize.height, {
+      fit: fit === "contain" ? "contain" : "fill",
+      background: "transparent",
+    });
+    ({ width, height } = resize);
+  }
+  if (canvas) {
+    const availableX = canvas.width - width,
+      availableY = canvas.height - height;
+    const x = canvas.x ?? Math.floor(availableX / 2);
+    const y = canvas.y ?? Math.floor(availableY / 2);
+    requireValue(
+      x >= 0 && y >= 0 && x <= availableX && y <= availableY,
+      400,
+      "原图位置超出扩展后的画布",
+    );
+    if (availableX || availableY) {
+      output.extend({
+        left: x,
+        right: availableX - x,
+        top: y,
+        bottom: availableY - y,
+        background: "transparent",
+      });
+    }
+    ({ width, height } = canvas);
+  }
+  if (strokes.length)
+    output.composite([
+      { input: strokeOverlay(strokes, width, height), left: 0, top: 0 },
+    ]);
+  return output;
+}
+
 export async function renderCanvasImage(
   storage: Storage,
   asset: ImageEditAsset,
@@ -318,9 +465,12 @@ export async function renderCanvasImage(
     signal.throwIfAborted();
     let result;
     try {
-      const rendered = grading
+      let rendered = grading
         ? await gradedImage(image, grading, signal)
         : image;
+      if (request.resize || request.canvas || request.strokes.length) {
+        rendered = await renderImageLayout(rendered, request, signal);
+      }
       result = await rendered.png().timeout({ seconds: 30 }).toFile(output);
     } catch (error) {
       signal.throwIfAborted();

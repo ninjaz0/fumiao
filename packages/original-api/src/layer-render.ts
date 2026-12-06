@@ -17,6 +17,13 @@ const layerSchema = z.strictObject({
   flipY: z.boolean().default(false),
   crop: z.number().min(0).max(0.44).default(0),
   hidden: z.boolean().default(false),
+  caption: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .regex(/^[^\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]+$/u)
+    .optional(),
 });
 const size = z.int().positive().max(16_384);
 const compositionSchema = z.strictObject({
@@ -83,6 +90,24 @@ function paintLayer(
   const flipX = layer.flipX ? -1 : 1;
   const flipY = layer.flipY ? -1 : 1;
   return `<g opacity="${layer.opacity}" transform="translate(${x} ${y}) rotate(${layer.rotation}) scale(${flipX} ${flipY})"><svg x="${-boxWidth / 2}" y="${-boxHeight / 2}" width="${boxWidth}" height="${boxHeight}" viewBox="${raster.width * layer.crop} ${raster.height * layer.crop} ${cropWidth} ${cropHeight}" preserveAspectRatio="none" overflow="hidden"><use xlink:href="#source${index}"/></svg></g>`;
+}
+
+function paintCaption(text: string, width: number, height: number) {
+  const size = Math.max(1, Math.round(height * 0.052));
+  const lines = text.split(/\r\n?|\n/);
+  const escaped = (line: string) =>
+    line
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;");
+  return lines
+    .map((line, index) => {
+      const y = height * 0.9 - (lines.length - 1 - index) * size * 1.18;
+      const content = escaped(line);
+      const text = `x="${width / 2}" y="${y}" text-anchor="middle" font-family="Noto Sans CJK SC, sans-serif" font-size="${size}" font-weight="600"`;
+      return `<text ${text} stroke="#151515" stroke-width="${Math.max(2, height * 0.006)}" stroke-linejoin="round">${content}</text><text ${text} fill="white">${content}</text>`;
+    })
+    .join("");
 }
 
 export async function renderWorkspaceLayers(
@@ -175,7 +200,10 @@ export async function renderWorkspaceLayers(
     );
     const elements = activeLayers.map((layer) => {
       const raster = rasters.get(layer.asset)!;
-      return paintLayer(layer, raster, raster.index, width, height);
+      return (
+        paintLayer(layer, raster, raster.index, width, height) +
+        (layer.caption ? paintCaption(layer.caption, width, height) : "")
+      );
     });
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}"><defs>${sources.join("")}</defs>${elements.join("")}</svg>`;
     const image = await sharp(Buffer.from(svg), {

@@ -647,12 +647,7 @@ class OriginalApi {
   async renderAssetLayers(@Req() req: AuthRequest, @Body() body: unknown, @Res() res: Response) {
     await this.runAssetRead(req, res, 90_000, async (signal) => {
       const rendered = await renderWorkspaceLayers(this.media, req.actor, originalWorkspace(req), body, signal);
-      signal.throwIfAborted();
-      res.status(200).set({
-        "Content-Type": "image/png",
-        "Content-Length": String(rendered.length),
-        "Cache-Control": "private, no-store",
-      }).end(rendered);
+      this.writeAssetPng(res, rendered, signal);
     });
   }
   @Post("api/assets/timeline/render")
@@ -667,6 +662,54 @@ class OriginalApi {
         await pipeline(createReadStream(path), res, { signal });
       });
     });
+  }
+  @Post("api/assets/:key/cutout")
+  async renderAssetCutout(
+    @Req() req: AuthRequest, @Param("key") key: string, @Body() body: unknown, @Res() res: Response,
+  ) {
+    const { renderWorkspaceCutout } = await import("@fumiao/original-api/cutout-render.js");
+    await this.runAssetRead(req, res, 60_000, async (signal) => {
+      const png = await renderWorkspaceCutout(this.media, req.actor, originalWorkspace(req), key, body, signal);
+      this.writeAssetPng(res, png, signal);
+    });
+  }
+  @Post("api/assets/film/render")
+  async renderAssetFilm(@Req() req: AuthRequest, @Body() body: unknown, @Res() res: Response) {
+    const { renderWorkspaceFilm } = await import("@fumiao/original-api/film-render.js");
+    await this.runAssetRead(req, res, 420_000, async (signal) => {
+      await renderWorkspaceFilm(this.media, req.actor, originalWorkspace(req), body, signal, async (path, size) => {
+        res.status(200).set({
+          "Content-Type": "video/mp4",
+          "Content-Length": String(size),
+          "Cache-Control": "private, no-store",
+        });
+        await pipeline(createReadStream(path), res, { signal });
+      });
+    });
+  }
+  @Post("api/assets/director/photo")
+  async renderDirectorPhoto(@Req() req: AuthRequest, @Body() body: unknown, @Res() res: Response) {
+    const { renderWorkspaceStageStill } = await import("@fumiao/original-api/stage-still.js");
+    await this.runAssetRead(req, res, 60_000, async (signal) => {
+      const png = await renderWorkspaceStageStill(this.media, req.actor, originalWorkspace(req), body, signal);
+      this.writeAssetPng(res, png, signal);
+    });
+  }
+  @Post("api/assets/fusion/render")
+  async renderAssetFusion(@Req() req: AuthRequest, @Body() body: unknown, @Res() res: Response) {
+    const { renderWorkspaceFusion } = await import("@fumiao/original-api/fusion-render.js");
+    await this.runAssetRead(req, res, 60_000, async (signal) => {
+      const png = await renderWorkspaceFusion(this.media, req.actor, originalWorkspace(req), body, signal);
+      this.writeAssetPng(res, png, signal);
+    });
+  }
+  private writeAssetPng(res: Response, image: Buffer, signal: AbortSignal) {
+    signal.throwIfAborted();
+    res.status(200).set({
+      "Content-Type": "image/png",
+      "Content-Length": String(image.length),
+      "Cache-Control": "private, no-store",
+    }).end(image);
   }
   private async runAssetRead<T>(req: Request, res: Response, timeout: number, run: (signal: AbortSignal) => Promise<T>) {
     const cancellation = new AbortController();

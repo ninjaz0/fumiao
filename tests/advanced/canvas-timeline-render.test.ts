@@ -112,4 +112,47 @@ test("timeline follows layer placement and authenticates private source media", 
       `expected channel ${color} at ${time}; got ${pixels.subarray(0, 3)}`,
     );
   }
+  const decorated = await send(true, {
+    width: 320,
+    height: 180,
+    clips: [
+      {
+        asset: red,
+        kind: "image",
+        duration: 1,
+        crop: 0.2,
+        rotation: 90,
+        flipX: true,
+      },
+      { asset: "0".repeat(32), kind: "image", duration: 1, hidden: true },
+    ],
+    subtitles: [{ start: 0.4, end: 0.9, text: "FUMIAO %{n}" }],
+  });
+  assert.equal(
+    decorated.status,
+    200,
+    decorated.ok ? undefined : await decorated.text(),
+  );
+  const captioned = join(work, "captioned.mp4");
+  await writeFile(captioned, Buffer.from(await decorated.arrayBuffer()));
+  for (const [time, hasCaption] of [
+    ["0.25", false],
+    ["0.65", true],
+  ] as const) {
+    const frame = join(work, `caption-${time}.png`);
+    await mediaCommand(
+      "ffmpeg",
+      ["-v", "error", "-ss", time, "-i", captioned, "-frames:v", "1", frame],
+      10000,
+      AbortSignal.timeout(10000),
+    );
+    const bytes = await sharp(frame).removeAlpha().raw().toBuffer();
+    const center = (90 * 320 + 160) * 3;
+    assert.ok(bytes[center] > 230 && bytes[0] < 40);
+    let white = 0;
+    for (let i = 135 * 320 * 3; i < bytes.length; i += 3) {
+      if (bytes[i] > 190 && bytes[i + 1] > 190 && bytes[i + 2] > 190) white++;
+    }
+    assert.equal(white > 0, hasCaption);
+  }
 });

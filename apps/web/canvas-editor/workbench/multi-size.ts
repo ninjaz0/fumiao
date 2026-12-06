@@ -1,4 +1,7 @@
 import {
+  canvasAttentionCrop,
+  canvasAttentionSize,
+  canvasCropAttention,
   canvasSizeMax,
   canvasSizeMin,
   canvasSizePixels,
@@ -131,75 +134,32 @@ export function fitCustomSize(width: number, height: number): CanvasImageSize {
   return { width: w, height: constrainSize(w / ratio, w) };
 }
 
-// Integrate edge and colour detail across the cropped axis to keep the most informative strip.
 export function cropAttention(image: HTMLImageElement) {
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 80;
+  const size = canvasAttentionSize;
+  canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  ctx.drawImage(image, 0, 0, 80, 80);
-  const data = ctx.getImageData(0, 0, 80, 80).data,
-    cols = new Float64Array(80),
-    rows = new Float64Array(80);
-  for (let y = 1; y < 79; y++)
-    for (let x = 1; x < 79; x++) {
-      const i = (y * 80 + x) * 4;
-      let edge = 0;
-      for (let channel = 0; channel < 3; channel++) {
-        edge +=
-          Math.abs(data[i + channel + 4] - data[i + channel - 4]) +
-          Math.abs(data[i + channel + 320] - data[i + channel - 320]);
-      }
-      const contrast =
-        Math.max(data[i], data[i + 1], data[i + 2]) -
-        Math.min(data[i], data[i + 1], data[i + 2]);
-      const weight = ((edge + contrast * 0.4 + 1) * data[i + 3]) / 255;
-      cols[x] += weight;
-      rows[y] += weight;
-    }
-  return { cols, rows };
-}
-function bestOffset(axis: Float64Array, fraction: number) {
-  const n = Math.max(1, Math.round(axis.length * fraction));
-  if (n >= axis.length) return 0;
-  let score = 0,
-    bestScore = -1,
-    best = 0;
-  const center = (axis.length - n) / 2;
-  for (let i = 0; i < n; i++) score += axis[i];
-  for (let start = 0; start <= axis.length - n; start++) {
-    if (start) score += axis[start + n - 1] - axis[start - 1];
-    const penalty = Math.abs(start - center) / (center + 1);
-    const weighted = (1 + score) * (1 - 0.1 * penalty);
-    if (weighted > bestScore) {
-      bestScore = weighted;
-      best = start;
-    }
-  }
-  return best / (axis.length - n);
+  ctx.drawImage(image, 0, 0, size, size);
+  return canvasCropAttention(ctx.getImageData(0, 0, size, size).data);
 }
 export async function renderSizedImage(
   image: HTMLImageElement,
   size: SizePreset,
   attention: ReturnType<typeof cropAttention>,
 ) {
-  const scale = Math.max(
-    size.width / image.naturalWidth,
-    size.height / image.naturalHeight,
+  const crop = canvasAttentionCrop(
+    { width: image.naturalWidth, height: image.naturalHeight },
+    size,
+    attention,
   );
-  const w = size.width / scale,
-    h = size.height / scale;
-  const x =
-    (image.naturalWidth - w) *
-    bestOffset(attention.cols, w / image.naturalWidth);
-  const y =
-    (image.naturalHeight - h) *
-    bestOffset(attention.rows, h / image.naturalHeight);
   const canvas = document.createElement("canvas");
   canvas.width = size.width;
   canvas.height = size.height;
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(image, x, y, w, h, 0, 0, size.width, size.height);
+  ctx.drawImage(
+    image, crop.x, crop.y, crop.width, crop.height, 0, 0, size.width, size.height,
+  );
   return new File(
     [await png(canvas)],
     size.name + " " + size.width + "×" + size.height + ".png",

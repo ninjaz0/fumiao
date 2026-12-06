@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transform } from "node:stream";
@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { mediaCommand } from "@fumiao/media-runtime/references.js";
 import type { Actor } from "@fumiao/platform/platform.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
+import { parseSubtitles } from "@fumiao/web-compat/canvas-subtitles.js";
 import { z } from "zod";
 import { OriginalIdentity } from "./identity.js";
 import type { OriginalMedia } from "./media.js";
@@ -17,10 +18,25 @@ const edge = z
   .min(2)
   .max(1920)
   .refine((value) => value % 2 === 0);
+const caption = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine((value) => !value.includes("\0"));
+const cue = z
+  .strictObject({
+    start: time.max(300),
+    end: time.max(300),
+    text: caption,
+  })
+  .refine(({ start, end }) => end > start);
 const recipe = z.strictObject({
   width: edge,
   height: edge,
   fps: z.int().min(12).max(30).default(24),
+  subtitles: z.array(cue).max(256).default([]),
+  subtitleFile: z.string().min(1).max(256_000).optional(),
   clips: z
     .array(
       z.strictObject({
@@ -36,6 +52,12 @@ const recipe = z.strictObject({
         opacity: z.number().min(0).max(1).default(1),
         volume: z.number().min(0).max(1).default(1),
         speed: z.number().min(0.5).max(2).default(1),
+        rotation: z.number().min(-180).max(180).default(0),
+        crop: z.number().min(0).max(0.44).default(0),
+        flipX: z.boolean().default(false),
+        flipY: z.boolean().default(false),
+        hidden: z.boolean().default(false),
+        caption: caption.optional(),
       }),
     )
     .min(1)
@@ -50,6 +72,69 @@ const inputFlags = [
 ];
 let busy = false;
 
+type Clip = z.output<typeof recipe>["clips"][number];
+
+function pictureFilters(
+  clip: Clip,
+  width: number,
+  height: number,
+  fps: number,
+) {
+  const angle = (clip.rotation * Math.PI) / 180;
+  const w = Math.max(2, Math.round((width * clip.scale) / 2) * 2);
+  const h = Math.max(2, Math.round((height * clip.scale) / 2) * 2);
+  return [
+    ...(clip.kind === "image"
+      ? ["loop=loop=-1:size=1:start=0", `setpts=N/(${fps}*TB)`]
+      : []),
+    `trim=start=${clip.start}:duration=${clip.duration * clip.speed}`,
+    `setpts=(PTS-STARTPTS)/${clip.speed}+${clip.at}/TB`,
+    ...(clip.crop
+      ? [
+          `crop=w='max(2,trunc(iw*${1 - 2 * clip.crop}/2)*2)':h='max(2,trunc(ih*${1 - 2 * clip.crop}/2)*2)'`,
+        ]
+      : []),
+    `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
+    "setsar=1",
+    "format=yuva420p",
+    ...(clip.flipX ? ["hflip"] : []),
+    ...(clip.flipY ? ["vflip"] : []),
+    ...(angle
+      ? [
+          `rotate=${angle}:ow='ceil(rotw(${angle})/2)*2':oh='ceil(roth(${angle})/2)*2':fillcolor=none`,
+        ]
+      : []),
+    `colorchannelmixer=aa=${clip.opacity}`,
+  ].join(",");
+}
+
+async function subtitleFilters(
+  directory: string,
+  cues: readonly z.output<typeof cue>[],
+  height: number,
+) {
+  requireValue(/^[\w./-]+$/.test(directory), 500, "字幕临时目录不可用");
+  const size = Math.max(2, Math.round(height * 0.052));
+  const active = ({ start, end }: z.output<typeof cue>) =>
+    `gte(t,${start})*lt(t,${end})`;
+  const lineCounts = cues.map(
+    ({ text }) => text.replace(/\r\n?/g, "\n").split("\n").length,
+  );
+  return Promise.all(
+    cues.map(async (item, index) => {
+      const file = join(directory, `cue-${index}.txt`);
+      await writeFile(file, item.text.replace(/\r\n?/g, "\n"), { mode: 0o600 });
+      const below = cues
+        .slice(index + 1)
+        .map(
+          (next, offset) => `${lineCounts[index + offset + 1]}*${active(next)}`,
+        );
+      const vertical = `h*0.9-text_h${below.length ? `-${size * 1.18}*(${below.join("+")})` : ""}`;
+      return `drawtext=font='Noto Sans CJK SC':textfile='${file}':expansion=none:fontcolor=white:bordercolor=0x151515:borderw=${Math.max(1, Math.round(height * 0.003))}:fontsize=${size}:x=(w-text_w)/2:y='${vertical}':enable='${active(item)}'`;
+    }),
+  );
+}
+
 export async function renderWorkspaceTimeline(
   media: OriginalMedia,
   actor: Actor,
@@ -60,7 +145,24 @@ export async function renderWorkspaceTimeline(
 ) {
   const parsed = recipe.safeParse(body);
   requireValue(parsed.success, 400, "时间线参数无效");
-  const { width, height, fps, clips } = parsed.data;
+  const { width, height, fps, subtitleFile } = parsed.data;
+  let subtitles = parsed.data.subtitles;
+  if (subtitleFile !== undefined) {
+    requireValue(!subtitles.length, 400, "请选择一种字幕输入方式");
+    try {
+      subtitles = z.array(cue).parse(
+        parseSubtitles(subtitleFile).map(({ start, end, text }) => ({
+          start,
+          end,
+          text,
+        })),
+      );
+    } catch {
+      throw new DomainError(400, "字幕文件无效或超出时间线范围");
+    }
+  }
+  const clips = parsed.data.clips.filter((clip) => !clip.hidden);
+  requireValue(clips.length > 0, 400, "时间线没有可导出的片段");
   const duration = Math.max(...clips.map(({ at, duration }) => at + duration));
   requireValue(
     duration <= 300 && width * height <= 1920 * 1080,
@@ -169,10 +271,8 @@ export async function renderWorkspaceTimeline(
           400,
           "素材视频轨无效或尺寸超出限制",
         );
-        const w = Math.max(2, Math.round((width * clip.scale) / 2) * 2);
-        const h = Math.max(2, Math.round((height * clip.scale) / 2) * 2);
         filters.push(
-          `[${input}:v:0]${clip.kind === "image" ? `loop=loop=-1:size=1:start=0,setpts=N/(${fps}*TB),` : ""}trim=start=${clip.start}:duration=${clip.duration * clip.speed},setpts=(PTS-STARTPTS)/${clip.speed}+${clip.at}/TB,scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuva420p,colorchannelmixer=aa=${clip.opacity}[clip${index}]`,
+          `[${input}:v:0]${pictureFilters(clip, width, height, fps)}[clip${index}]`,
           `[v${picture}][clip${index}]overlay=x=W*${0.5 + clip.x}-w/2:y=H*${0.5 + clip.y}-h/2:eof_action=pass:repeatlast=0:enable='gte(t,${clip.at})*lt(t,${clip.at + clip.duration})'[v${picture + 1}]`,
         );
         picture++;
@@ -187,7 +287,22 @@ export async function renderWorkspaceTimeline(
     filters.push(
       `${sounds.join("")}amix=inputs=${sounds.length}:duration=first:normalize=0[aout]`,
     );
+    const cues = [
+      ...clips.flatMap(({ kind, at, duration, caption }) =>
+        kind !== "audio" && caption
+          ? [{ start: at, end: at + duration, text: caption }]
+          : [],
+      ),
+      ...subtitles,
+    ];
+    const pictureOutput = cues.length ? "subtitled" : `v${picture}`;
+    if (cues.length) {
+      const subtitleChain = await subtitleFilters(directory, cues, height);
+      filters.push(`[v${picture}]${subtitleChain.join(",")}[${pictureOutput}]`);
+    }
     const output = join(directory, "timeline.mp4");
+    const filterFile = join(directory, "timeline.filters");
+    await writeFile(filterFile, filters.join(";"), { mode: 0o600 });
     await mediaCommand(
       "ffmpeg",
       [
@@ -205,10 +320,10 @@ export async function renderWorkspaceTimeline(
         "-i",
         `anullsrc=r=48000:cl=stereo:d=${duration}`,
         ...inputs,
-        "-filter_complex",
-        filters.join(";"),
+        "-filter_complex_script",
+        filterFile,
         "-map",
-        `[v${picture}]`,
+        `[${pictureOutput}]`,
         "-map",
         "[aout]",
         "-t",
