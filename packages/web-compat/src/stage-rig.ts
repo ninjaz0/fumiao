@@ -3,7 +3,7 @@ import {
   jointNames,
   type StageObject,
   type StageRig,
-} from "./canvas-workbench.js";
+} from "./canvas-workbench.ts";
 
 type Joint = (typeof jointNames)[number];
 const mixamo: Record<string, Joint> = {

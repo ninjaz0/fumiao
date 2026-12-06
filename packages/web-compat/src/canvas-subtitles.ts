@@ -1,4 +1,4 @@
-import type { SubtitleCue } from "./canvas-workbench.js";
+import type { SubtitleCue } from "./canvas-workbench.ts";
 
 function parseTime(time: string) {
   const parts = time.replace(",", ".").split(":").map(Number);

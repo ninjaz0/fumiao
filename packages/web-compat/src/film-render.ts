@@ -1,7 +1,7 @@
-import type { CreativeToolId, ToolFilm } from "./creative-tools.js";
-import { recordCanvas, recordingFormat } from "./record-canvas.js";
-import { loadRaster, waitMedia } from "./browser-media.js";
-import { prepareFilmMotion } from "./film-motion.js";
+import type { CreativeToolId, ToolFilm } from "./creative-tools.ts";
+import { recordCanvas, recordingFormat } from "./record-canvas.ts";
+import { loadRaster, waitMedia } from "./browser-media.ts";
+import { prepareFilmMotion } from "./film-motion.ts";
 
 type SourceMedia = { video?: string; audio?: string; portrait?: string };
 function surface(w: number, h: number) {

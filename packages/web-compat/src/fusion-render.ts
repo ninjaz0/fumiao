@@ -4,9 +4,9 @@ import {
   type FusionMark,
   type TrackItem,
   type Workbench,
-} from "./canvas-workbench.js";
-import { loadRaster } from "./browser-media.js";
-import { drawSubtitles, paintFrame, png } from "./canvas-rendering.js";
+} from "./canvas-workbench.ts";
+import { loadRaster } from "./browser-media.ts";
+import { drawSubtitles, paintFrame, png } from "./canvas-rendering.ts";
 
 export type BoardSize = { width: number; height: number };
 export type BoardPoint = [number, number];

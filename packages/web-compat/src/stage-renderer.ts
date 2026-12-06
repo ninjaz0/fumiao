@@ -1,5 +1,5 @@
 import * as T from "three";
-import { attachRig, poseRig } from "./stage-rig.js";
+import { attachRig, poseRig } from "./stage-rig.ts";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { SVGRenderer } from "three/addons/renderers/SVGRenderer.js";
@@ -8,7 +8,7 @@ import type {
   StageCamera,
   StageObject,
   Vec3,
-} from "./canvas-workbench.js";
+} from "./canvas-workbench.ts";
 export type TransformMode = "select" | "translate" | "rotate" | "scale";
 type Callbacks = {
   select(id: string | null): void;

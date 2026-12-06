@@ -1,4 +1,4 @@
-import type { TrackItem } from "./canvas-workbench.js";
+import type { TrackItem } from "./canvas-workbench.ts";
 
 export function paintFrame(
   ctx: CanvasRenderingContext2D,
