@@ -70,6 +70,7 @@ export async function renderWorkspaceTimeline(
   signal.throwIfAborted();
   requireValue(!busy, 429, "已有时间线正在导出");
   busy = true;
+  let reserved = true;
   let directory: string | undefined;
   try {
     const { db, storage } = media.p;
@@ -248,12 +249,14 @@ export async function renderWorkspaceTimeline(
       );
     }
     signal.throwIfAborted();
+    busy = false;
+    reserved = false;
     await deliver(output, result.size);
   } finally {
     try {
       if (directory) await rm(directory, { recursive: true, force: true });
     } finally {
-      busy = false;
+      if (reserved) busy = false;
     }
   }
 }

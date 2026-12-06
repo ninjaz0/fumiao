@@ -268,6 +268,7 @@ export async function renderCanvasImage(
   requireValue(!processing, 429, "已有图片正在处理，请稍后重试");
   const { rotation, flipHorizontal, flipVertical, crop, grade } = request;
   processing = true;
+  let reserved = true;
   let directory: string | undefined;
   try {
     signal.throwIfAborted();
@@ -334,9 +335,11 @@ export async function renderCanvasImage(
       413,
       "图片输出超过容量限制或为空",
     );
+    processing = false;
+    reserved = false;
     await deliver(output, "image/png", result.size);
   } finally {
-    processing = false;
+    if (reserved) processing = false;
     if (directory) await rm(directory, { recursive: true, force: true });
   }
 }
