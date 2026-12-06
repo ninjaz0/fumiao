@@ -11,7 +11,7 @@ import {
   parseCube,
   referenceLook,
   sampleColors,
-} from "../../apps/web/canvas-editor/workbench/color-grade.js";
+} from "@fumiao/plugin-sdk/canvas-color-grade.js";
 
 const source = new Uint8ClampedArray([
   80, 120, 180, 151, 13, 57, 96, 255, 41, 17, 29, 0,

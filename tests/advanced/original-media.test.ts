@@ -784,6 +784,22 @@ test("private animated posters download a complete looping GIF with the video's 
   const first = await sharp(bytes, { page: 0 }).raw().toBuffer();
   const last = await sharp(bytes, { page: 11 }).raw().toBuffer();
   assert.ok(first[0] > first[2] + 120 && last[2] > last[0] + 120);
+  await t.test("downloads the private PNG visible at the requested video time", async () => {
+    for (const [time, channel] of [[0.59, 0], [0.6, 2], [1.19, 2]]) {
+      const frame = await request({ output: "png", time });
+      assert.equal(frame.status, 200);
+      assert.equal(frame.headers.get("content-type"), "image/png");
+      assert.match(frame.headers.get("cache-control") || "", /private.*no-store/);
+      const png = Buffer.from(await frame.arrayBuffer());
+      const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      assert.deepEqual([info.width, info.height], [432, 768]);
+      assert.ok(data[channel] > data[2 - channel] + 120, `frame at ${time} has the selected color`);
+    }
+    assert.equal((await request({ output: "png", time: 1.2 })).status, 400);
+    assert.equal((await request({ output: "png", time: -1 })).status, 400);
+    assert.equal((await request({ output: "png", time: 0 }, { ...headers, cookie: "fm_session=" + member })).status, 403);
+    assert.equal((await request({ output: "png", time: 0 }, { ...headers, "X-Workspace-Id": String(team.public_id) })).status, 404);
+  });
   const wide = execFileSync("ffmpeg", [
     "-v", "error", "-nostdin", "-f", "lavfi", "-i",
     "color=red:size=1920x1080:rate=10:duration=0.4,drawbox=x=245:y=0:w=1430:h=1080:color=lime:t=fill",

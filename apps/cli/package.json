@@ -1,0 +1,18 @@
+{
+  "name": "@fumiao/cli",
+  "version": "0.1.0",
+  "description": "Command line client for Fumiao Studio",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "fumiao": "fumiao.mjs"
+  },
+  "files": [
+    "fumiao.mjs",
+    "http.mjs",
+    "operations.json",
+    "README.md"
+  ]
+}
