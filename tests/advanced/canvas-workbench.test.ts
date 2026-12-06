@@ -10,6 +10,7 @@ import {
   stageFrame,
 } from "../../apps/web/canvas-editor/workbench/stage-animation.js";
 import { importStageModel } from "../../apps/web/canvas-editor/workbench/import-model.js";
+import { applyDirectorPlan, readDirectorPlan } from "../../apps/web/canvas-editor/workbench/director-plan.js";
 import {
   activeClips,
   assetClip,
@@ -121,6 +122,50 @@ test("director frames interpolate camera and object transforms across a saved sc
   assert.deepEqual(middle.objects[0].position, [2, 0, -1]);
   assert.deepEqual(sampleStage(shot, 20).objects[0].position, [4, 0, -2]);
   assert.deepEqual(start.objects[0].position, [0, 0, 0]);
+});
+
+test("director plans merge object and camera tracks with the saved scene", () => {
+  const lead: StageObject = {
+    id: "lead", name: "主角", kind: "person", color: "#dfac90",
+    position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], pose: "standing",
+  };
+  const prop: StageObject = { ...lead, id: "prop", name: "门", kind: "wall", locked: true };
+  const scene = { ...emptyStage(), objects: [lead, prop], duration: 12 };
+  const frames = [0, 2, 4, 12].map(time => stageFrame(scene, time));
+  const base = { ...scene, frames };
+  const raw = {
+    objects: [
+      { id: lead.id, route: [
+        { time: 0, position: [0, 0, 0], yaw: 90, pose: "walking" },
+        { time: 3, position: [3, 0, 0], yaw: 90, pose: "standing" },
+      ] },
+      { name: "桌子", kind: "table", position: [2, 0, -1], scale: [1, 1.1, 1] },
+    ],
+    camera: [
+      { time: 0, eye: [-1, 1.8, 5], target: [0, 1, 0], lens: 30 },
+      { time: 3, eye: [2, 1.8, 5], target: [3, 1, 0], lens: 60 },
+    ],
+  };
+  const plan = readDirectorPlan("主角向右走，镜头跟拍。\n\n```director-plan\n" + JSON.stringify(raw) + "\n```");
+  assert.equal(plan?.summary, "主角向右走，镜头跟拍。");
+  assert.ok(plan?.plan);
+  const next = applyDirectorPlan(base, plan.plan);
+  assert.deepEqual(next.objects.find((object) => object.id === prop.id), prop);
+  assert.equal(next.objects.at(-1)?.kind, "table");
+  const mid = sampleStage(next, 1.5);
+  assert.deepEqual(mid.objects[0].position, [1.5, 0, 0]);
+  assert.equal(mid.objects[0].rotation[1], Math.PI / 2);
+  assert.equal(mid.lens, 45);
+  assert.deepEqual(next.frames?.find(({ time }) => time === 2)?.actors.map(({ id }) => id), ["prop"]);
+  assert.equal(next.frames?.find(({ time }) => time === 2)?.camera, false);
+  assert.deepEqual(next.frames?.slice(-2), frames.slice(-2));
+  assert.deepEqual(base.frames, frames);
+  assert.ok(validWorkbench({ kind: "director", scene, rehearsal: next, mode: "dynamic" }, "image"));
+
+  assert.throws(() => applyDirectorPlan(base, { objects: [{ id: prop.id, yaw: 90 }] }), /解锁/);
+  assert.throws(() => applyDirectorPlan(base, { duration: 1 }), /时长/);
+  assert.throws(() => applyDirectorPlan(base, { camera: [{ time: 0, eye: [0, 0, 0], target: [0, 0, 0] }] }), /对焦点/);
+  assert.equal(readDirectorPlan('```director-plan\n{"camera":[{"time":2,"eye":[0,0,5]},{"time":1,"eye":[0,0,2]}]}\n```')?.plan, null);
 });
 test("timeline sound and picture play together and hidden clips do not consume time", () => {
   const a = assetClip({ id: "a", kind: "image", title: "开场", seconds: 2 }),
