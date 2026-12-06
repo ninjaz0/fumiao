@@ -723,3 +723,324 @@ test(
     }
   },
 );
+
+test(
+  "Canvas generator references line up with the controls and leave each thumbnail edge visible",
+  { timeout: 60_000 },
+  async () => {
+    const root = process.cwd();
+    const [baseCss, overridesCss, choiceMenuCss, still, bundle] = await Promise.all([
+      readFile(join(root, "baseline/production/static/canvas.css"), "utf8"),
+      readFile(join(root, "apps/web/canvas-editor/canvas-overrides.css"), "utf8"),
+      readFile(join(root, "apps/web/app/choice-menu.css"), "utf8"),
+      readFile(join(root, "apps/web/public/mark.svg")),
+      esbuild.build({
+        stdin: {
+          contents: `
+            import React, { useState } from "react";
+            import { createRoot } from "react-dom/client";
+            import { ChevronDown, Clapperboard, Link2 } from "lucide-react";
+            import { H3Inputs } from "./apps/web/canvas-editor/H3Inputs";
+            import { OptionSelect } from "./apps/web/canvas-editor/OptionSelect";
+            import { ReferencePromptInput } from "./apps/web/canvas-editor/ReferencePromptInput";
+            import { GENERATION_MODE_OPTIONS } from "./apps/web/canvas-editor/composer-options";
+
+            const assets = [
+              { id: "still", kind: "ref", mime: "image/svg+xml", w: 1280, h: 720, owner: 1 },
+              { id: "clip", kind: "video", mime: "video/mp4", w: 1280, h: 720, seconds: 3, has_audio: true, owner: 1 },
+            ];
+            const noop = () => {};
+
+            function Harness() {
+              const [mode, setMode] = useState("omni_ref");
+              const [prompt, setPrompt] = useState("中景，守塔人推开窗。");
+              return (
+                <div className="canvas-editor" style={{ padding: 32 }}>
+                  <section className="node-composer" aria-label="全能参考生成器" style={{ position: "relative", width: 520 }}>
+                    <H3Inputs options={{ mode: "reference", video_audio: ["clip"] }} ids={["still", "clip"]} assets={assets}
+                      onChange={noop} onAsset={noop} onMention={noop} onBusy={noop} />
+                    <div className="fm-composer-wave3-bar">
+                      <OptionSelect ariaLabel="分镜生成链路" icon={Link2} value={mode} options={GENERATION_MODE_OPTIONS} onChange={setMode} />
+                      <button type="button" className="fm-ui-chip">
+                        <Clapperboard size={14} /><span>导演参数</span><ChevronDown size={13} className="fm-ui-chevron" />
+                      </button>
+                    </div>
+                    <ReferencePromptInput value={prompt} onChange={setPrompt} onKeyDown={noop} />
+                  </section>
+                  <section className="node-composer" aria-label="首尾帧生成器" style={{ position: "relative", width: 520, marginTop: 24 }}>
+                    <H3Inputs options={{ mode: "frames", first_frame: "still", last_frame: null, video_audio: [] }} ids={[]} assets={assets}
+                      onChange={noop} onAsset={noop} onMention={noop} onBusy={noop} />
+                  </section>
+                </div>
+              );
+            }
+
+            createRoot(document.getElementById("app")!).render(<Harness />);
+          `,
+          resolveDir: root,
+          sourcefile: "generator-references-harness.tsx",
+          loader: "tsx",
+        },
+        bundle: true,
+        format: "iife",
+        platform: "browser",
+        jsx: "automatic",
+        write: false,
+      }),
+    ]);
+
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>${baseCss}\n${overridesCss}\n${choiceMenuCss}</style>
+</head>
+<body style="margin:0">
+  <div id="app"></div>
+  <script>${bundle.outputFiles[0]!.text}</script>
+</body>
+</html>`;
+
+    const server = createServer((req, res) => {
+      if (req.url?.startsWith("/media/")) {
+        res.writeHead(200, { "Content-Type": "image/svg+xml" });
+        res.end(still);
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    let browser: Browser | undefined;
+    try {
+      browser = await chromium.launch({ headless: true });
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      await page.goto(`http://127.0.0.1:${port}/`);
+
+      const composer = page.getByRole("region", { name: "全能参考生成器" });
+      const box = async (locator: ReturnType<typeof page.locator>) => {
+        const value = await locator.boundingBox();
+        assert.ok(value);
+        return value;
+      };
+      const contentLeft = await composer.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return el.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+      });
+      const card = composer.locator(".cv-h3-card").first();
+      const cardBox = await box(card);
+      const chipBox = await box(composer.getByRole("button", { name: "分镜生成链路：全能参考", exact: true }));
+      const promptBox = await box(composer.getByRole("textbox", { name: "生成提示词" }));
+      for (const [name, left] of [["first reference", cardBox.x], ["mode chip", chipBox.x], ["prompt", promptBox.x]] as const) {
+        assert.ok(Math.abs(left - contentLeft) <= 0.5, `${name} starts on the composer content edge (${left} vs ${contentLeft})`);
+      }
+
+      // Thumbnails are square tiles; the add tile matches them.
+      const addBox = await box(composer.getByRole("button", { name: "参考内容", exact: true }));
+      assert.deepEqual([cardBox.width, cardBox.height], [72, 72]);
+      assert.deepEqual([addBox.width, addBox.height, addBox.y], [72, 72, cardBox.y]);
+      await expect(composer.getByRole("button", { name: "参考内容", exact: true })).toHaveCSS("border-top-style", "dashed");
+
+      // The name tag sits on the picture instead of covering its lower edge.
+      const captionBox = await box(card.locator("button > span"));
+      assert.ok(captionBox.y + captionBox.height <= cardBox.y + cardBox.height - 2, "caption leaves the thumbnail's lower edge visible");
+      assert.ok(captionBox.x >= cardBox.x + 2 && captionBox.width < cardBox.width - 4, "caption is a tag inside the thumbnail");
+
+      // Removing stays inside the tile and appears on hover or keyboard focus.
+      const remove = composer.getByRole("button", { name: "移除图片1" });
+      const removeBox = await box(remove);
+      assert.ok(
+        removeBox.x >= cardBox.x && removeBox.y >= cardBox.y &&
+          removeBox.x + removeBox.width <= cardBox.x + cardBox.width &&
+          removeBox.y + removeBox.height <= cardBox.y + cardBox.height,
+        "remove button stays within the thumbnail",
+      );
+      await page.mouse.move(0, 0);
+      await expect(remove).toHaveCSS("opacity", "0");
+      await card.hover();
+      await expect(remove).toHaveCSS("opacity", "1");
+      await page.mouse.move(0, 0);
+      await expect(remove).toHaveCSS("opacity", "0");
+      await remove.focus();
+      await expect(remove).toHaveCSS("opacity", "1");
+
+      // Quote and sound controls sit centred under their tile.
+      const mentionBox = await box(composer.getByRole("button", { name: "引用图片1" }));
+      assert.ok(Math.abs(mentionBox.x + mentionBox.width / 2 - (cardBox.x + cardBox.width / 2)) <= 1, "quote button is centred under the tile");
+      const sound = composer.getByRole("checkbox", { name: "声音" });
+      await expect(sound).toBeChecked();
+      assert.notEqual(await sound.evaluate((el) => getComputedStyle(el).accentColor), "auto");
+
+      // Both mode chips share padding, gap and weight.
+      const chipStyles = await composer.locator(".fm-composer-wave3-bar .fm-ui-chip").evaluateAll((chips) =>
+        chips.map((chip) => {
+          const style = getComputedStyle(chip);
+          return [style.paddingLeft, style.paddingRight, style.columnGap, style.fontWeight, style.height].join(" ");
+        }),
+      );
+      assert.equal(chipStyles.length, 2);
+      assert.equal(chipStyles[0], chipStyles[1], `mode chips match: ${chipStyles.join(" | ")}`);
+
+      // The prompt grows with its text instead of showing a resize grip.
+      const prompt = composer.getByRole("textbox", { name: "生成提示词" });
+      await expect(prompt).toHaveCSS("resize", "none");
+      await prompt.fill(["中景，守塔人推开窗。", "海风吹动窗帘。", "镜头缓慢推进。", "灯塔亮起。", "画面停在侧脸。"].join("\n"));
+      const grown = await box(prompt);
+      assert.ok(grown.height > promptBox.height, `prompt grows with its text (${promptBox.height} -> ${grown.height})`);
+
+      // An empty frame slot reads as an upload target with its caption inside the border.
+      const frames = page.getByRole("region", { name: "首尾帧生成器" });
+      const emptySlot = frames.getByRole("button", { name: "上传尾帧" });
+      await expect(emptySlot).toHaveAttribute("data-empty", "true");
+      await expect(emptySlot).toHaveCSS("border-top-style", "dashed");
+      await expect(emptySlot.locator("span")).toHaveCSS("position", "static");
+      await expect(frames.getByRole("button", { name: "预览首帧" })).not.toHaveAttribute("data-empty");
+      const slotBox = await box(emptySlot);
+      const slotCaption = await box(emptySlot.locator("span"));
+      assert.ok(slotCaption.y + slotCaption.height <= slotBox.y + slotBox.height - 2, "empty slot keeps its lower border");
+    } finally {
+      try {
+        await browser?.close();
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  },
+);
+
+test(
+  "Canvas chrome keeps tags, menus, the minimap and the mobile assistant clear of each other",
+  { timeout: 60_000 },
+  async () => {
+    const root = process.cwd();
+    const sheets = await Promise.all(
+      [
+        "apps/web/canvas-editor/canvas-overrides.css",
+        "apps/web/canvas-editor/script-workspace.css",
+        "apps/web/canvas-editor/workbench/workbench.css",
+        "apps/web/app/choice-menu.css",
+        // The baseline stylesheet loads after the bundled overrides in the app.
+        "baseline/production/static/canvas.css",
+      ].map((file) => readFile(join(root, file), "utf8")),
+    );
+    const icon = '<svg width="16" height="16" viewBox="0 0 24 24"></svg>';
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" />${sheets.map((css) => `<style>${css}</style>`).join("\n")}</head>
+<body style="margin:0">
+  <div id="canvas-root">
+    <div class="canvas-workspace" data-surface="canvas" style="position:relative;height:100vh;overflow:hidden">
+      <aside class="insert-toolbar" aria-label="添加节点"><div class="wb-rail-scroll">
+        ${Array.from({ length: 11 }, (_, i) => `<button class="icon-button" aria-label="工具 ${i + 1}">${icon}</button>`).join("")}
+        <div class="menu-divider"></div><button class="icon-button" aria-label="上传素材">${icon}</button>
+      </div></aside>
+      <div class="react-flow__panel react-flow__minimap" style="bottom:64px;left:12px;width:200px;height:150px"></div>
+      <footer class="viewport-dock">
+        <button class="icon-button" aria-label="撤销">${icon}</button><button class="icon-button" aria-label="重做">${icon}</button>
+        <span class="dock-divider"></span>
+        <button class="icon-button" aria-label="选择">${icon}</button><button class="icon-button" aria-label="小地图">${icon}</button>
+        <button class="icon-button" aria-label="连线">${icon}</button><span class="dock-divider"></span>
+        <span class="menu-trigger"><button class="zoom-button" aria-label="缩放菜单">100%</button></span>
+      </footer>
+      <button class="fm-agent-orb" aria-label="AI 创作助手"><span class="fm-agent-orb-dot"></span><span class="fm-agent-orb-label">AI 创作助手</span></button>
+      <div style="position:absolute;left:420px;top:160px;width:320px;height:240px">
+        <div class="content-node kind-sticky selected tag-yellow" style="--zoom:1">
+          <div class="node-title">${icon}<input aria-label="节点名称 便签" value="便签" /><span class="tag-dot yellow"></span></div>
+          <button class="wb-node-tag menu-trigger nodrag" aria-label="为 便签 添加标签">${icon}</button>
+          <div class="node-content"></div>
+        </div>
+      </div>
+      <div class="cv-menu context-menu" style="left:820px;top:80px">
+        <button>${icon}复制<span>⌘C</span></button>
+        <details class="wb-context-media" open>
+          <summary>${icon}素材操作${icon}</summary>
+          <div><button>替换内容</button><button>编辑图片</button><button>在图层编辑器中打开</button><button>在多轨编辑器中打开</button></div>
+        </details>
+        <button>${icon}下载</button>
+      </div>
+      <div class="cv-menu project-menu fm-project-switcher-menu" style="left:420px;top:520px">
+        <div class="fm-project-switcher-search">${icon}<input aria-label="搜索工作区画布" placeholder="搜索并切换工作区画布…" /></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${port}/`;
+    const box = async (locator: { boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> }) => {
+      const value = await locator.boundingBox();
+      assert.ok(value);
+      return value;
+    };
+
+    let browser: Browser | undefined;
+    try {
+      browser = await chromium.launch({ headless: true });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.goto(url);
+
+      // Panels that use the quiet fill get one in both themes.
+      const soft = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--cv-soft").trim());
+      const lightSoft = await soft();
+      assert.ok(lightSoft, "--cv-soft is defined for the light theme");
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+      const darkSoft = await soft();
+      assert.ok(darkSoft && darkSoft !== lightSoft, "--cv-soft has its own dark value");
+      await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+
+      // The tag button no longer covers the colour dot at the end of the title row.
+      const dot = await box(page.locator(".tag-dot"));
+      const tag = await box(page.getByRole("button", { name: "为 便签 添加标签" }));
+      assert.ok(dot.x + dot.width <= tag.x, `tag dot ends (${dot.x + dot.width}) before the tag button (${tag.x})`);
+
+      // The nested asset actions list one per row and keep the menu narrow.
+      const menu = await box(page.locator(".context-menu"));
+      assert.ok(menu.width < 260, `context menu stays narrow, got ${menu.width}`);
+      const rows = await page.locator(".wb-context-media > div > button").evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const { top, width } = button.getBoundingClientRect();
+          return { top: Math.round(top), width: Math.round(width) };
+        }),
+      );
+      assert.equal(new Set(rows.map((row) => row.top)).size, rows.length, "each asset action has its own row");
+      assert.equal(new Set(rows.map((row) => row.width)).size, 1, "asset actions span the submenu");
+      await expect(page.locator(".wb-context-media > summary")).toHaveCSS("display", "flex");
+
+      // The minimap sits on the dock's edge and the rail ends above it.
+      const minimap = await box(page.locator(".react-flow__minimap"));
+      const dock = await box(page.locator(".viewport-dock"));
+      const rail = await box(page.locator(".insert-toolbar"));
+      assert.equal(minimap.x, dock.x, "minimap starts on the dock's left edge");
+      assert.ok(rail.y + rail.height <= minimap.y, `rail (${rail.y + rail.height}) ends above the minimap (${minimap.y})`);
+
+      // The switcher field shows one focus ring around the rounded field.
+      await page.getByRole("textbox", { name: "搜索工作区画布" }).focus();
+      await expect(page.getByRole("textbox", { name: "搜索工作区画布" })).toHaveCSS("outline-style", "none");
+      await expect(page.locator(".fm-project-switcher-search")).toHaveCSS("outline-style", "solid");
+
+      // On a phone with the composer open, the assistant orb sits beside the dock.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".canvas-workspace").evaluate((el) => el.setAttribute("data-composer-open", "true"));
+      const orb = await box(page.getByRole("button", { name: "AI 创作助手" }));
+      const phoneDock = await box(page.locator(".viewport-dock"));
+      const zoom = await box(page.getByRole("button", { name: "缩放菜单" }));
+      assert.ok(phoneDock.x + phoneDock.width <= orb.x, `dock (${phoneDock.x + phoneDock.width}) stops before the orb (${orb.x})`);
+      assert.ok(zoom.x + zoom.width <= orb.x, "the zoom percentage stays visible");
+      assert.ok(Math.abs(orb.y + orb.height / 2 - (phoneDock.y + phoneDock.height / 2)) <= 1, "the orb is centred in the dock's row");
+    } finally {
+      try {
+        await browser?.close();
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  },
+);

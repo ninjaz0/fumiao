@@ -128,6 +128,14 @@
   background: transparent;
   font: inherit;
 }
+/* The rounded field shows focus, not the bare input inside it. */
+.wb-zoom-form:focus-within {
+  outline: 2px solid var(--cv-focus);
+  outline-offset: 1px;
+}
+.wb-zoom-form input:focus-visible {
+  outline: none;
+}
 .wb-node-face {
   display: flex;
   flex-direction: column;
@@ -417,32 +425,94 @@
   height: 120px;
   object-fit: contain;
 }
+/* The audio generator shares the video and image composer's prompt, parameter
+   triggers, quote and send button. */
 .wb-audio {
   padding: 12px;
 }
 .wb-audio textarea {
+  display: block;
   background: transparent;
   color: inherit;
   width: 100%;
   min-height: 72px;
+  max-height: 200px;
   border: 0;
-  resize: vertical;
+  padding: 4px 6px;
+  font-size: 14px;
+  line-height: 1.65;
+  resize: none;
+  field-sizing: content;
 }
-.wb-audio select {
+.wb-audio textarea:focus-visible {
+  outline: none;
+}
+.wb-audio > p {
+  margin: 2px 6px 0;
+  color: var(--cv-muted);
+  font-size: 12px;
+}
+.wb-audio > p[role="alert"] {
+  color: var(--cv-danger);
+}
+.wb-audio .wb-actions {
+  gap: 3px;
+  margin-top: 10px;
+}
+.wb-audio .wb-actions > button:not(.wb-send) {
+  min-height: 34px;
+  padding: 8px 7px;
+  gap: 5px;
+  font-size: 12px;
+}
+.wb-audio .wb-actions > button:not(.wb-send) svg {
+  width: 15px;
+  height: 15px;
+}
+#canvas-root .wb-audio select {
   width: auto;
   min-width: 0;
   max-width: 45%;
-  background: var(--cv-surface, #fff);
-  border: 0;
+  field-sizing: content;
+  min-height: 34px;
+  padding: 0 22px 0 7px;
+  border-color: transparent;
+  background-color: transparent;
+  background-position: right 6px center;
+  font-size: 12px;
+}
+#canvas-root .wb-audio select:not(:disabled):hover {
+  background-color: var(--cv-hover);
+}
+.wb-audio .wb-actions > span[role="status"] {
+  margin-left: auto;
+  color: var(--cv-muted);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .wb-audio .wb-send {
-  margin-left: auto;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  margin-left: 4px;
+  padding: 0;
   border-radius: 50%;
-  background: var(--cv-text, #222);
-  color: var(--cv-surface, #fff);
+  background: var(--cv-button, #191919);
+  color: var(--cv-on-button, #fff);
+}
+.wb-audio .wb-send:not(:disabled):hover {
+  background: var(--cv-button, #191919);
+  opacity: 0.88;
 }
 .wb-audio .wb-send:disabled {
-  opacity: 0.4;
+  background: var(--cv-hover);
+  color: var(--cv-muted);
+  opacity: 0.7;
+}
+.wb-audio .wb-send svg {
+  width: 20px;
+  height: 20px;
 }
 @media (max-width: 680px) {
   .wb-dialog:not(.wb-settings) {
@@ -1786,8 +1856,11 @@
 .wb-share-panel.cv-menu {position:absolute;top:calc(100% + 8px);right:0;left:auto;width:min(350px,calc(100vw - 24px));padding:16px;display:grid;gap:9px;white-space:normal;}
 .wb-share-panel h2 {margin:0;font-size:15px;}
 .wb-share-address {display:flex;align-items:center;gap:6px;}
-.wb-share-address input {min-width:0;flex:1;border:1px solid var(--cv-line);border-radius:7px;padding:7px;background:var(--cv-surface);color:inherit;}
-.wb-share-panel .wb-share-address button {width:auto;white-space:nowrap;}
+.wb-share-address input {min-width:0;flex:1;min-height:32px;border:1px solid var(--cv-line);border-radius:8px;padding:6px 9px;background:var(--cv-surface);color:inherit;font-size:13px;}
+.wb-share-panel .wb-share-address button,
+.wb-share-panel.cv-menu > button {width:auto;min-height:32px;padding:0 12px;border-radius:8px;font-size:13px;white-space:nowrap;}
+.wb-share-panel.cv-menu > button {justify-self:start;}
+.wb-share-panel.cv-menu > button.secondary:not(:disabled):hover {background:var(--cv-selected);}
 .wb-share-panel p {margin:0;color:var(--cv-muted);font-size:12px;}
 @media (max-width:700px) {.wb-share-panel.cv-menu {position:fixed;top:56px;right:8px;}}
 .wb-transfer, .wb-raster {display:grid;gap:12px;}
@@ -1828,7 +1901,7 @@
 .wb-stage-agent-anchor .fm-chat.fm-chat-compact .fm-chat-composer {margin:0;padding:12px 14px;background:#141414;border-radius:15px;box-shadow:inset 0 0 0 1px #252525;}
 .wb-stage-agent-anchor .fm-chat .fm-chat-composer textarea {min-height:clamp(56px,calc(var(--agent-height) * .5 - 84px),90px);border:0;background:transparent;box-shadow:none;padding:2px;color:#f5f5f5;}
 @media(min-width:1000px) {
-  .canvas-workspace[data-surface=canvas] .project-heading input[aria-label="画布名称"] {
+  .canvas-workspace[data-surface] .project-heading input[aria-label="画布名称"] {
     field-sizing:content;width:auto;min-width:3em;max-width:clamp(110px,14vw,210px);padding-inline:4px;
   }
 }
@@ -1959,9 +2032,16 @@ span.fm-grid-cell {pointer-events:none;}
 .wb-oncanvas .wb-guided-prompt button {display:grid;place-items:center;flex:none;min-width:34px;min-height:34px;border-radius:20px;padding:4px 10px;}
 .wb-oncanvas .wb-guided-size {margin-left:auto;font-size:11px;white-space:nowrap;color:var(--cv-muted);}
 @media(max-width:760px){.cv-dialog.wb-oncanvas{max-height:calc(100dvh - 24px);padding:6px;}.wb-oncanvas .wb-guided-frame canvas{max-height:43dvh;}.wb-oncanvas .wb-raster-bar{gap:2px;}.wb-oncanvas .wb-raster-bar button:not(.primary){padding:5px;}}
-.wb-context-media>summary {padding:7px 10px;cursor:pointer;list-style-position:inside;border-radius:6px;}
-.wb-context-media>summary:hover,.wb-context-media>summary:focus-visible {background:var(--cv-soft);}
-.wb-context-media>div {max-height:min(28dvh,210px);padding-left:6px;overflow:auto;}
+/* "素材操作" reads as a menu row that opens a nested list in place. */
+.wb-context-media>summary {display:flex;align-items:center;gap:8px;min-height:36px;padding:8px 10px;border-radius:7px;font-size:13px;cursor:pointer;list-style:none;}
+.wb-context-media>summary::-webkit-details-marker {display:none;}
+.wb-context-media>summary>svg {flex:none;}
+.wb-context-media>summary>svg:last-child {margin-left:auto;color:var(--cv-muted);transition:rotate var(--motion-feedback,120ms) var(--motion-ease,ease);}
+.wb-context-media[open]>summary>svg:last-child {rotate:90deg;}
+.wb-context-media>summary:hover,.wb-context-media>summary:focus-visible {background:var(--cv-hover);}
+.wb-context-media>div {display:grid;gap:1px;max-height:min(28dvh,210px);padding:2px 0 4px 24px;overflow:auto;}
+.wb-context-media>div>button {display:flex;align-items:center;width:100%;min-height:32px;padding:6px 10px;border-radius:7px;font-size:13px;text-align:left;}
+.wb-context-media>div>button:not(:disabled):hover {background:var(--cv-hover);}
 .canvas-workspace .context-menu:has(.wb-context-media) {max-height:calc(100dvh - 16px);overflow-y:auto;}
 .wb-asset-peek {position:fixed;z-index:45;pointer-events:none;margin:0;padding:5px;width:216px;border:1px solid var(--cv-line);border-radius:11px;background:var(--cv-surface,#fff);color:var(--cv-text);box-shadow:0 5px 22px #0002;--motion-from-x:-4px;animation:fm-reveal var(--motion-feedback) var(--motion-ease);}
 .wb-asset-peek :is(img,video) {display:block;width:100%;height:126px;object-fit:contain;border-radius:7px;background:var(--cv-soft);}
