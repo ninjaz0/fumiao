@@ -286,19 +286,42 @@ export async function verifyLargeImageEdits(
   const modelOutput = await modelImage.json();
   const repainted = await applyRepaint(guide, modelOutput.id);
   assert.ok(await verifyPng(repainted) > 16 * 1024 * 1024);
-  const [original, output] = await page.evaluate(async (ids) => Promise.all(ids.map(async (id) => {
+  // Read source pixels with the browser's JPEG decoder, exactly as the editor does.
+  // Read derived PNGs outside the live editor so these assertions do not force it
+  // to decode two extra full-resolution images at the same time.
+  const sourcePixels = await page.evaluate(async ({ id, width, height }) => {
     const image = new Image();
     image.src = "/media/" + id;
     await image.decode();
     const canvas = document.createElement("canvas");
-    canvas.width = 2;
+    canvas.width = 18;
     canvas.height = 1;
     const ctx = canvas.getContext("2d")!;
     ctx.drawImage(image, 8, 8, 1, 1, 0, 0, 1, 1);
-    ctx.drawImage(image, image.width / 2, image.height / 2, 1, 1, 1, 0, 1, 1);
-    return Array.from(ctx.getImageData(0, 0, 2, 1).data);
-  })), [asset.id, repainted]);
-  assert.deepEqual(output.slice(0, 4), original.slice(0, 4));
+    ctx.drawImage(image, width / 2, height / 2, 1, 1, 1, 0, 1, 1);
+    ctx.drawImage(image, 16, 8, 16, 1, 2, 0, 16, 1);
+    return Array.from(ctx.getImageData(0, 0, 18, 1).data);
+  }, { id: asset.id, width, height });
+  const pngPixels = async (media: string, samples: { left: number; top: number; width: number }[]) => {
+    const response = await api.get("/media/" + media, { headers });
+    try {
+      assert.equal(response.status(), 200);
+      const bytes = await response.body();
+      const pixels: number[] = [];
+      for (const rectangle of samples) {
+        const sample = await sharp(bytes).extract({ ...rectangle, height: 1 }).ensureAlpha().raw().toBuffer();
+        pixels.push(...sample);
+      }
+      return pixels;
+    } finally {
+      await response.dispose();
+    }
+  };
+  const output = await pngPixels(repainted, [
+    { left: 8, top: 8, width: 1 },
+    { left: width / 2, top: height / 2, width: 1 },
+  ]);
+  assert.deepEqual(output.slice(0, 4), sourcePixels.slice(0, 4));
   assert.deepEqual(output.slice(4), [21, 174, 128, 255]);
 
   const selectPhoto = async () => {
@@ -328,21 +351,11 @@ export async function verifyLargeImageEdits(
   await verifyPng(padded.repaint_template!.full_size_id, [6000, 4800]);
   const expanded = await applyRepaint(padded, modelOutput.id);
   assert.ok(await verifyPng(expanded, [6000, 4800]) > 16 * 1024 * 1024);
-  const [sourcePixels, paddedPixels] = await page.evaluate(async (images) =>
-    Promise.all(images.map(async ({ id, top }) => {
-      const image = new Image();
-      image.src = "/media/" + id;
-      await image.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = 16;
-      canvas.height = 2;
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(image, 16, top, 16, 1, 0, 0, 16, 1);
-      ctx.drawImage(image, 16, 8, 16, 1, 0, 1, 16, 1);
-      return [...ctx.getImageData(0, 0, 16, 2).data];
-    })), [{ id: asset.id, top: 8 }, { id: expanded, top: 408 }],
-  );
-  assert.deepEqual(paddedPixels.slice(0, 64), sourcePixels.slice(0, 64));
+  const paddedPixels = await pngPixels(expanded, [
+    { left: 16, top: 408, width: 16 },
+    { left: 16, top: 8, width: 16 },
+  ]);
+  assert.deepEqual(paddedPixels.slice(0, 64), sourcePixels.slice(8));
   assert.deepEqual(paddedPixels.slice(64, 68), [21, 174, 128, 255]);
   console.log("PASS outpaint over 32 MP prompts for a smaller range, then keeps source pixels in a 6000×4800 result and uses the compact model template");
 

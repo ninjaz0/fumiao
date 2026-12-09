@@ -481,6 +481,92 @@ export function WorkspaceSearchModal({
     };
   }, [snapshot]);
 
+  function renderResult({
+    key, title, label, icon: ResultIcon, matches, truncated, dirty = false, onOpen,
+  }: {
+    key: string;
+    title: string;
+    label: string;
+    icon: typeof FileText;
+    matches: ScriptSearchFileResult["matches"];
+    truncated: boolean;
+    dirty?: boolean;
+    onOpen: (match: ScriptSearchFileResult["matches"][number]) => void;
+  }) {
+    if (previewing && !selectedKeys.has(key)) return null;
+    return (
+      <section key={key} className="fm-ws-hit-group">
+        <header>
+          {!previewing && (
+            <input
+              type="checkbox"
+              checked={selectedKeys.has(key)}
+              disabled={truncated || dirty || replacing}
+              onChange={(e) =>
+                setSelectedKeys((prev) => {
+                  const next = new Set(prev);
+                  if (e.target.checked) next.add(key);
+                  else next.delete(key);
+                  return next;
+                })
+              }
+            />
+          )}
+          <ResultIcon size={14} />
+          <strong>{title}</strong>
+          <span className="fm-ws-hit-badge">
+            {label} · {matches.length} 处
+            {truncated
+              ? "（超限截断，请缩小查找词后替换）"
+              : dirty
+                ? "（有未保存草稿，已保护跳过）"
+                : ""}
+          </span>
+        </header>
+        {matches.map((m, idx) =>
+          previewing ? (
+            <div key={idx} className="fm-ws-diff-row">
+              <span className="fm-ws-pos">
+                {m.line}:{m.column}
+              </span>
+              <div>
+                <div className="fm-ws-diff-before">
+                  − {m.before}
+                  <mark>{m.text}</mark>
+                  {m.after}
+                </div>
+                <div className="fm-ws-diff-after">
+                  + {m.before}
+                  <mark>{replacement}</mark>
+                  {m.after}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              key={idx}
+              type="button"
+              className="fm-ws-match-btn"
+              onClick={() => {
+                onOpen(m);
+                onClose();
+              }}
+            >
+              <span className="fm-ws-pos">
+                {m.line}:{m.column}
+              </span>
+              <span className="fm-ws-snippet">
+                {m.before}
+                <mark>{m.text}</mark>
+                {m.after}
+              </span>
+            </button>
+          ),
+        )}
+      </section>
+    );
+  }
+
   return (
     <div
       className="fm-modal-backdrop"
@@ -612,231 +698,41 @@ export function WorkspaceSearchModal({
         )}
 
         <div className="fm-ws-search-results">
-          {snapshot?.scriptResults.map((file) => {
-            const key = `script:${file.id}`;
-            const isDirty = dirtyScriptIds.has(file.id);
-            if (previewing && !selectedKeys.has(key)) return null;
-            return (
-              <section key={key} className="fm-ws-hit-group">
-                <header>
-                  {!previewing && (
-                    <input
-                      type="checkbox"
-                      checked={selectedKeys.has(key)}
-                      disabled={file.truncated || isDirty || replacing}
-                      onChange={(e) =>
-                        setSelectedKeys((prev) => {
-                          const next = new Set(prev);
-                          if (e.target.checked) next.add(key);
-                          else next.delete(key);
-                          return next;
-                        })
-                      }
-                    />
-                  )}
-                  <FileText size={14} />
-                  <strong>{file.path}</strong>
-                  <span className="fm-ws-hit-badge">
-                    剧本 · {file.matches.length} 处
-                    {file.truncated
-                      ? "（超限截断，请缩小查找词后替换）"
-                      : isDirty
-                        ? "（有未保存草稿，已保护跳过）"
-                        : ""}
-                  </span>
-                </header>
-                {file.matches.map((m, idx) =>
-                  previewing ? (
-                    <div key={idx} className="fm-ws-diff-row">
-                      <span className="fm-ws-pos">
-                        {m.line}:{m.column}
-                      </span>
-                      <div>
-                        <div className="fm-ws-diff-before">
-                          − {m.before}
-                          <mark>{m.text}</mark>
-                          {m.after}
-                        </div>
-                        <div className="fm-ws-diff-after">
-                          + {m.before}
-                          <mark>{replacement}</mark>
-                          {m.after}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      key={idx}
-                      type="button"
-                      className="fm-ws-match-btn"
-                      onClick={() => {
-                        onOpenScriptMatch(file.id, file.path, m.line);
-                        onClose();
-                      }}
-                    >
-                      <span className="fm-ws-pos">
-                        {m.line}:{m.column}
-                      </span>
-                      <span className="fm-ws-snippet">
-                        {m.before}
-                        <mark>{m.text}</mark>
-                        {m.after}
-                      </span>
-                    </button>
-                  ),
-                )}
-              </section>
-            );
-          })}
-
-          {snapshot?.localNodeResults.map((node) => {
-            const key = `localnode:${node.nodeId}`;
-            if (previewing && !selectedKeys.has(key)) return null;
-            return (
-              <section key={key} className="fm-ws-hit-group">
-                <header>
-                  {!previewing && (
-                    <input
-                      type="checkbox"
-                      checked={selectedKeys.has(key)}
-                      disabled={node.truncated || replacing}
-                      onChange={(e) =>
-                        setSelectedKeys((prev) => {
-                          const next = new Set(prev);
-                          if (e.target.checked) next.add(key);
-                          else next.delete(key);
-                          return next;
-                        })
-                      }
-                    />
-                  )}
-                  <Layers size={14} />
-                  <strong>
-                    {node.canvasTitle} / {node.nodeTitle}
-                  </strong>
-                  <span className="fm-ws-hit-badge">
-                    当前画布节点 · {node.matches.length} 处
-                    {node.truncated ? "（超限截断，请缩小查找词后替换）" : ""}
-                  </span>
-                </header>
-                {node.matches.map((m, idx) =>
-                  previewing ? (
-                    <div key={idx} className="fm-ws-diff-row">
-                      <span className="fm-ws-pos">
-                        {m.line}:{m.column}
-                      </span>
-                      <div>
-                        <div className="fm-ws-diff-before">
-                          − {m.before}
-                          <mark>{m.text}</mark>
-                          {m.after}
-                        </div>
-                        <div className="fm-ws-diff-after">
-                          + {m.before}
-                          <mark>{replacement}</mark>
-                          {m.after}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      key={idx}
-                      type="button"
-                      className="fm-ws-match-btn"
-                      onClick={() => {
-                        onFocusCanvasNode(node.nodeId);
-                        onClose();
-                      }}
-                    >
-                      <span className="fm-ws-pos">
-                        {m.line}:{m.column}
-                      </span>
-                      <span className="fm-ws-snippet">
-                        {m.before}
-                        <mark>{m.text}</mark>
-                        {m.after}
-                      </span>
-                    </button>
-                  ),
-                )}
-              </section>
-            );
-          })}
-
-          {snapshot?.remoteCanvasResults.flatMap((c) =>
-            c.nodes.map((node) => {
-              const key = `remotenode:${c.canvas_id}:${node.node_id}`;
-              if (previewing && !selectedKeys.has(key)) return null;
-              return (
-                <section key={key} className="fm-ws-hit-group">
-                  <header>
-                    {!previewing && (
-                      <input
-                        type="checkbox"
-                        checked={selectedKeys.has(key)}
-                        disabled={node.truncated || replacing}
-                        onChange={(e) =>
-                          setSelectedKeys((prev) => {
-                            const next = new Set(prev);
-                            if (e.target.checked) next.add(key);
-                            else next.delete(key);
-                            return next;
-                          })
-                        }
-                      />
-                    )}
-                    <Layers size={14} />
-                    <strong>
-                      {c.canvas_title} / {node.node_title || node.node_id}
-                    </strong>
-                    <span className="fm-ws-hit-badge">
-                      其他画布节点 · {node.matches.length} 处
-                      {node.truncated ? "（超限截断，请缩小查找词后替换）" : ""}
-                    </span>
-                  </header>
-                  {node.matches.map((m, idx) =>
-                    previewing ? (
-                      <div key={idx} className="fm-ws-diff-row">
-                        <span className="fm-ws-pos">
-                          {m.line}:{m.column}
-                        </span>
-                        <div>
-                          <div className="fm-ws-diff-before">
-                            − {m.before}
-                            <mark>{m.text}</mark>
-                            {m.after}
-                          </div>
-                          <div className="fm-ws-diff-after">
-                            + {m.before}
-                            <mark>{replacement}</mark>
-                            {m.after}
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        key={idx}
-                        type="button"
-                        className="fm-ws-match-btn"
-                        onClick={() => {
-                          onSwitchCanvasProject(c.canvas_id);
-                          onClose();
-                        }}
-                      >
-                        <span className="fm-ws-pos">
-                          {m.line}:{m.column}
-                        </span>
-                        <span className="fm-ws-snippet">
-                          {m.before}
-                          <mark>{m.text}</mark>
-                          {m.after}
-                        </span>
-                      </button>
-                    ),
-                  )}
-                </section>
-              );
+          {snapshot?.scriptResults.map((file) =>
+            renderResult({
+              key: `script:${file.id}`,
+              title: file.path,
+              label: "剧本",
+              icon: FileText,
+              matches: file.matches,
+              truncated: file.truncated,
+              dirty: dirtyScriptIds.has(file.id),
+              onOpen: (m) => onOpenScriptMatch(file.id, file.path, m.line),
             }),
+          )}
+          {snapshot?.localNodeResults.map((node) =>
+            renderResult({
+              key: `localnode:${node.nodeId}`,
+              title: `${node.canvasTitle} / ${node.nodeTitle}`,
+              label: "当前画布节点",
+              icon: Layers,
+              matches: node.matches,
+              truncated: node.truncated,
+              onOpen: () => onFocusCanvasNode(node.nodeId),
+            }),
+          )}
+          {snapshot?.remoteCanvasResults.flatMap((c) =>
+            c.nodes.map((node) =>
+              renderResult({
+                key: `remotenode:${c.canvas_id}:${node.node_id}`,
+                title: `${c.canvas_title} / ${node.node_title || node.node_id}`,
+                label: "其他画布节点",
+                icon: Layers,
+                matches: node.matches,
+                truncated: node.truncated,
+                onOpen: () => onSwitchCanvasProject(c.canvas_id),
+              }),
+            ),
           )}
         </div>
 

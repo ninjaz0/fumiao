@@ -26,7 +26,7 @@ import {
 } from "./state";
 import { MAX_ASSET_SELECTION } from "@fumiao/original-api/asset-limits";
 import { groupHistoryJobs } from "./library-history";
-import { allAssetsSelected, selectAllAssets } from "./library-selection";
+import { assetSelectionScope, selectAllAssets } from "./library-selection";
 import { formatCardDuration } from "./media-metadata";
 
 export type LibraryTab = "videos" | "images" | "audio";
@@ -158,8 +158,7 @@ export function useLibrary(
   }, [state, filter]);
   const favorites = state?.favorites ?? [];
   const keys = selected.filter((key) => records.has(key));
-  const count = visible.filter((key) => keys.includes(key)).length;
-  const all = allAssetsSelected(keys, visible);
+  const { count, capacity, all } = assetSelectionScope(keys, visible);
 
   useEffect(() => {
     setSelected((current) => {
@@ -221,6 +220,7 @@ export function useLibrary(
     all,
     selectAll,
     hasVisible: !!visible.length,
+    canToggleVisible: capacity > 0 || count > 0,
     allSaved: keys.length > 0 && keys.every((key) => favorites.includes(key)),
     downloadable:
       keys.length > 0 && keys.every((key) => records.get(key)?.downloadable),
@@ -383,7 +383,7 @@ export function Library({
                     library.all ? true : library.count ? "mixed" : false
                   }
                   data-act="select-all"
-                  disabled={!library.hasVisible}
+                  disabled={!library.canToggleVisible}
                   onClick={library.selectAll}
                 >
                   <span>{library.count > 0 && <Icon name="check" />}</span>全选

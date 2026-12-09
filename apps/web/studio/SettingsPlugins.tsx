@@ -616,7 +616,6 @@ export function PluginSettings({
   const showingInlineServiceError = Boolean(
     expandedPlugin && expandedPlugin.mode !== "pull",
   );
-  const enabled = plugins?.filter((p) => p.enabled).length ?? 0;
   return (
     <section className="settings-section studio-plugins">
       <fieldset disabled={busy}>
