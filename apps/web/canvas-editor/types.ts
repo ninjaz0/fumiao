@@ -365,6 +365,24 @@ export function connectionError(
   return "";
 }
 
+export function applyShotReferences(
+  doc: Doc,
+  source: string,
+  selectedShots: readonly string[],
+): { edges: CanvasEdge[] } | { error: string } {
+  const targets = new Set(selectedShots);
+  const shots = new Set(doc.shots);
+  const edges = doc.edges.filter((edge) => edge.source !== source ||
+    !shots.has(edge.target) || targets.has(edge.target));
+  for (const target of targets) {
+    if (edges.some((edge) => edge.source === source && edge.target === target)) continue;
+    const error = connectionError({ ...doc, edges }, source, target);
+    if (error) return { error };
+    edges.push({ id: crypto.randomUUID(), source, target });
+  }
+  return { edges };
+}
+
 export function videoSeconds(job?:Job){
   if(job?.actual?.duration)return job.actual.duration;
   if(job?.model==='MiniMax H3')return ({5:124,10:243,15:362}[job.seconds]||job.seconds*24)/24;

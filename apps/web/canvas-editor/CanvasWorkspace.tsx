@@ -127,6 +127,7 @@ import {
   names,
   resolveNode,
   connectionError,
+  applyShotReferences,
   createClipboardSnapshot,
   resolvePasteOffset,
   nextContextSelection,
@@ -2386,20 +2387,12 @@ export function CanvasWorkspace({
   const applySharedReference = () => {
     if (!sharedReference) return;
     const document = doc.ref.current.document;
-    const targets = new Set(referenceTargets);
-    const inList = new Set(document.shots);
-    const edges = document.edges.filter((edge) => edge.source !== sharedReference ||
-      !inList.has(edge.target) || targets.has(edge.target));
-    for (const target of targets) {
-      if (edges.some((edge) => edge.source === sharedReference && edge.target === target)) continue;
-      const error = connectionError({ ...document, edges }, sharedReference, target);
-      if (error) {
-        setReferenceError(error);
-        return;
-      }
-      edges.push({ id: crypto.randomUUID(), source: sharedReference, target });
+    const result = applyShotReferences(document, sharedReference, referenceTargets);
+    if ("error" in result) {
+      setReferenceError(result.error);
+      return;
     }
-    doc.change((d) => ({ ...d, document: { ...d.document, edges } }));
+    doc.change((d) => ({ ...d, document: { ...d.document, edges: result.edges } }));
     setSharedReference(null);
     notify("已更新镜头的参考图");
   };
