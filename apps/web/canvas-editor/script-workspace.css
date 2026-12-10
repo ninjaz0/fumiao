@@ -181,6 +181,7 @@
 }
 
 .fm-doc-resizer {
+  touch-action: none;
   width: 4px;
   cursor: col-resize;
   flex: none;
@@ -188,7 +189,7 @@
   transition: background-color var(--motion-feedback) var(--motion-ease);
 }
 
-.fm-doc-resizer:hover {
+.fm-doc-resizer:is(:hover, :focus-visible) {
   background: var(--cv-focus);
 }
 

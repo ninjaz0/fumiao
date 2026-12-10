@@ -80,6 +80,7 @@ import {
   storeScriptDraft,
   type ScriptDraftSession,
 } from "./script-drafts";
+import { PanelWidthHandle } from "./workbench/PanelWidthHandle";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
 import type { ScriptSyncSource } from "./useDocument";
@@ -1572,39 +1573,6 @@ export const ScriptWorkspace = forwardRef<
     );
   }, [canvasDoc.nodes, filterLower]);
 
-  // Resize left sidebar: follow the pointer at most once per frame and always
-  // let go, even when the pointer is cancelled or capture is lost.
-  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = sidebarWidth;
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    let frame = 0;
-    let next = startW;
-    const onMove = (ev: PointerEvent) => {
-      next = Math.max(200, Math.min(420, startW + (ev.clientX - startX)));
-      if (!frame)
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          setSidebarWidth(next);
-        });
-    };
-    const onUp = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      setSidebarWidth(next);
-      el.removeEventListener("pointermove", onMove);
-      el.removeEventListener("pointerup", onUp);
-      el.removeEventListener("pointercancel", onUp);
-      el.removeEventListener("lostpointercapture", onUp);
-    };
-    el.addEventListener("pointermove", onMove);
-    el.addEventListener("pointerup", onUp);
-    el.addEventListener("pointercancel", onUp);
-    el.addEventListener("lostpointercapture", onUp);
-  };
-
   useEffect(() => {
     if (!syncModalDocId || runsKnown || !ensureFreshRuns) return;
     void ensureFreshRuns();
@@ -2122,12 +2090,13 @@ export const ScriptWorkspace = forwardRef<
         </div>
       </aside>
 
-      <div
+      <PanelWidthHandle
         className="fm-doc-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整工作区文件栏宽度"
-        onPointerDown={startSidebarResize}
+        label="调整工作区文件栏宽度"
+        value={sidebarWidth}
+        change={setSidebarWidth}
+        min={200}
+        max={420}
       />
 
       {/* Main Multi-Tab + Split-Screen Document Surface */}

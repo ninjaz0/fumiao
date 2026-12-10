@@ -74,7 +74,7 @@ type Shared = {
   recall(take: StageTake): Promise<void>;
   assets: WorkAsset[];
   upload(file: File): Promise<WorkAsset>;
-  assistant(): void;
+  assistant(opener: HTMLButtonElement): void;
   agentHost(element: HTMLDivElement | null): void;
   /** Both stop before writing once `signal` aborts, and call `commit` right
       before the write that can no longer be taken back. */
@@ -1194,7 +1194,7 @@ function DirectorScene({
               )}
             </div>
           )}
-          <button className="wb-stage-chat" onClick={assistant}>
+          <button className="wb-stage-chat" onClick={e => assistant(e.currentTarget)}>
             <MessageSquare />
             描述场景、角色走位和运镜
           </button>

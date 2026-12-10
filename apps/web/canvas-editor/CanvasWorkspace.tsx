@@ -1126,6 +1126,24 @@ export function CanvasWorkspace({
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMounted, setAssistantMounted] = useState(false);
   const assistantLauncher = useRef<HTMLButtonElement>(null);
+  const assistantOpener = useRef<HTMLElement | null>(null);
+  const returnAssistantFocus = useRef(false);
+  function openAssistant(opener = document.activeElement) {
+    if (!assistantOpen && opener instanceof HTMLElement) assistantOpener.current = opener;
+    setAssistantMounted(true);
+    setAssistantOpen(true);
+  }
+  function dismissAssistant() {
+    returnAssistantFocus.current = true;
+    setAssistantOpen(false);
+  }
+  useLayoutEffect(() => {
+    if (assistantOpen || !returnAssistantFocus.current) return;
+    returnAssistantFocus.current = false;
+    const opener = assistantOpener.current;
+    (opener?.isConnected && opener !== document.body ? opener : assistantLauncher.current)
+      ?.focus({ preventScroll: true });
+  }, [assistantOpen]);
   const [precheckTarget, setPrecheckTarget] = useState<{
     nodeIds: string[];
     title?: string;
@@ -3693,7 +3711,7 @@ export function CanvasWorkspace({
     }
     if (label === "深度动作捕捉" && session?.id === "pose") {
       const {posePrompt}=await import("../studio/creative/pose");
-      setAssistantMounted(true);setAssistantOpen(true);
+      openAssistant();
       setSuggestion({id:crypto.randomUUID(),text:posePrompt});
       return;
     }
@@ -3755,8 +3773,7 @@ export function CanvasWorkspace({
       visualReading.current?.abort();
       const reading = new AbortController();
       visualReading.current = reading;
-      setAssistantMounted(true);
-      setAssistantOpen(true);
+      openAssistant();
       let text = prompts[label];
       if (session?.id === "describe") {
         text += source.type === "video"
@@ -4253,7 +4270,7 @@ export function CanvasWorkspace({
     const document=doc.ref.current.document;
     if (action === "duplicate") paste(true, undefined, ids);
     if (action === "reference") {selectOne(ids[0]);setSourceIds([]);setFromInput(false);setConnectPoint(null);setDownstream(ids[0]);setPanel(null);}
-    if (action === "chat") {setSelected(ids);setSelectedEdges([]);setAssistantMounted(true);setAssistantOpen(true);}
+    if (action === "chat") {setSelected(ids);setSelectedEdges([]);openAssistant();}
     if (action === "delete") removeNodes(ids, []);
     if (action === "links") {
       const related = new Set(ids);
@@ -6666,7 +6683,7 @@ export function CanvasWorkspace({
             </Modal>
           );
         }
-        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={(f,signal,commit)=>archiveStageTake(toolNode,f,signal,commit)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={(f,signal,commit)=>publishWorkbenchFile(toolNode,f,signal,commit)} onClose={close}/>;
+        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={(f,signal,commit)=>archiveStageTake(toolNode,f,signal,commit)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={opener=>{setSelected([toolNode.id]);openAssistant(opener)}} onOutput={(f,signal,commit)=>publishWorkbenchFile(toolNode,f,signal,commit)} onClose={close}/>;
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={(file, signal)=>publishWorkbenchFile(toolNode,file,signal)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
@@ -7395,7 +7412,7 @@ export function CanvasWorkspace({
       )}
       {!assistantOpen && (
         <button ref={assistantLauncher} type="button" className="fm-agent-orb" aria-label="AI 创作助手"
-          onClick={() => { setAssistantMounted(true); setAssistantOpen(true); }}>
+          onClick={e => openAssistant(e.currentTarget)}>
           <span className="fm-agent-orb-dot" aria-hidden="true" />
           <span className="fm-agent-orb-label">AI 创作助手</span>
         </button>
@@ -7413,7 +7430,7 @@ export function CanvasWorkspace({
         visible={assistantOpen}
         draftSuggestion={suggestion}
         runs={runById}
-        onClose={() => { setAssistantOpen(false); requestAnimationFrame(() => assistantLauncher.current?.focus({preventScroll:true})); }}
+        onClose={dismissAssistant}
         workspace={project.workspace}
         userId={initial.me.id}
         isAdmin={studio.me.role === "admin"}
