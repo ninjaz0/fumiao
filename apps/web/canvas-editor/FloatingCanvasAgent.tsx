@@ -9,10 +9,13 @@ import {
 import type { CanvasNode, Job } from "./types";
 
 type WindowRect = { left: number; top: number; width: number; height: number };
+function windowMargin(width: number) {
+  return width <= 600 ? 8 : 16;
+}
 function fitWindow(rect?: WindowRect): WindowRect {
   const vw = typeof window === "undefined" ? 1024 : window.innerWidth;
   const vh = typeof window === "undefined" ? 768 : window.innerHeight;
-  const margin = vw <= 600 ? 8 : 16;
+  const margin = windowMargin(vw);
   const maxW = Math.max(1, vw - 2 * margin),
     maxH = Math.max(1, vh - 2 * margin);
   const width = Math.min(
@@ -29,6 +32,16 @@ function fitWindow(rect?: WindowRect): WindowRect {
     left: Math.max(margin, Math.min(rect?.left ?? vw, vw - width - margin)),
     top: Math.max(margin, Math.min(rect?.top ?? vh, vh - height - margin)),
   };
+}
+
+function adjustWindow(rect: WindowRect, resize: boolean, dx: number, dy: number): WindowRect {
+  if (!resize) return fitWindow({ ...rect, left: rect.left + dx, top: rect.top + dy });
+  const margin = windowMargin(window.innerWidth);
+  return fitWindow({
+    ...rect,
+    width: Math.min(rect.width + dx, window.innerWidth - margin - rect.left),
+    height: Math.min(rect.height + dy, window.innerHeight - margin - rect.top),
+  });
 }
 
 export function FloatingCanvasAgent({
@@ -111,13 +124,12 @@ export function FloatingCanvasAgent({
     return () => {observer.disconnect();window.removeEventListener("resize",align);};
   }, [portalHost,stageExpanded]);
   const gesture = useRef<{
+    pointerId: number;
     x: number;
     y: number;
     rect: WindowRect;
-    resize: boolean;
     next?: WindowRect;
   } | null>(null);
-  const closeBtn = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const dragHandle = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -137,43 +149,50 @@ export function FloatingCanvasAgent({
       (input ?? dragHandle.current)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [visible]);
+  }, [visible, portalHost]);
+
+  useLayoutEffect(() => () => {
+    const drag = gesture.current;
+    gesture.current = null;
+    if (drag?.next) setRect(drag.next);
+  }, [visible, setRect]);
+  function finishGesture(event: React.PointerEvent<HTMLElement>) {
+    const drag = gesture.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    gesture.current = null;
+    if (drag.next) setRect(drag.next);
+  }
+  function followPointer(e: React.PointerEvent<HTMLElement>, resize: boolean) {
+    const drag = gesture.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const next = adjustWindow(drag.rect, resize, e.clientX - drag.x, e.clientY - drag.y);
+    // Write only the box while moving. Commit it to React once at release.
+    drag.next = next;
+    const style = panelRef.current!.style;
+    style.left = next.left + "px";
+    style.top = next.top + "px";
+    style.width = next.width + "px";
+    style.height = next.height + "px";
+    style.setProperty("--agent-height", next.height + "px");
+  }
 
   const windowHandle = (resize: boolean) => ({
     onPointerDown(e: React.PointerEvent<HTMLElement>) {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || gesture.current) return;
       e.preventDefault();
       if (portalHost) stageMoved.current = true;
       e.currentTarget.setPointerCapture(e.pointerId);
-      gesture.current = { x: e.clientX, y: e.clientY, rect, resize };
+      gesture.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, rect };
     },
     onPointerMove(e: React.PointerEvent<HTMLElement>) {
-      const drag = gesture.current;
-      if (!drag || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      const dx = e.clientX - drag.x,
-        dy = e.clientY - drag.y;
-      const r = drag.rect;
-      const next = fitWindow(
-        drag.resize
-          ? { ...r, width: r.width + dx, height: r.height + dy }
-          : { ...r, left: r.left + dx, top: r.top + dy },
-      );
-      // Follow the pointer by writing the window's box directly; the chat inside
-      // re-renders once, when the gesture ends.
-      drag.next = next;
-      const style = panelRef.current?.style;
-      if (style) {
-        style.left = next.left + "px";
-        style.top = next.top + "px";
-        style.width = next.width + "px";
-        style.height = next.height + "px";
-      }
+      followPointer(e, resize);
     },
-    onLostPointerCapture() {
-      const next = gesture.current?.next;
-      gesture.current = null;
-      if (next) setRect(next);
+    onPointerUp(e: React.PointerEvent<HTMLElement>) {
+      followPointer(e, resize);
+      finishGesture(e);
     },
+    onPointerCancel: finishGesture,
+    onLostPointerCapture: finishGesture,
     onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key))
         return;
@@ -181,13 +200,8 @@ export function FloatingCanvasAgent({
       e.stopPropagation();
       const dx = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
       const dy = e.key === "ArrowDown" ? 16 : e.key === "ArrowUp" ? -16 : 0;
-      setRect((r) =>
-        fitWindow(
-          resize
-            ? { ...r, width: r.width + dx, height: r.height + dy }
-            : { ...r, left: r.left + dx, top: r.top + dy },
-        ),
-      );
+      if (portalHost) stageMoved.current = true;
+      setRect((r) => adjustWindow(r, resize, dx, dy));
     },
   });
   const panel = (
@@ -197,6 +211,13 @@ export function FloatingCanvasAgent({
       data-stage={portalHost ? true : undefined}
       aria-label="AI 创作助手"
       hidden={!visible}
+      inert={!visible}
+      onKeyDown={e => {
+        if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }}
       style={{ ...rect, "--agent-height": rect.height + "px" } as React.CSSProperties}
     >
       <header className="fm-floating-agent-head">
@@ -215,7 +236,6 @@ export function FloatingCanvasAgent({
           {stageExpanded?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
         </button>}
         <button
-          ref={closeBtn}
           type="button"
           className="icon-button"
           aria-label="收起 AI 创作助手"

@@ -331,6 +331,31 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await expect(director).toHaveCount(0);
   await page.locator(".react-flow__node.selected").getByRole("button", { name: "进入导演台" }).click();
   await director.getByRole("button", { name: "知道了" }).click();
+  const stageChat = director.getByRole("button", { name: "描述场景、角色走位和运镜" });
+  await stageChat.click();
+  const assistant = director.getByRole("complementary", { name: "AI 创作助手" });
+  const assistantDraft = assistant.getByRole("textbox", { name: "发送消息" });
+  const grip = await assistant.getByRole("button", { name: "调整助手窗口大小" }).boundingBox();
+  const beforeResize = await assistant.boundingBox();
+  const viewport = page.viewportSize();
+  assert.ok(grip && beforeResize && viewport);
+  const gripX = grip.x + grip.width / 2, gripY = grip.y + grip.height / 2;
+  await page.mouse.move(gripX, gripY);
+  await page.mouse.down();
+  await page.mouse.move(viewport.width - 1, viewport.height - 1);
+  await page.mouse.up();
+  const atEdge = await assistant.boundingBox();
+  assert.ok(atEdge && atEdge.x === beforeResize.x && atEdge.y === beforeResize.y);
+  assert.ok(atEdge.width > beforeResize.width && Math.abs(atEdge.x + atEdge.width - (viewport.width - 16)) <= 1);
+  assert.ok(Math.abs(atEdge.y + atEdge.height - (viewport.height - 16)) <= 1);
+  await assistantDraft.fill("保留这个机位");
+  await assistantDraft.press("Escape");
+  await expect(assistant).toHaveCount(0);
+  await expect(stageChat).toBeFocused();
+  await stageChat.press("Enter");
+  await expect(assistantDraft).toBeFocused();
+  await expect(assistantDraft).toHaveValue("保留这个机位");
+  await assistantDraft.press("Escape");
   await director.getByRole("button", { name: "男性 · 标准", exact: true }).click();
   // The first switch has nothing to overwrite, so it brings the layout along at once.
   await director.getByRole("tab", { name: "动态预演" }).click();
@@ -369,6 +394,29 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
   await manager.getByRole("button", { name: "关闭资产管理" }).click();
   await nav.getByRole("tab", { name: "文档" }).click();
   await expect(nav.getByRole("tab", { name: "文档" })).toHaveAttribute("aria-selected", "true");
+
+  const files = page.getByRole("complementary", { name: "工作区文件与画布节点树" });
+  const divider = page.getByRole("separator", { name: "调整工作区文件栏宽度" });
+  await divider.press("ArrowRight");
+  await expect(files).toHaveCSS("width", "280px");
+  const box = await divider.boundingBox();
+  assert.ok(box);
+  const touch = await page.context().newCDPSession(page);
+  try {
+    const first = { x: box.x + box.width / 2, y: box.y + 40, id: 1 };
+    const second = { ...first, y: first.y + 60, id: 2 };
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, second] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [
+      { ...first, x: first.x + 40 }, { ...second, x: second.x + 95 },
+    ] });
+    await expect(files).toHaveCSS("width", "320px");
+    await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await divider.press("ArrowLeft");
+    await expect(files).toHaveCSS("width", "308px");
+  } finally {
+    await touch.detach();
+  }
 
   const framedCube: StageObject = {
     id: "painted-cube", name: "移动红色方块", kind: "cube", color: "#ff120a",
