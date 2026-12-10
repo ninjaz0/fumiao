@@ -157,37 +157,35 @@ test("dialogue history can identify either take on a legacy shot with a duplicat
   assert.equal(historyNodeId({ ...receipt, canvas_node: "dialogue:shot:deleted-id" }, nodes), undefined);
 });
 
-test("#103 createClipboardSnapshot ignores empty or unmatched selections without clearing prior clipboard", () => {
-  const a = newNode("text", 100, 200, 1);
-  const b = newNode("image", 460, 240, 1);
-  const c = newNode("video", 820, 280, 1);
-  const doc: Doc = {
-    schemaVersion: 1,
-    nodes: [a, b, c],
-    edges: [
-      { id: "e1", source: a.id, target: b.id },
-      { id: "e2", source: b.id, target: c.id },
-    ],
-  };
+function subsets<T>(items: T[]): T[][] {
+  let result: T[][] = [[]];
+  for (const item of items) result = result.concat(result.map(set => [...set, item]));
+  return result;
+}
 
-  assert.equal(createClipboardSnapshot(doc, []), null);
-  assert.equal(createClipboardSnapshot(doc, ["missing-id"]), null);
-
-  const snapshot = createClipboardSnapshot(doc, [a.id, b.id, "missing-id"]);
-  assert.ok(snapshot);
-  assert.equal(snapshot.nodes.length, 2);
-  assert.deepEqual(
-    snapshot.nodes.map((n) => n.id),
-    [a.id, b.id],
-  );
-  assert.deepEqual(
-    snapshot.edges.map((e) => e.id),
-    ["e1"],
-  );
-  assert.equal(snapshot.pasteCount, 0);
-  // Cloned snapshot must not alias document nodes
-  a.x = 999;
-  assert.equal(snapshot.nodes[0].x, 100);
+test("#103 copying any selection keeps its nodes and just the edges between them", () => {
+  const nodes = [newNode("text", 100, 200, 1), newNode("image", 460, 240, 1), newNode("video", 820, 280, 1)];
+  const edges = [
+    { id: "e1", source: nodes[0].id, target: nodes[1].id },
+    { id: "e2", source: nodes[1].id, target: nodes[2].id },
+  ];
+  const doc: Doc = { schemaVersion: 1, nodes, edges };
+  for (const selected of subsets(nodes)) {
+    const ids = selected.map(node => node.id);
+    for (const input of [ids, ["missing", ...ids, ...ids]]) {
+      const clip = createClipboardSnapshot(doc, input);
+      if (!ids.length) {
+        assert.equal(clip, null);
+        continue;
+      }
+      assert.ok(clip);
+      assert.deepEqual(clip.nodes, selected);
+      assert.deepEqual(clip.edges, edges.filter(edge => ids.includes(edge.source) && ids.includes(edge.target)));
+      assert.equal(clip.pasteCount, 0);
+      clip.nodes[0].x++;
+      assert.notEqual(clip.nodes[0].x, selected[0].x);
+    }
+  }
 });
 
 test("copies follow new jobs when empty and retain copied media when populated", () => {
@@ -200,110 +198,62 @@ test("copies follow new jobs when empty and retain copied media when populated",
   ]);
 });
 
-test("#104 resolvePasteOffset staggers repeated keyboard pastes, resets on recopy, and anchors context-menu pastes", () => {
-  const a = newNode("text", 100, 200, 1);
-  const b = newNode("sticky", 460, 260, 1);
-  const doc: Doc = { schemaVersion: 1, nodes: [a, b], edges: [] };
-
-  const clip = createClipboardSnapshot(doc, [a.id, b.id]);
-  assert.ok(clip);
-
-  // Consecutive Cmd+V pastes step by +56px each time
-  const first = resolvePasteOffset(clip.nodes, {
-    pasteCount: clip.pasteCount,
-    anchor: clip.anchor,
-  });
-  assert.deepEqual(
-    { dx: first.dx, dy: first.dy, nextPasteCount: first.nextPasteCount },
-    { dx: PASTE_OFFSET, dy: PASTE_OFFSET, nextPasteCount: 1 },
-  );
-  clip.pasteCount = first.nextPasteCount;
-  clip.anchor = first.nextAnchor;
-
-  const second = resolvePasteOffset(clip.nodes, {
-    pasteCount: clip.pasteCount,
-    anchor: clip.anchor,
-  });
-  assert.deepEqual(
-    { dx: second.dx, dy: second.dy, nextPasteCount: second.nextPasteCount },
-    { dx: PASTE_OFFSET * 2, dy: PASTE_OFFSET * 2, nextPasteCount: 2 },
-  );
-  clip.pasteCount = second.nextPasteCount;
-  clip.anchor = second.nextAnchor;
-
-  const third = resolvePasteOffset(clip.nodes, {
-    pasteCount: clip.pasteCount,
-    anchor: clip.anchor,
-  });
-  assert.deepEqual(
-    { dx: third.dx, dy: third.dy, nextPasteCount: third.nextPasteCount },
-    { dx: PASTE_OFFSET * 3, dy: PASTE_OFFSET * 3, nextPasteCount: 3 },
-  );
-
-  // Right-click pane paste anchors group bounding-box origin at the flow point
-  const anchored = resolvePasteOffset(clip.nodes, {
-    point: { x: 800, y: 500 },
-    pasteCount: third.nextPasteCount,
-    anchor: third.nextAnchor,
-  });
-  assert.equal(a.x + anchored.dx, 800);
-  assert.equal(a.y + anchored.dy, 500);
-  assert.equal(b.x + anchored.dx, 1160);
-  assert.equal(b.y + anchored.dy, 560);
-  assert.equal(anchored.nextPasteCount, 0);
-  assert.deepEqual(anchored.nextAnchor, { x: 800, y: 500 });
-
-  // Follow-up keyboard paste steps cleanly from the anchored position
-  const afterAnchor = resolvePasteOffset(clip.nodes, {
-    pasteCount: anchored.nextPasteCount,
-    anchor: anchored.nextAnchor,
-  });
-  assert.equal(a.x + afterAnchor.dx, 800 + PASTE_OFFSET);
-  assert.equal(a.y + afterAnchor.dy, 500 + PASTE_OFFSET);
-  assert.equal(b.x + afterAnchor.dx, 1160 + PASTE_OFFSET);
-  assert.equal(b.y + afterAnchor.dy, 560 + PASTE_OFFSET);
-  assert.equal(afterAnchor.nextPasteCount, 1);
-
-  // Duplicate always uses single step offset without mutating clipboard step
-  const dup = resolvePasteOffset(clip.nodes, {
-    duplicate: true,
-    pasteCount: 5,
-    anchor: { x: 800, y: 500 },
-  });
-  assert.equal(dup.dx, PASTE_OFFSET);
-  assert.equal(dup.dy, PASTE_OFFSET);
-  assert.equal(dup.nextPasteCount, 5);
-
-  // New copy resets pasteCount and anchor
-  const recopied = createClipboardSnapshot(doc, [a.id]);
-  assert.ok(recopied);
-  assert.equal(recopied.pasteCount, 0);
-  assert.equal(recopied.anchor, undefined);
-  const afterRecopy = resolvePasteOffset(recopied.nodes, {
-    pasteCount: recopied.pasteCount,
-    anchor: recopied.anchor,
-  });
-  assert.equal(afterRecopy.dx, PASTE_OFFSET);
-  assert.equal(afterRecopy.dy, PASTE_OFFSET);
-  assert.equal(afterRecopy.nextPasteCount, 1);
+test("#104 repeated pastes step from the copy or last pointer anchor and duplicates keep that position", () => {
+  const layouts = [[100, 200, 460, 260], [400, -200, -100, 300], [-400, 0, -400, 0]];
+  for (const [ax, ay, bx, by] of layouts) {
+    const nodes = [newNode("text", ax, ay, 1), newNode("sticky", bx, by, 1)];
+    const doc: Doc = { schemaVersion: 1, nodes, edges: [] };
+    const origin = { x: Math.min(ax, bx), y: Math.min(ay, by) };
+    const copy = () => createClipboardSnapshot(doc, nodes.map(node => node.id))!;
+    for (const point of [undefined, { x: 800, y: 500 }, { x: -56, y: 0 }]) {
+      const clip = copy();
+      assert.equal(clip.pasteCount, 0);
+      assert.equal(clip.anchor, undefined);
+      if (point) {
+        const placed = resolvePasteOffset(nodes, { point, pasteCount: 3, anchor: origin });
+        assert.deepEqual([origin.x + placed.dx, origin.y + placed.dy], [point.x, point.y]);
+        assert.equal(placed.nextPasteCount, 0);
+        assert.deepEqual(placed.nextAnchor, point);
+        clip.anchor = placed.nextAnchor;
+      }
+      const start = point ?? origin;
+      for (let step = 1; step <= 8; step++) {
+        const pasted = resolvePasteOffset(nodes, clip);
+        for (const node of nodes) {
+          assert.equal(node.x + pasted.dx, start.x + node.x - origin.x + step * PASTE_OFFSET);
+          assert.equal(node.y + pasted.dy, start.y + node.y - origin.y + step * PASTE_OFFSET);
+        }
+        assert.equal(pasted.nextPasteCount, step);
+        assert.deepEqual(pasted.nextAnchor, point);
+        clip.pasteCount = pasted.nextPasteCount;
+        clip.anchor = pasted.nextAnchor;
+        const duplicate = resolvePasteOffset(nodes, { ...clip, duplicate: true });
+        assert.deepEqual([duplicate.dx, duplicate.dy], [PASTE_OFFSET, PASTE_OFFSET]);
+        assert.equal(duplicate.nextPasteCount, step);
+        assert.deepEqual(duplicate.nextAnchor, point);
+      }
+    }
+  }
 });
 
-test("#105 nextContextSelection preserves multi-selection when right-clicking a selected node and switches otherwise", () => {
-  const multi = ["n1", "n2", "n3"];
-  assert.deepEqual(nextContextSelection(multi, "n2"), ["n1", "n2", "n3"]);
-  assert.deepEqual(nextContextSelection(multi, "n4"), ["n4"]);
-  assert.deepEqual(nextContextSelection([], "n1"), ["n1"]);
+test("#105 a context click keeps exactly the selected set when it contains the clicked node", () => {
+  const ids = ["n1", "n2", "n3", "n4"];
+  for (const selected of subsets(ids)) {
+    for (const id of ids) {
+      assert.deepEqual(nextContextSelection(selected, id), selected.includes(id) ? selected : [id]);
+    }
+  }
 });
 
-test("#107 textDownloadFilename uses current live document title and falls back safely", () => {
-  assert.equal(
-    textDownloadFilename("重命名后的画布", "初始画布"),
-    "重命名后的画布.txt",
-  );
-  assert.equal(textDownloadFilename("", "初始画布"), "初始画布.txt");
-  assert.equal(textDownloadFilename("   ", "初始画布"), "初始画布.txt");
-  assert.equal(textDownloadFilename(undefined, "初始画布"), "初始画布.txt");
-  assert.equal(textDownloadFilename("", ""), "未命名画布.txt");
+test("#107 text downloads use the current document title on every rename", () => {
+  for (const previous of ["初始画布", "Storyboard #2", ""]) {
+    for (const title of ["重命名后的画布", "Episode 🎬", " 保留空格 "]) {
+      assert.equal(textDownloadFilename(title, previous), title + ".txt");
+    }
+    for (const empty of ["", "   ", "\t", undefined, null]) {
+      assert.equal(textDownloadFilename(empty, previous), (previous || "未命名画布") + ".txt");
+    }
+  }
 });
 
 test("#109 downloadable detection matches single/multi/context rules across media and text states", () => {
@@ -332,29 +282,15 @@ test("#109 downloadable detection matches single/multi/context rules across medi
     }),
   ];
 
-  // Empty or still-running media nodes are not downloadable
-  assert.equal(hasDownloadableNodes([], runs), false);
-  assert.equal(hasDownloadableNodes([emptyImg], runs), false);
-  assert.equal(hasDownloadableNodes([emptyVid], runs), false);
-  assert.equal(hasDownloadableNodes([emptyImg, emptyVid, runningImg], runs), false);
-
-  // Ready direct media, completed run media, text, and sticky nodes are downloadable
-  assert.equal(hasDownloadableNodes([readyImg], runs), true);
-  assert.equal(hasDownloadableNodes([generatedVid], runs), true);
-  assert.equal(hasDownloadableNodes([textNode], runs), true);
-  assert.equal(hasDownloadableNodes([stickyNode], runs), true);
-
-  // Mixed selection containing empty nodes plus at least one downloadable node is downloadable
-  const mixed = collectDownloadTargets(
-    [emptyImg, readyImg, generatedVid, textNode, stickyNode],
-    runs,
-  );
-  assert.equal(mixed.hasDownloadable, true);
-  assert.deepEqual(mixed.media, ["asset-img-1", "vid-result-10"]);
-  assert.deepEqual(
-    mixed.text.map((n) => n.id),
-    [textNode.id, stickyNode.id],
-  );
+  const nodes = [emptyImg, emptyVid, readyImg, generatedVid, runningImg, textNode, stickyNode];
+  for (const selected of subsets(nodes)) {
+    const media = selected.flatMap(node =>
+      node === readyImg ? ["asset-img-1"] : node === generatedVid ? ["vid-result-10"] : []);
+    const text = selected.filter(node => node === textNode || node === stickyNode);
+    const available = Boolean(media.length || text.length);
+    assert.equal(hasDownloadableNodes(selected, runs), available);
+    assert.deepEqual(collectDownloadTargets(selected, runs), { media, text, hasDownloadable: available });
+  }
 });
 
 test("#26 history modal distinguishes loading, error, empty and list states without faking empty on 503", () => {
@@ -374,56 +310,6 @@ test("#26 history modal distinguishes loading, error, empty and list states with
   assert.equal(formatRunsError(new Error("")), "加载生成历史失败，请重试");
   assert.equal(formatRunsError("unexpected"), "加载生成历史失败，请重试");
 
-  // Initial loading state must never render empty copy
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [],
-      loading: true,
-      loaded: false,
-      error: "",
-    }),
-    { kind: "loading", items: [], error: "" },
-  );
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [],
-      loading: false,
-      loaded: false,
-      error: "",
-    }),
-    { kind: "loading", items: [], error: "" },
-  );
-
-  // 503 / failure before or after load shows explicit error state, never empty state
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [],
-      loading: false,
-      loaded: false,
-      error: "后端暂时不可用",
-    }),
-    { kind: "error", items: [], error: "后端暂时不可用" },
-  );
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [],
-      loading: false,
-      loaded: true,
-      error: "服务暂时不可用",
-    }),
-    { kind: "error", items: [], error: "服务暂时不可用" },
-  );
-
-  // Only a clean successful load with no runs shows empty state
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [],
-      loading: false,
-      loaded: true,
-      error: "",
-    }),
-    { kind: "empty", items: [], error: "" },
-  );
   const audioRun = makeJob({ id: 21, kind: "audio", result: "voice-1", prompt: "台词" });
   const shot = { ...newNode("video", 0, 0, 1), dialogue_lines: [{ id: "line-1", speaker: "甲", text: "台词" }] };
   const nodes = new Map([[shot.id, shot]]);
@@ -431,36 +317,23 @@ test("#26 history modal distinguishes loading, error, empty and list states with
   assert.equal(historyNodeId({ ...audioRun, canvas_node: `dialogue:${shot.id}:line-1` }, nodes), shot.id);
   assert.equal(historyNodeId({ ...audioRun, canvas_node: `dialogue:${shot.id}:deleted` }, nodes), undefined);
   assert.equal(historyNodeId({ ...audioRun, canvas_node: "voice:deleted" }, nodes), undefined);
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [audioRun],
-      loading: false,
-      loaded: true,
-      error: "",
-    }),
-    { kind: "list", items: [audioRun], error: "" },
-  );
-
-  // Successful runs keep all media types in submission order and keep surfacing poll errors if they occur later
   const imgRun = makeJob({ id: 22, kind: "image", result: "img-22" });
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [audioRun, imgRun],
-      loading: false,
-      loaded: true,
-      error: "",
-    }),
-    { kind: "list", items: [audioRun, imgRun], error: "" },
-  );
-  assert.deepEqual(
-    resolveHistoryModalState({
-      runs: [imgRun],
-      loading: false,
-      loaded: true,
-      error: "后端暂时不可用",
-    }),
-    { kind: "list", items: [imgRun], error: "后端暂时不可用" },
-  );
+  for (const runs of subsets([audioRun, imgRun])) {
+    for (const loading of [false, true]) {
+      for (const loaded of [false, true]) {
+        for (const message of ["", "  ", " 后端暂时不可用 "]) {
+          const error = message.trim();
+          const state = resolveHistoryModalState({ runs, loading, loaded, error: message });
+          assert.deepEqual(state.items, runs);
+          assert.equal(state.error, error);
+          assert.equal(state.kind === "empty", runs.length === 0 && loaded && !loading && !error);
+          assert.equal(state.kind === "error", runs.length === 0 && Boolean(error));
+          assert.equal(state.kind === "list", runs.length > 0);
+          assert.equal(state.kind === "loading", runs.length === 0 && !error && (loading || !loaded));
+        }
+      }
+    }
+  }
 });
 
 test("#106 viewport focus shortcuts prefer physical Digit1/Digit2 codes and ignore empty selections", () => {
@@ -474,123 +347,21 @@ test("#106 viewport focus shortcuts prefer physical Digit1/Digit2 codes and igno
     n1.id,
   ]);
 
-  // US keyboard layout
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: true,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      code: "Digit1",
-      key: "!",
-    }),
-    "fit-all",
-  );
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: true,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      code: "Digit2",
-      key: "@",
-    }),
-    "fit-selected",
-  );
-
-  // Chinese IME / non-US layouts where e.key is full-width, Process, or '"'
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: true,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      code: "Digit1",
-      key: "！",
-    }),
-    "fit-all",
-  );
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: true,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      code: "Digit2",
-      key: '"',
-    }),
-    "fit-selected",
-  );
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: true,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      code: "Digit2",
-      key: "Process",
-    }),
-    "fit-selected",
-  );
-
-  // Fallback compatibility when synthetic events only provide e.key
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: true,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      key: "!",
-    }),
-    "fit-all",
-  );
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: true,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      key: "@",
-    }),
-    "fit-selected",
-  );
-
-  // Reject modifier combinations and non-Shift presses
-  for (const extra of [
-    { metaKey: true, ctrlKey: false, altKey: false },
-    { metaKey: false, ctrlKey: true, altKey: false },
-    { metaKey: false, ctrlKey: false, altKey: true },
-  ]) {
-    assert.equal(
-      matchViewportFocusShortcut({
-        shiftKey: true,
-        ...extra,
-        code: "Digit1",
-        key: "!",
-      }),
-      null,
-    );
-    assert.equal(
-      matchViewportFocusShortcut({
-        shiftKey: true,
-        ...extra,
-        code: "Digit2",
-        key: "@",
-      }),
-      null,
-    );
+  // Physical keys take priority over IME text. Synthetic inputs can supply just a key.
+  const bindings = [
+    ["Digit1", "!", "fit-all"], ["Digit1", "！", "fit-all"], ["Digit1", "@", "fit-all"],
+    ["Digit2", "@", "fit-selected"], ["Digit2", '"', "fit-selected"], ["Digit2", "Process", "fit-selected"],
+    [undefined, "!", "fit-all"], [undefined, "@", "fit-selected"], [undefined, "2", null],
+  ] as const;
+  for (const modifiers of subsets(["shift", "meta", "control", "alt"])) {
+    for (const [code, key, command] of bindings) {
+      const result = matchViewportFocusShortcut({
+        code, key, shiftKey: modifiers.includes("shift"), metaKey: modifiers.includes("meta"),
+        ctrlKey: modifiers.includes("control"), altKey: modifiers.includes("alt"),
+      });
+      assert.equal(result, modifiers.length === 1 && modifiers[0] === "shift" ? command : null);
+    }
   }
-  assert.equal(
-    matchViewportFocusShortcut({
-      shiftKey: false,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      code: "Digit2",
-      key: "2",
-    }),
-    null,
-  );
 });
 
 test("#110 #111 mobile composer/toolbar flags and canvas-overrides.css rules are wired without modifying pinned canvas.css", async () => {

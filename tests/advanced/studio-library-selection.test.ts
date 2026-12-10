@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { identityBodies } from "@fumiao/original-api/contracts.js";
 import { parseBody } from "@fumiao/original-api/validation.js";
+import { MAX_ASSET_SELECTION } from "@fumiao/original-api/asset-limits";
 import {
   allAssetsSelected,
   selectAllAssets,
@@ -47,4 +48,25 @@ test("deselecting clears visible selections beyond the first 200", () => {
   const selected = selectAllAssets([visible[204]], visible);
   assert.equal(allAssetsSelected(selected, visible), true);
   assert.deepEqual(selectAllAssets(selected, visible), []);
+});
+
+test("bulk selection in a category preserves selected items, fills spare slots in order and toggles off", () => {
+  for (const size of [1, 2, MAX_ASSET_SELECTION - 1, MAX_ASSET_SELECTION, MAX_ASSET_SELECTION + 1, visible.length]) {
+    const category = visible.slice(0, size);
+    for (const order of [category, [...category].reverse()]) {
+      for (const count of [0, 1, Math.floor(size / 2), Math.min(MAX_ASSET_SELECTION, size)]) {
+        const initial = order.slice(size - count);
+        const selected = selectAllAssets(initial, order);
+        if (count === Math.min(size, MAX_ASSET_SELECTION)) {
+          assert.deepEqual(selected, []);
+          continue;
+        }
+        assert.deepEqual(selected.slice(0, count), initial);
+        assert.deepEqual(selected.slice(count), order.slice(0, Math.min(size, MAX_ASSET_SELECTION) - count));
+        assert.deepEqual(parseBody({ keys: selected }, identityBodies.assetKeys), { keys: selected });
+        assert.ok(allAssetsSelected(selected, order));
+        assert.deepEqual(selectAllAssets(selected, order), []);
+      }
+    }
+  }
 });

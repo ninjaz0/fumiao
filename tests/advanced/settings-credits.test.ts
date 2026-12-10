@@ -238,42 +238,24 @@ test("createCreditAdjustmentSession settles at most once when A's response is lo
       error: "当前账户可用 0 积分，余额不足无法扣减",
     });
 
-    // 2b. Admin edits to another grant B2 (+20, "改试其他金额") in the same dialog;
-    // stable UID causes OriginalCredits.adjust to reject B2 without touching wallet/ledger.
-    const attemptB2 = dialogSession.prepare({
-      direction: 1,
-      rawAmount: "20",
-      account: uiAccount,
-      rawNote: "改试其他金额",
-    });
-    assert.equal(attemptB2.ok, true);
-    if (!attemptB2.ok) throw new Error("unreachable");
-    assert.equal(attemptB2.payload.uid, dialogSession.uid);
-    await assert.rejects(
-      credits.adjust(admin, attemptB2.payload),
-      (err: { status?: number; message?: string }) =>
-        err.status === 409 && err.message === "该操作编号已使用",
-    );
-
-    // 3. Admin changes form back to A (+50, "活动补发") and retries;
-    // stable UID matches the committed ledger entry and returns idempotently without double-crediting.
-    const retryA = dialogSession.prepare({
-      direction: 1,
-      rawAmount: "50",
-      account: uiAccount,
-      rawNote: "活动补发",
-    });
-    assert.equal(retryA.ok, true);
-    if (!retryA.ok) throw new Error("unreachable");
-    assert.equal(retryA.payload.uid, dialogSession.uid);
-    const replayedWallet = await credits.adjust(admin, retryA.payload);
-    assert.deepEqual(replayedWallet, {
-      exact: { balance: "50", reserved: "0", available: "50" },
-      workspace: publicWorkspace,
-      balance: 50,
-      reserved: 0,
-      available: 50,
-    });
+    // Each edit and retry goes through the same dialog and the actual ledger.
+    for (const rawAmount of ["50", "20", "050", "1", "50"]) {
+      for (const rawNote of ["活动补发", "改试其他金额", "  活动补发  "]) {
+        const retry = dialogSession.prepare({ direction: 1, rawAmount, account: uiAccount, rawNote });
+        assert.ok(retry.ok);
+        assert.equal(retry.payload.uid, dialogSession.uid);
+        if (Number(rawAmount) === 50 && rawNote.trim() === "活动补发") {
+          assert.deepEqual(await credits.adjust(admin, retry.payload), {
+            exact: { balance: "50", reserved: "0", available: "50" },
+            workspace: publicWorkspace, balance: 50, reserved: 0, available: 50,
+          });
+        } else {
+          await assert.rejects(credits.adjust(admin, retry.payload),
+            (err: { status?: number; message?: string }) =>
+              err.status === 409 && err.message === "该操作编号已使用");
+        }
+      }
+    }
 
     const ledgerSummary = await one(
       f.db,
