@@ -1,8 +1,7 @@
 .plugin-page,
 .plugin-page-dialog,
 .settings-navigation button[data-value^="plugin:"],
-.ledger-settings[data-plugin-page]
-  :is(.ledger-breadcrumb, .ledger-navigation-toggle) {
+.ledger-settings[data-plugin-page] .ledger-navigation-toggle {
   min-width: 0;
   overflow-wrap: anywhere;
 }

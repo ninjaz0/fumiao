@@ -517,7 +517,6 @@
 .plugin-drawer dl.plugin-service-meta {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   margin: 0;
   padding: 10px 12px;

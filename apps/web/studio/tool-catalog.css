@@ -72,18 +72,6 @@
   font-size: 13px;
 }
 
-.tool-card-arrow {
-  display: flex;
-  flex: none;
-  color: var(--secondary);
-  transform: rotate(180deg);
-}
-
-.tool-card-arrow .icon {
-  width: 16px;
-  height: 16px;
-}
-
 @media (hover: hover) {
   .tool-card:hover {
     border-color: var(--focus);
@@ -157,11 +145,6 @@
 .creative-grid .tool-card-cover {
   aspect-ratio: 2.8;
   object-fit: cover;
-}
-.cover-upscale {
-  object-position: 75% 40%;
-  object-fit: cover;
-  filter: contrast(1.14);
 }
 .creative-launch {
   max-width: 880px;
