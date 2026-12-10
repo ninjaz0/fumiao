@@ -85,14 +85,16 @@ export function useEstimate(
   const requestKey =
     serialized && state
       ? `${state.me.id}/${state.workspace_id}/${state.pricing?.revision}/${serialized}`
-      : null;
-  const key = useRef<string | null>(null);
+      : session ? null : undefined;
+  const key = useRef<typeof requestKey>(undefined);
   useEffect(() => {
     if (!requestKey || !serialized) {
       if (key.current) setEstimate(undefined);
-      key.current = null;
+      key.current = requestKey;
       return;
     }
+    // A restored draft is already stable. Debounce subsequent edits to its quote inputs.
+    const delay = key.current === undefined ? 0 : 220;
     if (key.current !== requestKey) setEstimate(undefined);
     key.current = requestKey;
     let live = true;
@@ -105,7 +107,7 @@ export function useEstimate(
           if (live) setEstimate({ quoteError: (error as Error).message || "无法取得当前报价" });
         }
       })();
-    }, 220);
+    }, delay);
     const repeat = window.setTimeout(() => {
       if (!document.hidden) setRevision((value) => value + 1);
     }, 18_000);
