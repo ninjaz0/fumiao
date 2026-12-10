@@ -562,19 +562,34 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   color: var(--cv-text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
-.cv-menu.fm-option-menu {
-  top: calc(100% + 5px);
-  left: 0;
-  max-height: 320px;
-}
-.cv-menu.fm-option-menu.fm-option-fixed {
+.cv-menu.fm-option-fixed {
   position: fixed;
-  z-index: 90;
+  inset: var(--option-edge) auto auto var(--option-left);
+  width: var(--option-width);
   margin: 0;
+  color: inherit;
 }
-.cv-menu.fm-option-menu.fm-option-up {
+.cv-menu.fm-option-fixed.fm-option-up {
   top: auto;
-  bottom: calc(100% + 5px);
+  bottom: var(--option-edge);
+}
+/* Follow the trigger even while the editor or dialog is moving. */
+@supports (anchor-scope: --option-trigger) {
+  .fm-option-wrap {
+    anchor-scope: --option-trigger;
+  }
+  .fm-option-wrap > button {
+    anchor-name: --option-trigger;
+  }
+  .cv-menu.fm-option-fixed {
+    position-anchor: --option-trigger;
+    left: clamp(0px, anchor(left, var(--option-left)), 100vw - var(--option-width));
+    top: calc(anchor(bottom, calc(var(--option-edge) - 5px)) + 5px);
+  }
+  .cv-menu.fm-option-fixed.fm-option-up {
+    top: auto;
+    bottom: calc(anchor(top, calc(var(--option-edge) - 5px)) + 5px);
+  }
 }
 .node-composer:has(.cv-menu) {
   z-index: 38;

@@ -107,3 +107,26 @@ html .fm-choice-menu[role] > button:focus-visible {
   outline: 2px solid var(--focus, var(--cv-focus, var(--chat-focus, currentColor)));
   outline-offset: -2px;
 }
+
+html .fm-canvas-menu-motion:is(.cv-menu, .fm-chat-model-menu) {
+  --menu-offset: -4px;
+  animation: none;
+  transition:
+    opacity var(--motion-enter) var(--motion-ease),
+    translate var(--motion-enter) var(--motion-ease);
+}
+html .fm-canvas-menu-motion[data-choice-direction="up"] {
+  --menu-offset: 4px;
+}
+@starting-style {
+  html .fm-canvas-menu-motion:is(.cv-menu, .fm-chat-model-menu) {
+    opacity: 0;
+    translate: 0 var(--menu-offset);
+  }
+}
+html .fm-canvas-menu-motion[data-leaving] {
+  opacity: 0;
+  translate: 0 var(--menu-offset);
+  transition-duration: var(--motion-exit);
+  pointer-events: none;
+}
