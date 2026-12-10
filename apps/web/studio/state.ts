@@ -328,7 +328,7 @@ function restoreDraftReferences(
   state: StudioState,
   draft: Draft,
   storedRefs: string[] | undefined,
-  storedTypes: StoredReferenceTypes | undefined,
+  previousType: (id: string) => ReferenceType,
 ) {
   if (draft.kind === "audio")
     return { draft: { ...draft, packs: [] }, refs: [] };
@@ -342,14 +342,14 @@ function restoreDraftReferences(
     draft.prompt,
     packReferences({ draft, refs: previousRefs }),
     packReferences({ draft, refs }),
-    savedReferenceType(state, storedTypes),
+    previousType,
   );
   return { draft: { ...draft, prompt }, refs };
 }
 function readSnapshot(
   state: StudioState,
   value: unknown,
-  storedTypes: StoredReferenceTypes | undefined,
+  previousType: (id: string) => ReferenceType,
 ): DraftSnapshot | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Partial<DraftSnapshot>;
@@ -373,10 +373,10 @@ function readSnapshot(
         : crypto.randomUUID(),
   };
   return isPublishedImage(state, draft)
-    ? restoreImageSnapshot(state, snapshot, storedTypes)
+    ? restoreImageSnapshot(state, snapshot, previousType)
     : {
         ...snapshot,
-        ...restoreDraftReferences(state, draft, raw.refs, storedTypes),
+        ...restoreDraftReferences(state, draft, raw.refs, previousType),
       };
 }
 export const displayName = (member: Member) => member.nickname || member.name;
@@ -451,7 +451,7 @@ export function readDraftBackup(state: StudioState): DraftSession | null {
 }
 
 function restoreStoredDraft(state: StudioState, saved: StoredDraft | null): DraftSession {
-  const storedTypes = saved?.referenceTypes;
+  const previousType = savedReferenceType(state, saved?.referenceTypes);
   const draft = { ...initialDraft, ...saved?.draft };
   if (saved?.draft && !state.studio_plugins && !isPublishedImage(state, draft)) {
     if (!["image", "audio"].includes(draft.kind)) draft.kind = "video";
@@ -470,22 +470,22 @@ function restoreStoredDraft(state: StudioState, saved: StoredDraft | null): Draf
     suspendedImageDraft: readSnapshot(
       state,
       saved?.suspendedImageDraft,
-      storedTypes,
+      previousType,
     ),
     suspendedAudioDraft: readSnapshot(
       state,
       saved?.suspendedAudioDraft,
-      storedTypes,
+      previousType,
     ),
     suspendedMediaDraft: readSnapshot(
       state,
       saved?.suspendedMediaDraft,
-      storedTypes,
+      previousType,
     ),
-    ...restoreDraftReferences(state, normalizedDraft, saved?.refs, storedTypes),
+    ...restoreDraftReferences(state, normalizedDraft, saved?.refs, previousType),
     submitId: saved?.submitId || crypto.randomUUID(),
   };
-  return pruneDraftAssets(state, session, savedReferenceType(state, storedTypes));
+  return pruneDraftAssets(state, session, previousType);
 }
 export function writeDraft(state: StudioState, session: DraftSession) {
   writeStoredDraft(state, session, keyFor(state));
@@ -583,13 +583,24 @@ export function pruneDraftAssets(
       },
     };
   }
+  function pruneSuspended(snapshot: DraftSnapshot | null) {
+    if (!snapshot) return null;
+    const current = prune(snapshot);
+    if (current.draft.kind === "audio") return current;
+    const restored = restoreDraftReferences(
+      state,
+      current.draft,
+      current.refs,
+      previousType,
+    );
+    return restored.refs.length === current.refs.length
+      ? current
+      : { ...current, ...restored, submitId: crypto.randomUUID() };
+  }
   const active = prune(session);
-  const image =
-    session.suspendedImageDraft && prune(session.suspendedImageDraft);
-  const audio =
-    session.suspendedAudioDraft && prune(session.suspendedAudioDraft);
-  const media =
-    session.suspendedMediaDraft && prune(session.suspendedMediaDraft);
+  const image = pruneSuspended(session.suspendedImageDraft);
+  const audio = pruneSuspended(session.suspendedAudioDraft);
+  const media = pruneSuspended(session.suspendedMediaDraft);
   return active === session &&
     image === session.suspendedImageDraft &&
     audio === session.suspendedAudioDraft &&
@@ -806,7 +817,7 @@ export function keepUnavailableDraft(state: StudioState, draft: Draft) {
 function restoreImageSnapshot(
   state: StudioState,
   saved: DraftSnapshot,
-  storedTypes?: StoredReferenceTypes,
+  previousType = savedReferenceType(state),
 ): DraftSnapshot {
   const form = modelForm(state, saved.draft);
   const params =
@@ -819,7 +830,7 @@ function restoreImageSnapshot(
     state,
     draft,
     saved.refs,
-    storedTypes,
+    previousType,
   );
   const parent = restoreParent(state, saved);
   const sameRequest =
@@ -1394,7 +1405,7 @@ export function changeH3Mode(
         ? last
         : null;
     const prompt = draft.prompt.replace(
-      /<(Picture|Video|Audio) (\d+)>/g,
+      /<(Picture|Video|Audio) ([1-9]\d*)>/g,
       (_, type, index) =>
         type === "Picture" && index === "1"
           ? "首帧"

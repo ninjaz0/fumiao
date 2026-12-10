@@ -130,7 +130,7 @@ export function paintPrompt(
     });
   }
   let cursor = 0;
-  for (const match of prompt.matchAll(/<(Picture|Video|Audio) (\d+)>/g)) {
+  for (const match of prompt.matchAll(/<(Picture|Video|Audio) ([1-9]\d*)>/g)) {
     appendText(prompt.slice(cursor, match.index));
     const id = refs.filter((ref) => referenceType(state, ref) === match[1])[
       Number(match[2]) - 1

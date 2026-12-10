@@ -28,6 +28,7 @@ import {
   pruneDraftPacks,
   pruneDraftAssets,
   readDraft,
+  readDraftBackup,
   referenceType,
   removeDraftPack,
   referenceIssue,
@@ -35,6 +36,7 @@ import {
   submittedDraft,
   syncDraftReferences,
   writeDraft,
+  writeDraftBackup,
   type DraftSession,
   type Job,
   type StudioState,
@@ -1868,6 +1870,14 @@ test("从语音和视频恢复挂起的原生图片时保留原格式、模型�
       );
       assert.equal(restored.submitId, stored[slot]!.submitId);
       assert.notEqual(restored.submitId, historical.submitId);
+      if (lost === "reference") {
+        const refreshed = pruneDraftAssets(current, suspended);
+        const resumed = changeCreation(current, refreshed, "image");
+        assert.equal(resumed.draft.prompt, restored.draft.prompt);
+        assert.deepEqual(resumed.refs, restored.refs);
+        assert.equal(resumed.submitId, refreshed[slot]?.submitId);
+        assert.notEqual(resumed.submitId, historical.submitId);
+      }
     }
   }
   const freshState = {
@@ -1921,4 +1931,474 @@ test("从语音和视频恢复挂起的原生图片时保留原格式、模型�
   assert.equal(latest.draft.prompt, job.prompt);
   assert.equal(latest.parent, job.id);
   assert.equal(latest.submitId, historical.submitId);
+});
+
+const referenceKinds = {
+  Picture: "ref",
+  Video: "ref_video",
+  Audio: "ref_audio",
+} as const;
+
+type PromptReference = {
+  id: string;
+  type: keyof typeof referenceKinds;
+};
+type PromptPart = string | PromptReference;
+
+const propertyReferences: PromptReference[] = [
+  { id: "v1", type: "Video" },
+  { id: "p1", type: "Picture" },
+  { id: "a1", type: "Audio" },
+  { id: "v2", type: "Video" },
+  { id: "p2", type: "Picture" },
+  { id: "a2", type: "Audio" },
+];
+
+function referenceState(refs: PromptReference[]) {
+  return makeState({
+    assets: refs.map(({ id, type }) => ({
+      id,
+      kind: referenceKinds[type],
+      owner: 1,
+      w: 100,
+      h: 100,
+      seconds: 5,
+    })),
+  });
+}
+
+function* referenceOrders(refs: PromptReference[]) {
+  for (let offset = 0; offset < refs.length; offset++) {
+    const rotated = [...refs.slice(offset), ...refs.slice(0, offset)];
+    yield rotated;
+    yield [...rotated].reverse();
+  }
+}
+
+function* survivingReferences(refs: PromptReference[]) {
+  for (let mask = 0; mask < 2 ** refs.length; mask++) {
+    yield refs.filter((_, index) => (mask & (1 << index)) !== 0);
+  }
+}
+
+function promptFromParts(parts: PromptPart[], order: PromptReference[]) {
+  const counters = { Picture: 0, Video: 0, Audio: 0 };
+  const tokens = new Map(
+    order.map(({ id, type }) => [id, `<${type} ${++counters[type]}>`]),
+  );
+  return parts
+    .map((part) =>
+      typeof part === "string" ? part : (tokens.get(part.id) ?? ""),
+    )
+    .join("");
+}
+
+function referencePromptParts(order: PromptReference[]): PromptPart[] {
+  return ["开场🎬\n", ...order.flatMap((ref) => [ref, " / "]), order[0], "。"];
+}
+
+function referenceIds(refs: PromptReference[]) {
+  return refs.map(({ id }) => id);
+}
+
+test("generated Studio draft hydration keeps typed tokens bound through deletion and resave", (t) => {
+  const { restore } = installFakeEnv();
+  t.after(restore);
+  const state = referenceState(propertyReferences);
+  const base = readDraft(state);
+
+  for (const order of referenceOrders(propertyReferences)) {
+    const parts = referencePromptParts(order);
+    const session = {
+      ...base,
+      refs: referenceIds(order),
+      draft: { ...base.draft, prompt: promptFromParts(parts, order) },
+    };
+    for (const survivors of survivingReferences(order)) {
+      const next = referenceState(survivors);
+      const expected = promptFromParts(parts, survivors);
+      const witness = JSON.stringify({
+        order: session.refs,
+        survivors: referenceIds(survivors),
+      });
+
+      writeDraft(state, session);
+      writeDraftBackup(state, session);
+      const restored = readDraft(next);
+      assert.deepEqual(restored.refs, referenceIds(survivors), witness);
+      assert.equal(restored.draft.prompt, expected, witness);
+      assert.equal(readDraftBackup(next)?.draft.prompt, expected, witness);
+      assert.equal(
+        generationRequest(next, restored).body.prompt,
+        expected,
+        witness,
+      );
+      writeDraft(next, restored);
+      assert.equal(readDraft(next).draft.prompt, expected, witness);
+
+      const audio = changeCreation(state, session, "audio");
+      writeDraft(state, audio);
+      const editedAudio = {
+        ...audio,
+        draft: { ...audio.draft, prompt: "旁白 <Video 1>" },
+      };
+      writeDraft(next, editedAudio);
+      const restoredAudio = readDraft(next);
+      assert.equal(
+        restoredAudio.draft.prompt,
+        editedAudio.draft.prompt,
+        witness,
+      );
+      const resumed = changeCreation(next, restoredAudio, "video");
+      assert.deepEqual(resumed.refs, referenceIds(survivors), witness);
+      assert.equal(resumed.draft.prompt, expected, witness);
+    }
+  }
+});
+
+test("generated Studio live refresh keeps suspended prompt tokens bound before a reload", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = referenceState(propertyReferences);
+  const base = readDraft(state);
+  const pictures = propertyReferences.filter(({ type }) => type === "Picture");
+  for (const order of [pictures, ...referenceOrders(propertyReferences)]) {
+    const parts = order.length === 2 ? [order[0]] : referencePromptParts(order);
+    const session = {
+      ...base,
+      refs: referenceIds(order),
+      draft: { ...base.draft, prompt: promptFromParts(parts, order) },
+    };
+    const audio = changeCreation(state, session, "audio");
+    for (const survivors of [...survivingReferences(order)].reverse()) {
+      const next = referenceState(survivors);
+      const refreshed = pruneDraftAssets(next, audio, (id) =>
+        referenceType(state, id),
+      );
+      const resumed = changeCreation(next, refreshed, "video");
+      const witness = JSON.stringify({
+        order: session.refs,
+        survivors: referenceIds(survivors),
+      });
+      assert.deepEqual(resumed.refs, referenceIds(survivors), witness);
+      assert.equal(
+        resumed.draft.prompt,
+        promptFromParts(parts, survivors),
+        witness,
+      );
+      assert.equal(
+        pruneDraftAssets(next, refreshed, (id) => referenceType(next, id)),
+        refreshed,
+        witness,
+      );
+    }
+  }
+});
+
+test("generated H3 frame hydration keeps surviving slots and restores the parked prompt by ID", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = referenceState(propertyReferences);
+  const base = readDraft(state);
+  for (const order of referenceOrders(propertyReferences)) {
+    const parts = [...referencePromptParts(order), " <Picture 01>"];
+    const session = {
+      ...base,
+      refs: referenceIds(order),
+      draft: {
+        ...base.draft,
+        prompt: promptFromParts(parts, order),
+        h3: {
+          mode: "reference" as const,
+          video_audio: referenceIds(
+            order.filter(({ type }) => type === "Video"),
+          ),
+        },
+      },
+    };
+    const [first, last] = order.filter(({ type }) => type === "Picture");
+    const parked = changeH3Mode(state, session, "frames");
+    const framePrompt = parts
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part.id === first.id) return "首帧";
+        return part.id === last.id ? "尾帧" : "";
+      })
+      .join("");
+    for (const survivors of survivingReferences(order)) {
+      const next = referenceState(survivors);
+      const ids = referenceIds(survivors);
+
+      for (const suspend of [false, true]) {
+        const witness = JSON.stringify({
+          order: session.refs,
+          survivors: ids,
+          suspend,
+        });
+        // A stored frame draft can carry its reference list only in the parked draft.
+        const frameDraft = suspend ? { ...parked, refs: [] } : parked;
+        writeDraft(
+          state,
+          suspend ? changeCreation(state, frameDraft, "audio") : frameDraft,
+        );
+        const restored = readDraft(next);
+        const frame = suspend
+          ? changeCreation(next, restored, "video")
+          : restored;
+        const expectedSlots = {
+          mode: "frames",
+          first_frame: ids.includes(first.id) ? first.id : null,
+          last_frame: ids.includes(last.id) ? last.id : null,
+          video_audio: [],
+        };
+        assert.deepEqual(frame.draft.h3, expectedSlots, witness);
+        assert.deepEqual(
+          activeReferences(frame),
+          [first.id, last.id].filter((id) => ids.includes(id)),
+          witness,
+        );
+        assert.equal(frame.draft.prompt, framePrompt, witness);
+        const request = generationRequest(next, frame);
+        assert.ok("h3" in request.body, witness);
+        assert.deepEqual(request.body.h3, expectedSlots, witness);
+
+        const resumed = changeH3Mode(next, frame, "reference");
+        assert.deepEqual(resumed.refs, ids, witness);
+        assert.deepEqual(
+          resumed.draft.h3?.video_audio,
+          referenceIds(survivors.filter(({ type }) => type === "Video")),
+          witness,
+        );
+        assert.equal(
+          resumed.draft.prompt,
+          promptFromParts(parts, survivors),
+          witness,
+        );
+        const edited = {
+          ...frame,
+          draft: { ...frame.draft, prompt: "另写一行\n🎬" },
+        };
+        assert.equal(
+          changeH3Mode(next, edited, "reference").draft.prompt,
+          edited.draft.prompt,
+          witness,
+        );
+      }
+    }
+  }
+});
+
+test("generated H3 frame promotion reindexes tokens from legacy packs", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = referenceState(propertyReferences);
+  const base = readDraft(state);
+  for (const order of referenceOrders(propertyReferences)) {
+    const parts = referencePromptParts(order);
+    const pictures = order.filter(({ type }) => type === "Picture");
+    for (const first of pictures) {
+      const session = {
+        ...base,
+        refs: [],
+        draft: {
+          ...base.draft,
+          packs: [{ id: "legacy", revision: 1, media: referenceIds(order) }],
+          prompt: promptFromParts(parts, order),
+        },
+      };
+      const parked = changeH3Mode(state, session, "frames");
+      const promoted = assignFrame(state, parked, first.id, "first_frame");
+      const resumed = changeH3Mode(state, promoted, "reference");
+      const expected = [
+        first,
+        ...pictures.slice(1).filter(({ id }) => id !== first.id),
+      ];
+      const expanded = [
+        ...expected,
+        ...order.filter((ref) => !expected.includes(ref)),
+      ];
+      const witness = JSON.stringify({
+        order: referenceIds(order),
+        first: first.id,
+      });
+      assert.deepEqual(
+        packReferences(resumed),
+        referenceIds(expanded),
+        witness,
+      );
+      assert.equal(
+        resumed.draft.prompt,
+        promptFromParts(parts, expanded),
+        witness,
+      );
+    }
+  }
+});
+
+test("generated Studio prompt rendering preserves literal noncanonical tokens", (t) => {
+  const env = installFakeEnv();
+  t.after(env.restore);
+  const state = referenceState(propertyReferences);
+  const names = { Picture: "图片", Video: "视频", Audio: "音频" };
+  for (const order of referenceOrders(propertyReferences)) {
+    for (const survivors of survivingReferences(order)) {
+      const ids = referenceIds(survivors);
+      const node = env.el("div");
+      const editor = node as unknown as HTMLElement;
+      const parts = referencePromptParts(order);
+      const canonical = promptFromParts(parts, survivors);
+      const witness = JSON.stringify(ids);
+      for (const [type, name] of Object.entries(names)) {
+        const count = survivors.filter((ref) => ref.type === type).length;
+        const raw = `@${name}1 @${name}01 @${name}0 @${name}3`;
+        editor.replaceChildren(raw);
+        assert.equal(
+          readPrompt(editor, state, ids),
+          count ? `<${type} 1>` + raw.slice(name.length + 2) : raw,
+          witness,
+        );
+      }
+      const expectedChips = parts.flatMap((part) =>
+        typeof part !== "string" && ids.includes(part.id) ? [part.id] : [],
+      );
+      for (const type of Object.keys(names)) {
+        for (const digits of ["01", "02", "0", "3", "9007199254740992"]) {
+          const literal = `<${type} ${digits}>`;
+          paintPrompt(editor, state, ids, canonical + literal, false);
+          assert.equal(
+            readPrompt(editor, state, ids),
+            canonical + literal,
+            `${witness} ${literal}`,
+          );
+          assert.deepEqual(
+            node
+              .querySelectorAll("[data-refid]")
+              .map((chip) => chip.dataset.refid),
+            expectedChips,
+            `${witness} ${literal}`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("generated legacy Studio drafts preserve image identity without saved type metadata", (t) => {
+  t.after(installFakeEnv().restore);
+  const pictures = propertyReferences.filter(({ type }) => type === "Picture");
+  const state = referenceState(pictures);
+  const base = readDraft(state);
+  for (const order of referenceOrders(pictures)) {
+    const parts = referencePromptParts(order);
+    const session = {
+      ...base,
+      refs: referenceIds(order),
+      draft: { ...base.draft, prompt: promptFromParts(parts, order) },
+    };
+    for (const survivors of survivingReferences(order)) {
+      sessionStorage.setItem("fm-draft-1-workspace-1", JSON.stringify(session));
+      const restored = readDraft(referenceState(survivors));
+      const witness = JSON.stringify({
+        order: session.refs,
+        survivors: referenceIds(survivors),
+      });
+      assert.deepEqual(restored.refs, referenceIds(survivors), witness);
+      assert.equal(
+        restored.draft.prompt,
+        promptFromParts(parts, survivors),
+        witness,
+      );
+    }
+  }
+});
+
+test("generated H3 model switches retain slot order and skip deleted frames", (t) => {
+  t.after(installFakeEnv().restore);
+  const pictures = propertyReferences.filter(({ type }) => type === "Picture");
+  const state = referenceState(pictures);
+  const otherModel = "image-only-video";
+  state.model_forms[otherModel] = {
+    fields: {},
+    tiers: [],
+    references: { min: 0, max: 2, counts: { image: 2, video: 0, audio: 0 } },
+  };
+  const switchModel = (
+    state: StudioState,
+    session: DraftSession,
+    model: string,
+  ) => ({
+    ...session,
+    draft: normalizeParams(state, chooseModel(session.draft, model)),
+  });
+  const base = readDraft(state);
+  for (const [first, last] of referenceOrders(pictures)) {
+    const start = changeH3Mode(state, base, "frames");
+    const framed = assignFrame(
+      state,
+      assignFrame(state, start, first.id, "first_frame"),
+      last.id,
+      "last_frame",
+    );
+    const suspended = switchModel(state, framed, otherModel);
+    assert.equal("h3" in generationRequest(state, suspended).body, false);
+    for (const survivors of survivingReferences([first, last])) {
+      const ids = referenceIds(survivors);
+      const next = {
+        ...state,
+        assets: state.assets.filter(({ id }) => ids.includes(id)),
+      };
+      const resumed = switchModel(next, suspended, H3);
+      const witness = JSON.stringify({
+        first: first.id,
+        last: last.id,
+        survivors: ids,
+      });
+      assert.deepEqual(
+        resumed.draft.h3,
+        {
+          mode: "frames",
+          first_frame: ids.includes(first.id) ? first.id : null,
+          last_frame: ids.includes(last.id) ? last.id : null,
+          video_audio: [],
+        },
+        witness,
+      );
+    }
+  }
+});
+
+test("generated image-to-video handoffs put the result in the first frame slot", (t) => {
+  t.after(installFakeEnv().restore);
+  const result: PromptReference = { id: "result", type: "Picture" };
+  const pictures = propertyReferences.filter(({ type }) => type === "Picture");
+  const state = referenceState([...pictures, result]);
+  const start = changeH3Mode(state, readDraft(state), "frames");
+  for (const [first, last] of referenceOrders(pictures)) {
+    for (const survivors of survivingReferences([first, last])) {
+      const firstFrame = survivors.includes(first);
+      const lastFrame = survivors.includes(last);
+      const initial = firstFrame
+        ? assignFrame(state, start, first.id, "first_frame")
+        : start;
+      const before = lastFrame
+        ? assignFrame(state, initial, last.id, "last_frame")
+        : initial;
+      const request = generationRequest(
+        state,
+        imageToVideoDraft(state, before, result.id),
+      );
+      const witness = JSON.stringify({
+        first: firstFrame ? first.id : null,
+        last: lastFrame ? last.id : null,
+      });
+      assert.ok("h3" in request.body, witness);
+      assert.deepEqual(
+        request.body.h3,
+        {
+          mode: "frames",
+          first_frame: result.id,
+          last_frame: lastFrame ? last.id : null,
+          video_audio: [],
+        },
+        witness,
+      );
+    }
+  }
 });
