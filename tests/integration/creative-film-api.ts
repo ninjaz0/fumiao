@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import sharp from "sharp";
 import { verifyFilmVideoDuration } from "@fumiao/original-api/film-render.js";
+import { prepareFilmReshoot } from "@fumiao/original-api/film-reshoot.js";
 import { OriginalApiTokens } from "@fumiao/original-api/tokens.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { canvasesFixture } from "../helpers/canvases.js";
@@ -13,7 +14,7 @@ import { canvasesFixture } from "../helpers/canvases.js";
 function probeMovie(path: string) {
   const json = execFileSync("ffprobe", [
     "-v", "error", "-show_entries",
-    "stream=codec_type,codec_name,width,height,start_time,duration,nb_frames:format=duration",
+    "stream=codec_type,codec_name,width,height,start_time,duration,nb_frames,color_range,color_space,color_transfer,color_primaries:format=duration",
     "-of", "json", path,
   ], { encoding: "utf8" });
   return JSON.parse(json) as {
@@ -26,8 +27,22 @@ function probeMovie(path: string) {
       start_time: string;
       duration: string;
       nb_frames: string;
+      color_range?: string;
+      color_space?: string;
+      color_transfer?: string;
+      color_primaries?: string;
     }[];
   };
+}
+
+function moviePackets(path: string, stream: string) {
+  const raw = execFileSync("ffprobe", [
+    "-v", "error", "-select_streams", stream, "-show_data_hash", "sha256",
+    "-show_entries", "packet=pts_time,dts_time,duration_time,data_hash,flags", "-of", "json", path,
+  ], { encoding: "utf8" });
+  return (JSON.parse(raw) as { packets: {
+    pts_time: string; dts_time: string; duration_time: string; data_hash: string; flags: string;
+  }[] }).packets.filter((packet) => !packet.flags.includes("D"));
 }
 
 test("film export rejects a video track that ends before the audio or requested animation", async (t) => {
@@ -65,15 +80,19 @@ test("creative-film API preserves original frames and audio around a private res
     "-i",
     "sine=frequency=440:duration=2",
     "-vf",
-    "drawbox=x=0:y=0:w=iw:h=ih:color=lime:t=fill:enable='gte(t,1.5)'",
-    "-af",
+    "drawbox=x=0:y=0:w=iw:h=ih:color=lime:t=fill:enable='gte(t,1.5)',scale=out_color_matrix=bt709:out_range=full,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=full",
+    "-map", "0:v:0", "-map", "1:a:0", "-map", "1:a:0",
+    "-filter:a:0", "volume=0",
+    "-filter:a:1",
     "volume=0:enable='between(t,0.85,1.2)'",
     "-c:v",
     "libx264",
     "-pix_fmt",
-    "yuv420p",
+    "yuvj420p",
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "pc",
     "-c:a",
     "aac",
+    "-disposition:a:0", "0", "-disposition:a:1", "default",
     "-shortest",
     original,
   ]);
@@ -148,6 +167,15 @@ test("creative-film API preserves original frames and audio around a private res
   assert.ok(picture?.width && picture.height && audio);
   assert.equal(picture.codec_name, "h264");
   assert.equal(audio.codec_name, "aac");
+  assert.deepEqual(
+    moviePackets(output, "a:0").map((packet) => packet.data_hash),
+    moviePackets(original, "a:1").map((packet) => packet.data_hash),
+    "the original default AAC track survives the reshoot packet-for-packet",
+  );
+  assert.deepEqual(
+    [picture.color_space, picture.color_primaries, picture.color_transfer, picture.color_range],
+    ["bt709", "bt709", "bt709", "tv"],
+  );
   assert.equal(picture.height, 480);
   assert.ok(Math.abs(picture.width / picture.height - 16 / 9) < 0.01);
   for (const track of [picture, audio]) {
@@ -187,6 +215,10 @@ test("creative-film API preserves original frames and audio around a private res
       rgb.every((level, channel) => channel === expected ? level > 160 : level < 80),
       `frame at ${at}: ${[...rgb]}`,
     );
+    if (at < request.film.start || at >= request.film.end) {
+      const source = colorAt(original, at);
+      assert.ok(rgb.every((level, channel) => Math.abs(level - source[channel]) <= 8));
+    }
   }
   function allColors(path: string) {
     return execFileSync("ffmpeg", [
@@ -197,7 +229,9 @@ test("creative-film API preserves original frames and audio around a private res
       "-map",
       "0:v:0",
       "-vf",
-      "scale=1:1",
+      "scale=1:1,settb=1/24,setpts=N",
+      "-enc_time_base:v",
+      "1/24",
       "-fps_mode",
       "passthrough",
       "-pix_fmt",
@@ -242,6 +276,30 @@ test("creative-film API preserves original frames and audio around a private res
     "-fps_mode", "vfr", "-c:v", "libx264", "-threads", "1", variableRate,
   ]);
   const silentVideo = await upload(await readFile(variableRate), "video/mp4");
+  const { rows: [stored] } = await f.db.query("SELECT object_key FROM assets WHERE public_id=$1", [silentVideo]);
+  const storedPath = join(dir, "uploaded-vfr.mp4");
+  await writeFile(storedPath, await f.p.storage.read(stored.object_key));
+  assert.equal(Number(probeMovie(storedPath).format.duration), 2);
+  const originalPackets = moviePackets(variableRate, "v:0");
+  assert.deepEqual(moviePackets(storedPath, "v:0"), originalPackets);
+
+  const legacy = join(dir, "legacy-faststart.mp4");
+  execFileSync("ffmpeg", ["-v", "error", "-i", variableRate, "-c", "copy", "-movflags", "+faststart", legacy]);
+  const sourceTimeline = (source: string) => prepareFilmReshoot({
+    source, start: 0, end: 3, resolution: 480, signal: AbortSignal.timeout(10_000),
+  });
+  assert.equal((await sourceTimeline(legacy)).pictureEnd, 2_000_000);
+  const delayed = join(dir, "fragmented.mp4");
+  execFileSync("ffmpeg", [
+    "-v", "error", "-itsoffset", "0.4", "-t", "1.6", "-i", original, "-i", original,
+    "-map", "0:v:0", "-map", "1:a:1", "-c", "copy", "-movflags", "+frag_keyframe+delay_moov+default_base_moof",
+    "-use_editlist", "1", "-avoid_negative_ts", "disabled", delayed,
+  ]);
+  const delayedPlan = await sourceTimeline(delayed);
+  const delayedPackets = moviePackets(delayed, "v:0").sort((a, b) => Number(a.pts_time) - Number(b.pts_time));
+  const delayedLast = delayedPackets.at(-1)!;
+  assert.ok(delayedPlan.pictureStart > 300_000);
+  assert.equal(delayedPlan.pictureEnd, Math.round((Number(delayedLast.pts_time) + Number(delayedLast.duration_time)) * 1_000_000));
   const fullReshoot = await send(reader.token, {
     ...request, video: silentVideo, film: { ...request.film, start: 0, end: 3 },
   });
@@ -253,6 +311,20 @@ test("creative-film API preserves original frames and audio around a private res
   const originalDuration = Number(probeMovie(variableRate).format.duration);
   assert.ok(Math.abs(Number(silentTracks[0].duration) - originalDuration) <= 1 / 24);
   for (const at of [0, 1.9]) assert.ok(colorAt(silentOutput, at)[2] > 160);
+
+  const partial = await send(reader.token, {
+    ...request, video: silentVideo, film: { ...request.film, start: 0.61, end: 1.54 },
+  });
+  assert.equal(partial.status, 200, partial.ok ? undefined : await partial.text());
+  const partialPath = join(dir, "partial-vfr.mp4");
+  await writeFile(partialPath, Buffer.from(await partial.arrayBuffer()));
+  const pts = moviePackets(partialPath, "v:0").map((packet) => Number(packet.pts_time));
+  for (const packet of originalPackets) {
+    const before = Number(packet.pts_time);
+    if (before < 0.61 || before >= 1.54) assert.ok(pts.includes(before), `missing source PTS ${before}`);
+  }
+  assert.ok(pts.includes(0.61) && pts.includes(1.54));
+  assert.equal(Number(probeMovie(partialPath).format.duration), 2);
 
   // Every top-row keyframe is red and every other keyframe is blue. The
   // transition from the fourth to the fifth keyframe mixes both colors.

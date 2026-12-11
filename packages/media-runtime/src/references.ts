@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { stat, rm } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import {
   ReferenceImportError,
   ReferenceImportBusyError,
@@ -15,7 +16,7 @@ type Command = (
   timeout: number,
   signal: AbortSignal,
   failOnStderr?: boolean,
-  cwd?: string,
+  options?: string | { onLine(line: string): void },
 ) => Promise<string>;
 /** A killed process is reaped before its slot and staging files are released. */
 export const mediaCommand: Command = (
@@ -24,12 +25,13 @@ export const mediaCommand: Command = (
   timeout,
   signal,
   failOnStderr,
-  cwd,
+  options,
 ) =>
   new Promise((resolve, reject) => {
     signal.throwIfAborted();
+    const cwd = typeof options === "string" ? options : undefined;
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], cwd });
-    const output: Buffer[] = [];
+    const chunks: Buffer[] = [];
     let size = 0,
       error: Error | undefined;
     const stop = (reason: Error) => {
@@ -48,11 +50,23 @@ export const mediaCommand: Command = (
     );
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
-    child.stdout.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > 1 << 20) stop(new Error("Media probe output exceeds limit"));
-      else output.push(chunk);
-    });
+    if (typeof options === "object") {
+      // Numeric ffprobe packet rows can span a whole movie. Consume each row
+      // immediately so the size of the source does not set the memory budget.
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        try {
+          options.onLine(line);
+        } catch (cause) {
+          stop(cause instanceof Error ? cause : new Error("Invalid media probe output"));
+        }
+      });
+    } else {
+      child.stdout.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > 1 << 20) stop(new Error("Media probe output exceeds limit"));
+        else chunks.push(chunk);
+      });
+    }
     child.stderr.on("data", (chunk) => {
       if (failOnStderr) stop(new Error("Media decoder reported an error"));
       size += chunk.length;
@@ -66,7 +80,7 @@ export const mediaCommand: Command = (
       signal.removeEventListener("abort", abort);
       if (error || code !== 0)
         reject(error ?? new Error("Media process failed"));
-      else resolve(Buffer.concat(output).toString("utf8"));
+      else resolve(Buffer.concat(chunks).toString("utf8"));
     });
   });
 const numeric = (v: unknown) => {

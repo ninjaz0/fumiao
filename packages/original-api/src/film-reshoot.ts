@@ -16,22 +16,35 @@ const maxSourcePixels = 16_777_216;
 const ticksPerSecond = 1_000_000;
 
 type Stream = {
+  index: number;
   codec_type: string;
   codec_name?: string;
   width?: number;
   height?: number;
+  pix_fmt?: string;
+  color_space?: string;
+  color_transfer?: string;
+  color_primaries?: string;
   sample_aspect_ratio?: string;
   start_time?: string;
   duration?: string;
   side_data_list?: { rotation?: number }[];
-  disposition?: { attached_pic?: number };
+  disposition?: { default?: number; attached_pic?: number };
   tags?: { DURATION?: string };
 };
 
-function trackEnd(stream: Stream, fileStart: number, fallback: number) {
+type LastPacket = { pts: number; duration: number };
+
+function trackEnd(stream: Stream, last: LastPacket | undefined, fileStart: number, fallback: number) {
+  // A B-frame's packet duration follows decode order. Only the *last
+  // presented* sample can define the end, including on older remuxed MP4s.
+  if (last && last.duration > 0) return last.pts + last.duration - fileStart;
   const start = Number(stream.start_time) || 0;
   const duration = Number(stream.duration);
-  if (duration > 0) return start - fileStart + duration;
+  if (duration > 0) {
+    const end = start - fileStart + duration;
+    return fallback > 0 ? Math.min(end, fallback) : end;
+  }
   // Some WebM muxers record the end timestamp only in the track tags.
   const parts = /^(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)$/.exec(
     stream.tags?.DURATION ?? "",
@@ -43,6 +56,37 @@ function trackEnd(stream: Stream, fileStart: number, fallback: number) {
     Number(parts[3]) -
     fileStart
   );
+}
+
+function playbackTrack(streams: Stream[], kind: "audio" | "video", isMp4: boolean) {
+  const tracks = streams.filter((s) => s.codec_type === kind && !s.disposition?.attached_pic);
+  return (isMp4 && tracks.find((s) => s.disposition?.default)) || tracks[0];
+}
+
+function reshootColor(video: Stream) {
+  const transfer = video.color_transfer === "smpte2084" || video.color_transfer === "arib-std-b67"
+    ? video.color_transfer
+    : "bt709";
+  const wide = transfer !== "bt709" || video.color_primaries === "bt2020";
+  const matrix = wide ? "bt2020nc" : "bt709";
+  const primaries = wide ? "bt2020" : video.color_primaries === "smpte432" ? "smpte432" : "bt709";
+  const target = `matrix=${matrix}:primaries=${primaries}:transfer=${transfer}:range=limited`;
+  const known = (value?: string) => value && value !== "unknown" && value !== "unspecified";
+  const rgb = /^(gbr|rgb|bgr|argb|abgr)/.test(video.pix_fmt ?? "");
+  const fallbackMatrix = rgb ? "gbr" : wide ? matrix : (video.height ?? 0) > 576 ? "bt709" : "smpte170m";
+  const sourceDefaults = [
+    !known(video.color_space) && `matrixin=${fallbackMatrix}`,
+    !known(video.color_primaries) && `primariesin=${primaries}`,
+    !known(video.color_transfer) && `transferin=${transfer}`,
+  ].filter(Boolean);
+  return {
+    original: [...sourceDefaults, target].join(":"),
+    // The browser encodes the sRGB canvas as limited-range BT.601 VP8 in IVF,
+    // which carries no container color tags.
+    storyboard: `matrixin=smpte170m:primariesin=bt709:transferin=iec61966-2-1:rangein=limited:${target}`,
+    frameTags: `setparams=colorspace=${matrix}:color_primaries=${primaries}:color_trc=${transfer}:range=limited`,
+    encoder: ["-colorspace", matrix, "-color_primaries", primaries, "-color_trc", transfer, "-color_range", "tv"],
+  };
 }
 
 export async function prepareFilmReshoot({
@@ -60,7 +104,7 @@ export async function prepareFilmReshoot({
 }) {
   const probe: {
     streams?: Stream[];
-    format?: { start_time?: string; duration?: string };
+    format?: { format_name?: string; start_time?: string; duration?: string };
   } = JSON.parse(
     await mediaCommand(
       "ffprobe",
@@ -71,7 +115,7 @@ export async function prepareFilmReshoot({
         "-max_pixels",
         String(maxSourcePixels),
         "-show_entries",
-        "format=start_time,duration:stream=codec_type,codec_name,width,height,sample_aspect_ratio,start_time,duration:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=DURATION",
+        "format=format_name,start_time,duration:stream=index,codec_type,codec_name,width,height,pix_fmt,color_space,color_primaries,color_transfer,sample_aspect_ratio,start_time,duration:stream_disposition=default,attached_pic:stream_side_data=rotation:stream_tags=DURATION",
         "-of",
         "json",
         source,
@@ -81,10 +125,9 @@ export async function prepareFilmReshoot({
       true,
     ),
   );
-  const video = probe.streams?.find(
-    (track) => track.codec_type === "video" && !track.disposition?.attached_pic,
-  );
-  const audio = probe.streams?.find((track) => track.codec_type === "audio");
+  const isMp4 = probe.format?.format_name?.split(",").includes("mov") ?? false;
+  const video = playbackTrack(probe.streams ?? [], "video", isMp4);
+  const audio = playbackTrack(probe.streams ?? [], "audio", isMp4);
   const { width = 0, height = 0 } = video ?? {};
   requireValue(
     video &&
@@ -98,10 +141,25 @@ export async function prepareFilmReshoot({
   );
   const fileStart = Number(probe.format?.start_time) || 0;
   const fileDuration = Number(probe.format?.duration);
-  const pictureEnd = trackEnd(video, fileStart, fileDuration);
+  const lastPackets = new Map<number, LastPacket>();
+  await mediaCommand("ffprobe", [
+    "-v", "error", ...sourceInput, "-max_pixels", String(maxSourcePixels),
+    "-show_entries", "packet=stream_index,pts_time,duration_time,flags", "-of", "csv=p=0", source,
+  ], 15_000, signal, true, {
+    onLine(line) {
+      const [track, timestamp, span, flags] = line.split(",");
+      const index = Number(track);
+      const pts = Number(timestamp);
+      if ((index !== video.index && index !== audio?.index) || flags?.includes("D") || !Number.isFinite(pts)) return;
+      if (pts > (lastPackets.get(index)?.pts ?? -Infinity)) {
+        lastPackets.set(index, { pts, duration: Number(span) });
+      }
+    },
+  });
+  const pictureEnd = trackEnd(video, lastPackets.get(video.index), fileStart, fileDuration);
   const sourceEnd = Math.max(
     pictureEnd,
-    audio ? trackEnd(audio, fileStart, fileDuration) : 0,
+    audio ? trackEnd(audio, lastPackets.get(audio.index), fileStart, fileDuration) : 0,
   );
   requireValue(
     pictureEnd > 0 && sourceEnd <= maxSourceSeconds,
@@ -145,7 +203,10 @@ export async function prepareFilmReshoot({
     pictureEnd: Math.round(pictureEnd * ticksPerSecond),
     expectedPictureSeconds: (lastPictureTick - firstPictureTick) / ticksPerSecond,
     seconds: (endTick - startTick) / ticksPerSecond,
+    videoIndex: video.index,
+    audioIndex: audio?.index,
     audioCodec: audio?.codec_name === "aac" ? "copy" : "aac",
+    color: reshootColor(video),
   };
 }
 
@@ -172,7 +233,10 @@ export async function composeFilmReshoot({
     pictureStart,
     pictureEnd,
     seconds,
+    videoIndex,
+    audioIndex,
     audioCodec,
+    color,
   } = reshoot;
   const fullPicture = startTick === 0 && endTick >= pictureEnd;
   const leadingMarker = Number(!fullPicture && startTick > 0);
@@ -186,10 +250,10 @@ export async function composeFilmReshoot({
   const patch = [
     `[1:v:0]tpad=start=${leadingMarker}:stop=${trailingMarker}:start_mode=clone:stop_mode=clone`,
     "settb=AVTB",
-    `setpts='${patchPts}',setsar=1,format=yuv420p`,
+    `setpts='${patchPts}',setsar=1,zscale=${color.storyboard},format=yuv420p`,
   ].join(",");
   const videoEnd = Math.max(pictureEnd, endTick);
-  const picture = `[0:V:0]settb=AVTB,trim=end_pts=${pictureEnd},scale=${width}:${height},setsar=1,format=yuv420p`;
+  const picture = `[0:${videoIndex}]settb=AVTB,trim=end_pts=${pictureEnd},zscale=w=${width}:h=${height}:${color.original},setsar=1,format=yuv420p`;
   const needsInitialFrame = startTick < pictureStart;
   const original = needsInitialFrame
     ? `${picture}[picture];color=c=black:s=${width}x${height},trim=end_frame=1,settb=AVTB[blank];[picture][blank]interleave`
@@ -199,10 +263,10 @@ export async function composeFilmReshoot({
   const onPatchFrame = `eq(${tick},${startTick}+round(round((${tick}-${startTick})*${filmFramesPerSecond}/${ticksPerSecond})*${ticksPerSecond}/${filmFramesPerSecond}))`;
   // hstack emits at either input's timestamps, including cuts between source
   // frames. The two marker frames make the replacement available at both cuts.
-  const filters = fullPicture
-    ? `${patch}[vout]`
+  const composite = fullPicture
+    ? patch
     : `${original}[original];${patch}[patch];[original][patch]hstack,` +
-      `select='not(${inPatch})+${onPatchFrame}',crop=${width}:${height}:x='${width}*(${inPatch})':y=0[vout]`;
+      `select='not(${inPatch})+${onPatchFrame}',crop=${width}:${height}:x='${width}*(${inPatch})':y=0`;
   await mediaCommand(
     "ffmpeg",
     [
@@ -230,11 +294,10 @@ export async function composeFilmReshoot({
       "-i",
       recording,
       "-filter_complex",
-      filters,
+      `${composite},${color.frameTags}[vout]`,
       "-map",
       "[vout]",
-      "-map",
-      "0:a:0?",
+      ...(audioIndex === undefined ? [] : ["-map", `0:${audioIndex}`]),
       "-map_metadata",
       "-1",
       "-map_chapters",
@@ -249,6 +312,7 @@ export async function composeFilmReshoot({
       "0",
       "-pix_fmt",
       "yuv420p",
+      ...color.encoder,
       "-fps_mode:v",
       "passthrough",
       "-enc_time_base:v",

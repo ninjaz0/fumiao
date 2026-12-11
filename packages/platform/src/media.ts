@@ -2,12 +2,13 @@ import sharp from "sharp";
 import { referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
 import { validCanvasImageSize, type CanvasImageSize } from "@fumiao/plugin-sdk/canvas-image-size.js";
 import { normalizeMediaMime } from "@fumiao/plugin-sdk/media-filename.js";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { requireValue } from "./security.js";
+import { relocateMp4Moov } from "./mp4-fast-start.js";
 const run = promisify(execFile);
 
 /**
@@ -54,9 +55,8 @@ export function needsMp4FastStart(bytes: Uint8Array, mime: string): boolean {
 }
 
 /**
- * Losslessly relocates a trailing `moov` atom ahead of `mdat` (`+faststart`)
- * without re-encoding video or audio streams. Leaves already-faststart MP4s
- * and non-MP4 buffers byte-identical.
+ * Moves a trailing `moov` atom ahead of `mdat` while preserving the existing
+ * media and timeline. Unsupported and already-faststart inputs pass through.
  */
 export async function ensureFastStartMp4<T extends Uint8Array>(
   bytes: T,
@@ -65,47 +65,10 @@ export async function ensureFastStartMp4<T extends Uint8Array>(
 ): Promise<T | Buffer> {
   signal?.throwIfAborted();
   if (!needsMp4FastStart(bytes, mime)) return bytes;
-  const directory = await mkdtemp(join(tmpdir(), "fumiao-faststart-"));
   try {
-    const input = join(directory, "input.mp4");
-    const output = join(directory, "output.mp4");
-    await writeFile(input, bytes, { mode: 0o600, signal });
-    await run(
-      "ffmpeg",
-      [
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file,pipe",
-        "-f",
-        "mov",
-        "-i",
-        input,
-        "-map",
-        "0:v:0",
-        "-map",
-        "0:a?",
-        "-c",
-        "copy",
-        "-dn",
-        "-sn",
-        "-movflags",
-        "+faststart",
-        "-f",
-        "mp4",
-        output,
-      ],
-      { timeout: 30_000, maxBuffer: 1024 * 1024, signal },
-    );
-    const remuxed = await readFile(output);
-    return remuxed.byteLength > 0 && !needsMp4FastStart(remuxed, mime)
-      ? remuxed
-      : bytes;
-  } catch {
-    signal?.throwIfAborted();
-    return bytes;
+    return (await relocateMp4Moov(bytes, signal)) ?? bytes;
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    signal?.throwIfAborted();
   }
 }
 
