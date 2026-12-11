@@ -109,7 +109,7 @@ import {
   Layers,
   Crop,
   Clapperboard,
-  BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
+  BookOpen, Tags, Images, ClipboardPaste,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { referenceImageByteLimit } from "@fumiao/original-api/asset-limits";
@@ -127,6 +127,7 @@ import {
   names,
   resolveNode,
   connectionError,
+  referenceOptions,
   createClipboardSnapshot,
   resolvePasteOffset,
   nextContextSelection,
@@ -4956,17 +4957,8 @@ export function CanvasWorkspace({
     const options={mode,first_frame:images[0]||null,last_frame:last,video_audio:[]};
     edit(single.id,{generation_mode:'first_last_frame',prompt:remapH3Prompt(single.prompt,h3Ids,h3Ids,h3Assets,options),params:{...displayParams,h3:options}});setMenu(null);
   };
-  const referenceCandidates =
-    panel === "references" && single
-      ? doc.value.document.nodes.filter(
-          (n) =>
-            n.id !== single.id &&
-            acceptsCanvasEdge(n, single) &&
-            !doc.value.document.edges.some(
-              (e) => e.source === n.id && e.target === single.id && !e.sourcePort && !e.targetPort,
-            ),
-        )
-      : [];
+  const referenceCandidates = panel === "references" && single
+    ? referenceOptions(doc.value.document, single) : [];
   const bgmRuns = useMemo(
     () => runs.filter((r) => r.canvas_node === "bgm:project"),
     [runs],
@@ -6828,13 +6820,8 @@ export function CanvasWorkspace({
       {panel === "references" && single && (
         <Modal title="引用画布节点" onClose={() => setPanel(null)}>
           <div className="source-list">
-            {referenceCandidates.map((n) => {
-              const reason = connectionError(
-                  doc.value.document,
-                  n.id,
-                  single.id,
-                ),
-                m = resolveNode(n, runs).media;
+            {referenceCandidates.map(({node: n, reason}) => {
+              const m = resolveNodeFromIndex(n, runsByNode).media;
               return (
                 <button
                   key={n.id}

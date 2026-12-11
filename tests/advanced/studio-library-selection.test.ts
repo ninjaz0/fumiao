@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { MAX_ASSET_SELECTION } from "@fumiao/original-api/asset-limits";
 import { identityBodies } from "@fumiao/original-api/contracts.js";
 import { parseBody } from "@fumiao/original-api/validation.js";
 import {
   allAssetsSelected,
+  assetSelectionScope,
   selectAllAssets,
 } from "../../apps/web/studio/library-selection.js";
 
@@ -47,4 +49,21 @@ test("deselecting clears visible selections beyond the first 200", () => {
   const selected = selectAllAssets([visible[204]], visible);
   assert.equal(allAssetsSelected(selected, visible), true);
   assert.deepEqual(selectAllAssets(selected, visible), []);
+});
+
+test("scoped bulk toggle preserves hidden choices across the selection cap", () => {
+  const cap = MAX_ASSET_SELECTION;
+  for (const hiddenCount of [0, 1, 2, 99, 199, 200]) {
+    const hidden = Array.from({ length: hiddenCount }, (_, index) => `hidden:${index}`);
+    for (const size of [0, 1, 2, 199, 200, 201, 205]) {
+      const scope = visible.slice(0, size);
+      const filled = selectAllAssets(hidden, scope);
+      const remaining = Math.min(cap - hiddenCount, size);
+      assert.deepEqual(filled, [...hidden, ...scope.slice(0, remaining)]);
+      assert.deepEqual(assetSelectionScope(hidden, scope), { count: 0, capacity: remaining, all: false });
+      assert.deepEqual(assetSelectionScope(filled, scope), { count: remaining, capacity: remaining, all: remaining > 0 });
+      assert.equal(allAssetsSelected(filled, scope), remaining > 0);
+      assert.deepEqual(selectAllAssets(filled, scope), hidden);
+    }
+  }
 });
