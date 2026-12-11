@@ -21,7 +21,7 @@
     "replay": "sh tests/proofs/check.sh --replay [model-id]",
     "method": "Each bounded input calls checkout TypeScript. Z3 simplifies the observed equalities using the same SMT function definitions as the symbolic obligations.",
     "models": [
-      {"id": "asset-selection", "file": "tests/proofs/asset-selection.smt2", "behavior": "assetSelectionScope, allAssetsSelected, selectAllAssets", "expected": ["sat", "unsat"]},
+      {"id": "asset-selection", "file": "tests/proofs/asset-selection.smt2", "behavior": "assetSelectionScope, allAssetsSelected, selectAllAssets", "expected": ["sat", "unsat"], "scope": "One synchronous toggle over fixed key sets. The 47 TypeScript comparisons do not exercise pending favorite writes, a later selection, rollback, undo, or navigation."},
       {"id": "chat-revisions", "file": "tests/proofs/chat-revisions.smt2", "behavior": "chatFreshness (accept and remove)", "expected": ["sat", "unsat"]},
       {"id": "first-canvas-view", "file": "tests/proofs/first-canvas-view.smt2", "behavior": "firstCanvasView (oversized board)", "expected": ["sat", "unsat"]},
       {"id": "script-draft-recovery", "file": "tests/proofs/script-draft-recovery.smt2", "behavior": "reconcileLoadedScriptDraft, reconcileRenamedOpenScriptSession, scriptDraftEditStatus, buildPersistedScriptDraftForSession", "expected": ["sat", "unsat", "sat", "unsat", "sat"]},
@@ -55,6 +55,7 @@
     ]
   },
   "unprovedPriorityCandidates":[
+    {"claim":"A failed removal from favorites restores the original selected key while retaining later selections within the 200-key cap. An accepted undo reaches storage when navigation follows it.","source":"apps/web/studio/Studio.tsx","basis":"e4cc0a12","reportedCounterexamples":["With A selected, delay its unfavorite request, select B or select all, then reject the request. A loses its selection.","Delay unfavorite, undo it, then open the canvas. The navigation guard skips the undo write."],"needs":"Check the UX correction against the actual async transition function and browser traces for identity, capacity and write ordering. The synchronous asset-selection model does not cover these histories."},
     {"claim":"A replayed submission with the same payload creates at most one job and wallet hold","source":"packages/platform/src/platform.ts","needs":"real concurrent transaction histories across restarts, versioned body-equivalence policy"},
     {"claim":"A job settles at most once after retries and concurrent callbacks","source":"packages/platform/src/platform.ts","needs":"all writers, terminal transitions, transaction/lock model and crash/rollback interleavings"},
     {"claim":"Concurrent storage holds and materializations respect quota at commit","source":"migrations/011_storage_capacity.sql","needs":"deferred trigger execution and concurrent transaction isolation model"},
