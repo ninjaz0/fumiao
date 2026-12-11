@@ -1,13 +1,8 @@
 import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FileText, Layers, Replace, Search, X } from "lucide-react";
 import { scriptApi } from "./script-api";
-import {
-  MAX_SCRIPT_BYTES,
-  type ScriptSearchCanvasResult,
-  type ScriptSearchFileResult,
-  type ScriptSearchMatch,
-} from "@fumiao/web-compat/script-documents.js";
+import { MAX_SCRIPT_BYTES, type ScriptSearchCanvasResult, type ScriptSearchFileResult } from "@fumiao/web-compat/script-documents.js";
 import {
   applyMatchSpansReplacement,
   replaceCanvasNodeText,
@@ -487,23 +482,16 @@ export function WorkspaceSearchModal({
   }, [snapshot]);
 
   function renderResult({
-    key,
-    title,
-    icon,
-    label,
-    matches,
-    truncated,
-    dirty = false,
-    open,
+    key, title, label, icon: ResultIcon, matches, truncated, dirty = false, onOpen,
   }: {
     key: string;
-    title: ReactNode;
-    icon: ReactNode;
+    title: string;
     label: string;
-    matches: ScriptSearchMatch[];
+    icon: typeof FileText;
+    matches: ScriptSearchFileResult["matches"];
     truncated: boolean;
     dirty?: boolean;
-    open: (match: ScriptSearchMatch) => void;
+    onOpen: (match: ScriptSearchFileResult["matches"][number]) => void;
   }) {
     if (previewing && !selectedKeys.has(key)) return null;
     return (
@@ -524,7 +512,7 @@ export function WorkspaceSearchModal({
               }
             />
           )}
-          {icon}
+          <ResultIcon size={14} />
           <strong>{title}</strong>
           <span className="fm-ws-hit-badge">
             {label} · {matches.length} 处
@@ -535,42 +523,42 @@ export function WorkspaceSearchModal({
                 : ""}
           </span>
         </header>
-        {matches.map((match, index) =>
+        {matches.map((m, idx) =>
           previewing ? (
-            <div key={index} className="fm-ws-diff-row">
+            <div key={idx} className="fm-ws-diff-row">
               <span className="fm-ws-pos">
-                {match.line}:{match.column}
+                {m.line}:{m.column}
               </span>
               <div>
                 <div className="fm-ws-diff-before">
-                  − {match.before}
-                  <mark>{match.text}</mark>
-                  {match.after}
+                  − {m.before}
+                  <mark>{m.text}</mark>
+                  {m.after}
                 </div>
                 <div className="fm-ws-diff-after">
-                  + {match.before}
+                  + {m.before}
                   <mark>{replacement}</mark>
-                  {match.after}
+                  {m.after}
                 </div>
               </div>
             </div>
           ) : (
             <button
-              key={index}
+              key={idx}
               type="button"
               className="fm-ws-match-btn"
               onClick={() => {
-                open(match);
+                onOpen(m);
                 onClose();
               }}
             >
               <span className="fm-ws-pos">
-                {match.line}:{match.column}
+                {m.line}:{m.column}
               </span>
               <span className="fm-ws-snippet">
-                {match.before}
-                <mark>{match.text}</mark>
-                {match.after}
+                {m.before}
+                <mark>{m.text}</mark>
+                {m.after}
               </span>
             </button>
           ),
@@ -714,35 +702,35 @@ export function WorkspaceSearchModal({
             renderResult({
               key: `script:${file.id}`,
               title: file.path,
-              icon: <FileText size={14} />,
               label: "剧本",
+              icon: FileText,
               matches: file.matches,
               truncated: file.truncated,
               dirty: dirtyScriptIds.has(file.id),
-              open: (match) => onOpenScriptMatch(file.id, file.path, match.line),
+              onOpen: (m) => onOpenScriptMatch(file.id, file.path, m.line),
             }),
           )}
           {snapshot?.localNodeResults.map((node) =>
             renderResult({
               key: `localnode:${node.nodeId}`,
-              title: <>{node.canvasTitle} / {node.nodeTitle}</>,
-              icon: <Layers size={14} />,
+              title: `${node.canvasTitle} / ${node.nodeTitle}`,
               label: "当前画布节点",
+              icon: Layers,
               matches: node.matches,
               truncated: node.truncated,
-              open: () => onFocusCanvasNode(node.nodeId),
+              onOpen: () => onFocusCanvasNode(node.nodeId),
             }),
           )}
-          {snapshot?.remoteCanvasResults.flatMap((canvas) =>
-            canvas.nodes.map((node) =>
+          {snapshot?.remoteCanvasResults.flatMap((c) =>
+            c.nodes.map((node) =>
               renderResult({
-                key: `remotenode:${canvas.canvas_id}:${node.node_id}`,
-                title: <>{canvas.canvas_title} / {node.node_title || node.node_id}</>,
-                icon: <Layers size={14} />,
+                key: `remotenode:${c.canvas_id}:${node.node_id}`,
+                title: `${c.canvas_title} / ${node.node_title || node.node_id}`,
                 label: "其他画布节点",
+                icon: Layers,
                 matches: node.matches,
                 truncated: node.truncated,
-                open: () => onSwitchCanvasProject(canvas.canvas_id),
+                onOpen: () => onSwitchCanvasProject(c.canvas_id),
               }),
             ),
           )}

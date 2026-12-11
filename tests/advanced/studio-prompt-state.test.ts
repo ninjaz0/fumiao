@@ -1933,6 +1933,189 @@ test("从语音和视频恢复挂起的原生图片时保留原格式、模型�
   assert.equal(latest.submitId, historical.submitId);
 });
 
+function historicalReferenceCases(state: StudioState) {
+  const refs = ["vid1", "img1", "aud1", "img2"];
+  const tags = ["Video", "Picture", "Audio", "Picture"];
+  const token = (i: number, before: number[]) =>
+    `<${tags[i]} ${before.filter((j) => tags[j] === tags[i]).length}>`;
+  const all = refs.map((_, i) => i);
+  const compose = (kept: number[]) =>
+    all
+      .map(
+        (i) =>
+          `item-${i}:[${
+            kept.includes(i)
+              ? token(
+                  i,
+                  kept.filter((j) => j <= i),
+                )
+              : ""
+          }]`,
+      )
+      .join("|");
+  return Array.from({ length: 1 << all.length }, (_, mask) => {
+    const kept = all.filter((i) => mask & (1 << i));
+    const keptRefs = kept.map((i) => refs[i]);
+    const next = makeState({
+      assets: state.assets.filter(
+        ({ id }) => !refs.includes(id) || keptRefs.includes(id),
+      ),
+    });
+    return {
+      refs,
+      prompt: compose(all),
+      next,
+      keptRefs,
+      expected: compose(kept),
+    };
+  });
+}
+
+test("1a56dc2: restoring a saved draft retains the original reference identity over every asset deletion subset", (t) => {
+  const env = installFakeEnv();
+  t.after(env.restore);
+  const state = makeState();
+  for (const {
+    refs,
+    prompt,
+    next,
+    keptRefs,
+    expected,
+  } of historicalReferenceCases(state)) {
+    env.storage.clear();
+    const original = readDraft(state);
+    writeDraft(state, {
+      ...original,
+      refs,
+      draft: { ...original.draft, prompt },
+    });
+    const restored = readDraft(next);
+    assert.deepEqual(restored.refs, keptRefs);
+    assert.equal(restored.draft.prompt, expected);
+    writeDraft(next, restored);
+    assert.deepEqual(readDraft(next), restored);
+  }
+});
+
+test("b3223f7: re-saving edited audio after assets disappear preserves the identities in the suspended video draft", (t) => {
+  const env = installFakeEnv();
+  t.after(env.restore);
+  const state = makeState();
+  for (const {
+    refs,
+    prompt,
+    next,
+    keptRefs,
+    expected,
+  } of historicalReferenceCases(state)) {
+    env.storage.clear();
+    const original = readDraft(state);
+    const video = {
+      ...original,
+      refs,
+      draft: { ...original.draft, kind: "video" as const, prompt },
+    };
+    const audio = changeCreation(state, video, "audio");
+    writeDraft(state, audio);
+    writeDraft(next, {
+      ...audio,
+      draft: { ...audio.draft, prompt: "没有提交的旁白" },
+    });
+    const loaded = readDraft(next);
+    assert.equal(loaded.draft.prompt, "没有提交的旁白");
+    const restored = changeCreation(next, loaded, "video");
+    assert.deepEqual(restored.refs, keptRefs);
+    assert.equal(restored.draft.prompt, expected);
+  }
+});
+
+test("a2db1c0 & 017b847: after losing frame assets, the saved reference-mode draft follows the surviving picture identities", (t) => {
+  const env = installFakeEnv();
+  t.after(env.restore);
+  const state = makeState();
+  const refs = ["img1", "img2"];
+  for (const reverse of [false, true])
+    for (let mask = 0; mask < 4; mask++) {
+      env.storage.clear();
+      const pictures = reverse ? [...refs].reverse() : refs;
+      const current = readDraft(state);
+      const prompt = "[<Picture 1>]|[<Picture 2>]";
+      const frames = changeH3Mode(
+        state,
+        { ...current, refs: pictures, draft: { ...current.draft, prompt } },
+        "frames",
+      );
+      writeDraft(state, frames);
+      const kept = pictures.filter((_, i) => mask & (1 << i));
+      const next = makeState({
+        assets: state.assets.filter(
+          ({ id }) => !refs.includes(id) || kept.includes(id),
+        ),
+      });
+      const hydrated = readDraft(next);
+      const restored = changeH3Mode(next, hydrated, "reference");
+      assert.deepEqual(restored.refs, kept);
+      const tokens = pictures.map((id) =>
+        kept.includes(id) ? `<Picture ${kept.indexOf(id) + 1}>` : "",
+      );
+      assert.equal(
+        restored.draft.prompt,
+        `[${tokens[0]}]|[${tokens[1]}]`,
+        JSON.stringify({
+          reverse,
+          mask,
+          frames: frames.draft.h3ReferenceDraft,
+          hydrated: hydrated.draft.h3ReferenceDraft,
+        }),
+      );
+    }
+});
+test("refresh pruning and all-snapshot pack removal agree without changing active-only or audio scope", (t) => {
+  const env = installFakeEnv();
+  t.after(() => env.restore());
+  const state = makeState({ assets: [
+    { id: "one", owner: 1, kind: "ref", w: 100, h: 100 },
+    { id: "two", owner: 1, kind: "ref", w: 100, h: 100 },
+  ] });
+  const base = readDraft(state);
+  const target = { id: "remove", revision: 1, name: "One", media: ["one"] };
+  const keep = { id: "keep", revision: 2, name: "Two", media: ["two"] };
+  const original = new Map([[target.id, target], [keep.id, keep]]);
+  const survivors = new Map([[keep.id, keep]]);
+  for (let mask = 0; mask < 32; mask++) {
+    const packs = (bit: number) => mask & bit ? [target, keep] : [keep];
+    const withPacks = (bit: number) => ({
+      draft: { ...base.draft, kind: "video" as const, packs: packs(bit), prompt: "Place <Picture 1> beside <Picture 2>" },
+      refs: [], parent: null, retainedSeed: null, submitId: "fixture",
+    });
+    const session: DraftSession = {
+      ...withPacks(1),
+      draft: {
+        ...withPacks(1).draft,
+        h3ReferenceDraft: { refs: [], video_audio: [], prompt: "<Picture 1>", packs: packs(2) },
+      },
+      suspendedImageDraft: withPacks(4),
+      suspendedMediaDraft: withPacks(8),
+      suspendedAudioDraft: withPacks(16),
+    };
+    const before = structuredClone(session);
+    const all = removeDraftPack(state, session, target.id, { allSnapshots: true });
+    assert.deepEqual(all, pruneDraftPacks(state, state, session, survivors), `mask ${mask}`);
+    for (const affected of [all, all.suspendedImageDraft, all.suspendedMediaDraft])
+      assert.deepEqual(affected?.draft.packs, [keep], `mask ${mask}`);
+    assert.deepEqual(all.draft.h3ReferenceDraft?.packs, [keep]);
+    assert.equal(all.suspendedAudioDraft, session.suspendedAudioDraft);
+
+    const active = removeDraftPack(state, session, target.id);
+    assert.deepEqual(active.draft.packs, [keep]);
+    assert.equal(active.draft.h3ReferenceDraft, session.draft.h3ReferenceDraft);
+    assert.equal(active.suspendedImageDraft, session.suspendedImageDraft);
+    assert.equal(active.suspendedMediaDraft, session.suspendedMediaDraft);
+    assert.equal(pruneDraftPacks(state, state, session, original), session);
+    assert.deepEqual(session, before);
+  }
+});
+
 const referenceKinds = {
   Picture: "ref",
   Video: "ref_video",

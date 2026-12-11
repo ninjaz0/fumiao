@@ -1699,10 +1699,9 @@ export const ScriptWorkspace = forwardRef<
       prev.map((tab) => (tab.key === key ? { ...tab, preview: false } : tab)),
     );
   };
-
-  const renderEditorPane = (tabKey: string | null) => (
+  const renderEditorPane = (key: string | null) => (
     <EditorPaneBody
-      tab={tabs.find((t) => t.key === tabKey) ?? null}
+      tab={tabs.find((t) => t.key === key) ?? null}
       sessions={sessions}
       canvasDoc={canvasDoc}
       runs={runs}

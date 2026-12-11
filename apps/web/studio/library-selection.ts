@@ -1,12 +1,24 @@
 import { MAX_ASSET_SELECTION } from "@fumiao/original-api/asset-limits";
 
+export function assetSelectionScope(keys: string[], visible: string[]) {
+  const selection = new Set(keys);
+  const scope = new Set(visible);
+  let count = 0;
+  for (const key of selection) if (scope.has(key)) count++;
+  const capacity = Math.min(
+    scope.size,
+    Math.max(0, MAX_ASSET_SELECTION - (selection.size - count)),
+  );
+  return { count, capacity, all: count > 0 && count >= capacity };
+}
+
 export function allAssetsSelected(keys: string[], visible: string[]) {
-  const count = visible.filter((key) => keys.includes(key)).length;
-  return count > 0 && (count === visible.length || keys.length === MAX_ASSET_SELECTION);
+  return assetSelectionScope(keys, visible).all;
 }
 
 export function selectAllAssets(keys: string[], visible: string[]) {
-  return allAssetsSelected(keys, visible)
-    ? keys.filter((key) => !visible.includes(key))
-    : [...new Set([...keys, ...visible])].slice(0, MAX_ASSET_SELECTION);
+  if (!assetSelectionScope(keys, visible).all)
+    return [...new Set([...keys, ...visible])].slice(0, MAX_ASSET_SELECTION);
+  const scope = new Set(visible);
+  return keys.filter((key) => !scope.has(key));
 }

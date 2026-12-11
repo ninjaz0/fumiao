@@ -1256,44 +1256,27 @@ function updateSnapshotPacks<T extends DraftSnapshot>(
     ? nextSnapshot
     : { ...nextSnapshot, draft: { ...draft, prompt } };
 }
-export function removeDraftPack(
-  state: StudioState,
+function updateSessionPacks(
+  prevState: StudioState,
+  nextState: StudioState,
   session: DraftSession,
-  packId: string,
-  options?: {
-    allSnapshots?: boolean;
-    reindexActive?: (nextRefs: string[]) => string;
-  },
+  transform: (pack: Pack) => Pack | null,
+  allSnapshots: boolean,
+  reindexActive?: (nextRefs: string[]) => string,
 ): DraftSession {
-  const allSnapshots = options?.allSnapshots ?? false;
-  const transform = (pack: Pack) => (pack.id === packId ? null : pack);
   const updated = updateSnapshotPacks(
-    state,
-    state,
+    prevState,
+    nextState,
     session,
     transform,
     allSnapshots,
-    options?.reindexActive,
+    reindexActive,
   );
   if (!allSnapshots) return updated;
-  const suspendedImageDraft = updated.suspendedImageDraft
-    ? updateSnapshotPacks(
-        state,
-        state,
-        updated.suspendedImageDraft,
-        transform,
-        true,
-      )
-    : null;
-  const suspendedMediaDraft = updated.suspendedMediaDraft
-    ? updateSnapshotPacks(
-        state,
-        state,
-        updated.suspendedMediaDraft,
-        transform,
-        true,
-      )
-    : null;
+  const updateSuspended = (snapshot: DraftSnapshot | null) =>
+    snapshot ? updateSnapshotPacks(prevState, nextState, snapshot, transform, true) : null;
+  const suspendedImageDraft = updateSuspended(updated.suspendedImageDraft);
+  const suspendedMediaDraft = updateSuspended(updated.suspendedMediaDraft);
   if (
     updated === session &&
     suspendedImageDraft === session.suspendedImageDraft &&
@@ -1305,6 +1288,27 @@ export function removeDraftPack(
     suspendedImageDraft,
     suspendedMediaDraft,
   };
+}
+
+export function removeDraftPack(
+  state: StudioState,
+  session: DraftSession,
+  packId: string,
+  options?: {
+    allSnapshots?: boolean;
+    reindexActive?: (nextRefs: string[]) => string;
+  },
+): DraftSession {
+  const allSnapshots = options?.allSnapshots ?? false;
+  const transform = (pack: Pack) => (pack.id === packId ? null : pack);
+  return updateSessionPacks(
+    state,
+    state,
+    session,
+    transform,
+    allSnapshots,
+    options?.reindexActive,
+  );
 }
 export function pruneDraftPacks(
   prevState: StudioState,
@@ -1319,7 +1323,7 @@ export function pruneDraftPacks(
     if (!pack.name && live.name) return { ...pack, name: live.name };
     return pack;
   };
-  const updated = updateSnapshotPacks(
+  return updateSessionPacks(
     prevState,
     nextState,
     session,
@@ -1327,35 +1331,6 @@ export function pruneDraftPacks(
     true,
     reindexActive,
   );
-  const suspendedImageDraft = updated.suspendedImageDraft
-    ? updateSnapshotPacks(
-        prevState,
-        nextState,
-        updated.suspendedImageDraft,
-        transform,
-        true,
-      )
-    : null;
-  const suspendedMediaDraft = updated.suspendedMediaDraft
-    ? updateSnapshotPacks(
-        prevState,
-        nextState,
-        updated.suspendedMediaDraft,
-        transform,
-        true,
-      )
-    : null;
-  if (
-    updated === session &&
-    suspendedImageDraft === session.suspendedImageDraft &&
-    suspendedMediaDraft === session.suspendedMediaDraft
-  )
-    return session;
-  return {
-    ...updated,
-    suspendedImageDraft,
-    suspendedMediaDraft,
-  };
 }
 
 function frameRatiosDiffer(first?: Asset, last?: Asset) {

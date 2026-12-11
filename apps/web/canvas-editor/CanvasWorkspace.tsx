@@ -1,7 +1,7 @@
 import { creativeTools, type ToolDefinition } from "@fumiao/web-compat/creative-tools";
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,outputKinds,truncateCanvasLabel,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
+import {directorWorkbench,emptyStage,outputKinds,truncateCanvasLabel,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -109,7 +109,7 @@ import {
   Layers,
   Crop,
   Clapperboard,
-  BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
+  BookOpen, Tags, Images, ClipboardPaste,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { referenceImageByteLimit } from "@fumiao/original-api/asset-limits";
@@ -127,6 +127,7 @@ import {
   names,
   resolveNode,
   connectionError,
+  referenceOptions,
   createClipboardSnapshot,
   resolvePasteOffset,
   nextContextSelection,
@@ -1123,6 +1124,9 @@ export function CanvasWorkspace({
     setMenu(choice);
   }
   const [stageChatHost,setStageChatHost]=useState<HTMLDivElement|null>(null);
+  const [stageAssistantOpen, setStageAssistantOpen] = useState(false);
+  const applyStagePlan = useRef<import("./workbench/director-plan").ApplyDirectorPlan>(null);
+  useEffect(() => { setStageAssistantOpen(false); }, [workbenchId]);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMounted, setAssistantMounted] = useState(false);
   const assistantLauncher = useRef<HTMLButtonElement>(null);
@@ -3582,7 +3586,7 @@ export function CanvasWorkspace({
       ),
       node = newNode("image", spot.x, spot.y, 1);
     node.title = truncateCanvasLabel(source.title, 60) + " · 动作捕捉";
-    node.workbench = { kind: "director", scene: stage };
+    node.workbench = directorWorkbench(stage);
     doc.change((d) => ({
       ...d,
       document: {
@@ -4956,17 +4960,8 @@ export function CanvasWorkspace({
     const options={mode,first_frame:images[0]||null,last_frame:last,video_audio:[]};
     edit(single.id,{generation_mode:'first_last_frame',prompt:remapH3Prompt(single.prompt,h3Ids,h3Ids,h3Assets,options),params:{...displayParams,h3:options}});setMenu(null);
   };
-  const referenceCandidates =
-    panel === "references" && single
-      ? doc.value.document.nodes.filter(
-          (n) =>
-            n.id !== single.id &&
-            acceptsCanvasEdge(n, single) &&
-            !doc.value.document.edges.some(
-              (e) => e.source === n.id && e.target === single.id && !e.sourcePort && !e.targetPort,
-            ),
-        )
-      : [];
+  const referenceCandidates = panel === "references" && single
+    ? referenceOptions(doc.value.document, single) : [];
   const bgmRuns = useMemo(
     () => runs.filter((r) => r.canvas_node === "bgm:project"),
     [runs],
@@ -6666,7 +6661,17 @@ export function CanvasWorkspace({
             </Modal>
           );
         }
-        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={(f,signal,commit)=>archiveStageTake(toolNode,f,signal,commit)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={()=>{setSelected([toolNode.id]);setAssistantMounted(true);setAssistantOpen(true)}} onOutput={(f,signal,commit)=>publishWorkbenchFile(toolNode,f,signal,commit)} onClose={close}/>;
+        if (data.kind === "director" && data.scene) return (
+          <DirectorEditor key={toolNode.id} workbench={data} planRef={applyStagePlan} flush={doc.flush}
+            saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"}
+            takes={data.takes ?? []} archive={(f, signal, commit) => archiveStageTake(toolNode, f, signal, commit)}
+            recall={(take) => placeWorkbenchOutput(toolNode, { id: take.media, kind: take.kind, title: take.name }, false)}
+            assets={workAssets} upload={importWorkbenchFile} save={change}
+            agentHost={setStageChatHost} assistantOpen={stageAssistantOpen}
+            assistant={() => setStageAssistantOpen((open) => !open)}
+            onOutput={(f, signal, commit) => publishWorkbenchFile(toolNode, f, signal, commit)}
+            onClose={close} />
+        );
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={(file, signal)=>publishWorkbenchFile(toolNode,file,signal)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
@@ -6828,13 +6833,8 @@ export function CanvasWorkspace({
       {panel === "references" && single && (
         <Modal title="引用画布节点" onClose={() => setPanel(null)}>
           <div className="source-list">
-            {referenceCandidates.map((n) => {
-              const reason = connectionError(
-                  doc.value.document,
-                  n.id,
-                  single.id,
-                ),
-                m = resolveNode(n, runs).media;
+            {referenceCandidates.map(({node: n, reason}) => {
+              const m = resolveNodeFromIndex(n, runsByNode).media;
               return (
                 <button
                   key={n.id}
@@ -7400,7 +7400,7 @@ export function CanvasWorkspace({
           <span className="fm-agent-orb-label">AI 创作助手</span>
         </button>
       )}
-      {assistantMounted && <FloatingCanvasAgent allowedModels={project.tool_models?.chat}
+      {(assistantMounted || Boolean(stageChatHost && stageAssistantOpen)) && <FloatingCanvasAgent allowedModels={stageChatHost ? undefined : project.tool_models?.chat}
         onPose={session?.id === "pose" ? async reply => {
           const src=nodeById.get("source-1-1"),media=toolMedia("source-1-1","video");
           if (!src || !media) throw new Error("原视频已移除，请重新创建动作捕捉画布");
@@ -7410,10 +7410,28 @@ export function CanvasWorkspace({
           checkEditSource(src.id,media,1,1);
           savePose(stage,src);setAssistantOpen(false);await doc.flush();
         } : undefined} portalHost={stageChatHost}
-        visible={assistantOpen}
+        director={stageChatHost && toolNode?.workbench?.kind === "director" ? {
+          node: toolNode.id,
+          revision: doc.revision.current,
+          apply: async (plan, basis) => {
+            const apply = applyStagePlan.current;
+            if (!apply) throw new Error("请先打开对应的 3D 导演台");
+            await apply(plan, basis);
+            setStageAssistantOpen(false);
+          },
+        } : undefined}
+        visible={stageChatHost ? stageAssistantOpen : assistantOpen}
         draftSuggestion={suggestion}
         runs={runById}
-        onClose={() => { setAssistantOpen(false); requestAnimationFrame(() => assistantLauncher.current?.focus({preventScroll:true})); }}
+        onClose={() => {
+          if (stageChatHost) {
+            setStageAssistantOpen(false);
+            requestAnimationFrame(() => stageChatHost.parentElement?.querySelector<HTMLButtonElement>(".wb-stage-chat")?.focus({ preventScroll: true }));
+          } else {
+            setAssistantOpen(false);
+            requestAnimationFrame(() => assistantLauncher.current?.focus({ preventScroll: true }));
+          }
+        }}
         workspace={project.workspace}
         userId={initial.me.id}
         isAdmin={studio.me.role === "admin"}
