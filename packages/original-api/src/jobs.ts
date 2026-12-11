@@ -1,5 +1,5 @@
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
-import { one } from "@fumiao/platform/db.js";
+import { one, type Sql } from "@fumiao/platform/db.js";
 import { requireValue } from "@fumiao/platform/security.js";
 import { OriginalIdentity } from "./identity.js";
 import { OriginalLibrary } from "./library.js";
@@ -9,31 +9,41 @@ import { OriginalMedia } from "./media.js";
 export class OriginalJobs {
   constructor(private p: Platform) {}
 
+  private async lockManageableJob(
+    sql: Sql,
+    user: Actor,
+    id: number,
+    selected?: string,
+  ) {
+    // Match original lookup/permission order, and serialize against worker claim.
+    const job = await one(
+      sql,
+      "SELECT * FROM jobs WHERE public_id=$1 AND deleted_at IS NULL FOR UPDATE",
+      [id],
+    );
+    requireValue(job, 404, "任务不存在");
+    const workspace = await new OriginalIdentity(this.p).activeWorkspace(
+      sql,
+      user,
+      selected,
+    );
+    await new OriginalLibrary(this.p).access(
+      sql,
+      user,
+      { kind: "job", row: job },
+      workspace.id,
+    );
+    requireValue(
+      user.role === "admin" || job.owner_id === user.id,
+      403,
+      "只能管理自己的版本",
+    );
+    return job;
+  }
+
   async cancel(user: Actor, id: number, selected?: string) {
     return this.p.db.transaction(async (sql) => {
-      // Match original lookup/permission order, and serialize against worker claim.
-      const job = await one(
-        sql,
-        "SELECT * FROM jobs WHERE public_id=$1 AND deleted_at IS NULL FOR UPDATE",
-        [id],
-      );
-      requireValue(job, 404, "任务不存在");
-      const workspace = await new OriginalIdentity(this.p).activeWorkspace(
-        sql,
-        user,
-        selected,
-      );
-      await new OriginalLibrary(this.p).access(
-        sql,
-        user,
-        { kind: "job", row: job },
-        workspace.id,
-      );
-      requireValue(
-        user.role === "admin" || job.owner_id === user.id,
-        403,
-        "只能管理自己的版本",
-      );
+      const job = await this.lockManageableJob(sql, user, id, selected);
       requireValue(job.state === "queued", 409, "只能撤回尚未开始的任务");
       await this.p.settle(sql, job, "cancelled");
       return { ok: true };
@@ -42,28 +52,7 @@ export class OriginalJobs {
 
   async remove(user: Actor, id: number, selected?: string) {
     const objects = await this.p.db.transaction(async (sql) => {
-      const job = await one(
-        sql,
-        "SELECT * FROM jobs WHERE public_id=$1 AND deleted_at IS NULL FOR UPDATE",
-        [id],
-      );
-      requireValue(job, 404, "任务不存在");
-      const workspace = await new OriginalIdentity(this.p).activeWorkspace(
-        sql,
-        user,
-        selected,
-      );
-      await new OriginalLibrary(this.p).access(
-        sql,
-        user,
-        { kind: "job", row: job },
-        workspace.id,
-      );
-      requireValue(
-        user.role === "admin" || job.owner_id === user.id,
-        403,
-        "只能管理自己的版本",
-      );
+      const job = await this.lockManageableJob(sql, user, id, selected);
       requireValue(
         ["completed", "failed", "cancelled"].includes(job.state),
         409,

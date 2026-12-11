@@ -205,6 +205,40 @@ async function encodeVideoPosterFromFile(
   };
 }
 
+type EncodedDerivative = Awaited<ReturnType<typeof encodeImageThumb>>;
+
+async function saveReadyDerivative(
+  sql: Sql,
+  assetId: string,
+  variant: DerivativeVariant,
+  objectKey: string,
+  encoded: EncodedDerivative,
+): Promise<DerivativeRow | undefined> {
+  const { rows } = await sql.query<DerivativeRow>(
+    `INSERT INTO asset_derivatives(asset_id, variant, object_key, mime, width, height, size, state)
+     VALUES($1, $2, $3, $4, $5, $6, $7, 'ready')
+     ON CONFLICT (asset_id, variant) DO UPDATE SET
+       object_key = excluded.object_key,
+       mime = excluded.mime,
+       width = excluded.width,
+       height = excluded.height,
+       size = excluded.size,
+       state = 'ready'
+     WHERE asset_derivatives.state <> 'ready'
+     RETURNING *`,
+    [
+      assetId,
+      variant,
+      objectKey,
+      encoded.mime,
+      encoded.width,
+      encoded.height,
+      encoded.buffer.length,
+    ],
+  );
+  return rows[0];
+}
+
 export async function materializeDerivativeFromSource(
   p: Platform,
   assetId: string,
@@ -240,12 +274,7 @@ export async function materializeDerivativeFromSource(
   const objectKey = `deriv-${randomUUID().replaceAll("-", "")}`;
   let uploaded = false;
   try {
-    let encoded: {
-      buffer: Buffer;
-      width: number;
-      height: number;
-      mime: string;
-    };
+    let encoded: EncodedDerivative;
     if (variant === "thumb") {
       encoded = await encodeImageThumb(
         "path" in source ? source.path : Buffer.from(source.bytes),
@@ -265,34 +294,18 @@ export async function materializeDerivativeFromSource(
     signal?.throwIfAborted();
     await p.storage.put(objectKey, encoded.buffer, encoded.mime);
     uploaded = true;
-    const saved = await one(
+    const saved = await saveReadyDerivative(
       p.db,
-      `INSERT INTO asset_derivatives(asset_id, variant, object_key, mime, width, height, size, state)
-       VALUES($1, $2, $3, $4, $5, $6, $7, 'ready')
-       ON CONFLICT (asset_id, variant) DO UPDATE SET
-         object_key = excluded.object_key,
-         mime = excluded.mime,
-         width = excluded.width,
-         height = excluded.height,
-         size = excluded.size,
-         state = 'ready'
-       WHERE asset_derivatives.state <> 'ready'
-       RETURNING *`,
-      [
-        assetId,
-        variant,
-        objectKey,
-        encoded.mime,
-        encoded.width,
-        encoded.height,
-        encoded.buffer.length,
-      ],
+      assetId,
+      variant,
+      objectKey,
+      encoded,
     );
     if (!saved) {
       await p.storage.remove(objectKey).catch(() => {});
       return getReadyDerivative(p.db, assetId, variant);
     }
-    return saved as DerivativeRow;
+    return saved;
   } catch {
     if (uploaded) await p.storage.remove(objectKey).catch(() => {});
     await releaseInlineClaim();
@@ -327,12 +340,7 @@ export async function generateDerivative(
   const objectKey = `deriv-${randomUUID().replaceAll("-", "")}`;
   let uploaded = false;
   try {
-    let encoded: {
-      buffer: Buffer;
-      width: number;
-      height: number;
-      mime: string;
-    };
+    let encoded: EncodedDerivative;
 
     const mimeType = normalizeMediaMime(asset.mime);
     if (variant === "thumb") {
@@ -359,28 +367,12 @@ export async function generateDerivative(
 
     await p.storage.put(objectKey, encoded.buffer, encoded.mime);
     uploaded = true;
-    const saved = await one(
+    const saved = await saveReadyDerivative(
       p.db,
-      `INSERT INTO asset_derivatives(asset_id, variant, object_key, mime, width, height, size, state)
-       VALUES($1, $2, $3, $4, $5, $6, $7, 'ready')
-       ON CONFLICT (asset_id, variant) DO UPDATE SET
-         object_key = excluded.object_key,
-         mime = excluded.mime,
-         width = excluded.width,
-         height = excluded.height,
-         size = excluded.size,
-         state = 'ready'
-       WHERE asset_derivatives.state <> 'ready'
-       RETURNING *`,
-      [
-        assetId,
-        variant,
-        objectKey,
-        encoded.mime,
-        encoded.width,
-        encoded.height,
-        encoded.buffer.length,
-      ],
+      assetId,
+      variant,
+      objectKey,
+      encoded,
     );
     if (!saved) {
       // Another worker replica won the race and already marked this derivative ready.
@@ -388,7 +380,7 @@ export async function generateDerivative(
       await p.storage.remove(objectKey).catch(() => {});
       return getReadyDerivative(p.db, assetId, variant);
     }
-    return saved as DerivativeRow;
+    return saved;
   } catch {
     if (uploaded) await p.storage.remove(objectKey).catch(() => {});
     await p.db
