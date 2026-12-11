@@ -1279,4 +1279,251 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await expect(page.locator(`.react-flow__node[data-id="${shotId}"]`)).toHaveClass(/selected/);
     assert.deepEqual(await readGraph(), restored);
   });
+
+  async function openCanvas(title: string, nodes: CanvasNode[] = []) {
+    const project = await canvases.create(f.admin, { title }, String(f.workspace.public_id));
+    if (nodes.length) {
+      await canvases.save(f.admin, project.id, {
+        title, expected_revision: project.revision, document: { nodes, edges: [] },
+      });
+    }
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    await expect(nav.getByRole("tab", { name: "画布" })).toHaveAttribute("aria-selected", "true");
+    return project;
+  }
+
+  await t.test("文档旁白每次失焦只留一步撤销，保留先前画布操作", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const initial = "原有旁白。";
+    const shot = { ...newNode("video", 160, 160, 1), title: "站台全景", narration_text: initial };
+    const project = await openCanvas("旁白撤销", [shot]);
+    const canvasTab = nav.getByRole("tab", { name: "画布" });
+    const documentTab = nav.getByRole("tab", { name: "文档" });
+    const undo = page.getByRole("button", { name: "撤销画布操作" });
+    const redo = page.getByRole("button", { name: "重做画布操作" });
+    const note = page.getByRole("group", { name: /^便签节点 / });
+    const narration = page.getByPlaceholder("输入该镜头的旁白配音或字幕文本…");
+    await expect(undo).toBeDisabled();
+    await rail.getByRole("button", { name: "添加便签", exact: true }).click();
+    await expect(note).toBeVisible();
+    await documentTab.click();
+    const tree = page.getByRole("treeitem", { name: /^旁白撤销 / });
+    if (await tree.getAttribute("aria-expanded") === "false") await tree.click();
+    await page.getByRole("treeitem", { name: /站台全景/ }).click();
+    await expect(narration).toHaveValue(initial);
+    await narration.press("ControlOrMeta+a");
+    const firstLine = "The train is approaching. ".repeat(4).trimEnd();
+    await narration.pressSequentially(firstLine);
+    await narration.press("Enter");
+    await page.keyboard.insertText("请站在黄线后。");
+    const firstEdit = firstLine + "\n请站在黄线后。";
+    await expect(narration).toHaveValue(firstEdit);
+    await narration.press("Tab");
+    await expect(narration).not.toBeFocused();
+    await narration.press("End");
+    await narration.pressSequentially(" Next stop!");
+    const secondEdit = firstEdit + " Next stop!";
+    await expect(narration).toHaveValue(secondEdit);
+    await canvasTab.click();
+
+    const savedNarration = async () =>
+      (await canvases.get(f.admin, project.id)).document.nodes
+        .find((node: CanvasNode) => node.id === shot.id)?.narration_text;
+    await expect.poll(savedNarration).toBe(secondEdit);
+    await undo.click();
+    await expect(note).toBeVisible();
+    await documentTab.click();
+    await expect(narration).toHaveValue(firstEdit);
+    await canvasTab.click();
+    await page.locator(".canvas-workspace").press("ControlOrMeta+z");
+    await documentTab.click();
+    await expect(narration).toHaveValue(initial);
+    await canvasTab.click();
+    await expect(note).toBeVisible();
+    await undo.click();
+    await expect(note).toHaveCount(0);
+    await expect(undo).toBeDisabled();
+
+    await redo.click();
+    await expect(note).toBeVisible();
+    await redo.click();
+    await documentTab.click();
+    await expect(narration).toHaveValue(firstEdit);
+    await canvasTab.click();
+    await redo.click();
+    await expect.poll(savedNarration).toBe(secondEdit);
+    await expect(redo).toBeDisabled();
+  });
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await t.test("手机图片和视频生成器打开时工具栏、小地图和边缘色块可操作", async () => {
+    const selection = page.getByRole("toolbar", { name: "节点操作" });
+    const mapButton = page.getByRole("button", { name: "小地图", exact: true });
+    const map = page.getByTestId("rf__minimap").getByRole("img");
+    const viewport = page.locator(".react-flow__viewport");
+    const transform = () => viewport.evaluate((element) => getComputedStyle(element).transform);
+    const library = page.getByRole("dialog", { name: "资产库", exact: true });
+    const colors = selection.locator(".color-menu").getByRole("button");
+    for (const { width, height } of [{ width: 390, height: 844 }, { width: 360, height: 760 }]) {
+      await page.setViewportSize({ width, height });
+      const project = await openCanvas(`移动端画布 ${width}`);
+      await mapButton.click();
+      for (const [type, label] of [["image", "图片"], ["video", "视频"]] as const) {
+        await rail.getByRole("button", { name: "添加" + label, exact: true }).click();
+        const composer = page.getByRole("region", { name: label + "生成器", exact: true });
+        await expect(composer).toBeVisible();
+        await expect(mapButton).toHaveAttribute("aria-pressed", "true");
+        await expect(map).toBeInViewport({ ratio: 1 });
+        await map.hover();
+        const bounds = await map.boundingBox();
+        const composerBounds = await composer.boundingBox();
+        assert.ok(bounds && composerBounds);
+        assert.ok(bounds.y + bounds.height <= composerBounds.y, `${label}生成器遮挡小地图 · ${width}px`);
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        const before = await transform();
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 24, y + 8, { steps: 4 });
+        await page.mouse.up();
+        await expect.poll(transform).not.toBe(before);
+        await expect(composer).toBeVisible();
+
+        await rail.getByRole("button", { name: "资产库", exact: true }).click();
+        await expect(library).toBeVisible();
+        await library.getByRole("button", { name: "关闭", exact: true }).click();
+        await expect(composer).toBeVisible();
+        const chooser = page.waitForEvent("filechooser");
+        await rail.getByRole("button", { name: "上传素材", exact: true }).click();
+        await (await chooser).setFiles([]);
+
+        const colorButton = selection.getByRole("button", { name: "颜色标签" });
+        await colorButton.click();
+        await expect(colors).toHaveCount(6);
+        for (const chip of await colors.all()) await expect(chip).toBeInViewport({ ratio: 1 });
+        const yellow = selection.getByRole("button", { name: "黄色", exact: true });
+        await expect(yellow).toHaveAttribute("aria-pressed", "false");
+        await yellow.click();
+        await expect(yellow).toHaveAttribute("aria-pressed", "true");
+        await expect.poll(async () => (await canvases.get(f.admin, project.id)).document.nodes
+          .find((node: CanvasNode) => node.type === type)?.tags).toEqual(["yellow"]);
+        await colorButton.click();
+      }
+    }
+  });
+
+  await t.test("画布空选时保留剪贴板和视口，下载使用实时标题和选区", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(url).origin });
+    const text = { ...newNode("text", 140, 180, 1), title: "场记", text: "灯光渐暗" };
+    const note = { ...newNode("sticky", 530, 180, 1), title: "便签草稿", text: "保留这条备注" };
+    const image = newNode("image", 140, 455, 1);
+    const video = newNode("video", 530, 455, 1);
+    const project = await openCanvas("导出旧标题", [text, note, image, video]);
+    const root = page.locator(".canvas-workspace");
+    const pane = page.locator(".react-flow__pane");
+    const menu = page.locator(".context-menu");
+    const paste = menu.getByRole("button", { name: /^粘贴/ });
+    const download = menu.getByRole("button", { name: "下载", exact: true });
+    const selection = page.getByRole("toolbar", { name: "节点操作" });
+    const multi = page.getByRole("toolbar", { name: "多选批量操作" });
+    const toast = page.locator(".canvas-toast");
+    const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+    const blankMenu = () => pane.click({ button: "right", position: { x: 1140, y: 320 } });
+    const clearSelection = async () => {
+      await root.press("Escape");
+      await expect(page.locator(".react-flow__node.selected")).toHaveCount(0);
+    };
+    const savedNodes = async (): Promise<CanvasNode[]> => (await canvases.get(f.admin, project.id)).document.nodes;
+
+    await root.press("ControlOrMeta+c");
+    await blankMenu();
+    await expect(paste).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(toast).toHaveCount(0);
+    for (const [original, action] of [[note, "keyboard"], [text, "menu"]] as const) {
+      await node(original.id).click({ position: { x: 25, y: 55 } });
+      await expect(node(original.id)).toHaveClass(/\bselected\b/);
+      await root.press("ControlOrMeta+c");
+      await expect(toast).toContainText("已复制 1 个节点");
+      await clearSelection();
+      await root.press("ControlOrMeta+c");
+      await expect(toast.filter({ hasText: "已复制 0 个节点" })).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(original.text);
+      await blankMenu();
+      await expect(paste).toBeEnabled();
+      if (action === "menu") await paste.click();
+      else {
+        await page.keyboard.press("Escape");
+        await root.press("ControlOrMeta+v");
+      }
+      await expect(page.locator(".react-flow__node")).toHaveCount(5);
+      await expect.poll(async () => (await savedNodes()).slice(4)).toEqual([
+        expect.objectContaining({ title: original.title, text: original.text, type: original.type }),
+      ]);
+      await root.press("ControlOrMeta+z");
+      await expect(page.locator(".react-flow__node")).toHaveCount(4);
+    }
+
+    for (const empty of [image, video]) {
+      await node(empty.id).click({ button: "right", position: { x: 25, y: 55 } });
+      await expect(download).toBeDisabled();
+      await expect(selection.getByRole("button", { name: "下载", exact: true })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+    }
+    await clearSelection();
+    await node(image.id).click({ position: { x: 25, y: 55 } });
+    await node(video.id).click({ modifiers: ["Shift"], position: { x: 25, y: 55 } });
+    const batchDownload = multi.getByRole("button", { name: "批量下载" });
+    await expect(multi.getByLabel("已选 2 个节点")).toBeVisible();
+    await expect(batchDownload).toBeDisabled();
+    await node(note.id).click({ modifiers: ["Shift"], position: { x: 25, y: 55 } });
+    await expect(multi.getByLabel("已选 3 个节点")).toBeVisible();
+    await expect(batchDownload).toBeEnabled();
+    await clearSelection();
+
+    for (const [original, title] of [[text, "灯光记录"], [note, "Scene notes 02"]] as const) {
+      await titleInput.fill(title);
+      await titleInput.press("Enter");
+      await expect(titleInput).toHaveValue(title);
+      await node(original.id).click({ button: "right", position: { x: 25, y: 55 } });
+      await expect(download).toBeEnabled();
+      const started = page.waitForEvent("download");
+      await download.click();
+      await expect(menu).toHaveCount(0);
+      const file = await started;
+      assert.equal(file.suggestedFilename(), title + ".txt");
+      const path = await file.path();
+      assert.ok(path);
+      assert.equal(await readFile(path, "utf8"), original.title + "\n" + original.text);
+    }
+
+    const zoom = page.getByRole("button", { name: "缩放菜单" });
+    const fitSelected = page.getByRole("button", { name: /^缩放至选中项/ });
+    const viewport = page.locator(".react-flow__viewport");
+    const transform = () => viewport.evaluate((element) => getComputedStyle(element).transform);
+    await clearSelection();
+    await zoom.click();
+    await page.getByRole("button", { name: "50%", exact: true }).click();
+    await expect(zoom).toHaveText("50%");
+    const zoomed = await transform();
+    await node(image.id).click({ position: { x: 25, y: 55 } });
+    await zoom.click();
+    await expect(fitSelected).toBeEnabled();
+    await page.keyboard.press("Escape");
+    assert.equal(await transform(), zoomed);
+    await root.press("Shift+Digit2");
+    await expect.poll(transform).not.toBe(zoomed);
+    await expect(node(image.id)).toBeInViewport({ ratio: 0.9 });
+    await clearSelection();
+    await zoom.click();
+    await expect(fitSelected).toBeDisabled();
+    await page.keyboard.press("Escape");
+    const before = await transform();
+    await root.press("Shift+Digit2");
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await transform(), before);
+    await expect(node(image.id)).toBeInViewport({ ratio: 0.9 });
+  });
 });

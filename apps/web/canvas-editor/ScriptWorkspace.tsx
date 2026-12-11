@@ -82,7 +82,7 @@ import {
 } from "./script-drafts";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
-import type { ScriptSyncSource } from "./useDocument";
+import type { ScriptSyncSource, useDocument } from "./useDocument";
 import {
   resolveNode,
   type Asset,
@@ -368,6 +368,8 @@ function splitRichScriptBlocks(
   return blocks;
 }
 
+type CanvasEditSession = Pick<ReturnType<typeof useDocument>, "begin" | "end">;
+
 type ScriptWorkspaceProps = {
   active: boolean;
   workspace: number;
@@ -398,6 +400,7 @@ type ScriptWorkspaceProps = {
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
+  canvasEditSession: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onSwitchToCanvas: (focusNodeIds?: string[]) => void;
   onSwitchCanvasProject: (targetCanvasId: string) => void;
@@ -427,6 +430,7 @@ export const ScriptWorkspace = forwardRef<
     onChangeCanvasDoc,
     onSyncCanvas,
     onEditCanvasNode,
+    canvasEditSession,
     onFocusCanvasNode,
     onSwitchToCanvas,
     onSwitchCanvasProject,
@@ -1731,6 +1735,7 @@ export const ScriptWorkspace = forwardRef<
       onOverwriteScriptConflict={overwriteScriptConflict}
       onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
       onEditCanvasNode={onEditCanvasNode}
+      canvasEditSession={canvasEditSession}
       onFocusCanvasNode={onFocusCanvasNode}
       onOpenNodeInSplit={(nodeId) => {
         const found = canvasDoc.nodes.find((n) => n.id === nodeId);
@@ -2522,6 +2527,7 @@ function EditorPaneBody({
   onOverwriteScriptConflict,
   onOpenSyncModal,
   onEditCanvasNode,
+  canvasEditSession,
   onFocusCanvasNode,
   onOpenNodeInSplit,
   onOpenLinkedScript,
@@ -2552,6 +2558,7 @@ function EditorPaneBody({
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
+  canvasEditSession: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onOpenNodeInSplit: (nodeId: string) => void;
   onOpenLinkedScript: (
@@ -2577,6 +2584,7 @@ function EditorPaneBody({
         canvasDoc={canvasDoc}
         runs={runs}
         onEditNode={onEditCanvasNode}
+        editSession={canvasEditSession}
         onFocusCanvasNode={onFocusCanvasNode}
         onOpenLinkedScript={onOpenLinkedScript}
       />
@@ -3519,6 +3527,7 @@ function CanvasNodeDocumentEditor({
   canvasDoc,
   runs,
   onEditNode,
+  editSession,
   onFocusCanvasNode,
   onOpenLinkedScript,
 }: {
@@ -3530,6 +3539,7 @@ function CanvasNodeDocumentEditor({
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
+  editSession: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onOpenLinkedScript: (
     docId: string,
@@ -3778,6 +3788,8 @@ function CanvasNodeDocumentEditor({
                 maxLength={300}
                 value={node.narration_text ?? ""}
                 placeholder="输入该镜头的旁白配音或字幕文本…"
+                onFocus={editSession.begin}
+                onBlur={editSession.end}
                 onChange={(e) =>
                   onEditNode(
                     node.id,
