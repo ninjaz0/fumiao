@@ -478,6 +478,66 @@ test("script shot markers reserve an unwritten binding for a later shot during s
   assert.deepEqual(syncedShotIds, ["sh_05060708cd", "sh_01020304ab"]);
 });
 
+test("script shot markers reserve both saved IDs when two bindings name the same line", async (t) => {
+  const { stampScriptShotIds } = await import("../../apps/web/canvas-editor/script-fusion.js");
+  const preferred = { sh_01020304ab: 2, sh_05060708cd: 2 };
+  mockShotIdDraws(t, firstShotDraw, secondShotDraw, thirdShotDraw);
+  const stamped = stampScriptShotIds("△列车进站。\n▲乘客下车。", preferred);
+  const [first, second] = stamped.markdown.split("\n");
+  assert.equal(first, "△列车进站。 <!-- fm-shot:sh_09101112ef -->");
+  assert.match(second, /fm-shot:sh_(01020304ab|05060708cd) -->$/u);
+  assert.deepEqual(stampScriptShotIds(stamped.markdown, preferred), { markdown: stamped.markdown, changed: false });
+});
+
+test("script shot markers preserve a later table row's script or canvas ID during sync", async (t) => {
+  const { parseScriptBreakdown, resolvePreferredShotIdLines, stampScriptShotIds, syncScriptBreakdownToCanvas } =
+    await import("../../apps/web/canvas-editor/script-fusion.js");
+  const docId = "train-table";
+  const savedId = "sh_01020304ab";
+  for (const binding of ["script", "canvas"]) {
+    const storedInScript = binding === "script";
+    const marker = storedInScript ? ` <!-- fm-shot:${savedId} -->` : "";
+    const draft = `| 01 | S01 | 远景 | 5s | 列车进站 |\n| 02 | S01 | 中景 | 5s | 乘客下车${marker} |`;
+    const parsed = parseScriptBreakdown(draft, { docId });
+    assert.equal(parsed.shots.length, 2);
+    const video = {
+      ...newNode("video", 0, 0, 1),
+      id: "saved-passenger",
+      media_id: "c".repeat(32),
+      extra_params: {
+        script_doc_id: docId,
+        script_shot_id: savedId,
+        script_anchor: "S01-02",
+        script_fingerprint: parsed.shots[1].fingerprint,
+      },
+    };
+    const doc = {
+      schemaVersion: 1 as const,
+      nodes: storedInScript ? [] : [video],
+      edges: [],
+      shots: storedInScript ? [] : [video.id],
+    };
+    const preferred = resolvePreferredShotIdLines(doc, parsed);
+    const stamped = stampScriptShotIds(draft, preferred);
+    const reviewed = parseScriptBreakdown(stamped.markdown, { docId });
+    for (const selectedAnchors of [undefined, [reviewed.shots[0].anchor]]) {
+      const draws = t.mock.method(crypto, "randomUUID");
+      draws.mock.mockImplementationOnce(() => firstShotDraw, 0);
+      draws.mock.mockImplementationOnce(() => secondShotDraw, 1);
+      const { document } = syncScriptBreakdownToCanvas(doc, reviewed, { includeAssets: false, selectedAnchors });
+      draws.mock.restore();
+      const shots = document.shots!.map(id => document.nodes.find(n => n.id === id));
+      const ids = shots.map(n => n?.extra_params?.script_shot_id);
+      const includesLaterShot = !selectedAnchors || !storedInScript;
+      assert.deepEqual(ids, includesLaterShot ? ["sh_05060708cd", savedId] : ["sh_05060708cd"], binding);
+      if (!storedInScript) {
+        assert.equal(shots[1]?.id, video.id);
+        assert.equal(shots[1]?.media_id, video.media_id);
+      }
+    }
+  }
+});
+
 test("b700337: script sync may keep, but never discard, a concurrently edited reviewed canvas node", async () => {
   const { preservesReviewedCanvasEdits } =
     await import("../../apps/web/canvas-editor/script-fusion.js");

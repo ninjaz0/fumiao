@@ -221,7 +221,7 @@ export function stampScriptShotIds(
   }
   const keptDuplicateIds = new Set<string>();
   const preferredIdByLine = new Map(Object.entries(preferredLineByShotId).map(([id, line]) => [line, id]));
-  const reservedIds = new Set([...idCounts.keys(), ...preferredIdByLine.values()]);
+  const reservedIds = new Set([...idCounts.keys(), ...Object.keys(preferredLineByShotId)]);
   let pendingIdForNextBeat = false;
 
   for (const [i, line] of lines.entries()) {
@@ -1092,25 +1092,21 @@ export function syncScriptBreakdownToCanvas(
       .map(([id]) => id),
   );
 
-  // Track assigned shotIds across all canvas video nodes so duplicate script lines never share a shotId on canvas
   const assignedShotIds = new Set<string>();
+  const reservedShotIds = new Set(scriptShotIdTotals.keys());
   const matchedExistingIds = new Set(bindingPlan.anchorToVideoId.values());
-  for (const n of nextNodes) {
-    if (
-      n.type === "video" &&
-      !matchedExistingIds.has(n.id) &&
-      typeof n.extra_params?.script_shot_id === "string" &&
-      n.extra_params.script_shot_id
-    ) {
-      assignedShotIds.add(n.extra_params.script_shot_id);
-    }
+  for (const node of nextNodes) {
+    const id = node.extra_params?.script_shot_id;
+    if (node.type !== "video" || typeof id !== "string" || !id) continue;
+    reservedShotIds.add(id);
+    if (!matchedExistingIds.has(node.id)) assignedShotIds.add(id);
   }
   const allocateUniqueShotId = (preferred?: string): string => {
-    if (preferred && !assignedShotIds.has(preferred)) {
-      assignedShotIds.add(preferred);
-      return preferred;
-    }
-    return allocateFreshShotId(assignedShotIds);
+    const id = preferred && !assignedShotIds.has(preferred)
+      ? preferred
+      : allocateFreshShotId(reservedShotIds);
+    assignedShotIds.add(id);
+    return id;
   };
 
   // 2. Sync Shot Chains (Text Prompt Node + Optional Grid Image + Video Shot Node)
