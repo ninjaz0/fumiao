@@ -817,55 +817,49 @@ test("partial sync updates selected existing shots in-place without reordering 0
   assert.match(updatedText01.text, /微距特写怀表齿轮停转/);
 });
 
-test("conflict draft recovery preserves baseRevision and conflict status across repeated close/reopen cycles", () => {
-  // User edited from v1 ("原始版本 v1") to "本地未同步草稿"
-  const initialPersisted = {
-    draftBody: "本地未同步草稿",
-    savedBody: "原始版本 v1",
-    baseRevision: 1,
-    updatedAt: 1000,
-  };
-  const collaboratorServer = {
-    body_md: "协作者已保存正文 v2",
-    revision: 2,
-  };
-
-  // 1st reopen: detects v1 vs v2 conflict and persists conflict flag while keeping baseRevision = 1
-  const load1 = reconcileLoadedScriptDraft(
-    collaboratorServer,
-    initialPersisted,
-  );
-  assert.equal(load1.status, "conflict");
-  assert.equal(load1.baseRevision, 1);
-  assert.equal(load1.revision, 2);
-  assert.equal(load1.draftBody, "本地未同步草稿");
-  assert.equal(load1.nextPersisted?.conflicted, true);
-  assert.equal(load1.nextPersisted?.baseRevision, 1);
-
-  // User closes workspace (or types further while conflicted and closes)
-  const persistedOnClose1 = buildPersistedScriptDraftForSession(
-    {
-      draftBody: load1.draftBody + "\n补充一句",
-      savedBody: load1.savedBody,
-      baseRevision: load1.baseRevision,
-      revision: load1.revision,
-      status: load1.status,
-    },
-    2000,
-  );
-  assert.ok(persistedOnClose1);
-  assert.equal(persistedOnClose1.conflicted, true);
-  assert.equal(persistedOnClose1.baseRevision, 1);
-
-  // 2nd reopen against the same server v2: MUST remain "conflict" (never turning "dirty" to auto-save over v2!)
-  const load2 = reconcileLoadedScriptDraft(
-    collaboratorServer,
-    persistedOnClose1,
-  );
-  assert.equal(load2.status, "conflict");
-  assert.equal(load2.baseRevision, 1);
-  assert.equal(load2.revision, 2);
-  assert.equal(load2.draftBody, "本地未同步草稿\n补充一句");
+test("reopening a script keeps both versions of an unresolved draft until the editor resolves it", () => {
+  const texts = ["", "本地第一幕", "协作修改\n🎬"];
+  for (const baseRevision of [1, 47, 2_147_483_645]) {
+    for (const draftBody of texts) for (const serverBody of texts) {
+      for (const revision of [baseRevision, baseRevision + 1]) for (const conflicted of [false, true]) {
+        const savedBody = revision === baseRevision ? serverBody : "上次保存";
+        const record = { draftBody, savedBody, baseRevision, updatedAt: 1000, conflicted };
+        const loaded = reconcileLoadedScriptDraft({ body_md: serverBody, revision }, record);
+        assert.equal(loaded.draftBody, draftBody);
+        assert.equal(loaded.revision, revision);
+        if (!conflicted && draftBody === serverBody) {
+          assert.equal(loaded.status, "saved");
+          assert.equal(loaded.storageAction, "clear");
+          assert.equal(loaded.baseRevision, revision);
+          assert.equal(buildPersistedScriptDraftForSession(loaded), null);
+          continue;
+        }
+        assert.equal(loaded.baseRevision, baseRevision);
+        if (!conflicted && revision === baseRevision) {
+          assert.equal(loaded.status, "dirty");
+          assert.equal(loaded.storageAction, "keep");
+          assert.equal(loaded.nextPersisted, record);
+          continue;
+        }
+        assert.equal(loaded.status, "conflict");
+        assert.equal(loaded.storageAction, "persist_conflict");
+        assert.deepEqual(loaded.nextPersisted, { ...record, conflicted: true });
+        for (const edited of texts) {
+          const closed = buildPersistedScriptDraftForSession({ ...loaded, draftBody: edited }, 2000);
+          assert.deepEqual(closed, { ...record, draftBody: edited, conflicted: true, updatedAt: 2000 });
+          const later = texts.map((body_md) => ({ body_md, revision: revision + 1 }));
+          for (const server of [{ body_md: serverBody, revision }, ...later]) {
+            const reopened = reconcileLoadedScriptDraft(server, closed);
+            assert.equal(reopened.status, "conflict");
+            assert.equal(reopened.baseRevision, baseRevision);
+            assert.equal(reopened.revision, server.revision);
+            assert.equal(reopened.savedBody, savedBody);
+            assert.equal(reopened.draftBody, edited);
+          }
+        }
+      }
+    }
+  }
 });
 
 test("resolveChatReplaceTarget enforces question-time node and expectedText baseline instead of click-time selection", () => {
