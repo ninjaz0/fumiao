@@ -116,28 +116,57 @@ try {
       console.log(`The library opens on ${expected} for ${label}`);
     }
 
-    const ids = Array.from({ length: MAX_ASSET_SELECTION + 1 }, (_, i) => (i + 1).toString(16).padStart(32, "0"));
-    let favorites = ids.map(id => "asset:" + id);
+    const memberState: StudioState = await (await context.request.get("/api/state")).json();
+    const headers = { Origin: origin, "X-Workspace-Id": String(memberState.workspace_id) };
+    const upload = await context.request.post("/api/assets", {
+      headers: { ...headers, "Content-Type": "image/png" },
+      data: pixel,
+    });
+    assert.equal(upload.status(), 200, await upload.text());
+    const asset: Asset = await upload.json();
+    const assetKey = "asset:" + asset.id;
+    const peerFavorite = async (favorite: boolean) => {
+      const response = await context.request.put("/api/favorites", { headers, data: { keys: [assetKey], favorite } });
+      assert.equal(response.status(), 200, await response.text());
+      assert.equal((await response.json()).favorites.includes(assetKey), favorite);
+    };
+    await peerFavorite(true);
+    const otherIds = Array.from({ length: MAX_ASSET_SELECTION }, (_, i) => (i + 1).toString(16).padStart(32, "0"));
     library = state => ({
       jobs: [],
-      assets: ids.map(id => ({ ...imageUpload(state, now), id })),
-      favorites,
+      assets: [asset, ...otherIds.map(id => ({ ...imageUpload(state, now), id }))],
+      favorites: [...state.favorites, ...otherIds.map(id => "asset:" + id)],
     });
     await page.goto("/studio");
     await arrive("图片");
     await page.getByRole("tab", { name: "收藏夹" }).click();
     await page.getByRole("button", { name: "多选" }).click();
     const all = page.getByRole("checkbox", { name: "全选当前分类" });
+    const first = page.locator(`[data-act="select-asset"][data-key="${assetKey}"]`);
+    const checkedCards = page.locator("#library-grid").getByRole("checkbox", { checked: true });
+    const count = page.locator(".selection-count");
     await all.click();
-    await expect(page.locator(".selection-count")).toHaveText(`已选择 ${MAX_ASSET_SELECTION} 项内容`);
-    const first = page.locator(`[data-asset-key="asset:${ids[0]}"]`);
-    await expect(first).toHaveCount(1);
-    favorites = favorites.slice(1);
+    await expect(count).toHaveText(`已选择 ${MAX_ASSET_SELECTION} 项内容`);
+    await expect(first).toBeChecked();
+    await expect(checkedCards).toHaveCount(MAX_ASSET_SELECTION);
+    await peerFavorite(false);
     await expect(first).toHaveCount(0, { timeout: 20_000 });
+    await expect(count).toHaveText(`已选择 ${MAX_ASSET_SELECTION} 项内容`);
+    await expect(checkedCards).toHaveCount(MAX_ASSET_SELECTION - 1);
     await expect(all).toBeChecked();
     await all.click();
-    await expect(page.locator(".selection-count")).toHaveText("已选择 1 项内容");
+    await expect(count).toHaveText("已选择 1 项内容");
+    await expect(checkedCards).toHaveCount(0);
     await expect(all).not.toBeChecked();
+    const saved = page.waitForResponse(response => response.request().method() === "PUT" &&
+      new URL(response.url()).pathname === "/api/favorites");
+    await page.getByRole("group", { name: "批量操作" }).getByRole("button", { name: "收藏", exact: true }).click();
+    const receipt = await saved;
+    assert.deepEqual(receipt.request().postDataJSON(), { keys: [assetKey], favorite: true });
+    assert.equal(receipt.status(), 200, await receipt.text());
+    const afterSave: StudioState = await (await context.request.get("/api/state", { headers })).json();
+    assert.ok(afterSave.favorites.includes(assetKey));
+    await expect(first).toBeChecked();
 
     // A tab someone picked outranks the newest work when they come back.
     library = uploadedLast;
