@@ -83,10 +83,10 @@ export function useEstimate(
       : null;
   const serialized = body && JSON.stringify(body);
   const requestKey =
-    serialized && state
-      ? `${state.me.id}/${state.workspace_id}/${state.pricing?.revision}/${serialized}`
-      : session ? null : undefined;
-  const key = useRef<typeof requestKey>(undefined);
+    session && state
+      ? `${state.me.id}/${state.workspace_id}/${state.pricing?.revision}/${serialized ?? ""}`
+      : null;
+  const key = useRef<string | null>(null);
   useEffect(() => {
     if (!requestKey || !serialized) {
       if (key.current) setEstimate(undefined);
@@ -94,7 +94,7 @@ export function useEstimate(
       return;
     }
     // A restored draft is already stable. Debounce subsequent edits to its quote inputs.
-    const delay = key.current === undefined ? 0 : 220;
+    const delay = key.current === null ? 0 : 220;
     if (key.current !== requestKey) setEstimate(undefined);
     key.current = requestKey;
     let live = true;

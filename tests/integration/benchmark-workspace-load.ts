@@ -4,7 +4,13 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { cpus, loadavg, totalmem } from "node:os";
-import { chromium, type Page, type Request } from "@playwright/test";
+import {
+  chromium,
+  expect,
+  type Page,
+  type Request,
+  type Response,
+} from "@playwright/test";
 import { studio } from "./studio-nest-restore.js";
 import { until } from "./studio-nest-restore-media.js";
 import type { ModelProvider } from "./studio-model-access-provider.js";
@@ -111,6 +117,7 @@ async function seed(origin: string, user: object, provider: ModelProvider) {
     member,
     ids,
     model,
+    initialQuote: quote,
     assets: state.assets.length,
     jobResults: state.jobs.map(
       (job: { result: string }) => job.result,
@@ -121,27 +128,59 @@ async function seed(origin: string, user: object, provider: ModelProvider) {
 type Fixture = Awaited<ReturnType<typeof seed>>;
 async function preparePage(page: Page, origin: string, fixture: Fixture) {
   // A workspace link can override the default team without changing the member's selection.
-  const state = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === "/api/state",
-  );
-  await page.goto(origin + "/studio?workspace=" + fixture.personal.id);
-  const scoped = await state;
-  assert.equal(
-    await scoped.request().headerValue("x-workspace-id"),
-    String(fixture.personal.id),
-  );
-  assert.equal((await scoped.json()).workspace_id, fixture.personal.id);
-  await page
-    .getByRole("button", { name: "切换工作区，当前" + fixture.personal.name })
-    .waitFor();
-  assert.equal(
-    await page.locator('link[rel="preload"][href="/api/state"]').count(),
-    0,
-  );
+  const url = origin + "/studio?workspace=" + fixture.personal.id;
+  const stateRequests: Request[] = [];
+  const record = (request: Request) => {
+    if (new URL(request.url()).pathname === "/api/state")
+      stateRequests.push(request);
+  };
+  page.on("request", record);
+  for (const refresh of [false, true]) {
+    stateRequests.length = 0;
+    const [scoped] = await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname === "/api/state"),
+      refresh ? page.reload() : page.goto(url),
+    ]);
+    assert.equal(scoped.status(), 200);
+    assert.equal(
+      await scoped.request().headerValue("x-workspace-id"),
+      String(fixture.personal.id),
+    );
+    const state = await scoped.json();
+    assert.equal(state.workspace_id, fixture.personal.id);
+    assert.equal(state.me.id, fixture.member.id);
+    assert.deepEqual(state.jobs, []);
+    await page
+      .getByRole("button", { name: "切换工作区，当前" + fixture.personal.name })
+      .waitFor();
+    assert.equal(stateRequests.length, 1);
+    assert.equal(stateRequests[0], scoped.request());
+    assert.equal(
+      await page
+        .locator(
+          '#recent-grid [data-job], link[rel="preload"][href="/api/state"]',
+        )
+        .count(),
+      0,
+    );
+  }
+  page.off("request", record);
   await page.goto(origin + "/studio");
   // Reopen a real job to save the published model and a draft through the UI.
   await page.locator("#job-" + fixture.ids[0] + ' [data-act="edit"]').click();
   await page.locator("#prompt").fill(savedPrompt);
+  const [refreshed] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === "/api/state"),
+    page.reload(),
+  ]);
+  assert.equal(await refreshed.request().headerValue("x-workspace-id"), null);
+  assert.equal((await refreshed.json()).workspace_id, fixture.team.id);
+  await expect(page.locator("#prompt")).toHaveText(savedPrompt);
+  await expect(page.locator(".composer-credit")).toHaveText("最高 0.25");
+  const states = await page.evaluate(
+    () => performance.getEntriesByName(location.origin + "/api/state").length,
+  );
+  assert.equal(states, 1);
 }
 
 async function measure(page: Page, origin: string, fixture: Fixture) {
@@ -160,12 +199,13 @@ async function measure(page: Page, origin: string, fixture: Fixture) {
   };
   page.on("pageerror", onError);
   page.on("requestfailed", onRequestFailed);
-  const stateResponse = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === "/api/state",
-  );
-  const estimateResponse = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === "/api/estimate",
-  );
+  const responses: Response[] = [];
+  const onResponse = (res: Response) => {
+    const path = new URL(res.url()).pathname;
+    if (res.status() >= 400) errors.push(path + " " + res.status());
+    if (path === "/api/state" || path === "/api/estimate") responses.push(res);
+  };
+  page.on("response", onResponse);
   const nav = await page.goto(origin + "/studio", { waitUntil: "commit" });
   assert.equal(nav?.status(), 200);
   assert.equal(page.url(), origin + "/studio");
@@ -199,6 +239,8 @@ async function measure(page: Page, origin: string, fixture: Fixture) {
       if (
         document.activeElement !== prompt ||
         prompt?.innerText !== editedPrompt ||
+        document.querySelector("#home-composer .composer-credit")
+          ?.textContent !== "最高 0.25" ||
         !submit ||
         submit.disabled ||
         cards.length !== ids.length ||
@@ -234,6 +276,7 @@ async function measure(page: Page, origin: string, fixture: Fixture) {
         performance.getEntriesByType("resource") as PerformanceResourceTiming[]
       ).map((r) => ({
         path: new URL(r.name).pathname,
+        initiator: r.initiatorType,
         start: r.startTime,
         end: r.responseEnd,
         bytes: r.transferSize,
@@ -242,10 +285,16 @@ async function measure(page: Page, origin: string, fixture: Fixture) {
       })),
     };
   });
-  const [stateRaw, estimateRaw] = await Promise.all([
-    stateResponse,
-    estimateResponse,
-  ]);
+  assert.deepEqual(
+    responses.map((r) => new URL(r.url()).pathname),
+    ["/api/state", "/api/estimate"],
+  );
+  const [stateRaw, estimateRaw] = responses;
+  assert.equal(await stateRaw.request().headerValue("x-workspace-id"), null);
+  assert.equal(
+    await estimateRaw.request().headerValue("x-workspace-id"),
+    String(fixture.team.id),
+  );
   const [state, estimate] = await Promise.all([
     stateRaw.json(),
     estimateRaw.json(),
@@ -259,19 +308,28 @@ async function measure(page: Page, origin: string, fixture: Fixture) {
     fixture.jobResults,
   );
   assert.equal(estimateRaw.request().postDataJSON().model, fixture.model);
-  assert.equal(estimate.max_charge, "0.25");
+  for (const field of [
+    "max_charge",
+    "route_revision",
+    "price_revision_id",
+    "price_revision",
+  ]) {
+    assert.ok(fixture.initialQuote[field] !== undefined);
+    assert.equal(estimate[field], fixture.initialQuote[field], field);
+  }
   const { server_time, ...workspaceState } = state;
   assert.equal(typeof server_time, "number");
-  for (const path of ["/api/state", "/api/estimate"])
-    assert.equal(
-      network.resources.filter((r) => r.path === path && r.status === 200)
-        .length,
-      1,
-      path,
+  for (const path of ["/api/state", "/api/estimate"]) {
+    const requests = network.resources.filter((r) => r.path === path);
+    assert.equal(requests.length, 1, path);
+    assert.equal(requests[0].status, 200, path);
+    assert.ok(
+      requests[0].end <= Number(readyMs),
+      path + " completed after readiness",
     );
-  for (const r of network.resources)
-    if (r.status >= 400) errors.push(r.path + " " + r.status);
+  }
   await page.locator("#prompt").fill(savedPrompt);
+  page.off("response", onResponse);
   page.off("pageerror", onError);
   page.off("requestfailed", onRequestFailed);
   assert.deepEqual(errors, []);
@@ -285,7 +343,50 @@ async function measure(page: Page, origin: string, fixture: Fixture) {
     jobs: state.jobs.length,
     assets: state.assets.length,
     renderedImages: 8,
+    maxCharge: estimate.max_charge,
   };
+}
+
+// Exercise a failed first quote and a burst of price-changing edits outside the timed runs.
+async function checkQuoteRetry(page: Page, origin: string) {
+  const quantities: number[] = [];
+  await page.clock.install();
+  await page.route("**/api/estimate", async (route) => {
+    quantities.push(route.request().postDataJSON().params.n);
+    if (quantities.length === 1) {
+      await route.fulfill({ status: 503, json: { detail: "报价暂不可用" } });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.goto(origin + "/studio");
+  const submit = page.locator('.composer [data-act="submit"]');
+  await expect(submit).toBeDisabled();
+  await expect(page.locator(".composer-status")).toHaveText("报价暂不可用");
+  await page.clock.fastForward(19_000);
+  await expect(page.locator(".composer-credit")).toHaveText("最高 0.25");
+  await expect(submit).toBeEnabled();
+  assert.deepEqual(quantities, [1, 1]);
+
+  // Pause debounce timers while the member changes the quantity several times.
+  await page.clock.pauseAt(
+    new Date(await page.evaluate(() => Date.now() + 2000)),
+  );
+  const quantity = page
+    .locator(".composer .model-parameter")
+    .getByLabel(/张数|图片数量|生成数量|^n$/i);
+  const select = await quantity.evaluate((el) => el.tagName === "SELECT");
+  for (const n of ["2", "1", "2"]) {
+    if (select) await quantity.selectOption(n);
+    else await quantity.fill(n);
+  }
+  await expect(submit).toBeDisabled();
+  await page.clock.runFor(219);
+  assert.deepEqual(quantities, [1, 1]);
+  await page.clock.runFor(1);
+  await expect(page.locator(".composer-credit")).toHaveText("最高 0.5");
+  await expect(submit).toBeEnabled();
+  assert.deepEqual(quantities, [1, 1, 2]);
 }
 
 export async function benchmarkWorkspace(
@@ -313,18 +414,20 @@ export async function benchmarkWorkspace(
       sides.push({ page, url });
     }
     const runs = [];
+    const warmups = [];
     for (let round = 0; round <= 9; round++) {
       for (const [i, side] of sides.entries()) {
         const sample = await measure(side.page, side.url, fixture);
-        if (round)
-          runs.push({
-            round,
-            side: i === 0 ? "baseline" : "candidate",
-            ...sample,
-          });
+        (round ? runs : warmups).push({
+          round,
+          side: comparison && i === 0 ? "baseline" : "candidate",
+          ...sample,
+        });
         await side.page.goto("about:blank");
       }
     }
+    const last = sides[sides.length - 1];
+    await checkQuoteRetry(last.page, last.url);
     const report = {
       chromium: browser.version(),
       node: process.version,
@@ -337,6 +440,7 @@ export async function benchmarkWorkspace(
       selectedTeam: teamName,
       cache:
         "Warm profile per build; primed full navigation; same member, persisted draft, database and API. Loopback without throttling.",
+      warmups,
       runs,
     };
     if (process.env.STUDIO_BENCHMARK_OUTPUT)

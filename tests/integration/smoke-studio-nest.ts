@@ -1003,20 +1003,24 @@ async function start() {
     ]);
     p = runtime();
   };
-  const missing = join(directory, "missing-config.env");
-  await writeFile(missing, "", { mode: 0o600 });
-  await refused(
-    production,
-    { ...previewEnv, STUDIO_ENV_FILE: missing },
-    /Studio configuration is missing DATABASE_URL, REDIS_URL, ENCRYPTION_KEY/,
-  );
-  await refused(
-    production,
-    nestEnv,
-    /Studio has no active administrator/,
-  );
-  assert.equal(await listenReady(webPort).catch(() => false), false);
-  await assert.rejects(access(join(previewRuntime, "original")));
+  if (workspaceBenchmark) {
+    await run(node, [...typescript, "scripts/migrate.ts"], env);
+  } else {
+    const missing = join(directory, "missing-config.env");
+    await writeFile(missing, "", { mode: 0o600 });
+    await refused(
+      production,
+      { ...previewEnv, STUDIO_ENV_FILE: missing },
+      /Studio configuration is missing DATABASE_URL, REDIS_URL, ENCRYPTION_KEY/,
+    );
+    await refused(
+      production,
+      nestEnv,
+      /Studio has no active administrator/,
+    );
+    assert.equal(await listenReady(webPort).catch(() => false), false);
+    await assert.rejects(access(join(previewRuntime, "original")));
+  }
   p = runtime();
   assert.equal(
     (await one(p.db, "SELECT count(*)::int AS count FROM users")).count,
