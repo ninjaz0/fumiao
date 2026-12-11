@@ -9,6 +9,7 @@ import { A, B, C, cap, crowded, checkSelectionModel, navigationModel, selectionM
 const require = createRequire(import.meta.url);
 const ts = require(process.env.FUMIAO_TYPESCRIPT || "typescript");
 const revision = process.argv[2] || "fe8d2dca0c6b097b7beebe7a3e33fb9ee32b6f25";
+const keepBatchFailure = process.argv.includes("--batch-failure");
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const commit = git("rev-parse", "--verify", `${revision}^{commit}`);
 console.log(`Favorites source: ${commit}`);
@@ -268,10 +269,10 @@ for (const { title, assets, edits, hidden = false, ok = false } of [
   });
 }
 
-async function replayNavigation({ removeOk, undoOk, laterWrite = false }) {
+async function replayNavigation({ removeOk, undoOk, laterWrite = false, leaveAfter = 0, retryA = false }) {
   const keys = laterWrite ? [A, B] : [A];
   const actual = fixture(keys);
-  const model = navigationModel(keys);
+  const model = navigationModel(keys, keepBatchFailure);
   actual.edit(A);
   actual.view().batch();
   model.click(A, false);
@@ -284,18 +285,35 @@ async function replayNavigation({ removeOk, undoOk, laterWrite = false }) {
     actual.view().favorite(B, false);
     model.click(B, false);
   }
-  actual.view().navigate("canvas");
-  model.leave();
-  const observed = [actual.navigation()];
-  const expected = [model.snapshot()];
   const replies = laterWrite ? [removeOk, undoOk, true] : [removeOk, undoOk];
-  for (const ok of replies) {
+  for (const [index, ok] of replies.entries()) {
+    if (index === leaveAfter) {
+      actual.view().navigate("canvas");
+      model.leave();
+    }
+    assert.deepEqual(actual.navigation(), model.snapshot());
     await actual.reply(ok);
     model.reply(ok);
-    observed.push(actual.navigation());
-    expected.push(model.snapshot());
   }
-  assert.deepEqual(observed, expected);
+  assert.deepEqual(actual.navigation(), model.snapshot());
+  if (keepBatchFailure && replies.includes(false)) {
+    assert.equal(actual.view().toast, "Synthetic 503");
+    assert.equal(actual.navigation().canvas, false);
+    if (retryA) {
+      actual.view().favorite(A, true);
+      model.click(A, true);
+      await setImmediate();
+      await actual.reply(true);
+      model.reply(true);
+      assert.deepEqual(actual.navigation(), model.snapshot());
+      assert.equal(actual.navigation().canvas, false);
+    }
+    actual.view().navigate("canvas");
+    model.leave();
+    await setImmediate();
+    assert.deepEqual(actual.navigation(), model.snapshot());
+    assert.equal(actual.navigation().canvas, true);
+  }
 }
 
 for (const removeOk of [true, false]) {
@@ -311,3 +329,12 @@ test("canvas opens after successful undo and later write for B", () => (
 test("later success for B cannot mask failed undo for A", () => (
   replayNavigation({ removeOk: true, undoOk: false, laterWrite: true })
 ));
+
+if (keepBatchFailure) {
+  test("leave after the failed removal while the undo of the same asset is pending", () => (
+    replayNavigation({ removeOk: false, undoOk: true, leaveAfter: 1 })
+  ));
+  test("leave after the failed undo while B is pending, then retry A and leave", () => (
+    replayNavigation({ removeOk: true, undoOk: false, laterWrite: true, leaveAfter: 2, retryA: true })
+  ));
+}

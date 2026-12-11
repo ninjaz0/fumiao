@@ -84,7 +84,7 @@ export function checkSelectionModel() {
   return histories;
 }
 
-export function navigationModel(initialFavorites) {
+export function navigationModel(initialFavorites, keepBatchFailure = false) {
   const outstanding = [];
   const writes = [];
   const saved = new Set(initialFavorites);
@@ -94,24 +94,31 @@ export function navigationModel(initialFavorites) {
   return {
     click(key, favorite) {
       const write = { key, favorite };
-      if (!outstanding.length) writes.push(write);
+      if (!outstanding.length) {
+        failed.clear();
+        writes.push(write);
+      }
       outstanding.push(write);
     },
     leave() {
-      leaveRequested = true;
-      if (!outstanding.length) canvas = true;
+      if (outstanding.length) leaveRequested = true;
+      else canvas = true;
     },
     reply(ok) {
       const { key, favorite } = outstanding.shift();
       if (ok) {
         if (favorite) saved.add(key);
         else saved.delete(key);
-        failed.delete(key);
+        if (!keepBatchFailure) failed.delete(key);
       } else {
         failed.add(key);
       }
-      if (outstanding.length) writes.push(outstanding[0]);
-      else if (leaveRequested && !failed.size) canvas = true;
+      if (outstanding.length) {
+        writes.push(outstanding[0]);
+      } else {
+        if (leaveRequested && !failed.size) canvas = true;
+        leaveRequested = false;
+      }
     },
     snapshot: () => ({ writes: [...writes], saved: [...saved].sort(), canvas }),
   };
