@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { canvasesFixture } from "../helpers/canvases.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import { one } from "@fumiao/platform/db.js";
+import { OriginalLibrary } from "@fumiao/original-api/library.js";
 import { OriginalMedia } from "@fumiao/original-api/media.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { chatCanvasContext } from "@fumiao/original-api/chat-canvas.js";
@@ -184,6 +185,79 @@ test("Shot pack export bounds SQL reads and preserves the ordered private archiv
       successfulStatements <= 10,
       `Expected at most 10 SQL statements, got ${successfulStatements}`,
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+test("archive tickets preserve requested order, repeat shots, and keep video extensions", async () => {
+  const f = await canvasesFixture();
+  try {
+    const library = new OriginalLibrary(f.p);
+    const mp4 = await f.asset("a".repeat(32), "video");
+    const webm = await f.asset("b".repeat(32), "video");
+    await f.db.query(
+      "UPDATE assets SET mime=$2, size=$3 WHERE id=$1",
+      [mp4.id, "ViDeO/MP4; codecs=avc1", 19],
+    );
+    await f.db.query(
+      "UPDATE assets SET mime=$2, size=$3 WHERE id=$1",
+      [webm.id, "video/webm", 41],
+    );
+    await f.job(1001, "video", "completed", mp4.id);
+    await f.job(1002, "video", "completed", webm.id);
+    const assets = [
+      { key: mp4.public_id, job: 1001, size: 19, extension: "mp4" },
+      { key: webm.public_id, job: 1002, size: 41, extension: "webm" },
+    ];
+    const manifest = async (url: string) =>
+      (await one(
+        f.db,
+        "SELECT manifest FROM download_tickets WHERE key_hash=$1 AND owner_id=$2",
+        [hash(url.split("/").at(-1)!), f.admin.id],
+      )).manifest;
+    const canvas = await f.canvases.create(f.admin, { title: "Archive property" });
+    let revision = canvas.revision;
+    for (const [first, second] of [assets, [...assets].reverse()]) {
+      for (const order of [
+        [first, first, second],
+        [first, second, first],
+        [second, first, first],
+      ]) {
+        const nodes = order.map((asset, index) =>
+          node(`shot-${index}`, "video", { media_id: asset.key, use_media: true }),
+        );
+        const saved = await f.canvases.save(f.admin, canvas.id, {
+          expected_revision: revision,
+          title: canvas.title,
+          document: { nodes, shots: nodes.map(({ id }) => id) },
+        });
+        revision = saved.revision;
+        const shotPack = await f.canvases.downloadShots(f.admin, canvas.id, {
+          expected_revision: revision,
+        });
+        assert.deepEqual(
+          await manifest(shotPack.url),
+          order.map(({ key, size, extension }, index) => ({
+            key,
+            size,
+            name: `镜头-00${index + 1}.${extension}`,
+          })),
+        );
+
+        const keys = order.map((asset, index) =>
+          index === order.indexOf(asset) ? `asset:${asset.key}` : `job:${asset.job}`,
+        );
+        const download = await library.prepareDownload(f.admin, { keys });
+        assert.deepEqual(
+          await manifest(download.url),
+          [...new Set(order)].map(({ key, job, size, extension }, index) => ({
+            key,
+            size,
+            name: `00${index + 1}-视频-${job}.${extension}`,
+          })),
+        );
+      }
+    }
   } finally {
     await f.cleanup();
   }
