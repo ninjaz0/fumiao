@@ -183,6 +183,9 @@ test("creative-film API preserves original frames and audio around a private res
     assert.ok(Math.abs(Number(track.duration) - 2) <= 1 / 24);
   }
   assert.ok(Math.abs(Number(probe.format.duration) - 2) <= 1 / 24);
+  // Decode at native size before reading the center pixel. FFmpeg 5's scaler
+  // can apply a different YUV matrix when resizing directly to one RGB pixel.
+  const centerPixel = "format=rgb24,crop=1:1";
   function colorAt(path: string, at: number) {
     const rgb = execFileSync("ffmpeg", [
       "-v",
@@ -194,7 +197,7 @@ test("creative-film API preserves original frames and audio around a private res
       "-frames:v",
       "1",
       "-vf",
-      "scale=1:1",
+      centerPixel,
       "-pix_fmt",
       "rgb24",
       "-f",
@@ -217,7 +220,10 @@ test("creative-film API preserves original frames and audio around a private res
     );
     if (at < request.film.start || at >= request.film.end) {
       const source = colorAt(original, at);
-      assert.ok(rgb.every((level, channel) => Math.abs(level - source[channel]) <= 8));
+      assert.ok(
+        rgb.every((level, channel) => Math.abs(level - source[channel]) <= 8),
+        `original and reshoot RGB at ${at}s: ${[...source]} and ${[...rgb]}`,
+      );
     }
   }
   function allColors(path: string) {
@@ -229,7 +235,7 @@ test("creative-film API preserves original frames and audio around a private res
       "-map",
       "0:v:0",
       "-vf",
-      "scale=1:1,settb=1/24,setpts=N",
+      `${centerPixel},settb=1/24,setpts=N`,
       "-enc_time_base:v",
       "1/24",
       "-fps_mode",
