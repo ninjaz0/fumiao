@@ -1049,7 +1049,8 @@ export function CanvasWorkspace({
     message: string;
     retained: boolean;
   } | null>(null);
-  const [retryingLeave, setRetryingLeave] = useState(false);
+  const [leaveAction, setLeaveAction] = useState<"save" | "leave" | null>(null);
+  const retryingLeave = leaveAction !== null;
   const [reportConfirmation, setReportConfirmation] = useState<{
     report: UploadReport;
     action: string;
@@ -1125,6 +1126,7 @@ export function CanvasWorkspace({
   const [stageChatHost,setStageChatHost]=useState<HTMLDivElement|null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMounted, setAssistantMounted] = useState(false);
+  const dismissAssistantLayer = useRef<(() => boolean) | null>(null);
   const assistantLauncher = useRef<HTMLButtonElement>(null);
   const assistantOpener = useRef<HTMLElement | null>(null);
   const returnAssistantFocus = useRef(false);
@@ -1243,14 +1245,26 @@ export function CanvasWorkspace({
     c.title.toLowerCase().includes(projectSearch.trim().toLowerCase()),
   ).slice(0, 12) : [];
   const [aiStoryboard, setAiStoryboard] = useState(0);
+  const [applyingStoryboard, setApplyingStoryboard] = useState(false);
+  const titleEdit = useRef<{ original: string; last: string } | null>(null);
+  const managerTrigger = useRef<HTMLButtonElement>(null);
+  const shareTrigger = useRef<HTMLButtonElement>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  useEffect(() => {
+    if (!shareCopied) return;
+    const timer = setTimeout(() => setShareCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [shareCopied]);
   const [candidateCount, setCandidateCount] = useState<1 | 2>(1);
   const [confirmCandidates, setConfirmCandidates] = useState(false);
+  const [candidateError, setCandidateError] = useState("");
   const [compareNode, setCompareNode] = useState<string | null>(null);
   const [sharedReference, setSharedReference] = useState<string | null>(null);
   const [referenceTargets, setReferenceTargets] = useState<string[]>([]);
   const [frameError, setFrameError] = useState("");
   const [showCrop, setShowCrop] = useState(false);
-  const [extracting, setExtracting] = useState(false);
+  const [extractingTarget, setExtractingTarget] = useState<"frame" | "next" | null>(null);
+  const extracting = extractingTarget !== null;
   const [modelSearch,setModelSearch]=useState('');
   const previewPlayer = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -2442,7 +2456,7 @@ export function CanvasWorkspace({
     };
     const video = previewPlayer.current;
     const time = video.currentTime.toFixed(2);
-    setExtracting(true);
+    setExtractingTarget(next ? "next" : "frame");
     setFrameError("");
     try {
       checkCapacity();
@@ -2503,7 +2517,7 @@ export function CanvasWorkspace({
     } catch (error) {
       setFrameError((error as Error).message);
     } finally {
-      setExtracting(false);
+      setExtractingTarget(null);
     }
   };
   const copy = (data?: DataTransfer | null) => {
@@ -4023,12 +4037,17 @@ export function CanvasWorkspace({
     } else if (downstream) {
       focusNode(downstream, ".downstream-menu");
       setDownstream(null);
+    } else if (menu === "share") {
+      setMenu(null);
+      shareTrigger.current?.focus({ preventScroll: true });
     } else if (menu === "project") closeProjectMenu();
     else if (menu === "model") closeModelMenu();
     else if (menu) {
       const pop = focused?.closest?.(".cv-menu");
       if (pop) restoreChoiceMenuTriggerFocus(pop);
       setMenu(null);
+    } else if (assistantOpen) {
+      if (!dismissAssistantLayer.current?.()) dismissAssistant();
     } else if (activeAudioEdit.current) closeAudioEdit();
     else if (expandedComposer && targetEl?.closest?.(".wb-expanded-composer")) setExpandedComposer(false);
     else if (!graphVisible || workbenchId ||
@@ -4245,6 +4264,8 @@ export function CanvasWorkspace({
   }
 
   const pendingImport = useRef<Promise<UploadReport | void> | null>(null);
+  const uploadController = useRef<AbortController | null>(null);
+  useEffect(() => () => uploadController.current?.abort(), []);
   function startImport(work: () => Promise<UploadReport | void>, onError: (message: string) => void = notify) {
     if (leaveInFlight.current) return onError("正在切换项目，请稍候");
     if (pendingImport.current) return onError("素材正在导入，请稍后再试");
@@ -4346,6 +4367,9 @@ export function CanvasWorkspace({
     if (target && !doc.ref.current.document.nodes.some(n => n.id === target.id)) throw new Error("原节点已移除");
     const uploaded: CanvasAsset[] = [];
     const failures: string[] = [];
+    const controller = new AbortController();
+    uploadController.current = controller;
+    const { signal } = controller;
     let imageNote = "";
     try {
       for (const [index, file] of files.entries()) {
@@ -4359,33 +4383,41 @@ export function CanvasWorkspace({
             throw new Error(`每张图片不能超过 ${referenceImageByteLimit / (1 << 20)} MB`);
           if (!target && uploaded.length >= room()) throw new Error(limitMessage);
           if (kind === "image") {
-            const asset = await upload(file, showProgress);
+            const asset = await upload(file, showProgress, undefined, signal);
             if (asset.first_frame) imageNote = "动态图或多页图片已按首帧导入";
             else if (asset.resized) imageNote = `图片已适配为 ${asset.w} × ${asset.h}`;
             setStudio(s => ({ ...s, assets: [{ ...asset, name: file.name, owner: s.me.id }, ...s.assets.filter(a => a.id !== asset.id)] }));
             uploaded.push({ ...asset, kind, title: file.name });
           } else {
-            uploaded.push(await importWorkbenchFile(file));
+            uploaded.push(await importWorkbenchFile(file, undefined, signal));
           }
         } catch (error) {
+          if (signal.aborted) break;
           failures.push(`${file.name}：${(error as Error).message}`);
         }
       }
-      // Another edit may have used a slot while the last file was uploading.
-      if (!target) {
-        for (const asset of uploaded.splice(room())) failures.push(`${asset.title}：${limitMessage}，素材仍在资产库中`);
-      }
-      await placeAssets(uploaded, target, drop);
-      if (failures.length) {
-        const report = { text: `已导入 ${uploaded.length}/${files.length} 项。`, details: failures };
-        if (files.length > 1) notify(report.text, report.details);
-        else notify(failures[0]);
-        return report;
-      }
-      if (imageNote) notify(imageNote);
     } finally {
+      uploadController.current = null;
       setProgress(null);
     }
+    if (!aliveRef.current) return;
+    // Another edit may have used a slot while the last file was uploading.
+    if (!target) {
+      for (const asset of uploaded.splice(room())) failures.push(`${asset.title}：${limitMessage}，素材仍在资产库中`);
+    }
+    await placeAssets(uploaded, target, drop);
+    if (signal.aborted) {
+      const report = { text: `已取消上传，已导入 ${uploaded.length}/${files.length} 项。`, details: failures };
+      notify(report.text, failures.length ? failures : undefined);
+      return report;
+    }
+    if (failures.length) {
+      const report = { text: `已导入 ${uploaded.length}/${files.length} 项。`, details: failures };
+      if (files.length > 1) notify(report.text, report.details);
+      else notify(failures[0]);
+      return report;
+    }
+    if (imageNote) notify(imageNote);
   }
   async function requestCandidates(
     nid: string,
@@ -4422,14 +4454,15 @@ export function CanvasWorkspace({
     } catch (e) {
       if (e instanceof ApiError && e.status < 500)
         localStorage.removeItem(storageKey);
-      if (e instanceof ApiError && e.status === 409) await fetchRuns();
+      if (e instanceof ApiError && e.status === 409) await fetchRuns().catch(() => {});
       throw e;
     }
-    await fetchRuns();
+    // The queue accepted the request. A refresh failure has its own history retry.
+    await fetchRuns().catch(() => {});
   }
   const submit = async () => {
-    setConfirmCandidates(false);
     if (!single || submitting) return;
+    setCandidateError("");
     const nid = single.id;
     const { document } = doc.ref.current;
     commitGenerationSettings({
@@ -4439,9 +4472,11 @@ export function CanvasWorkspace({
     setSubmitting(nid);
     try {
       await requestCandidates(nid,candidateCount,nativeQuote?.authorization,nativeMedia);
+      setConfirmCandidates(false);
       notify("已加入生成队列");
     } catch (e) {
-      notify((e as Error).message);
+      if (confirmCandidates) setCandidateError((e as Error).message);
+      else notify((e as Error).message);
     } finally {
       setSubmitting(null);
     }
@@ -4641,8 +4676,10 @@ export function CanvasWorkspace({
     : "";
   const generate = () => {
     if (!canGenerate) return;
-    if (candidateCount === 2) setConfirmCandidates(true);
-    else void submit();
+    if (candidateCount === 2) {
+      setCandidateError("");
+      setConfirmCandidates(true);
+    } else void submit();
   };
   const generateShortcut = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
@@ -4761,7 +4798,7 @@ export function CanvasWorkspace({
   const guardedTransition = async (target: LeaveTarget, report?: UploadReport, { save = true } = {}) => {
     if (leaveInFlight.current) return;
     leaveInFlight.current = true;
-    setRetryingLeave(true);
+    setLeaveAction(save ? "save" : "leave");
     setMenu(null);
     try {
       report = await pendingImport.current || report;
@@ -4783,7 +4820,7 @@ export function CanvasWorkspace({
         retained: canvasRetained && scriptsRetained,
       });
       leaveInFlight.current = false;
-      setRetryingLeave(false);
+      setLeaveAction(null);
       return;
     }
     setLeaveFailure(null);
@@ -4793,7 +4830,7 @@ export function CanvasWorkspace({
       notify((e as Error).message, report?.details);
     } finally {
       leaveInFlight.current = false;
-      setRetryingLeave(false);
+      setLeaveAction(null);
     }
   };
 
@@ -5079,7 +5116,8 @@ export function CanvasWorkspace({
           void doc.flush().catch(error => notify(error.message));
           return;
         }
-        if (e.key === "Escape" && activeAudioEdit.current && !menu) {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing && activeAudioEdit.current && !menu && !assistantOpen &&
+            !(e.target as Element).closest('dialog,[role="dialog"],.wb-manager')) {
           e.preventDefault();
           e.stopPropagation();
           closeAudioEdit();
@@ -5274,16 +5312,28 @@ export function CanvasWorkspace({
             value={doc.value.title}
             maxLength={80}
             onFocus={doc.begin}
-            onChange={(e) =>
-              doc.change((d) => ({ ...d, title: e.target.value }), false)
-            }
+            onChange={(e) => {
+              const original = titleEdit.current?.last === doc.ref.current.title
+                ? titleEdit.current.original : doc.ref.current.title;
+              titleEdit.current = { original, last: e.target.value };
+              doc.change((d) => ({ ...d, title: e.target.value }), false);
+            }}
             onBlur={() => {
+              titleEdit.current = null;
               if (!doc.ref.current.title.trim())
                 doc.change((d) => ({ ...d, title: "未命名画布" }), false);
               doc.end();
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                const edit = titleEdit.current;
+                if (edit && edit.last === doc.ref.current.title)
+                  doc.change(d => ({ ...d, title: edit.original }), false);
+                e.currentTarget.blur();
+              } else if (e.key === "Enter") e.currentTarget.blur();
             }}
           />
           <span className="menu-trigger" ref={projectMenuTrigger}>
@@ -5294,7 +5344,7 @@ export function CanvasWorkspace({
               onClick={() => setMenu(menu === "project" ? null : "project")}
             />
           </span>
-          {graphVisible && <button className="wb-assets-link" title="资产管理" aria-label="资产管理" aria-expanded={panel==="manager"} onClick={()=>setPanel(panel==="manager"?null:"manager")}><FolderOpen size={16}/><span>资产管理</span></button>}
+          {graphVisible && <button ref={managerTrigger} className="wb-assets-link" title="资产管理" aria-label="资产管理" aria-expanded={panel==="manager"} onClick={()=>setPanel(panel==="manager"?null:"manager")}><FolderOpen size={16}/><span>资产管理</span></button>}
           {archived && (
             <span className="canvas-archived-pill" title="已归档，仍可编辑">已归档</span>
           )}
@@ -5370,8 +5420,8 @@ export function CanvasWorkspace({
           />
           </span>
           <span className="menu-trigger wb-share-trigger">
-            <button className="wb-share-link" title="分享画布" aria-label="分享画布" aria-expanded={menu==="share"}
-              onClick={()=>setMenu(menu==="share"?null:"share")}><Share2 size={16}/><span>分享</span></button>
+            <button ref={shareTrigger} className="wb-share-link" title="分享画布" aria-label="分享画布" aria-expanded={menu==="share"}
+              onClick={()=>{setShareCopied(false);setMenu(menu==="share"?null:"share");}}><Share2 size={16}/><span>分享</span></button>
             {menu==="share" && (() => {
               const space=studio.workspaces.find(s=>s.id===project.workspace);
               const personal=space?.kind==="personal";
@@ -5379,18 +5429,19 @@ export function CanvasWorkspace({
               url.searchParams.set("workspace",String(project.workspace));
               return <section role="dialog" aria-label="分享画布" className="wb-share-panel cv-menu">
                 <h2>分享画布</h2>
-                <div className="wb-share-address"><input aria-label="画布分享链接" readOnly value={url.href} onFocus={e=>e.target.select()}/>
+                <div className="wb-share-address"><input autoFocus aria-label="画布分享链接" readOnly value={url.href} onFocus={e=>e.target.select()}/>
                   <button onClick={async e => {
                     const field = e.currentTarget.parentElement?.querySelector("input");
                     try {
                       await navigator.clipboard.writeText(url.href);
-                      notify("已复制画布链接");
+                      if (field?.isConnected) setShareCopied(true);
                     } catch {
-                      field?.focus();
+                      if (!field?.isConnected) return;
+                      field.focus();
                       field?.select();
                       notify("链接已选中，可手动复制");
                     }
-                  }}>复制链接</button></div>
+                  }}>{shareCopied ? <><Check size={14} className="fm-icon-swap" /> 已复制</> : "复制链接"}</button></div>
                 <strong>{personal?"仅自己可访问":"工作区成员可访问"}</strong>
                 <p>{personal?"只有你可以通过此链接访问画布":"「"+(space?.name || "当前团队")+"」成员可以通过此链接协作编辑画布"}</p>
                 {studio.me.role==="admin" && <button onClick={()=>void closeAndLeave("/studio?settings=workspaces")}>{personal?"创建团队":"管理团队空间"}</button>}
@@ -6688,7 +6739,7 @@ export function CanvasWorkspace({
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
       {graphVisible && panel === "manager" && <AssetManager width={assetWidth} maxWidth={maxAssetWidth} setWidth={setAssetPanelWidth} nodes={doc.value.document.nodes} runs={runsByNode} assets={assetItems}
-        close={()=>setPanel(null)} focus={ids=>{
+        close={()=>{setPanel(null);managerTrigger.current?.focus({preventScroll:true});}} focus={ids=>{
           if (windowSize.w <= 760) setPanel(null);
           if (ids.length === 1) openCanvasNode(ids[0]);
           else {
@@ -6703,6 +6754,7 @@ export function CanvasWorkspace({
       {uploadPresence.shown && (
         <div className="upload-progress fm-number" role="status" data-leaving={uploadPresence.leaving || undefined}>
           正在上传{uploadPresence.shown.total > 1 ? `第 ${uploadPresence.shown.index}/${uploadPresence.shown.total} 项` : "素材"}{uploadPresence.shown.percent !== undefined && ` · ${uploadPresence.shown.percent}%`}
+          <button type="button" className="secondary" disabled={!progress} onClick={() => uploadController.current?.abort()}>取消上传</button>
         </div>
       )}
       {toastPresence.shown && (
@@ -6995,8 +7047,8 @@ export function CanvasWorkspace({
           </div>
         </Modal>
       )}
-      {aiStoryboard > 0 && <Modal key={aiStoryboard} title="AI 分镜" wide onClose={() => setAiStoryboard(0)}>
-        <AiStoryboard key={`${studio.me.id}-${project.workspace}-${project.id}`} workspace={project.workspace} userId={studio.me.id} project={project.id}
+      {aiStoryboard > 0 && <Modal key={aiStoryboard} title="AI 分镜" wide locked={applyingStoryboard} onClose={() => setAiStoryboard(0)}>
+        <AiStoryboard onApplyingChange={setApplyingStoryboard} key={`${studio.me.id}-${project.workspace}-${project.id}`} workspace={project.workspace} userId={studio.me.id} project={project.id}
           onRecharge={openCredits}
           onConfigureModels={studio.me.role === "admin" ? () => void closeAndLeave(chatSettingsPath(studio)) : undefined}
           onApply={async (shots, options)=>{
@@ -7053,10 +7105,13 @@ export function CanvasWorkspace({
           notify(isGridPreview?`已加入 ${shots.length} 个宫格预览图 + 视频分镜，可先低成本生图并裁切首帧`:`已加入 ${shots.length} 个分镜，可编辑后再生成`);
         }}/>
       </Modal>}
-      {confirmCandidates && single && <Modal title="生成两个候选" onClose={() => setConfirmCandidates(false)}>
+      {confirmCandidates && single && <Modal title="生成两个候选" locked={!!submitting} onClose={() => setConfirmCandidates(false)}>
         <p>为“{single.title}”生成 2 个候选，共 {candidateCost} 积分。各候选独立完成，失败或取消的候选会退回积分。</p>
-        <div className="dialog-actions"><DismissButton className="secondary">取消</DismissButton>
-          <button className="primary" disabled={!canGenerate} onClick={() => void submit()}>确认生成 · {candidateCost}</button></div>
+        {candidateError && <p className="error" role="alert">{candidateError}</p>}
+        <div className="dialog-actions"><DismissButton className="secondary" disabled={!!submitting}>取消</DismissButton>
+          <button className="primary" disabled={!canGenerate} aria-busy={!!submitting} onClick={() => void submit()}>
+            {submitting ? "正在提交…" : `确认生成 · ${candidateCost}`}
+          </button></div>
       </Modal>}
       {showCrop && firstFrame && (
         <Modal title="首帧裁切预览" onClose={() => setShowCrop(false)}>
@@ -7141,12 +7196,12 @@ export function CanvasWorkspace({
           )}
           <div className="dialog-actions preview-actions">
             {preview.node.type === "video" && <>
-              <button className="secondary" disabled={extracting} onClick={() => extractFrame(preview, false)}>
-                {extracting ? "正在提取…" : "提取当前帧"}
+              <button className="secondary" disabled={extracting} aria-busy={extractingTarget === "frame"} onClick={() => extractFrame(preview, false)}>
+                {extractingTarget === "frame" ? "正在提取…" : "提取当前帧"}
               </button>
               {Boolean(previewContinuation) && (
-                <button className="primary" disabled={extracting} onClick={() => extractFrame(preview, true)}>
-                  {previewContinuation!.previewButtonLabel}
+                <button className="primary" disabled={extracting} aria-busy={extractingTarget === "next"} onClick={() => extractFrame(preview, true)}>
+                  {extractingTarget === "next" ? "正在提取并创建镜头…" : previewContinuation!.previewButtonLabel}
                 </button>
               )}
             </>}
@@ -7428,6 +7483,7 @@ export function CanvasWorkspace({
           savePose(stage,src);setAssistantOpen(false);await doc.flush();
         } : undefined} portalHost={stageChatHost}
         visible={assistantOpen}
+        dismissLayerRef={dismissAssistantLayer}
         draftSuggestion={suggestion}
         runs={runById}
         onClose={dismissAssistant}
@@ -7563,6 +7619,7 @@ export function CanvasWorkspace({
             <button
               className="secondary"
               disabled={retryingLeave}
+              aria-busy={leaveAction === "leave"}
               onClick={() => {
                 const okCanvas =
                   leaveFailure.target.kind === "reload" ? true : doc.remember();
@@ -7575,7 +7632,7 @@ export function CanvasWorkspace({
                 void guardedTransition(leaveFailure.target, leaveFailure.report, { save: false });
               }}
             >
-              仍要离开
+              {leaveAction === "leave" ? "正在离开…" : "仍要离开"}
             </button>
             <button
               className="primary"
@@ -7585,9 +7642,10 @@ export function CanvasWorkspace({
                   doc.status === "conflict") ||
                 Boolean(scriptWorkspaceRef.current?.hasConflictChanges())
               }
+              aria-busy={leaveAction === "save"}
               onClick={() => void guardedTransition(leaveFailure.target, leaveFailure.report)}
             >
-              重试保存
+              {leaveAction === "save" ? "正在重试保存…" : "重试保存"}
             </button>
           </div>
         </Modal>

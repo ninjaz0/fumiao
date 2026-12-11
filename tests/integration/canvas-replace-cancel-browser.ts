@@ -377,6 +377,20 @@ test("mixed file drops fill the last slot with a successful upload and report ev
   assert.deepEqual((await read(project)).document, project.document);
 });
 
+test("cancelling a batch upload keeps the completed file and accepts the next drop", async t => {
+  const { page, create, read } = await canvasSession(t);
+  const project = await create("取消素材上传");
+  await openFromStudio(page, project);
+  const bytes = [...await pngFile()];
+  const files = ["已完成.png", "传输中.png", "尚未开始.png"].map(name => ({ name, type: "image/png", bytes }));
+  await whileUploading(page, 2, files, async () => {
+    await page.getByRole("button", { name: "取消上传" }).click();
+    await expect(page.locator(".canvas-toast")).toContainText("已取消上传，已导入 1/3 项");
+  });
+  await dropFiles(page, [{ ...files[2], name: "新上传.png" }]);
+  await expect.poll(async () => (await read(project)).document.nodes.map(n => n.title)).toEqual(["已完成.png", "新上传.png"]);
+});
+
 test("undoing a batch drop preserves a canvas rename made during the final upload", async t => {
   const { page, create, read } = await canvasSession(t);
   const project = await create("导入前的名称");

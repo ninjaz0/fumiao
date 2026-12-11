@@ -21,6 +21,7 @@ import { names } from "../types";
 import { resolveNodeFromIndex } from "../performance";
 import { workbenchNames } from "@fumiao/web-compat/canvas-workbench";
 import { PanelWidthHandle } from "./PanelWidthHandle";
+import { useEditorPopover } from "../use-editor-popover";
 import { VideoThumb } from "../VideoThumb";
 import type { WorkAsset } from "./CompositionEditor";
 
@@ -69,6 +70,11 @@ export function AssetManager({
     [label, setLabel] = useState(""),
     [folded, setFolded] = useState<string[]>([]);
   const [hover,setHover] = useState<{id:string;x:number;y:number;host:HTMLElement}|null>(null);
+  const popover = useEditorPopover(menu, () => setMenu(""));
+  function toggleMenu(key: string, button: HTMLButtonElement) {
+    popover.trigger.current = button;
+    setMenu(current => current === key ? "" : key);
+  }
   const hoverTimer = useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   function dismissPreview() {
     clearTimeout(hoverTimer.current);
@@ -176,7 +182,7 @@ export function AssetManager({
     if (tab === "canvas") focus([id]);
   }
   function perform(action: AssetAction, ids: string[]) {
-    setMenu("");
+    if (menu) popover.close();
     act(action, ids);
     if (action === "delete") setPicked([]);
   }
@@ -193,11 +199,14 @@ export function AssetManager({
       aria-label="资产管理"
       style={{ width }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        if (popover.escape(e)) return;
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+          e.preventDefault();
           e.stopPropagation();
-          if (renameId) setRenameId("");
-          else if (menu) setMenu("");
-          else close();
+          if (renameId) {
+            setRenameId("");
+            popover.trigger.current?.focus({ preventScroll: true });
+          } else close();
         }
       }}
     >
@@ -250,7 +259,7 @@ export function AssetManager({
           aria-label={filtering ? "筛选资产（已启用）" : "筛选资产"}
           aria-expanded={menu === "filter"}
           data-filtered={filtering || undefined}
-          onClick={() => setMenu(menu === "filter" ? "" : "filter")}
+          onClick={e => toggleMenu("filter", e.currentTarget)}
         >
           <Filter />
         </button>
@@ -258,13 +267,13 @@ export function AssetManager({
           title="布局"
           aria-label="资产布局"
           aria-expanded={menu === "layout"}
-          onClick={() => setMenu(menu === "layout" ? "" : "layout")}
+          onClick={e => toggleMenu("layout", e.currentTarget)}
         >
           {list ? <List /> : <LayoutGrid />}
         </button>
       </div>
       {menu === "filter" && (
-        <div className="wb-manager-pop">
+        <div ref={popover.panel} className="wb-manager-pop">
           <strong>{tab === "canvas" ? "节点类型" : "素材类型"}</strong>
           {Array.from(counts, ([v, n]) => (
             <label key={v}>
@@ -300,11 +309,11 @@ export function AssetManager({
         </div>
       )}
       {menu === "layout" && (
-        <div className="wb-manager-pop">
+        <div ref={popover.panel} className="wb-manager-pop">
           <button
             onClick={() => {
               setList(true);
-              setMenu("");
+              popover.close();
             }}
           >
             <List />
@@ -313,7 +322,7 @@ export function AssetManager({
           <button
             onClick={() => {
               setList(false);
-              setMenu("");
+              popover.close();
             }}
           >
             <LayoutGrid />
@@ -324,7 +333,7 @@ export function AssetManager({
               <button
                 onClick={() => {
                   setFolded([]);
-                  setMenu("");
+                  popover.close();
                 }}
               >
                 展开全部编组
@@ -334,7 +343,7 @@ export function AssetManager({
                   setFolded(
                     nodes.filter((n) => n.type === "group").map((n) => n.id),
                   );
-                  setMenu("");
+                  popover.close();
                 }}
               >
                 收起全部编组
@@ -407,12 +416,13 @@ export function AssetManager({
             <button
               className="wb-asset-more"
               aria-label={i.title + "的操作"}
-              onClick={() => setMenu(menu === i.id ? "" : i.id)}
+              aria-expanded={menu === i.id}
+              onClick={e => toggleMenu(i.id, e.currentTarget)}
             >
               <Ellipsis />
             </button>
             {menu === i.id && (
-              <div className="wb-manager-actions" role="menu">
+              <div ref={popover.panel} className="wb-manager-actions" role="menu">
                 {tab === "all" ? (
                   <button
                     role="menuitem"

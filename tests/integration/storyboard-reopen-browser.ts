@@ -47,7 +47,10 @@ try {
   let history: typeof message[] = [], activeTurn: string | null = null, revision = 1;
   const snapshot = () => ({ conversation: { id: "storyboard-test", active_turn: activeTurn, revision }, messages: [...history, message] });
   let eventSnapshots: ReturnType<typeof snapshot>[] | undefined;
-  await page.route("**/api/chats/storyboard-test/events?*", route => route.fulfill({ contentType: "text/event-stream", body: (eventSnapshots || [snapshot()]).map(s => `data: ${JSON.stringify(s)}\n\n`).join("") }));
+  let streamUnavailable = false;
+  await page.route("**/api/chats/storyboard-test/events?*", route => streamUnavailable
+    ? route.fulfill({ contentType: "text/plain", body: "offline" })
+    : route.fulfill({ contentType: "text/event-stream", body: (eventSnapshots || [snapshot()]).map(s => `data: ${JSON.stringify(s)}\n\n`).join("") }));
   await page.route("**/api/chats/storyboard-test", route => route.fulfill({ json: snapshot() }));
   await page.goto(`/canvas/${id}?workspace=${state.workspace_id}`);
   const open = page.getByRole("button", { name: "AI 分镜", exact: true });
@@ -155,9 +158,26 @@ try {
   }
   assert.equal(failures.length, 0, "Legacy in-flight generation regression failures");
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-  message = { id: 105, role: "assistant", state: "complete", content: JSON.stringify([shot]) };
-  activeTurn = null;
+  streamUnavailable = true;
+  activeTurn = "restoring-turn";
   revision = 4;
+  eventSnapshots = undefined;
+  message = { id: 105, turn: activeTurn, role: "assistant", state: "running", content: "" };
+  await open.click();
+  await expect(dialog.getByRole("button", { name: "停止", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "采用分镜，不生成视频" })).toBeDisabled();
+  await expect(title).toHaveValue("生成前的编辑");
+  streamUnavailable = false;
+  activeTurn = null;
+  revision = 5;
+  message = { ...message, state: "complete", content: JSON.stringify([{ ...shot, title: "重新连接后完成" }]) };
+  await dialog.getByRole("button", { name: "重新连接", exact: true }).click();
+  await expect(title).toHaveValue("重新连接后完成");
+  await expect(dialog.getByRole("button", { name: "采用分镜，不生成视频" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  message = { id: 106, role: "assistant", state: "complete", content: JSON.stringify([shot]) };
+  activeTurn = null;
+  revision = 6;
   eventSnapshots = undefined;
   await page.getByRole("tab", { name: "文档", exact: true }).click();
   await open.click();
