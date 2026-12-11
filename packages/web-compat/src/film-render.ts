@@ -4,6 +4,22 @@ import { loadRaster, waitMedia } from "./browser-media.ts";
 import { prepareFilmMotion } from "./film-motion.ts";
 
 type SourceMedia = { video?: string; audio?: string; portrait?: string };
+export const filmFramesPerSecond = 24;
+
+export function filmRenderSize(ratio: number, resolution: number) {
+  const longEdge = Math.round((resolution * 16) / 9);
+  const width = Math.max(
+    2,
+    Math.round(
+      (ratio >= 1
+        ? Math.min(longEdge, resolution * ratio)
+        : Math.min(resolution, longEdge * ratio)) / 2,
+    ) * 2,
+  );
+  const height = Math.max(2, Math.round(width / ratio / 2) * 2);
+  return { width, height };
+}
+
 function surface(w: number, h: number) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
@@ -109,6 +125,7 @@ export async function renderToolFilm(
     signal: AbortSignal,
     fps: number,
   ) => Promise<File>,
+  storyboardSize?: ReturnType<typeof filmRenderSize>,
 ) {
   const storyboard = id === "video-generate" ? encodeStoryboard : undefined;
   if (
@@ -183,16 +200,8 @@ export async function renderToolFilm(
       : portrait
         ? portrait.naturalWidth / portrait.naturalHeight
         : rw / rh;
-    const longEdge = Math.round((resolution * 16) / 9);
-    const width = Math.max(
-      2,
-      Math.round(
-        (ratio >= 1
-          ? Math.min(longEdge, resolution * ratio)
-          : Math.min(resolution, longEdge * ratio)) / 2,
-      ) * 2,
-    );
-    const height = Math.max(2, Math.round(width / ratio / 2) * 2);
+    const { width, height } =
+      (storyboard && storyboardSize) || filmRenderSize(ratio, resolution);
     const cv = surface(width, height),
       ctx = cv.getContext("2d")!;
     const layer = surface(width, height),
@@ -271,7 +280,7 @@ export async function renderToolFilm(
         progress(percent);
       }
     };
-    const fps = 24;
+    const fps = filmFramesPerSecond;
     if (storyboard) return await storyboard(cv, seconds, draw, signal, fps);
     const blob = await recordCanvas(
       cv,

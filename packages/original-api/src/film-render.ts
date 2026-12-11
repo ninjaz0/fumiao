@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { referenceImagePixelLimit } from "@fumiao/image-import/limits.js";
 import { mediaCommand } from "@fumiao/media-runtime/references.js";
 import type { Actor } from "@fumiao/platform/platform.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
+import { composeFilmReshoot, prepareFilmReshoot } from "./film-reshoot.js";
 import { parseRanges } from "./files.js";
 import { OriginalIdentity } from "./identity.js";
 import type { OriginalMedia } from "./media.js";
@@ -262,19 +263,36 @@ export async function renderWorkspaceFilm(
     directory = await mkdtemp(join(tmpdir(), "fumiao-film-"));
     const recording = join(directory, "recording");
     const output = join(directory, "creative.mp4");
-    await withStudioMediaBrowser(signal, async (context) => {
-      const stagedByKey = new Map<string, Staged>();
-      let stagedBytes = 0;
-      for (const [key, source] of assets) {
-        const staged = await stage(media, source, signal);
-        stagedBytes += staged.body.length;
-        requireValue(
-          stagedBytes <= maxBytes,
-          413,
-          "影片素材转换后总大小超出限制",
-        );
-        stagedByKey.set(key, staged);
+    const stagedByKey = new Map<string, Staged>();
+    let stagedBytes = 0;
+    for (const [key, asset] of assets) {
+      const staged = await stage(media, asset, signal);
+      stagedBytes += staged.body.length;
+      requireValue(
+        stagedBytes <= maxBytes,
+        413,
+        "影片素材转换后总大小超出限制",
+      );
+      stagedByKey.set(key, staged);
+    }
+    let reshoot: Awaited<ReturnType<typeof prepareFilmReshoot>> | undefined;
+    if (tool === "reshoot" && video) {
+      const original = stagedByKey.get(video);
+      requireValue(original, 422, "影片编辑需要原始视频");
+      const source = join(directory, "original");
+      await writeFile(source, original.body, { mode: 0o600, signal });
+      stagedByKey.delete(video);
+      try {
+        reshoot = await prepareFilmReshoot({
+          source, start: film.start, end: film.end, resolution, signal,
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof DomainError) throw error;
+        throw new DomainError(422, "无法读取原始影片");
       }
+    }
+    await withStudioMediaBrowser(signal, async (context) => {
       const page = await context.newPage();
       await page.route(`${origin}/**`, async (route) => {
         const url = new URL(route.request().url());
@@ -298,7 +316,7 @@ export async function renderWorkspaceFilm(
       await page.addScriptTag({ content: await filmScript() });
       type BrowserModule = typeof import("./browser-film-export.js");
       await page.evaluate(
-        ({ tool, film, grid, sources, resolution, gridSide, maxBytes }) => {
+        ({ tool, film, grid, sources, resolution, gridSide, maxBytes, storyboardSize }) => {
           const browser = window as unknown as {
             studioFilm: BrowserModule;
             filmRender?: Promise<string>;
@@ -316,6 +334,7 @@ export async function renderWorkspaceFilm(
                 resolution,
                 gridSide,
                 browser.studioFilm.encodeStoryboard,
+                storyboardSize,
               )
               .then(
                 (file) => {
@@ -333,13 +352,14 @@ export async function renderWorkspaceFilm(
           };
         },
         {
-          tool,
-          film,
+          tool: reshoot ? "video-generate" : tool,
+          film: reshoot ? { ...film, seconds: reshoot.seconds } : film,
           grid,
-          sources: { video, audio, portrait },
+          sources: reshoot ? {} : { video, audio, portrait },
           resolution,
           gridSide,
           maxBytes,
+          storyboardSize: reshoot?.size,
         },
       );
 
@@ -360,83 +380,87 @@ export async function renderWorkspaceFilm(
       "影片录制文件过大或为空",
     );
     try {
-      const input = [
-        "-protocol_whitelist",
-        "file",
-        "-format_whitelist",
-        tool === "video-generate" ? "ivf" : "mov,matroska,webm",
-      ];
-      const clip = JSON.parse(
+      if (reshoot) {
+        await composeFilmReshoot({ reshoot, recording, output, maxBytes, signal });
+      } else {
+        const input = [
+          "-protocol_whitelist",
+          "file",
+          "-format_whitelist",
+          tool === "video-generate" ? "ivf" : "mov,matroska,webm",
+        ];
+        const clip = JSON.parse(
+          await mediaCommand(
+            "ffprobe",
+            [
+              "-v",
+              "error",
+              ...input,
+              "-show_entries",
+              "stream=codec_type,codec_name,pix_fmt",
+              "-of",
+              "json",
+              recording,
+            ],
+            10_000,
+            signal,
+            true,
+          ),
+        ) as {
+          streams: Array<{
+            codec_type: string;
+            codec_name: string;
+            pix_fmt?: string;
+          }>;
+        };
+        const picture = clip.streams.find(
+          (stream) => stream.codec_type === "video",
+        );
+        const sound = clip.streams.find(
+          (stream) => stream.codec_type === "audio",
+        );
+        requireValue(picture, 422, "录制影片没有视频轨");
+        const videoCodec =
+          picture.codec_name === "h264" && picture.pix_fmt === "yuv420p"
+            ? ["-c:v", "copy"]
+            : [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-threads",
+                "2",
+                "-pix_fmt",
+                "yuv420p",
+              ];
         await mediaCommand(
-          "ffprobe",
+          "ffmpeg",
           [
-            "-v",
+            "-hide_banner",
+            "-loglevel",
             "error",
+            "-nostdin",
             ...input,
-            "-show_entries",
-            "stream=codec_type,codec_name,pix_fmt",
-            "-of",
-            "json",
+            "-i",
             recording,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            ...videoCodec,
+            "-c:a",
+            sound?.codec_name === "aac" ? "copy" : "aac",
+            "-movflags",
+            "+faststart",
+            "-fs",
+            String(maxBytes),
+            output,
           ],
-          10_000,
+          100_000,
           signal,
           true,
-        ),
-      ) as {
-        streams: Array<{
-          codec_type: string;
-          codec_name: string;
-          pix_fmt?: string;
-        }>;
-      };
-      const picture = clip.streams.find(
-        (stream) => stream.codec_type === "video",
-      );
-      const sound = clip.streams.find(
-        (stream) => stream.codec_type === "audio",
-      );
-      requireValue(picture, 422, "录制影片没有视频轨");
-      const videoCodec =
-        picture.codec_name === "h264" && picture.pix_fmt === "yuv420p"
-          ? ["-c:v", "copy"]
-          : [
-              "-c:v",
-              "libx264",
-              "-preset",
-              "veryfast",
-              "-threads",
-              "2",
-              "-pix_fmt",
-              "yuv420p",
-            ];
-      await mediaCommand(
-        "ffmpeg",
-        [
-          "-hide_banner",
-          "-loglevel",
-          "error",
-          "-nostdin",
-          ...input,
-          "-i",
-          recording,
-          "-map",
-          "0:v:0",
-          "-map",
-          "0:a:0?",
-          ...videoCodec,
-          "-c:a",
-          sound?.codec_name === "aac" ? "copy" : "aac",
-          "-movflags",
-          "+faststart",
-          "-fs",
-          String(maxBytes),
-          output,
-        ],
-        100_000,
-        signal,
-        true,
-      );
+        );
+      }
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof DomainError) throw error;
@@ -444,7 +468,9 @@ export async function renderWorkspaceFilm(
     }
     const size = (await stat(output)).size;
     requireValue(size > 0 && size < maxBytes, 413, "导出影片过大或为空");
-    await verifyFilmVideoDuration(output, signal, tool === "video-generate" ? film.seconds : undefined);
+    await verifyFilmVideoDuration(
+      output, signal, tool === "video-generate" ? film.seconds : reshoot?.expectedPictureSeconds,
+    );
     const current = await identity.activeWorkspace(db, actor, selected);
     requireValue(current?.id === workspace.id, 404, "内容不存在或无权访问");
     for (const [key, source] of assets) {

@@ -10,6 +10,26 @@ import { OriginalApiTokens } from "@fumiao/original-api/tokens.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { canvasesFixture } from "../helpers/canvases.js";
 
+function probeMovie(path: string) {
+  const json = execFileSync("ffprobe", [
+    "-v", "error", "-show_entries",
+    "stream=codec_type,codec_name,width,height,start_time,duration,nb_frames:format=duration",
+    "-of", "json", path,
+  ], { encoding: "utf8" });
+  return JSON.parse(json) as {
+    format: { duration: string };
+    streams: {
+      codec_type: string;
+      codec_name: string;
+      width?: number;
+      height?: number;
+      start_time: string;
+      duration: string;
+      nb_frames: string;
+    }[];
+  };
+}
+
 test("film export rejects a video track that ends before the audio or requested animation", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "studio-film-duration-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -44,6 +64,10 @@ test("creative-film API preserves original frames and audio around a private res
     "lavfi",
     "-i",
     "sine=frequency=440:duration=2",
+    "-vf",
+    "drawbox=x=0:y=0:w=iw:h=ih:color=lime:t=fill:enable='gte(t,1.5)'",
+    "-af",
+    "volume=0:enable='between(t,0.85,1.2)'",
     "-c:v",
     "libx264",
     "-pix_fmt",
@@ -82,7 +106,7 @@ test("creative-film API preserves original frames and audio around a private res
   );
   const request = {
     tool: "reshoot",
-    film: { seconds: 2, start: 0.5, end: 1.5, ratio: "16:9", x: 0.5, y: 0.5 },
+    film: { seconds: 2, start: 0.51, end: 1.49, ratio: "9:16", x: 0.5, y: 0.5 },
     grid,
     video,
     resolution: 480,
@@ -118,33 +142,19 @@ test("creative-film API preserves original frames and audio around a private res
   assert.equal(result.headers.get("content-type"), "video/mp4");
   const output = join(dir, "film.mp4");
   await writeFile(output, Buffer.from(await result.arrayBuffer()));
-  const probe = JSON.parse(
-    execFileSync(
-      "ffprobe",
-      [
-        "-v",
-        "error",
-        "-show_entries",
-        "stream=codec_type,width,height,duration:format=duration",
-        "-of",
-        "json",
-        output,
-      ],
-      { encoding: "utf8" },
-    ),
-  );
-  assert.ok(
-    probe.streams.some(
-      (stream: { codec_type: string }) => stream.codec_type === "audio",
-    ),
-  );
-  assert.ok(Math.abs(Number(probe.format.duration) - 2) < 0.45);
-  const pictureDuration = Number(
-    probe.streams.find(
-      (stream: { codec_type: string }) => stream.codec_type === "video",
-    ).duration,
-  );
-  assert.ok(pictureDuration > 1.5, `video duration: ${pictureDuration}`);
+  const probe = probeMovie(output);
+  const picture = probe.streams.find((s) => s.codec_type === "video");
+  const audio = probe.streams.find((s) => s.codec_type === "audio");
+  assert.ok(picture?.width && picture.height && audio);
+  assert.equal(picture.codec_name, "h264");
+  assert.equal(audio.codec_name, "aac");
+  assert.equal(picture.height, 480);
+  assert.ok(Math.abs(picture.width / picture.height - 16 / 9) < 0.01);
+  for (const track of [picture, audio]) {
+    assert.ok(Math.abs(Number(track.start_time)) < 1 / 24);
+    assert.ok(Math.abs(Number(track.duration) - 2) <= 1 / 24);
+  }
+  assert.ok(Math.abs(Number(probe.format.duration) - 2) <= 1 / 24);
   function colorAt(path: string, at: number) {
     const rgb = execFileSync("ffmpeg", [
       "-v",
@@ -168,11 +178,13 @@ test("creative-film API preserves original frames and audio around a private res
   }
   for (const [at, expected] of [
     [0.2, 0],
+    [0.5, 0],
     [1, 2],
+    [1.75, 1],
   ] as const) {
     const rgb = colorAt(output, at);
     assert.ok(
-      rgb[expected] > 160 && rgb[expected === 0 ? 2 : 0] < 80,
+      rgb.every((level, channel) => channel === expected ? level > 160 : level < 80),
       `frame at ${at}: ${[...rgb]}`,
     );
   }
@@ -186,6 +198,8 @@ test("creative-film API preserves original frames and audio around a private res
       "0:v:0",
       "-vf",
       "scale=1:1",
+      "-fps_mode",
+      "passthrough",
       "-pix_fmt",
       "rgb24",
       "-f",
@@ -195,8 +209,8 @@ test("creative-film API preserves original frames and audio around a private res
   }
   const replacement = allColors(output);
   const lastReshootFrame = replacement.subarray(-3);
-  assert.ok(lastReshootFrame[0] > 160 && lastReshootFrame[2] < 80);
-  for (const at of [0.2, 1, 1.7]) {
+  assert.ok(lastReshootFrame[1] > 160 && lastReshootFrame[0] < 80);
+  for (const [at, audible] of [[0.2, true], [1, false], [1.7, true]] as const) {
     const pcm = execFileSync("ffmpeg", [
       "-v",
       "error",
@@ -219,8 +233,26 @@ test("creative-film API preserves original frames and audio around a private res
     let peak = 0;
     for (let i = 0; i + 1 < pcm.length; i += 2)
       peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
-    assert.ok(peak > 500, `audio peak at ${at}: ${peak}`);
+    assert.ok(audible ? peak > 500 : peak < 50, `audio peak at ${at}: ${peak}`);
   }
+
+  const variableRate = join(dir, "silent-vfr.mp4");
+  execFileSync("ffmpeg", [
+    "-v", "error", "-i", original, "-an", "-vf", "select='lt(n,2)+eq(n,17)+gte(n,36)'",
+    "-fps_mode", "vfr", "-c:v", "libx264", "-threads", "1", variableRate,
+  ]);
+  const silentVideo = await upload(await readFile(variableRate), "video/mp4");
+  const fullReshoot = await send(reader.token, {
+    ...request, video: silentVideo, film: { ...request.film, start: 0, end: 3 },
+  });
+  assert.equal(fullReshoot.status, 200, fullReshoot.ok ? undefined : await fullReshoot.text());
+  const silentOutput = join(dir, "full-reshoot.mp4");
+  await writeFile(silentOutput, Buffer.from(await fullReshoot.arrayBuffer()));
+  const silentTracks = probeMovie(silentOutput).streams;
+  assert.deepEqual(silentTracks.map((s) => s.codec_type), ["video"]);
+  const originalDuration = Number(probeMovie(variableRate).format.duration);
+  assert.ok(Math.abs(Number(silentTracks[0].duration) - originalDuration) <= 1 / 24);
+  for (const at of [0, 1.9]) assert.ok(colorAt(silentOutput, at)[2] > 160);
 
   // Every top-row keyframe is red and every other keyframe is blue. The
   // transition from the fourth to the fifth keyframe mixes both colors.
@@ -250,10 +282,7 @@ test("creative-film API preserves original frames and audio around a private res
   );
   const animated = join(dir, "interpolated.mp4");
   await writeFile(animated, Buffer.from(await generated.arrayBuffer()));
-  const animation = JSON.parse(execFileSync("ffprobe", [
-    "-v", "error", "-show_entries", "stream=codec_type,duration,nb_frames",
-    "-of", "json", animated,
-  ], { encoding: "utf8" })).streams;
+  const animation = probeMovie(animated).streams;
   assert.equal(animation.length, 1);
   assert.equal(animation[0].codec_type, "video");
   assert.equal(Number(animation[0].nb_frames), 5 * 24);
