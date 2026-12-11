@@ -342,7 +342,9 @@ test("creative-film API preserves original frames and audio around a private res
   await t.test("preserves both ends of an ordinary MP4 edit starting inside an AAC packet", async () => {
     const bytes = await readFile(original);
     const [moov] = mp4Children(bytes, "moov");
-    assert.equal(mp4Children(moov, "mvhd")[0].readUInt32BE(12), 1000);
+    const movieTimescale = mp4Children(moov, "mvhd")[0].readUInt32BE(12);
+    const editDuration = 84231 * movieTimescale / 44100;
+    assert.ok(Number.isSafeInteger(editDuration));
     for (const track of mp4Children(moov, "trak")) {
       const [media] = mp4Children(track, "mdia");
       if (mp4Children(media, "hdlr")[0].toString("ascii", 8, 12) !== "soun") continue;
@@ -350,9 +352,9 @@ test("creative-film API preserves original frames and audio around a private res
       const [edit] = mp4Children(mp4Children(track, "edts")[0], "elst");
       assert.equal(edit[0], 0);
       assert.equal(edit.readUInt32BE(4), 1);
-      edit.writeUInt32BE(1910, 8); // Movie ticks. The edit presents 84,231 samples.
+      edit.writeUInt32BE(editDuration, 8); // The edit length uses the movie clock.
       edit.writeInt32BE(1280, 12); // Media ticks. The first 256 samples of its second AAC packet are skipped.
-      mp4Children(track, "tkhd")[0].writeUInt32BE(1910, 20);
+      mp4Children(track, "tkhd")[0].writeUInt32BE(editDuration, 20);
     }
     const source = join(dir, "partial-audio-edit.mp4");
     await writeFile(source, bytes);
