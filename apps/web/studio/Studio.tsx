@@ -50,13 +50,13 @@ import {
   type ComposerMenu,
 } from "./ComposerMenu";
 import { History, Queue, kindLabel } from "./History";
-import { Icon } from "./Icon";
 import { MobileTabBar, MobileTopBar } from "./MobileChrome";
 import { ComposerDock } from "./ComposerDock";
 import {
   HistoryHeading,
   MenuContents,
   Sidebar,
+  activeJobCount,
   type Destination,
   type Menu,
 } from "./Navigation";
@@ -110,6 +110,7 @@ import { motionMs, noticeDuration, reducedMotion, scrollMotion } from "../app/mo
 import { useSoftKeyboard } from "./use-soft-keyboard";
 import "./studio-polish.css";
 import "./studio-mobile.css";
+import "./studio-system.css";
 
 type Page = Exclude<Destination, "canvas"> | "settings" | "chat";
 type Detail = { job: number } | { image: string };
@@ -345,6 +346,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       const requested = url.searchParams.get("page");
       const entry = active.current?.studio_pages?.find(p => p.key === requested);
       if (requested === "tools" || requested === "chat") setPage(requested);
+      else if (requested === "queue") setPage("queue");
+      else if (requested === "library") {
+        library.arrive();
+        setPage("library");
+      }
       else if (entry) setPage(entry.key);
       return;
     }
@@ -804,7 +810,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     showDetail(null);
     if (destination === "settings") setSettingsVisit((visit) => visit + 1);
     const hasPageParam = (value: Page) =>
-      value === "tools" || value === "chat" || value.startsWith("plugin:");
+      value === "tools" ||
+      value === "chat" ||
+      value === "library" ||
+      value === "queue" ||
+      value.startsWith("plugin:");
     if (hasPageParam(destination) || hasPageParam(page)) {
       const url = new URL(location.href);
       url.searchParams.delete("tool");
@@ -2037,6 +2047,9 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     detail={openJob}
                     cancel={cancel}
                     cancelling={cancelling}
+                    edit={editJob}
+                    create={() => navigate("home")}
+                    library={() => navigate("library")}
                   />
                 ) : (
                   <Library
@@ -2109,6 +2122,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             {narrowScreen && (
               <MobileTabBar
                 page={navigationPage}
+                active={activeJobCount(state)}
                 hidden={!!detail || keyboardOpen || !!referencePicking || composerExpanded}
                 inert={mobileDrawerOpen}
                 navigate={navigate}

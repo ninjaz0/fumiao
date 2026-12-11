@@ -8,6 +8,7 @@ import {
 import {
   cloneSelection,
   collapsedStackOwners,
+  firstCanvasView,
   keepCanvasInView,
   layoutSelection,
   moveNodes,
@@ -173,4 +174,45 @@ test("a duplicate keeps dialogue text while releasing voice jobs owned by the or
       { id: "voice", speaker: "甲", text: "好久不见" },
     ]);
   }
+});
+
+test("a canvas opened without a saved camera frames every node clear of the header and node rail", () => {
+  const nodes = [
+    newNode("text", -520, 0, 1),
+    newNode("image", -120, -160, 1),
+    newNode("image", -120, 200, 2),
+    newNode("video", 300, 0, 1),
+  ];
+  assert.equal(firstCanvasView([], 1440, 900), null);
+  const desktop = firstCanvasView(nodes, 1440, 900)!;
+  assert.ok(desktop.zoom <= 1 && desktop.zoom > 0.2);
+  for (const node of nodes) {
+    const left = desktop.x + node.x * desktop.zoom;
+    const top = desktop.y + node.y * desktop.zoom;
+    assert.ok(left >= 96 - 0.5, "clears the node rail");
+    assert.ok(top >= 88 - 0.5, "clears the header");
+    assert.ok(left + node.width * desktop.zoom <= 1440 - 32 + 0.5);
+    assert.ok(top + node.height * desktop.zoom <= 900 - 88 + 0.5);
+  }
+  const single = firstCanvasView([newNode("image", 4000, 4000, 1)], 1440, 900)!;
+  assert.deepEqual(
+    single,
+    { zoom: 1, x: 200 - 4000, y: 140 - 4000 },
+    "never zooms past 100% and keeps a small board where the default camera puts it",
+  );
+  const wide = { ...newNode("text", 0, 0, 1), width: 1250 };
+  const shifted = firstCanvasView([wide], 1440, 900)!;
+  assert.equal(shifted.zoom, 1);
+  assert.equal(shifted.x + wide.width, 1440 - 32, "moves in only as far as the board needs");
+  const group = newNode("group", 0, 0, 1);
+  const row = [group, ...Array.from({ length: 40 }, (_, i) => newNode("video", 1500 + i * 300, 400, i + 1))];
+  assert.deepEqual(
+    firstCanvasView(row, 1440, 900),
+    { zoom: 1, x: 200, y: 140 },
+    "a board too wide to show whole opens on its first nodes, not an arbitrary middle",
+  );
+  const phone = firstCanvasView(nodes, 390, 844)!;
+  assert.ok(phone.zoom >= 0.45, "phones keep text readable");
+  const first = nodes[0];
+  assert.ok(phone.x + first.x * phone.zoom >= 64 - 0.5, "first node starts beside the phone rail");
 });

@@ -109,7 +109,7 @@ import {
   Layers,
   Crop,
   Clapperboard,
-  BookOpen, Tags, Images, Pencil, RotateCw, ClipboardPaste,
+  BookOpen, Tags, Images, ClipboardPaste,
   CopyPlus, Focus, WandSparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -128,6 +128,7 @@ import {
   names,
   resolveNode,
   connectionError,
+  referenceOptions,
   createClipboardSnapshot,
   resolvePasteOffset,
   nextContextSelection,
@@ -196,7 +197,7 @@ import {
   scriptSourceJump,
   storyboardChildTitle,
 } from "./script-fusion";
-import { boundsOf, cloneSelection, collapsedStackOwners, displayedNodeSize, keepCanvasInView, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
+import { boundsOf, cloneSelection, collapsedStackOwners, displayedNodeSize, firstCanvasView, keepCanvasInView, layoutSelection, layouts, moveNodes, type Layout } from "./selection";
 import { NodeSearch } from "./NodeSearch";
 import { SelectionOverlay } from "./SelectionOverlay";
 import { DirectAudio, DirectVideo } from "../app/media-playback";
@@ -4808,15 +4809,21 @@ export function CanvasWorkspace({
   const panelHeight = single?.type === "text" ? textPanelHeight : mediaPanelHeight;
   const defaultViewport = useMemo(() => {
     let view = { x: 200, y: 140, zoom: 1 };
+    let restored = false;
     try {
       const saved = JSON.parse(localStorage.getItem("fm-canvas-view-" + project.id) || "null");
       if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) &&
           Number.isFinite(saved.zoom) && saved.zoom >= 0.15 && saved.zoom <= 2.5) {
         view = { x: saved.x, y: saved.y, zoom: saved.zoom };
+        restored = true;
         // The user may have panned to open space to continue working there.
         if (saved.screenWidth === innerWidth && saved.screenHeight === innerHeight) return view;
       }
     } catch {}
+    // First visit on this device: frame the whole board instead of an
+    // arbitrary origin that can leave nodes under the header or off screen.
+    if (!restored)
+      return firstCanvasView(doc.ref.current.document.nodes, innerWidth, innerHeight) ?? view;
     return keepCanvasInView(doc.ref.current.document.nodes, view, innerWidth, innerHeight);
   }, [project.id, doc.ref]);
   const isValidConnection = useCallback(
@@ -4951,17 +4958,8 @@ export function CanvasWorkspace({
     const options={mode,first_frame:images[0]||null,last_frame:last,video_audio:[]};
     edit(single.id,{generation_mode:'first_last_frame',prompt:remapH3Prompt(single.prompt,h3Ids,h3Ids,h3Assets,options),params:{...displayParams,h3:options}});setMenu(null);
   };
-  const referenceCandidates =
-    panel === "references" && single
-      ? doc.value.document.nodes.filter(
-          (n) =>
-            n.id !== single.id &&
-            acceptsCanvasEdge(n, single) &&
-            !doc.value.document.edges.some(
-              (e) => e.source === n.id && e.target === single.id && !e.sourcePort && !e.targetPort,
-            ),
-        )
-      : [];
+  const referenceCandidates = panel === "references" && single
+    ? referenceOptions(doc.value.document, single) : [];
   const bgmRuns = useMemo(
     () => runs.filter((r) => r.canvas_node === "bgm:project"),
     [runs],
@@ -6829,13 +6827,8 @@ export function CanvasWorkspace({
       {panel === "references" && single && (
         <Modal title="引用画布节点" onClose={() => setPanel(null)}>
           <div className="source-list">
-            {referenceCandidates.map((n) => {
-              const reason = connectionError(
-                  doc.value.document,
-                  n.id,
-                  single.id,
-                ),
-                m = resolveNode(n, runs).media;
+            {referenceCandidates.map(({node: n, reason}) => {
+              const m = resolveNodeFromIndex(n, runsByNode).media;
               return (
                 <button
                   key={n.id}

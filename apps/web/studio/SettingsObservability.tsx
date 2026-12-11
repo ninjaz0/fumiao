@@ -132,6 +132,7 @@ export function SettingsObservability({
   return (
     <section className="settings-section">
       <div
+        className="observability-head"
         style={{
           display: "flex",
           justifyContent: "space-between",
@@ -145,12 +146,12 @@ export function SettingsObservability({
             监控全平台渠道成功率、P50/P95 耗时、营收与上游成本毛利，并支持对状态未确认的异常任务一键人工核对退款。
           </p>
         </div>
-        <div style={{ display: "flex", gap: 6 }}>
+        <div className="fm-segmented" role="group" aria-label="统计周期">
           {[7, 14, 30].map((d) => (
             <button
               key={d}
               type="button"
-              className={days === d ? "primary" : "quiet-button"}
+              aria-pressed={days === d}
               onClick={() => setDays(d)}
             >
               近 {d} 天

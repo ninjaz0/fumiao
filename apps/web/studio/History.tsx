@@ -196,6 +196,7 @@ export function JobCard({
       {...classes}
       data-asset-key={key}
       data-job={job.id}
+      data-status={job.status}
       id={`job-${job.id}`}
     >
       {selection}
@@ -252,9 +253,19 @@ export function JobCard({
           {timing(job, delta)}
         </div>
       )}
+      {job.status === "failed" && (
+        <div className="pending-caption failed-caption" title={job.note || undefined}>
+          {job.note || "生成未完成，可重新生成"}
+        </div>
+      )}
     </article>
   );
 }
+
+export const shortcutKey = () =>
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
+    ? "⌘"
+    : "Ctrl";
 
 export function History({
   state,
@@ -262,7 +273,19 @@ export function History({
   ...actions
 }: { state: StudioState; delta: number } & CardActions) {
   if (!state.jobs.length)
-    return <div className="empty-state">生成的作品会出现在这里</div>;
+    return (
+      <div className="empty-state fm-empty">
+        <Icon name="picture" />
+        <strong>还没有作品</strong>
+        <p>
+          在上方描述想要的画面并提交，生成的视频、图片和语音会出现在这里。
+          <span className="history-shortcut">
+            按 <kbd className="fm-kbd">{shortcutKey()}</kbd>{" "}
+            <kbd className="fm-kbd">Enter</kbd> 可直接提交。
+          </span>
+        </p>
+      </div>
+    );
   return (
     <div className="asset-grid">
       {state.jobs.slice(0, 8).map((job) => (
@@ -278,70 +301,180 @@ export function History({
   );
 }
 
+export const statusTone = (job: Job) =>
+  job.status === "failed"
+    ? "danger"
+    : job.status === "done"
+      ? "ok"
+      : job.status === "running" && status(job) !== labels.queued
+        ? "active"
+        : job.status === "queued" || job.status === "running"
+          ? "warn"
+          : "neutral";
+
+function JobRow({
+  job,
+  state,
+  delta,
+  detail,
+  children,
+}: {
+  job: Job;
+  state: StudioState;
+  delta: number;
+  detail: (id: number) => void;
+  children?: ReactNode;
+}) {
+  const note =
+    job.status === "failed" || job.status === "cancelled"
+      ? job.note || (job.status === "failed" ? "生成未完成，可重新生成" : "")
+      : timing(job, delta);
+  return (
+    <div className="job-row" data-status={job.status}>
+      <span className="job-id">{`#${job.id}`}</span>
+      <div className="job-row-main">
+        <button
+          data-act="detail"
+          data-id={job.id}
+          title={job.prompt}
+          onClick={() => detail(job.id)}
+        >
+          {job.prompt || `${kindLabel(job)} #${job.id}`}
+        </button>
+        <div className="metadata">
+          <span>{kindLabel(job)}</span>
+          {state.workspaces.find(({ id }) => id === state.workspace_id)
+            ?.kind === "team" && <span>{job.author}</span>}
+          {job.kind !== "audio" && (
+            <span>
+              {job.width && job.height
+                ? `${job.width} × ${job.height}`
+                : "原生"}
+            </span>
+          )}
+          {job.kind === "video" && <span>{job.seconds + "s"}</span>}
+        </div>
+      </div>
+      <div className="job-progress">
+        <span
+          className="fm-status fm-state-change"
+          data-tone={statusTone(job)}
+          key={status(job)}
+        >
+          {status(job)}
+        </span>
+        {note && (
+          <small data-time-job={job.id} title={note}>
+            {note}
+          </small>
+        )}
+      </div>
+      <div className="job-actions">{children}</div>
+    </div>
+  );
+}
+
 export function Queue({
   state,
   delta,
   detail,
   cancel,
   cancelling,
+  edit,
+  create,
+  library,
 }: {
   state: StudioState;
   delta: number;
   detail: (id: number) => void;
   cancel: (id: number) => void;
   cancelling: ReadonlySet<number>;
+  edit?: (id: number) => void;
+  create?: () => void;
+  library?: () => void;
 }) {
   const jobs = state.jobs
     .filter(({ status }) => status === "queued" || status === "running")
     .reverse();
+  // Failures leave the queue at once; keep the latest ones here with their
+  // reason so people can see what happened and try again.
+  const ended = state.jobs
+    .filter(({ status }) => status === "failed" || status === "cancelled")
+    .slice(0, 6);
+  const running = jobs.filter((job) => statusTone(job) === "active").length;
+  const summary = jobs.length
+    ? [
+        running && `${running} 个生成中`,
+        jobs.length - running && `${jobs.length - running} 个排队中`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "排队和生成进度会实时更新";
   return (
-    <div className="management-view">
-      <div className="page-heading">
-        <h1>任务队列</h1>
+    <div className="management-view queue-view">
+      <div className="page-heading fm-page-head">
+        <div>
+          <h1>任务队列</h1>
+          <p role="status">{summary}</p>
+        </div>
+        {library && (
+          <div className="fm-page-head-actions">
+            <button className="secondary" data-nav="library" onClick={library}>
+              查看已完成作品
+            </button>
+          </div>
+        )}
       </div>
       <div className="list-surface">
         {jobs.length ? (
           jobs.map((job) => (
-            <div className="job-row" key={job.id}>
-              <span className="job-id">{`#${job.id}`}</span>
-              <div className="job-row-main">
-                <button
-                  data-act="detail"
-                  data-id={job.id}
-                  onClick={() => detail(job.id)}
-                >
-                  {job.prompt}
-                </button>
-                <div className="metadata">
-                  <span>{job.author}</span>
-                  {job.kind !== "audio" && (
-                    <span>
-                      {job.width && job.height
-                        ? `${job.width} × ${job.height}`
-                        : "原生"}
-                    </span>
-                  )}
-                  <span>
-                    {job.kind === "video" ? job.seconds + "s" : kindLabel(job)}
-                  </span>
-                </div>
-              </div>
-              <div className="job-progress">
-                <span className="fm-state-change" key={status(job)}>{status(job)}</span>
-                <small data-time-job={job.id}>{timing(job, delta)}</small>
-              </div>
-              <div className="job-actions">
-                {job.status === "queued" &&
-                  (job.owner === state.me.id || state.me.role === "admin") && (
-                    <CancelGeneration job={job} pending={cancelling.has(job.id)} cancel={cancel} />
-                  )}
-              </div>
-            </div>
+            <JobRow key={job.id} job={job} state={state} delta={delta} detail={detail}>
+              {job.status === "queued" &&
+                (job.owner === state.me.id || state.me.role === "admin") && (
+                  <CancelGeneration job={job} pending={cancelling.has(job.id)} cancel={cancel} />
+                )}
+            </JobRow>
           ))
         ) : (
-          <div className="empty-state" role="status">暂无待处理任务</div>
+          <div className="empty-state fm-empty" role="status">
+            <Icon name="queue" />
+            <strong>暂无待处理任务</strong>
+            <p>在创作页或画布提交生成后，排队位置和预计时间会显示在这里。</p>
+            {create && (
+              <div className="fm-empty-actions">
+                <button className="primary" data-nav="home" onClick={create}>
+                  <Icon name="create" />
+                  开始创作
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
+      {ended.length > 0 && (
+        <section className="queue-ended" aria-labelledby="queue-ended-title">
+          <h2 id="queue-ended-title">最近未完成</h2>
+          <div className="list-surface">
+            {ended.map((job) => (
+              <JobRow key={job.id} job={job} state={state} delta={delta} detail={detail}>
+                {edit && job.model !== "storyboard" && (
+                  <button
+                    className="quiet-button"
+                    data-act="edit"
+                    data-id={job.id}
+                    disabled={!canEdit(state, job)}
+                    title={canEdit(state, job) ? "带着原参数回到创作页" : "当前没有可用模型"}
+                    onClick={() => edit(job.id)}
+                  >
+                    <Icon name="edit" />
+                    重新编辑
+                  </button>
+                )}
+              </JobRow>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

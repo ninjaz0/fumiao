@@ -194,6 +194,11 @@ export function SettingsRedeem({
 
       <section className="ledger-card">
         <h3>已签发兑换码列表（{codes.length}）</h3>
+        {!codes.length && (
+          <p className="console-description">
+            还没有签发兑换码。在上方填写批次信息后点击“批量生成”。
+          </p>
+        )}
         <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
           {codes.map((c) => (
             <div
