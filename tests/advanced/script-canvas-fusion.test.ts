@@ -1646,6 +1646,14 @@ test("createCanvasRunsTracker reconciles standalone loads and releases them on r
   for (const fail of [() => { throw error; }, () => Promise.reject(error)]) {
     assert.deepEqual(await tracker.ensureFresh(fail), { runs, runsKnown: false });
   }
+  const earlier = runsGate();
+  const waiting = tracker.ensureFresh(() => earlier.promise);
+  const latest = await tracker.ensureFresh(async () => ["new result"]);
+  assert.deepEqual(latest, { runs: [...runs, "new result"], runsKnown: true });
+  assert.deepEqual(await waiting, latest);
+  earlier.finish(["old result"]);
+  await nextTurn();
+  assert.deepEqual(tracker.getCurrentRuns(), latest.runs);
   const gate = runsGate();
   const pending = tracker.ensureFresh(() => gate.promise);
   assert.equal(tracker.hasInFlight(), false);

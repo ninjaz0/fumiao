@@ -131,6 +131,7 @@ export function createCanvasRunsTracker<J>(options: {
       const nextSeq = ++seq;
       currentRuns = options.reconcile(currentRuns, standaloneRuns);
       lastSuccessSeq = nextSeq;
+      notifyStateChange();
       return snapshot(true);
     }
     return snapshot(false);
