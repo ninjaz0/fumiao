@@ -159,7 +159,7 @@ function notesHost(entries: [string, unknown][] = []) {
 }
 
 function noteLists(view: View) {
-  return view.blocks.filter((block) => block.type === "list");
+  return view.blocks.flatMap((block) => block.type === "list" ? [block] : []);
 }
 
 function assertVisibleNotes(view: View, expected: Note[]) {
