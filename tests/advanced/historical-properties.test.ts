@@ -4,7 +4,7 @@ import {
   firstCanvasView,
   keepCanvasInView,
 } from "../../apps/web/canvas-editor/selection.js";
-import { newNode } from "../../apps/web/canvas-editor/types.js";
+import { newNode, type Doc } from "../../apps/web/canvas-editor/types.js";
 import { chatFreshness } from "../../apps/web/canvas-editor/chat/freshness.js";
 import { formatStorageBytes } from "../../apps/web/studio/storage-size.js";
 import {
@@ -534,6 +534,192 @@ test("script shot markers preserve a later table row's script or canvas ID durin
         assert.equal(shots[1]?.id, video.id);
         assert.equal(shots[1]?.media_id, video.media_id);
       }
+    }
+  }
+});
+
+function canvasShotClaims(doc: Doc) {
+  return doc.shots?.map((id) => {
+    const node = doc.nodes.find((candidate) => candidate.id === id);
+    return [id, node?.media_id, node?.extra_params?.script_shot_id];
+  });
+}
+
+for (const requestedId of ["sh_keep2", "sh_fresh"]) {
+  test(`script shot markers resolve an explicit request for ${requestedId} without disturbing the other video`, async () => {
+    const { parseScriptBreakdown, resolvePreferredShotIdLines, stampScriptShotIds, syncScriptBreakdownToCanvas } =
+      await import("../../apps/web/canvas-editor/script-fusion.js");
+    const meta = { docId: "explicit-table-binding" };
+    const first = "| 01 | S01 | 远景 | 5s | 列车进站";
+    const second = "| 02 | S01 | 中景 | 5s | 乘客下车";
+    const saved = parseScriptBreakdown(`${first} <!-- fm-shot:sh_keep1 --> |\n${second} <!-- fm-shot:sh_keep2 --> |`, meta);
+    const options = { includeAssets: false };
+    const { document } = syncScriptBreakdownToCanvas({ schemaVersion: 1, nodes: [], edges: [] }, saved, options);
+    const [firstVideoId, secondVideoId] = document.shots!;
+    const withMedia = {
+      ...document,
+      nodes: document.nodes.map((node) =>
+        node.id === firstVideoId ? { ...node, media_id: "a".repeat(32) } :
+        node.id === secondVideoId ? { ...node, media_id: "b".repeat(32) } : node),
+    };
+    for (const selectedAnchors of [["S01-01"], undefined]) {
+      const explicitNodeBindings = { "S01-01": firstVideoId };
+      let doc = withMedia;
+      let markdown = `${first} <!-- fm-shot:${requestedId} --> |\n${second} |`;
+      for (let pass = 0; pass < 2; pass++) {
+        const parsed = parseScriptBreakdown(markdown, meta);
+        const preferred = resolvePreferredShotIdLines(doc, parsed, explicitNodeBindings);
+        assert.equal(preferred.sh_keep2, 2);
+        markdown = stampScriptShotIds(markdown, preferred).markdown;
+        const synced = syncScriptBreakdownToCanvas(doc, parseScriptBreakdown(markdown, meta), {
+          ...options, selectedAnchors, explicitNodeBindings,
+        });
+        assert.equal(synced.anchorToNodeId["S01-01"], firstVideoId);
+        assert.deepEqual(synced.createdNodeIds, []);
+        assert.deepEqual(canvasShotClaims(synced.document), [
+          [firstVideoId, "a".repeat(32), requestedId === "sh_keep2" ? "sh_keep1" : requestedId],
+          [secondVideoId, "b".repeat(32), "sh_keep2"],
+        ]);
+        doc = synced.document;
+      }
+    }
+  });
+}
+
+test("script shot markers do not let an inline table marker claim the following beat", async () => {
+  const { parseScriptBreakdown, resolvePreferredShotIdLines, stampScriptShotIds, syncScriptBreakdownToCanvas } =
+    await import("../../apps/web/canvas-editor/script-fusion.js");
+  const meta = { docId: "table-then-action" };
+  const row = "| 01 | S01 | 远景 | 5s | 列车进站 <!-- fm-shot:sh_train --> |";
+  const action = "△乘客下车。";
+  const saved = `${row}\n${action} <!-- fm-shot:sh_passenger -->`;
+  const options = { includeAssets: false };
+  const { document } = syncScriptBreakdownToCanvas(
+    { schemaVersion: 1, nodes: [], edges: [] }, parseScriptBreakdown(saved, meta), options,
+  );
+  const [firstVideoId, secondVideoId] = document.shots!;
+  const withMedia = {
+    ...document,
+    nodes: document.nodes.map((node) =>
+      node.id === secondVideoId ? { ...node, media_id: "b".repeat(32) } : node),
+  };
+  for (const selectedAnchors of [undefined, ["S01-02"]]) {
+    let doc = withMedia;
+    let markdown = `${row}\n${action}`;
+    for (let pass = 0; pass < 2; pass++) {
+      const parsed = parseScriptBreakdown(markdown, meta);
+      const preferred = resolvePreferredShotIdLines(doc, parsed);
+      const stamped = stampScriptShotIds(markdown, preferred);
+      markdown = stamped.markdown;
+      const synced = syncScriptBreakdownToCanvas(doc, parseScriptBreakdown(markdown, meta), {
+        ...options, selectedAnchors,
+      });
+      assert.deepEqual(stamped, { markdown: saved, changed: pass === 0 });
+      assert.equal(synced.anchorToNodeId["S01-02"], secondVideoId);
+      assert.deepEqual(synced.createdNodeIds, []);
+      assert.deepEqual(canvasShotClaims(synced.document), [
+        [firstVideoId, null, "sh_train"],
+        [secondVideoId, "b".repeat(32), "sh_passenger"],
+      ]);
+      doc = synced.document;
+    }
+  }
+});
+
+test("script shot markers preserve a matched video's ID even when an earlier copy reaches sync", async () => {
+  const { parseScriptBreakdown, resolvePreferredShotIdLines, stampScriptShotIds, syncScriptBreakdownToCanvas } =
+    await import("../../apps/web/canvas-editor/script-fusion.js");
+  const meta = { docId: "copied-table-row" };
+  const later = "| 02 | S01 | 中景 | 5s | 乘客下车 <!-- fm-shot:sh_keep2 --> |";
+  const draft = `| 01 | S01 | 远景 | 5s | 列车进站 <!-- fm-shot:sh_keep2 --> |\n${later}`;
+  const options = { includeAssets: false };
+  const { document } = syncScriptBreakdownToCanvas(
+    { schemaVersion: 1, nodes: [], edges: [] }, parseScriptBreakdown(later, meta), options,
+  );
+  const [savedVideoId] = document.shots!;
+  const withMedia = {
+    ...document,
+    nodes: document.nodes.map((node) =>
+      node.id === savedVideoId ? { ...node, media_id: "b".repeat(32) } : node),
+  };
+  const parsed = parseScriptBreakdown(draft, meta);
+  const preferred = resolvePreferredShotIdLines(withMedia, parsed);
+  const stamped = stampScriptShotIds(draft, preferred);
+  for (const markdown of [draft, stamped.markdown]) {
+    const reviewed = parseScriptBreakdown(markdown, meta);
+    for (const selectedAnchors of [undefined, ["S01-01"]]) {
+      const synced = syncScriptBreakdownToCanvas(withMedia, reviewed, { ...options, selectedAnchors });
+      const copyId = synced.anchorToNodeId["S01-01"];
+      const copy = synced.document.nodes.find((node) => node.id === copyId);
+      assert.ok(copy);
+      assert.notEqual(copy.id, savedVideoId);
+      assert.equal(copy.media_id, null);
+      const copyShotId = copy.extra_params?.script_shot_id;
+      assert.match(String(copyShotId), /^sh_[0-9a-f]{10}$/);
+      assert.deepEqual(canvasShotClaims(synced.document), [
+        [copyId, null, copyShotId],
+        [savedVideoId, "b".repeat(32), "sh_keep2"],
+      ]);
+      const replay = syncScriptBreakdownToCanvas(synced.document, reviewed, { ...options, selectedAnchors });
+      assert.deepEqual(replay.createdNodeIds, []);
+      assert.deepEqual(canvasShotClaims(replay.document), canvasShotClaims(synced.document));
+    }
+  }
+  assert.equal(stamped.markdown.split("\n")[1], later);
+});
+
+test("script shot markers rekey selected legacy duplicates with their original grids and media", async () => {
+  const { parseScriptBreakdown, resolvePreferredShotIdLines, stampScriptShotIds, syncScriptBreakdownToCanvas } =
+    await import("../../apps/web/canvas-editor/script-fusion.js");
+  const meta = { docId: "legacy-duplicate-claims" };
+  const rows = ["| 01 | S01 | 远景 | 5s | 列车进站", "| 02 | S01 | 中景 | 5s | 乘客下车"];
+  const draft = rows.map((row) => `${row} |`).join("\n");
+  const saved = rows.map((row, index) => `${row} <!-- fm-shot:sh_saved${index} --> |`).join("\n");
+  const options = { includeAssets: false, generationMode: "grid_preview" } as const;
+  const { document } = syncScriptBreakdownToCanvas(
+    { schemaVersion: 1, nodes: [], edges: [] }, parseScriptBreakdown(saved, meta), options,
+  );
+  const legacy: Doc = {
+    ...document,
+    nodes: document.nodes.map((node, index) => ({
+      ...node,
+      media_id: node.type === "text" ? null : String(index).repeat(32),
+      extra_params: { ...node.extra_params, script_shot_id: "sh_shared" },
+    })),
+  };
+  for (const selectedAnchors of [undefined, [], ["S01-02"]]) {
+    let doc = legacy;
+    for (let pass = 0; pass < 2; pass++) {
+      const parsed = parseScriptBreakdown(draft, meta);
+      const preferred = resolvePreferredShotIdLines(doc, parsed);
+      const stamped = stampScriptShotIds(draft, preferred);
+      const synced = syncScriptBreakdownToCanvas(doc, parseScriptBreakdown(stamped.markdown, meta), {
+        ...options, selectedAnchors,
+      });
+      assert.deepEqual(synced.createdNodeIds, []);
+      assert.deepEqual(synced.document.shots, legacy.shots);
+      assert.deepEqual(synced.document.edges, legacy.edges);
+      for (const video of legacy.nodes.filter((node) => node.type === "video")) {
+        const anchor = String(video.extra_params?.script_anchor);
+        const active = !selectedAnchors || selectedAnchors.includes(anchor);
+        const current = synced.document.nodes.find((node) => node.id === video.id);
+        const claim = current?.extra_params?.script_shot_id;
+        if (active) {
+          assert.match(String(claim), /^sh_[0-9a-f]{10}$/);
+          assert.equal(synced.anchorToNodeId[anchor], video.id);
+          assert.equal(synced.document.nodes.filter((node) =>
+            node.type === "video" && node.extra_params?.script_shot_id === claim).length, 1);
+        } else {
+          assert.equal(claim, "sh_shared");
+        }
+        for (const prior of legacy.nodes.filter((node) => node.extra_params?.script_anchor === anchor)) {
+          const after = synced.document.nodes.find((node) => node.id === prior.id);
+          assert.equal(after?.media_id, prior.media_id);
+          assert.equal(after?.extra_params?.script_shot_id, claim);
+          if (pass === 1) assert.deepEqual(after, doc.nodes.find((node) => node.id === prior.id));
+        }
+      }
+      doc = synced.document;
     }
   }
 });

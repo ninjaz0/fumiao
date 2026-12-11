@@ -181,6 +181,7 @@ export type CanvasNodeSearchMatch = {
 
 const SHOT_COMMENT_RE = /<!--\s*fm-shot:([a-zA-Z0-9_-]{3,64})\s*-->/g;
 const SHOT_COMMENT_SINGLE_RE = /<!--\s*fm-shot:([a-zA-Z0-9_-]{3,64})\s*-->/;
+const STANDALONE_SHOT_COMMENT_RE = new RegExp(`^${SHOT_COMMENT_SINGLE_RE.source}$`);
 
 export function stripShotCommentMarkers(text: string): string {
   return text.replace(SHOT_COMMENT_RE, "").replace(/\s{2,}/g, " ").trim();
@@ -232,9 +233,10 @@ export function stampScriptShotIds(
 
     if (match) {
       const id = match[1];
+      const isStandalone = STANDALONE_SHOT_COMMENT_RE.test(trimmed);
       if ((idCounts.get(id) ?? 0) > 1) {
         const preferredLine = preferredLineByShotId[id];
-        const atPreferredLine = preferredLine === lineNum || (!isShotStart && preferredLine === lineNum + 1);
+        const atPreferredLine = preferredLine === lineNum || (isStandalone && preferredLine === lineNum + 1);
         if (atPreferredLine && !keptDuplicateIds.has(id)) {
           keptDuplicateIds.add(id);
         } else {
@@ -242,7 +244,7 @@ export function stampScriptShotIds(
           changed = true;
         }
       }
-      pendingIdForNextBeat = !isShotStart;
+      pendingIdForNextBeat = isStandalone;
     } else if (isShotStart) {
       if (!pendingIdForNextBeat) {
         const preferred = preferredIdByLine.get(lineNum);
@@ -539,9 +541,7 @@ export function parseScriptBreakdown(
     }
 
     // Standalone persistent shot marker comment line: <!-- fm-shot:sh_xxx -->
-    const standaloneShotComment = raw.match(
-      /^<!--\s*fm-shot:([a-zA-Z0-9_-]{3,64})\s*-->$/,
-    );
+    const standaloneShotComment = raw.match(STANDALONE_SHOT_COMMENT_RE);
     if (standaloneShotComment) {
       pendingCommentShotId = standaloneShotComment[1];
       continue;
@@ -1094,17 +1094,20 @@ export function syncScriptBreakdownToCanvas(
 
   const assignedShotIds = new Set<string>();
   const reservedShotIds = new Set(scriptShotIdTotals.keys());
-  const matchedExistingIds = new Set(bindingPlan.anchorToVideoId.values());
+  // Keep ownership fixed during this pass. A null owner marks a shared legacy ID.
+  const storedShotIdOwners = new Map<string, string | null>();
   for (const node of nextNodes) {
     const id = node.extra_params?.script_shot_id;
     if (node.type !== "video" || typeof id !== "string" || !id) continue;
     reservedShotIds.add(id);
-    if (!matchedExistingIds.has(node.id)) assignedShotIds.add(id);
+    storedShotIdOwners.set(id, storedShotIdOwners.has(id) ? null : node.id);
   }
-  const allocateUniqueShotId = (preferred?: string): string => {
-    const id = preferred && !assignedShotIds.has(preferred)
-      ? preferred
-      : allocateFreshShotId(reservedShotIds);
+  const allocateUniqueShotId = (requested: string, videoId?: string, previous = ""): string => {
+    const id = [requested, previous].find((candidate) => {
+      if (!candidate || assignedShotIds.has(candidate)) return false;
+      const owner = storedShotIdOwners.get(candidate);
+      return owner === undefined || owner === videoId;
+    }) ?? allocateFreshShotId(reservedShotIds);
     assignedShotIds.add(id);
     return id;
   };
@@ -1137,14 +1140,18 @@ export function syncScriptBreakdownToCanvas(
         shot.shotId && !duplicateScriptShotIds.has(shot.shotId)
           ? shot.shotId
           : prevShotId || shot.shotId;
-      const effectiveShotId = allocateUniqueShotId(preferredShotId);
+      const effectiveShotId = allocateUniqueShotId(preferredShotId, existingVideo.id, prevShotId);
+      const previousIdWasShared = storedShotIdOwners.get(prevShotId) === null;
+      const matchesPreviousShot = (node: CanvasNode) => {
+        const extra = node.extra_params;
+        if (extra?.script_doc_id !== breakdown.docId) return false;
+        const sameAnchor = Boolean(prevAnchor) && extra.script_anchor === prevAnchor;
+        if (!prevShotId) return sameAnchor;
+        return extra.script_shot_id === prevShotId && (!previousIdWasShared || sameAnchor);
+      };
 
       let existingText = nextNodes.find(
-        (n) =>
-          n.type === "text" &&
-          n.extra_params?.script_doc_id === breakdown.docId &&
-          ((prevShotId && n.extra_params?.script_shot_id === prevShotId) ||
-            (!prevShotId && prevAnchor && n.extra_params?.script_anchor === prevAnchor)),
+        (n) => n.type === "text" && matchesPreviousShot(n),
       );
       if (!existingText) {
         const createdText = newNode(
@@ -1186,11 +1193,9 @@ export function syncScriptBreakdownToCanvas(
       let existingGrid = nextNodes.find(
         (n) =>
           n.type === "image" &&
-          n.extra_params?.script_doc_id === breakdown.docId &&
           (n.extra_params?.script_role === "grid_preview" ||
             n.generation_mode === "grid_preview") &&
-          ((prevShotId && n.extra_params?.script_shot_id === prevShotId) ||
-            (!prevShotId && prevAnchor && n.extra_params?.script_anchor === prevAnchor)),
+          matchesPreviousShot(n),
       );
 
       if (isGridPreview) {
