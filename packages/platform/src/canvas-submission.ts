@@ -39,11 +39,37 @@ export class CanvasSubmissionModels {
     ),
   ) {}
 
-  static async read(sql: Sql, options?: ReadCanvasSubmissionOptions) {
-    const strict = options?.strict ?? true;
-    const workspaceId = options?.workspaceId ?? null;
+  static read(sql: Sql, options: ReadCanvasSubmissionOptions = {}) {
+    return CanvasSubmissionModels.readBindings(sql, options, "all");
+  }
+
+  static async readSpeech(
+    sql: Sql,
+    options: Omit<ReadCanvasSubmissionOptions, "strict">,
+  ) {
+    const bindings = await CanvasSubmissionModels.readBindings(
+      sql,
+      { ...options, strict: false },
+      "audio",
+    );
+    return {
+      available: bindings.availableSpeechModels(),
+      defaults: bindings.speechDefaultModelIds(),
+    };
+  }
+
+  private static async readBindings(
+    sql: Sql,
+    options: ReadCanvasSubmissionOptions,
+    scope: "all" | "audio",
+  ) {
+    const strict = options.strict ?? true;
+    const workspaceId = options.workspaceId ?? null;
     const hasPackages = await hasStudioPackages(sql);
-    const listedCatalog = await listedStudioCatalog(sql, "models");
+    const catalog = await listedStudioCatalog(sql, "models");
+    const listedCatalog = scope === "audio"
+      ? `(SELECT * FROM ${catalog} listed WHERE listed.descriptor->>'kind'='audio')`
+      : catalog;
     const rows = (
       await sql.query(`SELECT c.id,
                               c.plugin_id,

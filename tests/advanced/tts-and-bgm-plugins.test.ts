@@ -12,6 +12,7 @@ import { manifestSchema, ProviderError } from "@fumiao/plugin-sdk/index.js";
 import { Executor } from "@fumiao/platform/executor.js";
 import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
+import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
 import { inspectProviderOutput } from "@fumiao/media-runtime/provider-output.js";
 import { sandboxRequest } from "@fumiao/platform/sandbox-request.js";
 import { StudioPackages, parsePackageFile } from "@fumiao/platform/studio-packages.js";
@@ -999,7 +1000,14 @@ test("PR #223 Round 2 Item 6: disabling saved tts-1 via policy, connection, plug
 
   // Baseline while tts-1 IS enabled: canvas_speech_models contains tts-1 & edge-tts, NEVER bgm-v1!
   const stateBefore = (await stateSvc.read(f.admin, wsPublicId)) as any;
-  assert.ok(Array.isArray(stateBefore.canvas_speech_models));
+  const canvasModels = await CanvasSubmissionModels.read(f.db, {
+    strict: false,
+    workspaceId: f.workspace.id,
+    vault: f.p.vault,
+    registry: f.p.registry,
+  });
+  assert.deepEqual(stateBefore.canvas_speech_models, canvasModels.availableSpeechModels());
+  assert.deepEqual(stateBefore.canvas_speech_default_models, canvasModels.speechDefaultModelIds());
   assert.equal(stateBefore.canvas_speech_models.includes("tts-1"), true);
   assert.equal(stateBefore.canvas_speech_models.includes("edge-tts"), true);
   assert.equal(stateBefore.canvas_speech_models.includes("bgm-v1"), false);
