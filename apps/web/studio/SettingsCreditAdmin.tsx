@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { creditUnits, formatCredits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { openDialogFor } from "./AssetDialog";
+import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 import { CreditLedger } from "./SettingsCredits";
 import type { AdminOpen, AdminSave } from "./settings-admin";
 import {
@@ -261,8 +262,7 @@ function CreditAdjustment({
   const [rawAmount, setRawAmount] = useState("");
   const [badInput, setBadInput] = useState(false);
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  const { saving: busy, begin, finish } = useSettingsDialogSave();
 
   const evaluation = evaluateCreditAdjustment(
     rawAmount,
@@ -282,7 +282,7 @@ function CreditAdjustment({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current || evaluation.error) return;
+    if (evaluation.error) return;
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
     const values = new FormData(form);
@@ -297,8 +297,7 @@ function CreditAdjustment({
       setMessage(prepared.error);
       return;
     }
-    pending.current = true;
-    setBusy(true);
+    if (!begin()) return;
     setMessage("");
     try {
       await request("/api/admin/credits/adjust", prepared.payload);
@@ -307,8 +306,8 @@ function CreditAdjustment({
       notify("积分已调整");
     } catch (error) {
       setMessage((error as Error).message);
-      pending.current = false;
-      setBusy(false);
+    } finally {
+      finish();
     }
   }
 
@@ -405,8 +404,9 @@ function CreditAdjustment({
         className="primary"
         type="submit"
         disabled={busy || Boolean(evaluation.error)}
+        aria-busy={busy}
       >
-        确认调整
+        <SavingLabel saving={busy} label="确认调整" pending="正在调整…" />
       </button>
     </form>
   );

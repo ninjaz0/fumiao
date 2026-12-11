@@ -20,7 +20,10 @@ export function ResultPlayer({
   const [[time, length, playing], setPlayback] = useState<
     [number, number, boolean]
   >([0, 0, false]);
-  const [[muted, silent], setSound] = useState([false, false]);
+  const [sound, setSound] = useState({ muted: false, volume: 1 });
+  const lastVolume = useRef(1);
+  const silent = sound.muted || sound.volume === 0;
+  const [fullscreenActive, setFullscreenActive] = useState(false);
   const src = mediaURL(job.result!);
   const videoPlayback = useMediaPlayback(src);
   const subtitles = job.actual?.storyboard_export;
@@ -50,6 +53,7 @@ export function ResultPlayer({
       Number.isFinite(limit) ? limit : stage.height,
     );
     const width = Math.min(stage.width, height * ratio);
+    if (!Number.isFinite(width) || width <= 0) return;
     node.style.width = width + "px";
     node.style.height = width / ratio + "px";
   }
@@ -60,6 +64,11 @@ export function ResultPlayer({
     observer.observe(player.current!.parentElement!);
     return () => observer.disconnect();
   }, [job.width, job.height]);
+  useLayoutEffect(() => {
+    const sync = () => setFullscreenActive(document.fullscreenElement === player.current);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
 
   function toggle() {
     const media = video.current!;
@@ -67,9 +76,17 @@ export function ResultPlayer({
       void media.play().catch(() => notify("视频加载中，请稍后播放"));
     else media.pause();
   }
-  function sound() {
+  function syncSound() {
     const media = video.current!;
-    setSound([media.muted, media.muted || media.volume === 0]);
+    if (media.volume > 0) lastVolume.current = media.volume;
+    setSound({ muted: media.muted, volume: media.volume });
+  }
+  function toggleMute() {
+    const media = video.current!;
+    if (media.volume === 0) {
+      media.volume = lastVolume.current;
+      media.muted = false;
+    } else media.muted = !media.muted;
   }
   async function fullscreen() {
     try {
@@ -105,6 +122,7 @@ export function ResultPlayer({
         }}
         onPlay={update}
         onPause={update}
+        onVolumeChange={syncSound}
       >
         {job.model === "storyboard" &&
           subtitles &&
@@ -127,6 +145,8 @@ export function ResultPlayer({
           step="0.01"
           defaultValue="0"
           aria-label="调整视频的播放进度"
+          disabled={!length}
+          aria-valuetext={`${timestamp(time)} / ${timestamp(length)}`}
           ref={seek}
           onInput={(event) => {
             video.current!.currentTime = Number(event.currentTarget.value);
@@ -139,44 +159,41 @@ export function ResultPlayer({
             aria-label={playing ? "暂停" : "播放"}
             onClick={toggle}
           >
-            <Icon name={playing ? "pause" : "play"} />
+            <Icon key={String(playing)} name={playing ? "pause" : "play"} className="fm-icon-swap" />
           </button>
-          <span className="player-time">
+          <span className="player-time fm-number">
             {timestamp(time) + " / " + timestamp(length)}
           </span>
           <span className="player-fill"></span>
           <div className="volume-control">
             <button
               className="player-mute"
-              aria-label={muted ? "取消静音" : "静音"}
-              onClick={() => {
-                video.current!.muted = !video.current!.muted;
-                sound();
-              }}
+              aria-label={silent ? "取消静音" : "静音"}
+              onClick={toggleMute}
             >
-              <Icon name={silent ? "muted" : "volume"} />
+              <Icon key={String(silent)} name={silent ? "muted" : "volume"} className="fm-icon-swap" />
             </button>
             <input
               type="range"
               min="0"
               max="1"
               step=".05"
-              defaultValue="1"
+              value={sound.muted ? 0 : sound.volume}
               aria-label="视频音量"
-              onInput={(event) => {
+              onChange={(event) => {
                 video.current!.volume = Number(event.currentTarget.value);
                 video.current!.muted = false;
-                sound();
+                syncSound();
               }}
             />
           </div>
           <span className="player-quality">原画</span>
           <button
             className="player-fullscreen"
-            aria-label="在浏览器中全屏显示"
+            aria-label={fullscreenActive ? "退出全屏" : "在浏览器中全屏显示"}
             onClick={fullscreen}
           >
-            <Icon name="fullscreen" />
+            <Icon key={String(fullscreenActive)} name={fullscreenActive ? "exitFullscreen" : "fullscreen"} className="fm-icon-swap" />
           </button>
         </div>
       </div>

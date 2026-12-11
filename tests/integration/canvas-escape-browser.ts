@@ -45,6 +45,31 @@ try {
       .locator(".project-list-heading")
       .getByRole("button", { name: "新建画布", exact: true })
       .click();
+    await expect(page.getByRole("textbox", { name: "画布名称" })).toBeVisible();
+    const canvasPath = new URL(page.url()).pathname;
+    await page.route("**/api" + canvasPath.replace("/canvas/", "/canvases/"), route =>
+      route.fulfill({ status: 503, json: { detail: "画布读取暂时中断" } }), { times: 1 });
+    await page.reload();
+    await expect(page.getByText("画布读取暂时中断")).toBeVisible();
+    await page.getByRole("button", { name: "重试", exact: true }).click();
+
+    const title = page.getByRole("textbox", { name: "画布名称" });
+    const original = await title.inputValue();
+    await title.fill("临时改名");
+    await title.press("Escape");
+    await expect(title).toHaveValue(original);
+
+    const share = page.getByRole("button", { name: "分享画布" });
+    await share.press("Enter");
+    const address = page.getByRole("textbox", { name: "画布分享链接" });
+    await expect(address).toBeFocused();
+    await context.grantPermissions(["clipboard-read","clipboard-write"], { origin });
+    await page.getByRole("button", { name: "复制链接" }).click();
+    await expect(page.getByRole("button", { name: "已复制", exact: true })).toBeVisible();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await address.inputValue());
+    await page.keyboard.press("Escape");
+    await expect(address).toBeHidden();
+    await expect(share).toBeFocused();
     await page.getByRole("button", { name: "添加图片", exact: true }).click();
     const image = page.getByRole("group", { name: /^图片节点 / });
     const contextMenu = page.locator(".context-menu");
@@ -78,6 +103,15 @@ try {
     const manager = page.getByRole("complementary", { name: "资产管理" });
     await page.getByRole("button", { name: "资产管理", exact: true }).click();
     await expect(manager).toBeVisible();
+    const layout = manager.getByRole("button", { name: "资产布局" });
+    const listView = manager.getByRole("button", { name: "列表视图" });
+    await layout.click();
+    await listView.press("Escape");
+    await expect(layout).toBeFocused();
+    await expect(listView).toBeHidden();
+    await layout.click();
+    await manager.getByRole("searchbox", { name: "搜索资产" }).click();
+    await expect(listView).toBeHidden();
     const projectMenu = page.getByRole("button", { name: "项目菜单", exact: true });
     const projectSearch = page.getByRole("textbox", { name: "搜索工作区画布" });
     await projectMenu.click();
@@ -87,6 +121,7 @@ try {
     await expect(manager).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(manager).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "资产管理", exact: true })).toBeFocused();
     console.log("Escape closes a header menu before the asset manager under it");
 
     // In the expanded composer's prompt: Escape folds the composer and keeps

@@ -74,6 +74,29 @@ async function screenshot(page: Page, name: string) {
     });
 }
 
+test("the home page offers one Studio entry per navigation group for the current session", async () => {
+  const context = await browser!.newContext({ baseURL, viewport, reducedMotion: "reduce" });
+  try {
+    const page = await context.newPage();
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/");
+      const entry = page.locator(".top-actions").getByRole("link");
+      await expect(entry).toHaveCount(1);
+      await expect(entry).toHaveAccessibleName("登录工作台");
+      await expect(page.locator(".foot-links").getByRole("link")).toHaveText(["登录", "注册", "回到顶部"]);
+      await entry.click();
+      await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
+    }
+    assert.equal((await context.request.post("/api/login", { data: credentials })).status(), 200);
+    await page.goto("/");
+    await expect(page.locator(".top-actions").getByRole("link")).toHaveAccessibleName("进入工作台");
+    await expect(page.locator(".foot-links").getByRole("link")).toHaveText(["工作台", "回到顶部"]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("guest Studio offers help and a home link without JavaScript", async () => {
   const context = await browser!.newContext({
     baseURL,

@@ -57,13 +57,14 @@ const paths = {
   volume: "M4 9h4l5-4v14l-5-4H4zM16 8a6 6 0 010 8m3-11a10 10 0 010 14",
   muted: "M4 9h4l5-4v14l-5-4H4zM17 9l5 6m0-6-5 6",
   fullscreen: "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5",
+  exitFullscreen: "M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5",
   settings:
     "M10 2h4l.8 3.1 1.7 1 3.1-.9 2 3.5-2.4 2.1v2.4l2.4 2.1-2 3.5-3.1-.9-1.7 1L14 22h-4l-.8-3.1-1.7-1-3.1.9-2-3.5 2.4-2.1v-2.4L2.4 8.7l2-3.5 3.1.9 1.7-1zM15.5 12a3.5 3.5 0 11-7 0 3.5 3.5 0 017 0z",
 };
 
-export function Icon({ name }: { name: keyof typeof paths }) {
+export function Icon({ name, className }: { name: keyof typeof paths; className?: string }) {
   return (
-    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={className ? `icon ${className}` : "icon"} viewBox="0 0 24 24" aria-hidden="true">
       <path d={paths[name]} />
     </svg>
   );

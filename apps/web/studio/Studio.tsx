@@ -50,6 +50,7 @@ import {
   type ComposerMenu,
 } from "./ComposerMenu";
 import { History, Queue, kindLabel } from "./History";
+import { JobClock } from "./JobClock";
 import { MobileTabBar, MobileTopBar } from "./MobileChrome";
 import { ComposerDock } from "./ComposerDock";
 import {
@@ -114,6 +115,12 @@ import "./studio-system.css";
 
 type Page = Exclude<Destination, "canvas"> | "settings" | "chat";
 type Detail = { job: number } | { image: string };
+type FavoriteChange = {
+  userId: number;
+  workspaceId: number;
+  keys: string[];
+  favorite: boolean;
+};
 type StudioMenu = Menu | ComposerMenu;
 const stateReadTimeout = 20_000;
 
@@ -127,7 +134,28 @@ function sameSpace(before: StudioState, after: StudioState | null) {
 }
 
 export default function Studio({ loadingLogo }: { loadingLogo: string }) {
-  const [state, setState] = useState<StudioState | null>(null);
+  const [serverState, setState] = useState<StudioState | null>(null);
+  const [favoriteChanges, setFavoriteChanges] = useState<FavoriteChange[]>([]);
+  const favoriteWrites = useRef(Promise.resolve());
+  const userId = serverState?.me.id;
+  const spaceId = serverState?.workspace_id;
+  const pendingFavorites = useMemo(() => {
+    const pending = new Map<string, boolean>();
+    for (const change of favoriteChanges) {
+      if (change.userId === userId && change.workspaceId === spaceId)
+        for (const key of change.keys) pending.set(key, change.favorite);
+    }
+    return pending;
+  }, [favoriteChanges, userId, spaceId]);
+  const state = useMemo(() => {
+    if (!serverState || !pendingFavorites.size) return serverState;
+    const favorites = new Set(serverState.favorites);
+    for (const [key, favorite] of pendingFavorites) {
+      if (favorite) favorites.add(key);
+      else favorites.delete(key);
+    }
+    return { ...serverState, favorites: [...favorites] };
+  }, [serverState, pendingFavorites]);
   const [session, setSession] = useState<DraftSession | null>(null);
   const [hasDraftBackup, setHasDraftBackup] = useState(false);
   const [expired, setExpired] = useState(false);
@@ -157,14 +185,15 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const [menuShown, setMenuShown] = useState(false);
   const [menuHidden, setMenuHidden] = useState(true);
   const [menuOpenVersion, setMenuOpenVersion] = useState(0);
-  const [accountOpened, setAccountOpened] = useState(false);
   const [toast, setToast] = useState("");
   const [toastVisible, setToastVisible] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [favoriteUndo, setFavoriteUndo] = useState<FavoriteChange | null>(null);
+  const [submission, setSubmission] = useState<{ job?: number; quoting: boolean } | null>(null);
+  const submitting = submission !== null;
   const [uploading, setUploading] = useState(false);
+  const uploadRequest = useRef<AbortController | null>(null);
   const [cancelling, setCancelling] = useState<ReadonlySet<number>>(() => new Set());
-  const [delta, setDelta] = useState(0);
-  const receivedAt = useRef(0);
+  const [receivedAt, setReceivedAt] = useState(0);
   const shell = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLElement>(null);
   const popover = useRef<HTMLDivElement>(null);
@@ -191,7 +220,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     controller: AbortController;
   } | null>(null);
   const leaving = useRef(false);
-  const assetScroll = useRef(0);
+  const detailReturn = useRef<{ top: number; selector: string } | null>(null);
   const viewVersion = useRef(0);
   // A regeneration quote expires when the dialog or displayed job changes.
   const dialogVersion = useRef(0);
@@ -204,6 +233,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   } | null>(null);
 
   const notify = useCallback((message: string) => {
+    setFavoriteUndo(null);
     setToast(message);
     setToastVisible(true);
     clearTimeout(toastTimer.current);
@@ -213,7 +243,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     );
   }, []);
 
-  const library = useLibrary(state, notify);
+  const library = useLibrary(state, notify, pendingFavorites);
   const job =
     detail && "job" in detail
       ? state?.jobs.find(({ id }) => id === detail.job)
@@ -285,15 +315,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const showsJobTimes =
     (page === "home" || page === "library" || page === "queue" || !!detail) &&
     !!state?.jobs.some((job) => job.status === "running" || job.status === "queued");
-  useEffect(() => {
-    if (!showsJobTimes) return;
-    const update = () => {
-      if (!document.hidden) setDelta((Date.now() - receivedAt.current) / 1000);
-    };
-    update();
-    const clock = window.setInterval(update, 1000);
-    return () => clearInterval(clock);
-  }, [showsJobTimes]);
   const mobileDrawerOpen = narrowScreen && !collapsed;
   const keyboardOpen = useSoftKeyboard();
   // The docked composer is on screen: creation or asset page on a phone,
@@ -359,7 +380,14 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
 
   useLayoutEffect(() => {
     onLibraryRead.current = (before, after) => {
-      if (page !== "library" || detail || library.highlight === null) return;
+      if (detail) {
+        const stillExists = "job" in detail
+          ? after.jobs.some(({ id }) => id === detail.job)
+          : after.assets.some(({ id }) => id === detail.image);
+        if (!stillExists) closeDetail();
+        return;
+      }
+      if (page !== "library" || library.highlight === null) return;
       const content = ({ jobs, assets, favorites }: StudioState) => [
         jobs.map(({ timing, eta, ...job }) => job),
         assets,
@@ -556,8 +584,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         });
         if (previous) onLibraryRead.current?.(previous, next);
         active.current = next;
-        receivedAt.current = Date.now();
-        setDelta(0);
+        setReceivedAt(Date.now());
         setBootstrapError("");
         setState(next);
       } catch (error) {
@@ -647,6 +674,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     return () => {
       ++stateRead.current;
       pendingStateRead.current?.controller.abort();
+      uploadRequest.current?.abort();
+      uploadRequest.current = null;
       narrow.removeEventListener("change", onNarrow);
       clearInterval(poll);
       clearTimeout(menuTimer.current);
@@ -742,7 +771,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         currentDraft.current.draft,
       );
     }
-    if (kind === "account") setAccountOpened(true);
     if (kind === "detail-more") setDetailMenuUsed(true);
     setMenuHidden(false);
     setMenuShown(true);
@@ -758,7 +786,11 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         notify("图片正在上传，请稍候切换");
         return;
       }
-      if (busy.current.has("submit") || busy.current.has("session")) return;
+      if (busy.current.has("submit")) {
+        notify("正在提交生成，请稍候切换");
+        return;
+      }
+      if (busy.current.has("session")) return;
       const draft = currentDraft.current;
       if (draft) writeDraft(space, draft);
       leaving.current = true;
@@ -804,7 +836,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       openCanvas();
       return;
     }
-    if (page === "library") assetScroll.current = scrollY;
     library.reset();
     if (destination === "library") library.arrive();
     showDetail(null);
@@ -932,7 +963,19 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     showDialog({ kind: "confirm", title, summary, ...options, run }, opener);
   }
 
-  function showDetail(next: Detail | null) {
+  function showDetail(next: Detail | null, action: "detail" | "edit" = "detail") {
+    if (next && !detail) {
+      detailReturn.current = {
+        top: scrollY,
+        selector: "job" in next
+          ? `[data-act="${action}"][data-id="${next.job}"]`
+          : `[data-act="image-detail"][data-key="${CSS.escape(next.image)}"]`,
+      };
+      scrollAfterRender.current = () => {
+        scrollTo({ top: 0, behavior: "instant" });
+        view.current?.querySelector<HTMLElement>('[data-act="close-detail"]')?.focus({ preventScroll: true });
+      };
+    }
     ++viewVersion.current;
     closeMenu();
     library.clearHighlight();
@@ -943,7 +986,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
 
   function changeSidebar(nextCollapsed: boolean, moveFocus: boolean) {
     setCollapsed(nextCollapsed);
-    localStorage.setItem("fm-sidebar", nextCollapsed ? "collapsed" : "expanded");
+    if (!narrowScreen)
+      localStorage.setItem("fm-sidebar", nextCollapsed ? "collapsed" : "expanded");
     closeMenu();
     if (moveFocus)
       requestAnimationFrame(() =>
@@ -987,7 +1031,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       notify("图片正在上传，请稍候切换");
       return;
     }
-    if (busy.current.has("submit")) return;
+    if (busy.current.has("submit")) {
+      notify("正在提交生成，请稍候切换");
+      return;
+    }
     void mutate("session", async () => {
       if (active.current && currentDraft.current)
         writeDraft(active.current, currentDraft.current);
@@ -998,9 +1045,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   }
 
   function openJob(id: number) {
-    assetScroll.current = scrollY;
     showDetail({ job: id });
-    scrollAfterRender.current = () => scrollTo(0, 0);
   }
 
   function openCredits() {
@@ -1009,12 +1054,16 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   }
 
   function closeDetail() {
+    const origin = detailReturn.current;
     showDetail(null);
-    scrollAfterRender.current = () => scrollTo(0, assetScroll.current);
+    scrollAfterRender.current = () => {
+      scrollTo({ top: origin?.top ?? 0, behavior: "instant" });
+      const opener = origin && view.current?.querySelector<HTMLElement>(origin.selector);
+      (opener ?? view.current)?.focus({ preventScroll: true });
+    };
   }
 
   function setFilter(filter: LibraryFilter, remember?: keyof LibraryFilter) {
-    showDetail(null);
     library.choose(filter, { remember });
   }
 
@@ -1065,6 +1114,20 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     });
   }
 
+  function preserveComposerDraft(space: StudioState, previous: DraftSession) {
+    const drafts = [previous, previous.suspendedImageDraft, previous.suspendedAudioDraft, previous.suspendedMediaDraft];
+    if (hasDraftBackup || !drafts.some(snapshot => {
+      if (!snapshot) return false;
+      const { draft } = snapshot;
+      const parked = draft.h3ReferenceDraft;
+      return draft.prompt.trim() || packReferences(snapshot).length || draft.flowSourceJob ||
+        parked?.prompt.trim() || parked?.refs.length || parked?.packs.length ||
+        draft.suspendedH3Frames?.first_frame || draft.suspendedH3Frames?.last_frame;
+    })) return;
+    writeDraftBackup(space, previous);
+    setHasDraftBackup(true);
+  }
+
   function editJob(id: number) {
     const space = active.current;
     const previous = currentDraft.current;
@@ -1072,16 +1135,12 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (!space || !previous || !job || busy.current.has("upload") || busy.current.has("submit")) return;
     if (previous.parent === id && detail && "job" in detail && detail.job === id && editing)
       return;
-    if (!detail) assetScroll.current = scrollY;
     setReferencePicking(null);
     if (previous.parent !== id) {
-      if (!hasDraftBackup && (previous.draft.prompt.trim() || packReferences(previous).length)) {
-        writeDraftBackup(space, previous);
-        setHasDraftBackup(true);
-      }
+      preserveComposerDraft(space, previous);
       updateDraft(loadJob(space, previous, job));
     }
-    showDetail({ job: id });
+    showDetail({ job: id }, "edit");
     setEditing(true);
     scrollAfterRender.current = () => {
       scrollTo(0, 0);
@@ -1118,10 +1177,12 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     const space = active.current;
     const previous = currentDraft.current;
     const job = space?.jobs.find((item) => item.id === id);
-    if (!space || !previous || !job?.result || busy.current.has("upload"))
+    if (!space || !previous || !job?.result || busy.current.has("upload") || busy.current.has("submit"))
       return;
     try {
-      updateDraft(imageToVideoDraft(space, previous, job.result));
+      const next = imageToVideoDraft(space, previous, job.result);
+      preserveComposerDraft(space, previous);
+      updateDraft(next);
       openHomeComposer();
     } catch (error) {
       notify((error as Error).message);
@@ -1310,73 +1371,77 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (next !== session) updateDraft(next);
   }
 
-  function assetAction(
-    activity: "favorite" | "download",
-    action: () => Promise<void>,
-  ) {
-    void mutate("library", async () => {
-      library.setActivity(activity);
-      try {
-        await action();
-      } catch (error) {
-        if (error instanceof ApiError && [401, 403].includes(error.status))
-          void refresh();
-        throw error;
-      } finally {
-        library.setActivity(null);
+  function saveFavorites(keys: string[], favorite: boolean, reportError = notify) {
+    const before = active.current;
+    if (!before || leaving.current || !keys.length) return;
+    const change = { userId: before.me.id, workspaceId: before.workspace_id, keys, favorite };
+    setFavoriteChanges((changes) => [...changes, change]);
+    const unstarInFavorites = !favorite && page === "library" && library.filter.scope === "favorites";
+    const clearSelection = unstarInFavorites ? library.deselectOnSuccess(keys) : undefined;
+    const removedFromView = unstarInFavorites && !detail && !dialog;
+    if (removedFromView) {
+      notify("已取消收藏");
+      setFavoriteUndo(change);
+      if (document.activeElement?.matches('[data-act="favorite"]:focus-visible')) {
+        scrollAfterRender.current = () => {
+          if (document.activeElement === document.body)
+            document.querySelector<HTMLElement>("#toast .toast-undo")?.focus({ preventScroll: true });
+        };
       }
-    });
-  }
-
-  function saveFavorites(keys: string[], favorite: boolean) {
-    assetAction("favorite", async () => {
-      const before = active.current;
-      const result = await api<{ favorites: string[] }>(
-        workspaceId.current,
-        "/api/favorites",
-        { keys, favorite },
-        "PUT",
-      );
-      const current = active.current;
-      if (
-        leaving.current ||
-        !current ||
-        current.me.id !== before?.me.id ||
-        current.workspace_id !== before.workspace_id
-      )
-        return;
-      ++stateRead.current;
-      active.current = { ...current, favorites: result.favorites };
-      setState(active.current);
-      if (
-        page === "library" &&
-        !detail &&
-        library.filter.scope === "favorites"
-      ) {
-        if (!favorite) library.removeSelected(keys);
-        library.redrawLibrary();
-      }
+    } else if (keys.length > 1 || favoriteUndo) {
       notify(favorite ? "已收藏" : "已取消收藏");
+    }
+    // Each PUT returns the complete favorite list. Apply replies in click order
+    // and keep subsequent clicks visible while an earlier write is in flight.
+    favoriteWrites.current = favoriteWrites.current.then(async () => {
+      try {
+        if (leaving.current || !sameSpace(before, active.current)) return;
+        const result = await api<{ favorites: string[] }>(
+          String(change.workspaceId), "/api/favorites", { keys, favorite }, "PUT",
+        );
+        const current = active.current;
+        if (leaving.current || !current || !sameSpace(before, current)) return;
+        ++stateRead.current;
+        active.current = { ...current, favorites: result.favorites };
+        setState(active.current);
+        clearSelection?.();
+      } catch (error) {
+        if (!leaving.current && sameSpace(before, active.current)) {
+          reportError((error as Error).message);
+          void refresh();
+        }
+      } finally {
+        setFavoriteChanges((changes) => changes.filter((item) => item !== change));
+      }
     });
   }
 
   function downloadSelected() {
     const keys = library.keys;
     if (!keys.length) return;
-    assetAction("download", async () => {
-      const { url, filename } = await api<{ url: string; filename: string }>(
-        workspaceId.current,
-        "/api/assets/batch-download",
-        { keys },
-      );
-      if (leaving.current || !active.current) return;
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      notify("已开始下载");
+    void mutate("library", async () => {
+      library.setDownloading(true);
+      try {
+        const { url, filename } = await api<{ url: string; filename: string }>(
+          workspaceId.current,
+          "/api/assets/batch-download",
+          { keys },
+        );
+        if (leaving.current || !active.current) return;
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        notify("已开始下载");
+      } catch (error) {
+        if (error instanceof ApiError && [401, 403].includes(error.status))
+          void refresh();
+        throw error;
+      } finally {
+        library.setDownloading(false);
+      }
     });
   }
 
@@ -1404,7 +1469,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             throw error;
           }
           await refresh();
-          library.redrawLibrary();
         },
       },
       opener,
@@ -1413,14 +1477,14 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
 
   function deleteSelected() {
     const keys = library.keys;
-    if (!keys.length || library.activity) return;
+    if (!keys.length || library.downloading) return;
     const team =
       active.current?.workspaces.find(
         (space) => space.id === active.current?.workspace_id,
       )?.kind === "team";
     confirmDelete(
       `删除所选 ${keys.length} 项内容？`,
-      `删除后将从${team ? "团队" : "个人空间的"}资产和收藏夹中移除，无法恢复。`,
+      `${library.selectionNote ? library.selectionNote + "。" : ""}删除后将从${team ? "团队" : "个人空间的"}资产和收藏夹中移除，无法恢复。`,
       async () => {
         const { deleted } = await api<{ deleted: number }>(
           workspaceId.current,
@@ -1445,8 +1509,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           "DELETE",
         );
         // Return to wherever the detail was opened from (home, queue or assets).
-        showDetail(null);
-        scrollAfterRender.current = () => scrollTo(0, assetScroll.current);
+        closeDetail();
         notify(`已删除该${kindLabel(job)}`);
       },
     );
@@ -1470,7 +1533,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           "DELETE",
         );
         if (detail && "image" in detail && detail.image === id)
-          showDetail(null);
+          closeDetail();
         notify(title.replace(/^删除(.*)？$/, "已删除$1"));
       },
       previousPreview ? previousPreview.opener : opener,
@@ -1589,7 +1652,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       const originalView = viewVersion.current;
       const originalDialog = dialogVersion.current;
       const keepCreating = page === "home" && !detail && !job;
-      setSubmitting(true);
+      const needsQuote = !!job && !!space.pricing.published?.some(p => p.model === job.model);
+      setSubmission({ job: jobId, quoting: needsQuote });
       try {
         let retryId: string | undefined;
         if (job) {
@@ -1599,7 +1663,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         let offered = quoteFromEstimate(estimate);
         if (job) {
           offered = undefined;
-          if (space.pricing.published?.some(p => p.model === job.model)) {
+          if (needsQuote) {
             offered = quoteFromEstimate(await requestEstimate(estimateBody(space, loadJob(space, session, job))));
             // Someone who paged on or opened another dialog while the quote
             // was on its way has moved on: asking now would replace what
@@ -1612,7 +1676,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             )
               return;
             if (!offered) throw new Error("未取得当前报价，请重试");
-            setSubmitting(false);
+            setSubmission(null);
             const confirmed = await confirmRegeneration(job, offered.max_charge, opener);
             if (
               !confirmed ||
@@ -1621,7 +1685,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
               leaving.current
             )
               return;
-            setSubmitting(true);
+            setSubmission({ job: job.id, quoting: false });
           }
         }
         const request = generationRequest(space, session, job, retryId, offered);
@@ -1660,7 +1724,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         if (error instanceof ApiError && error.status === 409) await refresh();
         throw error;
       } finally {
-        setSubmitting(false);
+        setSubmission(null);
       }
     });
   }
@@ -1695,6 +1759,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       return;
     const selected = Array.from(files);
     void mutate("upload", async () => {
+      const controller = new AbortController();
+      uploadRequest.current = controller;
       setUploading(true);
       try {
         for (const file of selected) {
@@ -1750,7 +1816,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
               ? "/api/assets"
               : "/api/h3/references?kind=" + kind,
             file,
+            "POST",
+            controller.signal,
           );
+          controller.signal.throwIfAborted();
           const latest = currentDraft.current;
           if (!latest) return;
           const withAsset = acceptUploadedAsset(space, result);
@@ -1774,9 +1843,15 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
           );
           frame = undefined;
         }
-        await refresh();
+        void refresh();
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+        if (uploadRequest.current === controller) void refresh();
       } finally {
-        setUploading(false);
+        if (uploadRequest.current === controller) {
+          uploadRequest.current = null;
+          setUploading(false);
+        }
       }
     });
   }
@@ -1844,6 +1919,10 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       update={updateDraft}
       submit={() => submit()}
       upload={upload}
+      cancelUpload={() => {
+        uploadRequest.current?.abort();
+        notify("已停止上传");
+      }}
       menu={
         menuShown && menu && isComposerMenu(menu)
           ? menu
@@ -1872,12 +1951,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       {composer}
     </ComposerDock>
   );
-  const favorite = (key: string, saved: boolean) => saveFavorites([key], saved);
+  const favorite = (key: string, saved: boolean, reportError?: (message: string) => void) =>
+    saveFavorites([key], saved, reportError);
   const navigationPage = page === "chat" ? "tools" : page;
 
   if (expired) return <Auth loadingLogo={loadingLogo} expired />;
   return (
-    <>
+    <JobClock receivedAt={receivedAt} running={showsJobTimes}>
       <div id="app">
         {state && session ? (
           <div
@@ -1888,8 +1968,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
               state={state}
               page={navigationPage}
               collapsed={collapsed}
+              drawerClosed={narrowScreen && collapsed}
               menu={menuShown && menu && !isComposerMenu(menu) ? menu : null}
-              accountOpened={accountOpened}
               navigate={navigate}
               collapse={collapse}
               open={openMenu}
@@ -1905,12 +1985,13 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                   open={openMenu}
                 />
               )}
-              <main id="view" ref={view} data-motion={viewMotion.motion}>
+              <main id="view" ref={view} tabIndex={-1} data-motion={viewMotion.motion}>
                 {job ? (
                   <JobDetail
                     state={state}
                     job={job}
-                    delta={delta}
+                    draftBusy={uploading || submitting}
+                    retryLabel={submission?.job === job.id ? (submission.quoting ? "正在获取报价…" : "正在提交…") : undefined}
                     close={closeDetail}
                     favorite={favorite}
                     cancel={cancel}
@@ -1965,7 +2046,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                       <div id="recent-grid">
                         <History
                           state={state}
-                          delta={delta}
                           favorite={favorite}
                           detail={openJob}
                           edit={editJob}
@@ -2043,7 +2123,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                 ) : page === "queue" && !detail ? (
                   <Queue
                     state={state}
-                    delta={delta}
                     detail={openJob}
                     cancel={cancel}
                     cancelling={cancelling}
@@ -2076,7 +2155,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
                     }
                     library={library}
                     state={state}
-                    delta={delta}
                     composer={dockedComposer}
                     referencePicking={
                       referencePicking && session
@@ -2170,8 +2248,25 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         role="status"
         id="toast"
         className={toastVisible ? "visible" : toast ? "" : undefined}
+        onFocus={() => clearTimeout(toastTimer.current)}
+        onBlur={(event) => {
+          if (favoriteUndo && !event.currentTarget.contains(event.relatedTarget)) {
+            clearTimeout(toastTimer.current);
+            toastTimer.current = window.setTimeout(() => setToastVisible(false), noticeDuration);
+          }
+        }}
       >
         {toast}
+        {toastVisible && state && favoriteUndo?.workspaceId === state.workspace_id && favoriteUndo.userId === state.me.id && (
+          <button type="button" className="toast-undo" onClick={(event) => {
+            if (event.currentTarget.matches(":focus-visible")) {
+              const selector = library.selecting ? '[data-act="batch-favorite"]' :
+                `[data-act="favorite"][data-key="${CSS.escape(favoriteUndo.keys[0])}"]`;
+              scrollAfterRender.current = () => view.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+            }
+            saveFavorites(favoriteUndo.keys, true);
+          }}>撤销</button>
+        )}
       </div>
       <AssetDialog
         key={state?.me.id}
@@ -2333,6 +2428,6 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
             />
           )}
       </div>
-    </>
+    </JobClock>
   );
 }

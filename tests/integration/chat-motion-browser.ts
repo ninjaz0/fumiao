@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import { build } from "esbuild";
 
-const origin = "http://chat.test";
+const origin = "https://chat.test";
 const now = Math.floor(Date.now() / 1000);
 const mixed = {
   tools: { label: "画布工具模型", provider: "mock", canvas_tools: true },
@@ -159,6 +159,7 @@ test(
           return route.fulfill({
             json: { ...config, pricing: { revision: 1, items: Object.keys(config.models).map((key) => ({ key: key + "|reply", amount: 1 })) }, credits: { available: 100 } },
           });
+        if (pathname === "/api/canvases") return route.fulfill({ json: { projects: [] } });
         if (pathname === "/api/chats")
           return route.fulfill({ json: { conversations: [conversation(), conversation({ id: "c2", title: "旧对话" })] } });
         if (pathname.endsWith("/bills")) return route.fulfill({ json: { bills: [] } });
@@ -237,6 +238,13 @@ test(
       await page.locator('[data-conversation="c1"] .fm-chat-conversation-open').click();
       await expect(page.locator(".fm-chat-message")).toHaveCount(thread.length);
       const composer = page.getByRole("textbox", { name: "发送消息" });
+      await composer.fill("保留正在写的消息");
+      const add = page.getByRole("button", { name: "放入画布", exact: true }).last();
+      await add.click();
+      await page.getByRole("textbox", { name: "画布名称" }).press("Escape");
+      await expect(add).toBeFocused();
+      await expect(page.getByRole("button", { name: "添加文本节点" })).toHaveCount(0);
+      await expect(composer).toHaveValue("保留正在写的消息");
       const latest = page.getByRole("button", { name: "查看最新回复" });
       await scrollUp(page);
       await emit(page, running);
@@ -280,7 +288,9 @@ test(
       await title.press("Enter");
       await expect.poll(() => first!.evaluate((element) => element.isConnected)).toBe(false);
       await expect(error).toHaveText("对话已在别处修改，请刷新后重试");
-      await page.getByRole("button", { name: "取消改名" }).click();
+      await title.press("Escape");
+      await expect(page.getByRole("button", { name: "重命名对话" })).toBeFocused();
+      await expect(composer).toHaveValue("保留正在写的消息");
       await page.getByRole("button", { name: "关闭错误提示" }).focus();
       await watchExit(page, ".fm-chat-error");
       await page.keyboard.press("Enter");
@@ -320,6 +330,41 @@ test(
       await page.getByRole("button", { name: "对话模型：画布工具模型" }).click();
       await expect(options).toHaveCount(3);
       await expect(page.locator(".fm-chat-model-capability")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.locator('[data-conversation="c1"] .fm-chat-conversation-open').click();
+      const created = { id: "test-project", title: "新画布", revision: 1 };
+      let creations = 0;
+      const attempts: string[] = [];
+      let releaseFirstApply!: () => void;
+      const firstApply = new Promise<void>(resolve => { releaseFirstApply = resolve; });
+      await page.route("**/api/canvases", route => {
+        if (route.request().method() === "GET") return route.fulfill({ json: { projects: [] } });
+        creations++;
+        return route.fulfill({ json: created });
+      });
+      await page.route("**/api/canvases/test-project", route => route.fulfill({ json: created }));
+      await page.route("**/api/chats/c1/apply", async route => {
+        attempts.push(route.request().postDataJSON().uid);
+        if (attempts.length === 1) {
+          await firstApply;
+          return route.fulfill({ status: 503, json: { detail: "暂时无法添加" } });
+        }
+        return route.fulfill({ json: created });
+      });
+      await add.click();
+      await page.getByRole("button", { name: "添加文本节点" }).click();
+      await expect(page.getByRole("button", { name: "正在添加…" })).toBeDisabled();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("button", { name: "取消放入画布" })).toBeDisabled();
+      releaseFirstApply();
+      await expect(page.locator(".fm-chat-error")).toHaveText("暂时无法添加");
+      await expect(page.getByRole("combobox", { name: "选择画布" })).toHaveValue(created.id);
+      await page.getByRole("button", { name: "添加文本节点" }).click();
+      await expect(page.getByRole("link", { name: "打开画布" })).toBeVisible();
+      await expect(add).toBeFocused();
+      assert.equal(creations, 1);
+      assert.equal(attempts.length, 2);
+      assert.equal(attempts[0], attempts[1]);
       assert.deepEqual(keyWarnings, [], "Cues sharing a parent need distinct keys");
     } finally {
       await browser?.close();

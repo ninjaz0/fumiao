@@ -111,6 +111,8 @@ test("credit adjustment dialog settles at most once across lost response, edits,
   await expect(form).toBeVisible();
 
   let dropFirstResponse = true;
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
   const seenUids: string[] = [];
   await page.route("**/api/admin/credits/adjust", async (route) => {
     const body = route.request().postDataJSON() as { uid: string };
@@ -119,6 +121,7 @@ test("credit adjustment dialog settles at most once across lost response, edits,
       dropFirstResponse = false;
       const committed = await route.fetch();
       assert.equal(committed.status(), 200, await committed.text());
+      await pending;
       await route.abort("connectionreset");
       return;
     }
@@ -130,6 +133,13 @@ test("credit adjustment dialog settles at most once across lost response, edits,
   await form.locator('input[name="amount"]').fill("50");
   await form.locator('input[name="note"]').fill("首次发放");
   await form.locator('button[type="submit"]').click();
+  try {
+    await expect(page.getByRole("button", { name: "关闭对话框" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(form).toBeVisible();
+  } finally {
+    release();
+  }
   await expect(form).toBeVisible();
   await expect(form.locator("#credit-adjust-error")).not.toBeEmpty();
 

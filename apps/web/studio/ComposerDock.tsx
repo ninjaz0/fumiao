@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { motionMs, reducedMotionQuery } from "../app/motion";
+
+function displacement(node: HTMLElement) {
+  const transform = getComputedStyle(node).transform;
+  return transform === "none" ? 0 : new DOMMatrixReadOnly(transform).m42;
+}
 
 function applyCaret(target: HTMLElement, range: Range) {
   const selection = getSelection();
@@ -36,6 +42,57 @@ export function ComposerDock({
   const savedScrollTop = useRef<number | null>(null);
   const lastOpenScrollTop = useRef(0);
   const open = narrow && expanded;
+  const lastLayout = useRef<{ open: boolean; top: number } | null>(null);
+  const movement = useRef<Animation | null>(null);
+  const drag = useRef<{ id: number; start: number; offset: number } | null>(null);
+  const dragged = useRef(false);
+
+  function settle(node: HTMLElement, offset: number, opening: boolean) {
+    movement.current?.cancel();
+    node.style.removeProperty("transform");
+    const duration = motionMs(opening ? "--motion-sheet" : "--motion-sheet-exit");
+    if (duration && Math.abs(offset) >= 1) {
+      const easing = getComputedStyle(node).getPropertyValue("--motion-ease-sheet").trim();
+      movement.current = node.animate(
+        [{ transform: `translateY(${offset}px)` }, { transform: "none" }],
+        { duration, easing },
+      );
+    }
+  }
+
+  function startDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!event.isPrimary || event.button !== 0 || drag.current || !sheet.current) return;
+    const node = sheet.current;
+    const offset = displacement(node);
+    movement.current?.cancel();
+    node.style.transform = `translateY(${offset}px)`;
+    drag.current = { id: event.pointerId, start: event.clientY, offset };
+    dragged.current = false;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    const gesture = drag.current;
+    if (!gesture || gesture.id !== event.pointerId || !sheet.current) return;
+    const distance = event.clientY - gesture.start;
+    if (Math.abs(distance) > 5) dragged.current = true;
+    sheet.current.style.transform = `translateY(${Math.max(0, gesture.offset + distance)}px)`;
+  }
+
+  function finishDrag(event: ReactPointerEvent<HTMLButtonElement>, cancelled = false) {
+    const gesture = drag.current;
+    const node = sheet.current;
+    if (!gesture || gesture.id !== event.pointerId || !node) return;
+    if (!cancelled) moveDrag(event);
+    drag.current = null;
+    if (!cancelled && event.clientY - gesture.start > Math.min(80, node.offsetHeight / 3)) {
+      snapshotOpenScrollTop();
+      setExpanded(false);
+    } else {
+      settle(node, displacement(node), false);
+    }
+  }
+
   const latest = useRef({ narrow, expanded, setExpanded });
   useLayoutEffect(() => {
     latest.current = { narrow, expanded, setExpanded };
@@ -158,6 +215,11 @@ export function ComposerDock({
       if (pending.range) applyCaret(pending.target, pending.range);
       if (pending.scrollTop !== null) pending.target.scrollTop = pending.scrollTop;
     };
+    const preference = matchMedia(reducedMotionQuery);
+    const onPreference = () => {
+      if (preference.matches) movement.current?.cancel();
+    };
+    preference.addEventListener("change", onPreference);
     document.addEventListener("selectionchange", trackSelection);
     node.addEventListener("scroll", onScroll, true);
     node.addEventListener("pointerdown", onPointerDown, true);
@@ -174,6 +236,8 @@ export function ComposerDock({
     node.addEventListener("focusout", onFocusOut);
     return () => {
       clearPending();
+      preference.removeEventListener("change", onPreference);
+      movement.current?.cancel();
       document.removeEventListener("selectionchange", trackSelection);
       node.removeEventListener("scroll", onScroll, true);
       node.removeEventListener("pointerdown", onPointerDown, true);
@@ -198,11 +262,26 @@ export function ComposerDock({
     const shell = node.closest<HTMLElement>(".shell");
     if (!shell) return;
     if (!narrow) {
+      lastLayout.current = null;
+      drag.current = null;
+      movement.current?.cancel();
+      node.style.removeProperty("transform");
       shell.style.removeProperty("--mobile-dock-height");
       return;
     }
+    // Move the same editor between the bar and sheet, starting at its current
+    // on-screen position even when another toggle interrupts the transition.
+    const previous = lastLayout.current;
+    const offset = displacement(node);
+    const top = node.getBoundingClientRect().top - offset;
+    if (previous && previous.open !== expanded) {
+      drag.current = null;
+      settle(node, previous.top + offset - top, expanded);
+    }
     const measure = () => {
-      const height = expanded ? 0 : Math.ceil(node.getBoundingClientRect().height);
+      const box = node.getBoundingClientRect();
+      lastLayout.current = { open: expanded, top: box.top - displacement(node) };
+      const height = expanded ? 0 : Math.ceil(box.height);
       shell.style.setProperty(
         "--mobile-dock-height",
         `calc(${height}px + var(--mobile-tabbar-height))`,
@@ -263,15 +342,13 @@ export function ComposerDock({
   }, [narrow, open]);
 
   return (
-    <div
-      className="composer-dock"
-      data-narrow={narrow || undefined}
-      data-expanded={String(open)}
-    >
-      {open && (
+    <>
+      {narrow && (
         <button
           type="button"
           className="composer-dock-backdrop"
+          data-open={open || undefined}
+          aria-hidden={!open}
           aria-label="收起创作框"
           tabIndex={-1}
           onPointerDown={snapshotOpenScrollTop}
@@ -281,20 +358,28 @@ export function ComposerDock({
           }}
         />
       )}
-      <div className="composer-dock-sheet" ref={sheet}>
-        {open && (
-          <button
-            type="button"
-            className="composer-dock-handle"
-            aria-label="收起创作框"
-            onClick={() => {
-              snapshotOpenScrollTop();
-              setExpanded(false);
-            }}
-          />
-        )}
-        {children}
+      <div className="composer-dock" data-narrow={narrow || undefined} data-expanded={String(open)}>
+        <div className="composer-dock-sheet" ref={sheet}>
+          {open && (
+            <button
+              type="button"
+              className="composer-dock-handle"
+              aria-label="收起创作框"
+              onPointerDown={startDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={finishDrag}
+              onPointerCancel={(event) => finishDrag(event, true)}
+              onLostPointerCapture={(event) => finishDrag(event, true)}
+              onClick={(event) => {
+                if (event.detail && dragged.current) return;
+                snapshotOpenScrollTop();
+                setExpanded(false);
+              }}
+            />
+          )}
+          {children}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

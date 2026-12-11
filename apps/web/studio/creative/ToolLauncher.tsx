@@ -1,6 +1,6 @@
 import { toolPresets, makeSubjectSheet } from "./reference-presets";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, FolderOpen, Upload, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, FolderOpen, LoaderCircle, Upload, X } from "lucide-react";
 import {
   avatarVoices,
   creativeTools,
@@ -20,6 +20,15 @@ import {
   type Source,
 } from "./tool-draft";
 
+const progress = {
+  upload: "正在上传素材…",
+  prepare: "正在准备工具…",
+  frames: "正在提取参考帧…",
+  references: "正在整理视觉参考与视频采样…",
+  subject: "正在排列主体参考图…",
+  create: "正在创建画布…",
+} as const;
+
 function SourceSlot({
   slot,
   values,
@@ -36,6 +45,7 @@ function SourceSlot({
   upload(files: File[]): Promise<void>;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLButtonElement>(null);
   const [picking, setPicking] = useState(false);
   const options = library.filter(
     (a) => slot.kinds.includes(a.kind) && !values.some((v) => v.id === a.id),
@@ -45,6 +55,13 @@ function SourceSlot({
     <fieldset
       className="creative-slot"
       disabled={disabled}
+      onKeyDown={(event) => {
+        if (!picking || event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        setPicking(false);
+        picker.current?.focus();
+      }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -84,14 +101,17 @@ function SourceSlot({
             <Upload size={16} />
             从本地上传
           </button>
-          <button
-            type="button"
-            aria-expanded={picking}
-            onClick={() => setPicking(!picking)}
-          >
-            <FolderOpen size={16} />
-            从资产库选择
-          </button>
+          {options.length > 0 && (
+            <button
+              type="button"
+              ref={picker}
+              aria-expanded={picking}
+              onClick={() => setPicking(!picking)}
+            >
+              <FolderOpen size={16} />
+              从资产库选择
+            </button>
+          )}
           <input
             hidden
             ref={file}
@@ -101,39 +121,36 @@ function SourceSlot({
             onChange={(e) => {
               const files = Array.from(e.target.files || []);
               e.target.value = "";
+              if (files.length) setPicking(false);
               void upload(files);
             }}
           />
         </div>
       )}
-      {picking && values.length < limit && (
+      {picking && options.length > 0 && values.length < limit && (
         <div className="creative-library" aria-label={slot.label + "资产库"}>
-          {options.length ? (
-            options.map((a) => (
-              <button
-                type="button"
-                key={a.id}
-                data-source-id={a.id}
-                title={a.title}
-                onClick={() => {
-                  set([...values, a]);
-                  setPicking(false);
-                }}
-              >
-                {a.kind !== "audio" && (
-                  <MediaImage
-                    id={a.id}
-                    variant={a.kind === "video" ? "poster" : "thumb"}
-                    alt=""
-                    loading="lazy"
-                  />
-                )}
-                <span>{a.title}</span>
-              </button>
-            ))
-          ) : (
-            <p>当前工作区没有可选素材</p>
-          )}
+          {options.map((a) => (
+            <button
+              type="button"
+              key={a.id}
+              data-source-id={a.id}
+              title={a.title}
+              onClick={() => {
+                set([...values, a]);
+                setPicking(false);
+              }}
+            >
+              {a.kind !== "audio" && (
+                <MediaImage
+                  id={a.id}
+                  variant={a.kind === "video" ? "poster" : "thumb"}
+                  alt=""
+                  loading="lazy"
+                />
+              )}
+              <span>{a.title}</span>
+            </button>
+          ))}
         </div>
       )}
     </fieldset>
@@ -188,8 +205,9 @@ export default function ToolLauncher({
     width: number;
     height: number;
   }>();
-  const [status, setStatus] = useState(""),
-    [error, setError] = useState("");
+  const [phase, setPhase] = useState<keyof typeof progress | null>(null);
+  const status = phase && progress[phase];
+  const [error, setError] = useState("");
   const operation = useRef<AbortController | null>(null);
   const prior = useRef<{
     key: string;
@@ -251,6 +269,7 @@ export default function ToolLauncher({
   useEffect(
     () => () => {
       operation.current?.abort();
+      operation.current = null;
     },
     [],
   );
@@ -283,6 +302,7 @@ export default function ToolLauncher({
       "POST",
       signal,
     );
+    signal.throwIfAborted();
     onUploaded(result);
     return { ...result, kind, title: file.name };
   }
@@ -298,7 +318,7 @@ export default function ToolLauncher({
     const controller = new AbortController();
     operation.current = controller;
     setError("");
-    setStatus("正在上传素材…");
+    setPhase("upload");
     let list = slots[i];
     try {
       for (const f of files) {
@@ -314,8 +334,10 @@ export default function ToolLauncher({
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
     } finally {
-      operation.current = null;
-      if (!controller.signal.aborted) setStatus("");
+      if (operation.current === controller) {
+        operation.current = null;
+        setPhase(null);
+      }
     }
   }
   async function launch() {
@@ -323,7 +345,7 @@ export default function ToolLauncher({
     const controller = new AbortController();
     operation.current = controller;
     setError("");
-    setStatus("正在打开工具…");
+    setPhase("prepare");
     try {
       const settings: ToolFilm | undefined = film
         ? {
@@ -347,7 +369,7 @@ export default function ToolLauncher({
       if (prior.current?.key !== key) {
         let samples: Source | undefined;
         if (sourceVideo && (film || id === "describe" || id === "pose")) {
-          setStatus("正在提取参考帧…");
+          setPhase("frames");
           const { sampleFilm } = await import("./film-frames");
           const file = await sampleFilm(
             sourceVideo.id,
@@ -377,7 +399,7 @@ export default function ToolLauncher({
           id === "video-generate" &&
           (inputs[0].length > 8 || inputs[0].some((a) => a.kind === "video"))
         ) {
-          setStatus("正在整理视觉参考与视频采样…");
+          setPhase("references");
           samples = await uploadSource(
             await makeSubjectSheet(inputs[0], controller.signal),
             ["image"],
@@ -390,7 +412,7 @@ export default function ToolLauncher({
           inputs[1]?.length &&
           inputs.flat().length > 8
         ) {
-          setStatus("正在排列主体参考图…");
+          setPhase("subject");
           const file = await makeSubjectSheet(inputs[1], controller.signal);
           subjectSheet = await uploadSource(
             file,
@@ -417,6 +439,8 @@ export default function ToolLauncher({
           },
         };
       }
+      controller.signal.throwIfAborted();
+      setPhase("create");
       const project = await api<{ id: string }>(
         String(state.workspace_id),
         "/api/canvases",
@@ -429,8 +453,10 @@ export default function ToolLauncher({
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
     } finally {
-      operation.current = null;
-      if (!controller.signal.aborted) setStatus("");
+      if (operation.current === controller) {
+        operation.current = null;
+        setPhase(null);
+      }
     }
   }
   return (
@@ -440,7 +466,7 @@ export default function ToolLauncher({
     >
       <button className="creative-back" onClick={back}>
         <ArrowLeft size={16} />
-        AI工具
+        AI 工具
       </button>
       <h1 id="creative-title">{tool.title}</h1>
       <p className="creative-summary">{tool.description}</p>
@@ -757,10 +783,19 @@ export default function ToolLauncher({
           <p className="creative-note">进入画布后可按模型设置出图张数和画质，并查看总报价。</p>
         )}
         {error && <p role="alert">{error}</p>}
-        <button className="creative-primary" disabled={!valid || !!status}>
-          {status || (describe ? "创建生成画布" : "进入编辑器")}
-          <ArrowRight size={16} />
-        </button>
+        <div className="creative-launch-actions">
+          <button className="creative-primary" disabled={!valid || !!phase} aria-busy={!!phase}>
+            {status || (describe ? "创建生成画布" : "进入编辑器")}
+            {phase ? <LoaderCircle size={16} className="fm-spin" /> : <ArrowRight size={16} />}
+          </button>
+          {phase && phase !== "create" && (
+            <button type="button" className="quiet-button" onClick={() => {
+              operation.current?.abort();
+              operation.current = null;
+              setPhase(null);
+            }}>{phase === "upload" ? "取消上传" : "取消准备"}</button>
+          )}
+        </div>
       </form>
     </section>
   );

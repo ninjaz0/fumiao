@@ -1,5 +1,6 @@
+import { useScriptDialog } from "./use-script-dialog";
 import { canvasNodeTextLimit } from "@fumiao/plugin-sdk/canvas-limits.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Check, FileText, Layers, Replace, Search, X } from "lucide-react";
 import { scriptApi } from "./script-api";
 import { MAX_SCRIPT_BYTES, type ScriptSearchCanvasResult, type ScriptSearchFileResult } from "@fumiao/web-compat/script-documents.js";
@@ -50,7 +51,6 @@ export function WorkspaceSearchModal({
   onScriptsChanged: (savedScriptIds: string[]) => Promise<void>;
   onClose: () => void;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
   const searchSeqRef = useRef(0);
   const liveCriteriaRef = useRef({ query: "", caseSensitive: false });
   const latestCanvasDocRef = useRef<Doc>(canvasDoc);
@@ -66,9 +66,7 @@ export function WorkspaceSearchModal({
   const [statusMessage, setStatusMessage] = useState("");
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+  const dialog = useScriptDialog(onClose, replacing);
 
   // Changing query or case-sensitivity invalidates in-flight searches AND previous search snapshot
   // so slow responses, preview, and apply NEVER run with mismatched search parameters.
@@ -568,22 +566,7 @@ export function WorkspaceSearchModal({
   }
 
   return (
-    <div
-      className="fm-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="工作区全文搜索与替换"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !replacing) onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !replacing) {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <div className="fm-ws-search-dialog">
+    <dialog {...dialog.props} className="fm-ws-search-dialog" aria-label="工作区全文搜索与替换">
         <header className="fm-script-sync-head">
           <div>
             <h2>
@@ -597,7 +580,7 @@ export function WorkspaceSearchModal({
             className="icon-button"
             aria-label="关闭全文搜索"
             disabled={replacing}
-            onClick={onClose}
+            onClick={dialog.dismiss}
           >
             <X size={18} />
           </button>
@@ -607,12 +590,12 @@ export function WorkspaceSearchModal({
           className="fm-ws-search-form"
           onSubmit={(e) => {
             e.preventDefault();
-            void runSearch();
+            if (!searching && !replacing) void runSearch();
           }}
         >
           <div className="fm-ws-search-row">
             <input
-              ref={inputRef}
+              data-initial-focus=""
               value={query}
               placeholder="查找文本（同时检索剧本文档与工作区所有画布节点）"
               aria-label="查找文本"
@@ -745,7 +728,7 @@ export function WorkspaceSearchModal({
               type="button"
               className="secondary"
               disabled={replacing}
-              onClick={onClose}
+              onClick={dialog.dismiss}
             >
               关闭
             </button>
@@ -763,7 +746,6 @@ export function WorkspaceSearchModal({
             )}
           </div>
         </footer>
-      </div>
-    </div>
+    </dialog>
   );
 }

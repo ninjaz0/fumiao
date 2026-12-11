@@ -36,7 +36,7 @@
 }
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 200ms;
+  animation-duration: var(--motion-enter);
   animation-timing-function: var(--motion-ease);
 }
 
@@ -75,7 +75,7 @@
 @keyframes fm-pop {
   from {
     opacity: 0;
-    scale: 0.86;
+    scale: 0.94;
   }
 }
 
@@ -99,7 +99,6 @@
 .fm-number {
   font-variant-numeric: tabular-nums;
 }
-/* Loading glyphs keep turning at one tempo everywhere, even with reduced motion. */
 html :is(.fm-spin, .spin, .fm-chat-spinner, .wb-pending-audio > svg) {
   animation: fm-spin var(--motion-spin) linear infinite;
 }
@@ -483,7 +482,6 @@ html
   }
 }
 
-/* Loading glyphs keep turning and the progress bar pulses in place. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-feedback: 0s;
@@ -502,15 +500,11 @@ html
     transition: none !important;
     scroll-behavior: auto !important;
   }
-  html :is(.fm-spin, .spin, .fm-chat-spinner, .wb-pending-audio > svg) {
-    animation: fm-spin calc(var(--motion-spin) * 1.6) linear infinite !important;
-  }
   html img.fm-media-fade,
   html video.fm-media-fade {
     opacity: 1;
   }
   html .loading-track span {
     transform: none;
-    animation: fm-pulse 1.6s ease-in-out infinite !important;
   }
 }

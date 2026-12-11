@@ -89,15 +89,39 @@ try {
   // The collapsed dock opens into the full composer before adding a reference.
   await page.locator("#home-composer #prompt").tap();
   await expect(page.locator("#home-composer .composer-dock")).toHaveAttribute("data-expanded", "true");
+  const referenceMode = page.getByRole("button", { name: "选择参考模式" });
+  await referenceMode.tap();
+  await page.getByRole("option", { name: "全能参考" }).tap();
+  await expect(referenceMode).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "添加参考内容" }).tap();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "上传素材" }).tap();
-  await (await chooser).setFiles({ name: "mobile-asset-preview.mp4", mimeType: "video/mp4", buffer: fixture });
+  const creation = page.getByRole("button", { name: "创作类型" });
+  const model = page.getByRole("button", { name: "选择模型，当前MiniMax H3" });
+  let release!: () => void;
+  const pendingUpload = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/h3/references?kind=video", async route => {
+    await pendingUpload;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await (await chooser).setFiles({ name: "mobile-asset-preview.mp4", mimeType: "video/mp4", buffer: fixture });
+    await expect(creation).toBeDisabled();
+    await expect(model).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(creation).toBeEnabled();
+  await expect(model).toBeEnabled();
   await expect.poll(() => reference.evaluateAll((images: HTMLImageElement[]) => images[0]?.naturalWidth ?? 0), { timeout: 20_000 }).toBeGreaterThan(0);
   await expect(reference).toBeVisible();
   const posterSource = await reference.getAttribute("src");
   assert.ok(posterSource, "Uploaded video is attached to the draft");
   assert.match(posterSource, /\?variant=poster&delivery=direct$/, "Uploaded video uses a poster in the draft");
+  await page.locator('.composer [data-act="reference"]').tap();
+  await expect(page.locator("#popover .reference-row")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^前移/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   const preview = page.locator("#library-grid .asset-preview");
   const showAssets = async () => {

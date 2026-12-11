@@ -64,6 +64,9 @@
     0 8px 24px rgba(0, 0, 0, 0.05);
 }
 .composer-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 8px 8px 0;
   color: var(--secondary);
   line-height: 1.5;
@@ -475,6 +478,12 @@ html #toast {
 }
 html #toast.visible {
   transition-duration: var(--motion-enter);
+}
+html #toast .toast-undo {
+  margin-inline-start: 12px;
+  padding: 4px;
+  color: var(--blue);
+  pointer-events: auto;
 }
 
 .asset-card .asset-actions,
