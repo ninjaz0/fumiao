@@ -223,7 +223,7 @@ export function AssetDialog({
   return (
     <dialog
       id="modal"
-      closedBy="any"
+      closedby="any"
       data-motion-exit=""
       aria-label={previewLabel}
       aria-labelledby={
@@ -271,7 +271,7 @@ export function AssetDialog({
         });
       }}
       onPointerDown={(event) => {
-        if (typeof event.currentTarget.closedBy === "string") return;
+        if ("closedBy" in event.currentTarget) return;
         outsidePointer.current = event.button === 0 && onBackdrop(event) ? event.pointerId : null;
       }}
       onPointerCancel={() => { outsidePointer.current = null; }}

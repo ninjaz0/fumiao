@@ -477,6 +477,12 @@ html
   visibility: hidden;
 }
 
+@keyframes fm-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
 /* Keep the loading track visible without sweeping across the screen. */
 @media (prefers-reduced-motion: reduce) {
   :root {
