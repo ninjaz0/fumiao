@@ -206,8 +206,16 @@ test(
       await expect(shotSizeSelected).toHaveAttribute("aria-expanded", "false");
       await expect(shotSizeSelected).toBeFocused();
 
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      const cineDialog = page.getByRole("dialog", { name: "导演镜头参数" });
+      const cineBox = await cineDialog.boundingBox();
+      assert.ok(cineBox && cineBox.x > 2);
+      await page.mouse.move(cineBox.x + 8, cineBox.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+      await expect(cineDialog).toHaveJSProperty("open", true);
+      await page.mouse.click(1, 1);
+      await expect(cineDialog).toHaveCount(0);
 
       // Open against either edge inside a transformed composer. Moving the
       // composer with a menu in flight must leave its resting edge on the chip.
@@ -266,7 +274,7 @@ test(
         await menu.waitForElementState("hidden");
         await menu.dispose();
       }
-      await slow.evaluate(el => el.remove());
+      await slow.evaluate(el => el.parentNode?.removeChild(el));
       await page.emulateMedia({ reducedMotion: "reduce" });
       await modeGridBtn.press("ArrowDown");
       assert.equal(await modeMenu.evaluate(el => el.getAnimations().length), 0);

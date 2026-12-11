@@ -90,6 +90,7 @@ export default function ToolSettings({
       className="wb-dialog wb-settings"
       ref={dialog}
       data-motion-exit=""
+      closedby="any"
       aria-label={workbenchNames[kind]}
       onCancel={(e) => {
         // A file picker closed without a choice sends its own cancel here.

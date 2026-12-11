@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDialogExit } from "../../app/dialog-motion";
 import { referenceImagePixelLimit } from "@fumiao/original-api/asset-limits";
 import {
   ArrowDown,
@@ -89,6 +90,10 @@ export default function CompositionEditor({
   const dialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null),
     frame = useRef<HTMLCanvasElement>(null);
+  const { dismiss } = useDialogExit(dialog, close, {
+    locked: busy,
+    onDismiss: () => play(false),
+  });
   const sources = useRef(new Map<string, ClipSource>()),
     recorder = useRef<AbortController | null>(null),
     operation = useRef(false);
@@ -385,11 +390,13 @@ export default function CompositionEditor({
   return (
     <dialog
       className="wb-dialog wb-sequence"
+      data-motion-exit=""
       ref={dialog}
       aria-label={layers ? "图层编辑" : "时间线"}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        if (!busy) close();
+        dismiss();
       }}
     >
       <header>
@@ -430,7 +437,7 @@ export default function CompositionEditor({
             // A long timeline can be stopped instead of waited out.
             <button onClick={() => recorder.current?.abort()}>停止导出</button>
           ) : (
-            <button disabled={busy} onClick={close} aria-label="返回画布">
+            <button disabled={busy} onClick={dismiss} aria-label="返回画布">
               <X />
             </button>
           )}
@@ -458,7 +465,7 @@ export default function CompositionEditor({
               const f = e.target.files?.[0];
               if (f)
                 void upload(f)
-                  .then(add)
+                  .then(asset => { if (dialog.current?.open) add(asset); })
                   .catch((err) => setError(err.message));
               e.target.value = "";
             }}
