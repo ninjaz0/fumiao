@@ -41,7 +41,7 @@ function moviePackets(path: string, stream: string) {
     "-show_entries", "packet=pts_time,dts_time,duration_time,data_hash,flags", "-of", "json", path,
   ], { encoding: "utf8" });
   return (JSON.parse(raw) as { packets: {
-    pts_time: string; dts_time: string; duration_time: string; data_hash: string; flags: string;
+    pts_time: string; dts_time: string; duration_time?: string; data_hash: string; flags: string;
   }[] }).packets.filter((packet) => !packet.flags.includes("D"));
 }
 
@@ -305,9 +305,15 @@ test("creative-film API preserves original frames and audio around a private res
     const editedLast = editedPackets.at(-1)!;
     const originalStart = Number(delayedPackets[0].pts_time);
     const originalEnd = Number(delayedLast.pts_time) + Number(delayedLast.duration_time);
+    const tracks = probeMovie(edited).streams;
+    const picture = tracks.find((s) => s.codec_type === "video")!;
+    const sound = tracks.find((s) => s.codec_type === "audio")!;
     assert.ok(Math.abs(Number(editedPackets[0].pts_time) - originalStart) < 0.001, "first visible frame keeps its movie time");
-    assert.ok(Math.abs(Number(editedLast.pts_time) + Number(editedLast.duration_time) - originalEnd) < 0.001, "last visible frame ends at the source movie time");
-    const sound = probeMovie(edited).streams.find((s) => s.codec_type === "audio")!;
+    assert.ok(Math.abs(Number(editedLast.pts_time) - Number(delayedLast.pts_time)) < 0.001, "last visible frame keeps its movie time");
+    // FFprobe 5 can omit the duration of the last VFR packet. The delivered
+    // MP4 track includes its full presentation span, including that sample.
+    const editedEnd = Number(picture.start_time) + Number(picture.duration);
+    assert.ok(Math.abs(editedEnd - originalEnd) < 0.001, `picture ends at ${editedEnd}s, expected ${originalEnd}s`);
     assert.ok(Math.abs(Number(sound.start_time)) <= 1 / 44100);
     assert.ok(Math.abs(Number(sound.duration) - 2) <= 1 / 44100, `edited AAC duration: ${sound.duration}`);
     const audioPayloads = (path: string) => moviePackets(path, "a:0")
