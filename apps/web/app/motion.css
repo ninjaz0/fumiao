@@ -99,7 +99,6 @@
 .fm-number {
   font-variant-numeric: tabular-nums;
 }
-/* Loading glyphs share a tempo unless the user requests reduced motion. */
 html :is(.fm-spin, .spin, .fm-chat-spinner, .wb-pending-audio > svg) {
   animation: fm-spin var(--motion-spin) linear infinite;
 }
@@ -483,7 +482,6 @@ html
   }
 }
 
-/* Keep the loading track visible without sweeping across the screen. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-feedback: 0s;

@@ -26,7 +26,6 @@ export function JobClock({ receivedAt, running, children }: {
   return <ElapsedSeconds.Provider value={seconds}>{children}</ElapsedSeconds.Provider>;
 }
 
-// Completed cards in a long history never need another clock tick.
 export function useJobElapsed(job: Job) {
   return job.status === "queued" || job.status === "running" ? use(ElapsedSeconds) : 0;
 }

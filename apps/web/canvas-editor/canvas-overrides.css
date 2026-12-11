@@ -573,7 +573,6 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   top: auto;
   bottom: var(--option-edge);
 }
-/* Follow the trigger even while the editor or dialog is moving. */
 @supports (anchor-scope: --option-trigger) {
   .fm-option-wrap {
     anchor-scope: --option-trigger;

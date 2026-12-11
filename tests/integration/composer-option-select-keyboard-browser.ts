@@ -217,8 +217,6 @@ test(
       await page.mouse.click(1, 1);
       await expect(cineDialog).toHaveCount(0);
 
-      // Open against either edge inside a transformed composer. Moving the
-      // composer with a menu in flight must leave its resting edge on the chip.
       const slow = await page.addStyleTag({ content:
         ":root { --motion-enter: 4s; --motion-exit: 2s; } .node-composer {position:fixed!important; left:48px!important; translate:12px 0;}"
       });

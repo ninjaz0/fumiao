@@ -168,7 +168,6 @@ export function FloatingCanvasAgent({
     const drag = gesture.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const next = adjustWindow(drag.rect, resize, e.clientX - drag.x, e.clientY - drag.y);
-    // Write only the box while moving. Commit it to React once at release.
     drag.next = next;
     const style = panelRef.current!.style;
     style.left = next.left + "px";
