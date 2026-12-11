@@ -70,7 +70,11 @@ export function OptionSelect<T extends string = string>({
     if (!open) return;
     const updateFloatingPosition = () => {
       const next = measurePosition();
-      setPosition(current => current && next);
+      setPosition(current => {
+        if (!current || (current.top === next.top && current.bottom === next.bottom &&
+          current.left === next.left && current.width === next.width && current.maxHeight === next.maxHeight)) return current;
+        return next;
+      });
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (wrapRef.current?.contains(event.target as Node)) return;
@@ -81,8 +85,28 @@ export function OptionSelect<T extends string = string>({
       if (target && menuRef.current?.contains(target)) return;
       updateFloatingPosition();
     };
+    const trigger = buttonRef.current!;
+    const ancestors: HTMLElement[] = [];
+    for (let node: HTMLElement | null = trigger; node; node = node.parentElement) ancestors.push(node);
+    let frame = 0;
+    const followMovement = () => {
+      cancelAnimationFrame(frame);
+      updateFloatingPosition();
+      if (ancestors.some(node => node.getAnimations().some(animation =>
+        animation.playState === "running" && animation.effect?.getTiming().iterations !== Infinity,
+      ))) frame = requestAnimationFrame(followMovement);
+    };
+    const onMotionStart = (event: Event) => {
+      if (event.target instanceof Element && event.target.contains(trigger)) followMovement();
+    };
     const observer = new ResizeObserver(updateFloatingPosition);
-    observer.observe(buttonRef.current!);
+    const movement = new MutationObserver(followMovement);
+    for (const node of ancestors) {
+      observer.observe(node);
+      movement.observe(node, { attributes: true, attributeFilter: ["style", "class"] });
+    }
+    document.addEventListener("transitionrun", onMotionStart, true);
+    document.addEventListener("animationstart", onMotionStart, true);
     document.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("resize", updateFloatingPosition);
     window.addEventListener("scroll", handleScroll, true);
@@ -99,7 +123,11 @@ export function OptionSelect<T extends string = string>({
       menu?.focus({ preventScroll: true });
     }
     return () => {
+      cancelAnimationFrame(frame);
+      movement.disconnect();
       observer.disconnect();
+      document.removeEventListener("transitionrun", onMotionStart, true);
+      document.removeEventListener("animationstart", onMotionStart, true);
       document.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("resize", updateFloatingPosition);
       window.removeEventListener("scroll", handleScroll, true);

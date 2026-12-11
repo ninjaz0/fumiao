@@ -229,7 +229,7 @@ test(
         await expect(modeGridBtn).toHaveAttribute("data-choice-direction", up ? "up" : "down");
         const menu = await modeMenu.elementHandle();
         assert.ok(menu);
-        const entry = await menu.evaluate((el, up) => {
+        const entry = await menu.evaluate(async (el, up) => {
           const animations = el.getAnimations();
           for (const a of animations) {
             a.pause();
@@ -237,6 +237,7 @@ test(
           }
           const button = el.previousElementSibling!;
           button.closest<HTMLElement>(".node-composer")!.style.translate = "21px 8px";
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
           const trigger = button.getBoundingClientRect();
           const box = el.getBoundingClientRect();
           const dy = parseFloat(getComputedStyle(el).translate.split(" ")[1]);

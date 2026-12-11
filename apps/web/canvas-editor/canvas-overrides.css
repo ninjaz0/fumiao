@@ -573,23 +573,6 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   top: auto;
   bottom: var(--option-edge);
 }
-@supports (anchor-scope: --option-trigger) {
-  .fm-option-wrap {
-    anchor-scope: --option-trigger;
-  }
-  .fm-option-wrap > button {
-    anchor-name: --option-trigger;
-  }
-  .cv-menu.fm-option-fixed {
-    position-anchor: --option-trigger;
-    left: clamp(0px, anchor(left, var(--option-left)), 100vw - var(--option-width));
-    top: calc(anchor(bottom, calc(var(--option-edge) - 5px)) + 5px);
-  }
-  .cv-menu.fm-option-fixed.fm-option-up {
-    top: auto;
-    bottom: calc(anchor(top, calc(var(--option-edge) - 5px)) + 5px);
-  }
-}
 .node-composer:has(.cv-menu) {
   z-index: 38;
 }
