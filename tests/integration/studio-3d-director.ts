@@ -123,7 +123,7 @@ export async function verifyStandaloneDirector(page: Page) {
   await director.getByRole("button", { name: "演员", exact: true }).click();
   await director.getByRole("button", { name: "演员 0 秒关键帧" }).press("Enter");
   await expect(director.getByLabel("旋转Y", { exact: true })).toHaveValue("90");
-  await expect(director.getByLabel("姿势", { exact: true })).toHaveValue("walking");
+  await expect(director.getByRole("combobox", { name: "姿势", exact: true })).toHaveValue("walking");
   await expect(director.getByRole("button", { name: "演员 2 秒关键帧" })).toBeVisible();
   await expect(ending).toBeVisible();
   await expect(agent).toBeHidden();
