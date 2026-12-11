@@ -139,7 +139,10 @@ export async function prepareFilmReshoot({
     422,
     "原片画面尺寸无效或超出限制",
   );
-  const fileStart = Number(probe.format?.start_time) || 0;
+  // Older MOV demuxers count AAC encoder priming before the movie's zero.
+  // Shifting the picture by that negative packet delays every visible frame.
+  const demuxStart = Number(probe.format?.start_time) || 0;
+  const fileStart = isMp4 ? Math.max(0, demuxStart) : demuxStart;
   const fileDuration = Number(probe.format?.duration);
   const lastPackets = new Map<number, LastPacket>();
   await mediaCommand("ffprobe", [
@@ -157,10 +160,15 @@ export async function prepareFilmReshoot({
     },
   });
   const pictureEnd = trackEnd(video, lastPackets.get(video.index), fileStart, fileDuration);
-  const sourceEnd = Math.max(
-    pictureEnd,
-    audio ? trackEnd(audio, lastPackets.get(audio.index), fileStart, fileDuration) : 0,
-  );
+  const packetAudioEnd = audio ? trackEnd(audio, lastPackets.get(audio.index), fileStart, fileDuration) : 0;
+  const audioStart = Number(audio?.start_time);
+  const audioDuration = Number(audio?.duration);
+  // FFmpeg 5 can report a full 1024-sample last AAC packet even when an MP4
+  // edit ends partway through it. Keep the encoded packet and its playable span.
+  const audioEnd = isMp4 && audio?.codec_name === "aac" && audioStart < 0 && audioDuration > 0
+    ? Math.min(packetAudioEnd, audioStart + audioDuration - fileStart)
+    : packetAudioEnd;
+  const sourceEnd = Math.max(pictureEnd, audioEnd);
   requireValue(
     pictureEnd > 0 && sourceEnd <= maxSourceSeconds,
     422,
@@ -185,14 +193,15 @@ export async function prepareFilmReshoot({
     resolution,
   );
   const longEdge = Math.round((resolution * 8) / 9) * 2;
-  const pictureStart = Math.round(
+  const pictureStart = Math.max(0, Math.round(
     ((Number(video.start_time) || 0) - fileStart) * ticksPerSecond,
-  );
+  ));
   const lastPictureTick = Math.max(Math.round(pictureEnd * ticksPerSecond), endTick);
   const firstPictureTick = startTick < pictureStart ? 0 : pictureStart;
 
   return {
     source,
+    fileStart,
     size: {
       width: dimensions.width,
       height: Math.min(dimensions.height, longEdge),
@@ -206,6 +215,7 @@ export async function prepareFilmReshoot({
     videoIndex: video.index,
     audioIndex: audio?.index,
     audioCodec: audio?.codec_name === "aac" ? "copy" : "aac",
+    lastAudioTick: audioEnd > 0 && audioEnd < packetAudioEnd ? Math.round(audioEnd * ticksPerSecond) : undefined,
     color: reshootColor(video),
   };
 }
@@ -227,6 +237,7 @@ export async function composeFilmReshoot({
 }) {
   const {
     source,
+    fileStart,
     size: { width, height },
     startTick,
     endTick,
@@ -236,6 +247,7 @@ export async function composeFilmReshoot({
     videoIndex,
     audioIndex,
     audioCodec,
+    lastAudioTick,
     color,
   } = reshoot;
   const fullPicture = startTick === 0 && endTick >= pictureEnd;
@@ -253,7 +265,7 @@ export async function composeFilmReshoot({
     `setpts='${patchPts}',setsar=1,zscale=${color.storyboard},format=yuv420p`,
   ].join(",");
   const videoEnd = Math.max(pictureEnd, endTick);
-  const picture = `[0:${videoIndex}]settb=AVTB,trim=end_pts=${pictureEnd},zscale=w=${width}:h=${height}:${color.original},setsar=1,format=yuv420p`;
+  const picture = `[0:${videoIndex}]settb=AVTB,trim=start_pts=0:end_pts=${pictureEnd},zscale=w=${width}:h=${height}:${color.original},setsar=1,format=yuv420p`;
   const needsInitialFrame = startTick < pictureStart;
   const original = needsInitialFrame
     ? `${picture}[picture];color=c=black:s=${width}x${height},trim=end_frame=1,settb=AVTB[blank];[picture][blank]interleave`
@@ -275,7 +287,6 @@ export async function composeFilmReshoot({
       "-nostdin",
       "-xerror",
       "-copyts",
-      "-start_at_zero",
       "-filter_complex_threads",
       "1",
       ...sourceInput,
@@ -283,6 +294,7 @@ export async function composeFilmReshoot({
       "2",
       "-max_pixels",
       String(maxSourcePixels),
+      ...(fileStart ? ["-itsoffset", String(-fileStart)] : []),
       "-i",
       source,
       "-protocol_whitelist",
@@ -323,8 +335,14 @@ export async function composeFilmReshoot({
       `setts=duration='if(eq(NEXT_PTS,NOPTS),max(1,round(${videoEnd}/(${ticksPerSecond}*TB))-PTS),NEXT_PTS-PTS)'`,
       "-c:a",
       audioCodec,
+      ...(lastAudioTick === undefined ? [] : [
+        "-bsf:a",
+        `setts=duration='if(eq(NEXT_PTS,NOPTS),max(1,round(${lastAudioTick}/(${ticksPerSecond}*TB))-PTS),DURATION)'`,
+      ]),
       "-use_editlist",
       "1",
+      "-movie_timescale",
+      String(ticksPerSecond),
       "-avoid_negative_ts",
       "disabled",
       "-movflags",
