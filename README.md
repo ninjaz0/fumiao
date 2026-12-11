@@ -292,7 +292,7 @@ python3 scripts/worktree.py logs api     # Show logs for a service (api / worker
 python3 scripts/worktree.py down         # Clean up containers and network before handoff (keeps volumes)
 ```
 
-> Before handing off, run `python3 scripts/worktree.py down` and confirm with `status` that no containers remain. Once the fix passes self-testing, deploy the task branch to the fixed acceptance instance `fumiao-acceptance` on local port 3000; open a PR only after the owner accepts it. The full workflow is in the [Development guide](AGENTS.md#从问题到合并).
+> Before handing off, run `python3 scripts/worktree.py down` and confirm with `status` that no containers remain. Once the fix passes self-testing, deploy the task branch to the fixed acceptance instance `fumiao-acceptance` on local port 3000. Open a PR after the owner accepts it. See the [acceptance workflow](docs/OPERATIONS.md#验收与发布职责).
 
 <details>
 <summary><strong>Running directly on the host (without Docker)</strong></summary>
@@ -347,7 +347,7 @@ flowchart LR
 
 ### Monorepo layout
 
-`apps/*`, `packages/*` and `plugins/*` are all pnpm workspace packages, referenced across packages as `@fumiao/<package>`. The [layered dependency direction](AGENTS.md#包和依赖方向) is enforced by ESLint:
+`apps/*`, `packages/*` and `plugins/*` are pnpm workspace packages. Cross-package imports use `@fumiao/<package>`. ESLint enforces the [workspace dependency rules](scripts/workspace-boundaries.mjs).
 
 | Directory | Purpose |
 | --- | --- |
@@ -372,7 +372,7 @@ Most of the documents below are currently written in Chinese.
 
 | Document | Contents |
 | --- | --- |
-| [Development guide (`AGENTS.md`)](AGENTS.md) | Code entry-point map, package layering rules, isolated dev environments and the acceptance workflow |
+| [Agent instructions (`AGENTS.md`)](AGENTS.md) | Verification scope, synthetic test data and production approval |
 | [Local studio (`docs/STUDIO.md`)](docs/STUDIO.md) | Persistent non-Docker local setup, HTTPS reverse proxy and plugin settings pages |
 | [Operations & acceptance (`docs/OPERATIONS.md`)](docs/OPERATIONS.md) | Process topology, credential and media security, write-freeze backup and restore drills, failure semantics and multi-instance verification |
 | [Plugin development (`docs/PLUGINS.md`)](docs/PLUGINS.md) | `.fmplugin.json` packaging and publishing, update sources, host capabilities, node pool v1 and the remote HTTP protocol |
@@ -386,7 +386,7 @@ Most of the documents below are currently written in Chinese.
 
 Report bugs, suggest features or share plugins via [GitHub Issues](https://github.com/ninjaz0/fumiao/issues).
 
-Before submitting code, read the [Development guide](AGENTS.md):
+Before submitting code, read the [acceptance workflow](docs/OPERATIONS.md#验收与发布职责).
 
 1. Create a separate worktree and a feature / fix branch (`feat/*` or `fix/*`) from the latest `main`.
 2. Reproduce, implement and self-test in the isolated environment, and run `pnpm lint`, `pnpm typecheck`, `pnpm typecheck:web` and the tests for the affected area.

@@ -293,7 +293,7 @@ python3 scripts/worktree.py logs api     # 查看指定服务日志（api / work
 python3 scripts/worktree.py down         # 任务交付前清理容器和网络（保留数据卷）
 ```
 
-> 开发者须在交付前运行 `python3 scripts/worktree.py down` 并用 `status` 确认容器列表为空。修复并自测通过后，将任务分支提交部署到本机 3000 端口的固定验收实例 `fumiao-acceptance`，负责人验收通过后再提 PR。完整研发协作规范见 [开发指南](AGENTS.md#从问题到合并)。
+> 开发者须在交付前运行 `python3 scripts/worktree.py down` 并用 `status` 确认容器列表为空。修复并自测通过后，将任务分支提交部署到本机 3000 端口的固定验收实例 `fumiao-acceptance`，负责人验收通过后再提 PR。详见[验收与发布职责](docs/OPERATIONS.md#验收与发布职责)。
 
 <details>
 <summary><strong>展开本机直接启动（非 Docker）步骤</strong></summary>
@@ -348,7 +348,7 @@ flowchart LR
 
 ### Monorepo 目录结构
 
-`apps/*`、`packages/*`、`plugins/*` 均为 pnpm workspace 包，跨包统一按 `@fumiao/<包名>` 引用，[分层依赖方向](AGENTS.md#包和依赖方向)由 ESLint 强制校验：
+`apps/*`、`packages/*`、`plugins/*` 均为 pnpm workspace 包。跨包引用使用 `@fumiao/<包名>`。ESLint 会检查[包依赖规则](scripts/workspace-boundaries.mjs)。
 
 | 目录 | 用途 |
 | --- | --- |
@@ -371,7 +371,7 @@ flowchart LR
 
 | 文档 | 内容 |
 | --- | --- |
-| [开发指南 (`AGENTS.md`)](AGENTS.md) | 代码入口地图、包依赖分层规范、隔离快反环境与研发验收流程 |
+| [Agent 开发说明 (`AGENTS.md`)](AGENTS.md) | 验证范围、合成测试数据与生产变更授权 |
 | [本地工作台 (`docs/STUDIO.md`)](docs/STUDIO.md) | 非 Docker 持久化本地环境配置、HTTPS 反向代理与插件设置页 |
 | [运维与验收 (`docs/OPERATIONS.md`)](docs/OPERATIONS.md) | 进程拓扑、凭据与媒体安全、停写备份恢复演练、故障语义与多实例验证 |
 | [插件开发 (`docs/PLUGINS.md`)](docs/PLUGINS.md) | `.fmplugin.json` 打包发布、更新源、宿主能力、节点池 v1 与远程 HTTP 协议 |
@@ -385,7 +385,7 @@ flowchart LR
 
 欢迎通过 [GitHub Issues](https://github.com/ninjaz0/fumiao/issues) 反馈问题、提出功能建议或分享插件扩展。
 
-提交代码前请先阅读 [开发指南](AGENTS.md)：
+提交代码前请先阅读[验收与发布职责](docs/OPERATIONS.md#验收与发布职责)。
 
 1. 从最新 `main` 创建独立 worktree 与特性 / 修复分支（`feat/*` 或 `fix/*`）。
 2. 在隔离环境完成复现、实现与自测，并执行 `pnpm lint`、`pnpm typecheck`、`pnpm typecheck:web` 及受影响范围的测试。
