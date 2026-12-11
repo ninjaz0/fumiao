@@ -295,7 +295,9 @@ try {
       assert.equal(persisted.workspace_id, original.workspace_id);
       assert.equal(persisted.favorites.includes(assetKey), !undoFails);
       if (!undoFails) {
-        await page.goBack();
+        await page.getByRole("link", { name: "返回工作台", exact: true }).click();
+        await page.locator('nav [data-nav="library"]').click();
+        await expect(types).toBeVisible();
         await page.reload();
         await page.getByRole("tab", { name: "收藏夹" }).click();
         await tab("图片").click();

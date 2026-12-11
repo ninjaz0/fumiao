@@ -157,9 +157,16 @@ export function useLibrary(
   }, [state, filter]);
   const favorites = state?.favorites ?? [];
   const visibleKeys = useMemo(() => new Set(visible), [visible]);
-  const keys = selected.filter((key) => records.has(key) && (filter.scope !== "favorites" || pendingFavorites.get(key) !== false));
-  const { count, capacity, all } = assetSelectionScope(keys, visible);
+  const existingKeys = (ids: string[]) => ids.filter((id) => records.has(id));
+  const retained = existingKeys(selected);
+  const keys = filter.scope === "favorites" && pendingFavorites.size
+    ? retained.filter((key) => pendingFavorites.get(key) !== false)
+    : retained;
+  const { count, capacity, all } = assetSelectionScope(retained, visible);
   const selectionNote = keys.length > count ? `其中 ${keys.length - count} 项不在当前视图` : "";
+  const pendingCount = retained.length - keys.length;
+  const limitMessage = `一次最多选择 ${MAX_ASSET_SELECTION} 项`;
+  const pendingLimit = `${limitMessage}，其中 ${pendingCount} 项正在更新收藏`;
 
   useEffect(() => {
     setSelected((current) => {
@@ -185,18 +192,20 @@ export function useLibrary(
   }
   function toggle(key: string) {
     if (!visibleKeys.has(key) || downloading) return;
-    const checked = keys.includes(key);
-    if (!checked && keys.length >= MAX_ASSET_SELECTION) {
-      notify(`一次最多选择 ${MAX_ASSET_SELECTION} 项`);
+    if (!retained.includes(key) && retained.length >= MAX_ASSET_SELECTION) {
+      notify(pendingCount ? pendingLimit : limitMessage);
       return;
     }
     setSelecting(true);
-    setSelected(checked ? keys.filter((id) => id !== key) : [...keys, key]);
+    setSelected((current) => {
+      const ids = existingKeys(current);
+      return ids.includes(key) ? ids.filter((id) => id !== key) : [...ids, key].slice(0, MAX_ASSET_SELECTION);
+    });
   }
   function selectAll() {
-    if (!all && new Set([...keys, ...visible]).size > MAX_ASSET_SELECTION)
-      notify(`一次最多选择 ${MAX_ASSET_SELECTION} 项，已选中 ${MAX_ASSET_SELECTION} 项`);
-    setSelected(selectAllAssets(keys, visible));
+    if (!all && new Set([...retained, ...visible]).size > MAX_ASSET_SELECTION)
+      notify(pendingCount ? pendingLimit : `${limitMessage}，已选中 ${MAX_ASSET_SELECTION} 项`);
+    setSelected((current) => selectAllAssets(existingKeys(current), visible));
   }
 
   return {

@@ -136,7 +136,7 @@ function sameSpace(before: StudioState, after: StudioState | null) {
 export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const [serverState, setState] = useState<StudioState | null>(null);
   const [favoriteChanges, setFavoriteChanges] = useState<FavoriteChange[]>([]);
-  const favoriteWrites = useRef(Promise.resolve());
+  const favoriteWrites = useRef<Promise<boolean> | null>(null);
   const userId = serverState?.me.id;
   const spaceId = serverState?.workspace_id;
   const pendingFavorites = useMemo(() => {
@@ -778,26 +778,21 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     setMenuOpenVersion((version) => version + 1);
   }
 
-  const leaveStudio = useCallback(
-    (leave: (space: StudioState) => void) => {
-      const space = active.current;
-      if (!space || leaving.current) return;
-      if (busy.current.has("upload")) {
-        notify("图片正在上传，请稍候切换");
-        return;
-      }
-      if (busy.current.has("submit")) {
-        notify("正在提交生成，请稍候切换");
-        return;
-      }
-      if (busy.current.has("session")) return;
+  function leaveStudio(leave: (space: StudioState) => void | Promise<void>) {
+    if (busy.current.has("upload")) {
+      notify("图片正在上传，请稍候切换");
+      return;
+    }
+    if (busy.current.has("submit")) {
+      notify("正在提交生成，请稍候切换");
+      return;
+    }
+    changeSession((space) => {
       const draft = currentDraft.current;
       if (draft) writeDraft(space, draft);
-      leaving.current = true;
-      leave(space);
-    },
-    [notify],
-  );
+      return leave(space);
+    });
+  }
 
   function openCanvas(path = "/canvas") {
     leaveStudio((space) =>
@@ -1022,24 +1017,33 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
   }
 
+  function changeSession(leave: (space: StudioState) => void | Promise<void>) {
+    const before = active.current;
+    if (!before) return;
+    void mutate("session", async () => {
+      if (favoriteWrites.current) notify("正在保存收藏…");
+      while (favoriteWrites.current) {
+        if (!(await favoriteWrites.current)) return;
+      }
+      const current = active.current;
+      if (leaving.current || !current || !sameSpace(before, current)) return;
+      leaving.current = true;
+      try {
+        await leave(current);
+      } catch (error) {
+        leaving.current = false;
+        throw error;
+      }
+    });
+  }
+
   function selectWorkspace(id: number) {
     if (id === active.current?.workspace_id) {
       closeMenu(true);
       return;
     }
-    if (busy.current.has("upload")) {
-      notify("图片正在上传，请稍候切换");
-      return;
-    }
-    if (busy.current.has("submit")) {
-      notify("正在提交生成，请稍候切换");
-      return;
-    }
-    void mutate("session", async () => {
-      if (active.current && currentDraft.current)
-        writeDraft(active.current, currentDraft.current);
-      await api(workspaceId.current, `/api/workspaces/${id}/select`, {});
-      leaving.current = true;
+    leaveStudio(async (space) => {
+      await api(String(space.workspace_id), `/api/workspaces/${id}/select`, {});
       location.assign(workspaceURL("/studio", String(id)));
     });
   }
@@ -1393,27 +1397,31 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     }
     // Each PUT returns the complete favorite list. Apply replies in click order
     // and keep subsequent clicks visible while an earlier write is in flight.
-    favoriteWrites.current = favoriteWrites.current.then(async () => {
+    const write: Promise<boolean> = (favoriteWrites.current ?? Promise.resolve()).then(async () => {
       try {
-        if (leaving.current || !sameSpace(before, active.current)) return;
+        if (leaving.current || !sameSpace(before, active.current)) return false;
         const result = await api<{ favorites: string[] }>(
           String(change.workspaceId), "/api/favorites", { keys, favorite }, "PUT",
         );
         const current = active.current;
-        if (leaving.current || !current || !sameSpace(before, current)) return;
+        if (leaving.current || !current || !sameSpace(before, current)) return false;
         ++stateRead.current;
         active.current = { ...current, favorites: result.favorites };
         setState(active.current);
         clearSelection?.();
+        return true;
       } catch (error) {
         if (!leaving.current && sameSpace(before, active.current)) {
           reportError((error as Error).message);
           void refresh();
         }
+        return false;
       } finally {
+        if (favoriteWrites.current === write) favoriteWrites.current = null;
         setFavoriteChanges((changes) => changes.filter((item) => item !== change));
       }
     });
+    favoriteWrites.current = write;
   }
 
   function downloadSelected() {
@@ -2419,9 +2427,8 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
               create={showWorkspace}
               settings={() => navigate("settings")}
               logout={() =>
-                void mutate("session", async () => {
-                  await api(workspaceId.current, "/api/logout", {});
-                  leaving.current = true;
+                changeSession(async (space) => {
+                  await api(String(space.workspace_id), "/api/logout", {});
                   location.reload();
                 })
               }
