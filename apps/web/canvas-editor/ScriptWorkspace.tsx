@@ -1694,6 +1694,84 @@ export const ScriptWorkspace = forwardRef<
     }
   };
 
+  const pinTab = (key: string) => {
+    setTabs((prev) =>
+      prev.map((tab) => (tab.key === key ? { ...tab, preview: false } : tab)),
+    );
+  };
+
+  const renderEditorPane = (tabKey: string | null) => (
+    <EditorPaneBody
+      tab={tabs.find((t) => t.key === tabKey) ?? null}
+      sessions={sessions}
+      canvasDoc={canvasDoc}
+      runs={runs}
+      assets={assets}
+      onUpdateScript={updateScriptDraft}
+      onMutateScript={mutateScriptDraft}
+      onTravelHistory={travelScriptHistory}
+      onFlushScript={flushScript}
+      onReloadScript={async (docId) => {
+        const fresh = await scriptApi.get(docId);
+        storeScriptDraft(userId, workspace, docId, null);
+        commitSessions((prev) => ({
+          ...prev,
+          [docId]: {
+            detail: fresh,
+            draftBody: fresh.body_md,
+            savedBody: fresh.body_md,
+            baseRevision: fresh.revision,
+            revision: fresh.revision,
+            status: "saved",
+            error: "",
+            undoStack: [],
+            redoStack: [],
+          },
+        }));
+      }}
+      onOverwriteScriptConflict={overwriteScriptConflict}
+      onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
+      onEditCanvasNode={onEditCanvasNode}
+      onFocusCanvasNode={onFocusCanvasNode}
+      onOpenNodeInSplit={(nodeId) => {
+        const found = canvasDoc.nodes.find((n) => n.id === nodeId);
+        if (found) openNodeTab(found, { pane: "right" });
+      }}
+      onOpenLinkedScript={(docId, target) => {
+        const item = items.find((i) => i.id === docId);
+        if (item) {
+          void openScriptTab(item, {
+            pane: "left",
+            targetLine: target?.line,
+            targetAnchor: target?.anchor,
+            targetShotId: target?.shotId,
+          });
+        } else {
+          void scriptApi
+            .get(docId)
+            .then((detail) =>
+              openScriptTab(
+                { id: detail.id, name: detail.name, path: detail.path },
+                {
+                  pane: "left",
+                  targetLine: target?.line,
+                  targetAnchor: target?.anchor,
+                  targetShotId: target?.shotId,
+                },
+              ),
+            )
+            .catch((e) =>
+              onNotify(
+                e instanceof Error ? e.message : "无法打开关联剧本文档",
+              ),
+            );
+        }
+      }}
+      onAssetUploaded={onAssetUploaded}
+      onNotify={onNotify}
+    />
+  );
+
   return (
     <section
       className="fm-doc-workspace"
@@ -2186,13 +2264,7 @@ export const ScriptWorkspace = forwardRef<
                   setLeftTabKey(k);
                   setFocusedPane("left");
                 }}
-                onPin={(k) =>
-                  setTabs((prev) =>
-                    prev.map((t) =>
-                      t.key === k ? { ...t, preview: false } : t,
-                    ),
-                  )
-                }
+                onPin={pinTab}
                 onSplitRight={(k) => {
                   setRightTabKey(k);
                   setFocusedPane("right");
@@ -2200,75 +2272,7 @@ export const ScriptWorkspace = forwardRef<
                 onClose={closeTab}
                 sessions={sessions}
               />
-              <EditorPaneBody
-                tab={tabs.find((t) => t.key === leftTabKey) ?? null}
-                sessions={sessions}
-                canvasDoc={canvasDoc}
-                runs={runs}
-                assets={assets}
-                onUpdateScript={updateScriptDraft}
-                onMutateScript={mutateScriptDraft}
-                onTravelHistory={travelScriptHistory}
-                onFlushScript={flushScript}
-                onReloadScript={async (docId) => {
-                  const fresh = await scriptApi.get(docId);
-                  storeScriptDraft(userId, workspace, docId, null);
-                  commitSessions((prev) => ({
-                    ...prev,
-                    [docId]: {
-                      detail: fresh,
-                      draftBody: fresh.body_md,
-                      savedBody: fresh.body_md,
-                      baseRevision: fresh.revision,
-                      revision: fresh.revision,
-                      status: "saved",
-                      error: "",
-                      undoStack: [],
-                      redoStack: [],
-                    },
-                  }));
-                }}
-                onOverwriteScriptConflict={overwriteScriptConflict}
-                onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
-                onEditCanvasNode={onEditCanvasNode}
-                onFocusCanvasNode={onFocusCanvasNode}
-                onOpenNodeInSplit={(nodeId) => {
-                  const found = canvasDoc.nodes.find((n) => n.id === nodeId);
-                  if (found) openNodeTab(found, { pane: "right" });
-                }}
-                onOpenLinkedScript={(docId, target) => {
-                  const item = items.find((i) => i.id === docId);
-                  if (item) {
-                    void openScriptTab(item, {
-                      pane: "left",
-                      targetLine: target?.line,
-                      targetAnchor: target?.anchor,
-                      targetShotId: target?.shotId,
-                    });
-                  } else {
-                    void scriptApi
-                      .get(docId)
-                      .then((detail) =>
-                        openScriptTab(
-                          { id: detail.id, name: detail.name, path: detail.path },
-                          {
-                            pane: "left",
-                            targetLine: target?.line,
-                            targetAnchor: target?.anchor,
-                            targetShotId: target?.shotId,
-                          },
-                        ),
-                      )
-                      .catch((e) =>
-                        onNotify(
-                          e instanceof Error ? e.message : "无法打开关联剧本文档",
-                        ),
-                      );
-                  }
-                }}
-                onAssetUploaded={onAssetUploaded}
-                onNotify={onNotify}
-              />
+              {renderEditorPane(leftTabKey)}
             </div>
 
             {/* Optional Right Split Pane (Toonflow Dockview splitRight replica!) */}
@@ -2285,13 +2289,7 @@ export const ScriptWorkspace = forwardRef<
                     tabs={tabs.filter((t) => t.key === rightTabKey)}
                     activeKey={rightTabKey}
                     onSelect={(k) => setRightTabKey(k)}
-                    onPin={(k) =>
-                      setTabs((prev) =>
-                        prev.map((t) =>
-                          t.key === k ? { ...t, preview: false } : t,
-                        ),
-                      )
-                    }
+                    onPin={pinTab}
                     onClose={() => setRightTabKey(null)}
                     sessions={sessions}
                   />
@@ -2305,81 +2303,7 @@ export const ScriptWorkspace = forwardRef<
                     <X size={15} />
                   </button>
                 </div>
-                <EditorPaneBody
-                  tab={tabs.find((t) => t.key === rightTabKey) ?? null}
-                  sessions={sessions}
-                  canvasDoc={canvasDoc}
-                  runs={runs}
-                  assets={assets}
-                  onUpdateScript={updateScriptDraft}
-                  onMutateScript={mutateScriptDraft}
-                  onTravelHistory={travelScriptHistory}
-                  onFlushScript={flushScript}
-                  onReloadScript={async (docId) => {
-                    const fresh = await scriptApi.get(docId);
-                    storeScriptDraft(userId, workspace, docId, null);
-                    commitSessions((prev) => ({
-                      ...prev,
-                      [docId]: {
-                        detail: fresh,
-                        draftBody: fresh.body_md,
-                        savedBody: fresh.body_md,
-                        baseRevision: fresh.revision,
-                        revision: fresh.revision,
-                        status: "saved",
-                        error: "",
-                        undoStack: [],
-                        redoStack: [],
-                      },
-                    }));
-                  }}
-                  onOverwriteScriptConflict={overwriteScriptConflict}
-                  onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
-                  onEditCanvasNode={onEditCanvasNode}
-                  onFocusCanvasNode={onFocusCanvasNode}
-                  onOpenNodeInSplit={(nodeId) => {
-                    const found = canvasDoc.nodes.find((n) => n.id === nodeId);
-                    if (found) openNodeTab(found, { pane: "right" });
-                  }}
-                  onOpenLinkedScript={(docId, target) => {
-                    const item = items.find((i) => i.id === docId);
-                    if (item) {
-                      void openScriptTab(item, {
-                        pane: "left",
-                        targetLine: target?.line,
-                        targetAnchor: target?.anchor,
-                        targetShotId: target?.shotId,
-                      });
-                    } else {
-                      void scriptApi
-                        .get(docId)
-                        .then((detail) =>
-                          openScriptTab(
-                            {
-                              id: detail.id,
-                              name: detail.name,
-                              path: detail.path,
-                            },
-                            {
-                              pane: "left",
-                              targetLine: target?.line,
-                              targetAnchor: target?.anchor,
-                              targetShotId: target?.shotId,
-                            },
-                          ),
-                        )
-                        .catch((e) =>
-                          onNotify(
-                            e instanceof Error
-                              ? e.message
-                              : "无法打开关联剧本文档",
-                          ),
-                        );
-                    }
-                  }}
-                  onAssetUploaded={onAssetUploaded}
-                  onNotify={onNotify}
-                />
+                {renderEditorPane(rightTabKey)}
               </div>
             )}
           </div>
