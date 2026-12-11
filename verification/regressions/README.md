@@ -14,11 +14,11 @@ The initial candidate set comes from the same subject rule used for the earlier 
 
 | Selection | Audited | Quantified | Example | Retired | Unresolved | Multi-fix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fix title | 134 | 34 | 85 | 6 | 9 | 33 |
+| Fix title | 134 | 35 | 86 | 6 | 7 | 33 |
 | Additional | 86 | 25 | 49 | 3 | 9 | 37 |
 | Diff screen | 14 | 5 | 9 | 0 | 0 | 5 |
 | Merge resolution | 7 | 0 | 6 | 0 | 1 | 4 |
-| Total | 241 | 64 | 149 | 9 | 19 | 79 |
+| Total | 241 | 65 | 150 | 9 | 17 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
@@ -33,12 +33,18 @@ The table reports the strongest mapped evidence for each row. A multi-fix row ca
 
 The focused follow-up ran five new tests and promoted five rows to quantified. The tests render the canvas and director prompts, the draft-length notice, and the Studio queue. They also exercise the initial chat loader and Studio startup diagnostic with synthetic responses. Each test failed in a scratch copy that restored the historical behavior. Existing fixtures supply two more quantified rows for restored canvas draft conflicts and address classification, and two example rows for director copy and export boundaries and settled revenue. Those four fixtures were inspected. The [recent commit screen](recent-commit-screen.md) records the commits after the frozen baseline and the separate local #253 branch.
 
+For `dc5e41e7` the ESLint fixture applies the repository resolver and boundary rule from a package that declares the imported sibling. An unresolved-import diagnostic distinguishes a missing file from a forbidden relative path. The check detects removing either the `.js` to TypeScript alias or the workspace boundary. For `1a6b364a`, the retained `405842b3` Next build (`9t8n6ynSSiDn0dIxNLQ2v`) traces the Studio route to a chunk whose source map contains the same Library, selection helper and asset-limits source as `3a88f005`. The web package dependency, export map, transitive image limits, Next configuration and lockfile also match. Chromium exercised the 200-item control on the separate combined build `1ab77ba1`. The ledger credits one production import example. The final build is tracked separately.
+
 ## Verification commands
 
 From the repository root, run the inventory and source-reference check.
 
 ```sh
 ~/.local/bin/fumiao-test python3 verification/regressions/check-commit-behaviors.py
+```
+
+```sh
+~/.local/bin/fumiao-test node --import tsx --test --test-concurrency=1 tests/advanced/workspace-boundaries.test.ts tests/advanced/studio-library-selection.test.ts
 ```
 
 Run the five follow-up tests in a checkout with workspace dependencies installed.
