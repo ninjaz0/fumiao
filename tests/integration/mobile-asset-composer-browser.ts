@@ -163,12 +163,46 @@ try {
     await page.evaluate(() => scrollTo(0, 0));
     await page.getByRole("button", { name: "多选", exact: true }).tap();
     await expect(dock).toBeHidden();
+    const selected = page.getByRole("checkbox", { name: "选择参考素材", exact: true });
+    await expect(selected).not.toBeChecked();
     await preview.tap();
-    await expect(preview.locator("..")).toHaveClass(/is-selected/);
+    await expect(selected).toBeChecked();
+    await expect(page.locator("#modal[open]")).toHaveCount(0);
+    await preview.tap();
+    await expect(selected).not.toBeChecked();
+    await expect(page.locator("#modal[open]")).toHaveCount(0);
     await page.getByRole("button", { name: "取消选择", exact: true }).tap();
     await expect(dock).toBeVisible();
     console.log(`${name}: collapse/reopen preserves prompt and video reference; 多选 still selects the asset`);
   }
+
+  const secondTab = await context.newPage();
+  await secondTab.goto("/studio");
+  await secondTab.locator('.mobile-tabbar [data-tab="library"]').tap();
+  await secondTab.getByRole("tab", { name: "视频", exact: true }).tap();
+  const empty = page.locator("#library-grid .empty-state");
+  const star = '#library-grid [data-act="favorite"]';
+  const video = page.getByRole("tab", { name: "视频", exact: true });
+  const audio = page.getByRole("tab", { name: "语音", exact: true });
+  const library = page.getByRole("tab", { name: "生成历史" });
+  const favorites = page.getByRole("tab", { name: "收藏夹" });
+  for (const saved of [true, false]) {
+    await secondTab.locator(star).tap();
+    await expect(secondTab.locator(star)).toHaveAttribute("aria-pressed", String(saved));
+    await page.bringToFront();
+    await expect(page.locator(star)).toHaveAttribute("aria-pressed", String(saved), { timeout: 18_000 });
+    for (const scope of [favorites, library]) {
+      await scope.tap();
+      for (const kind of [audio, video]) {
+        await kind.tap();
+        const hasUpload = kind === video && (scope === library || saved);
+        const label = `${scope === library ? "history" : "favorites"}, ${kind === video ? "video" : "audio"}, saved=${saved}`;
+        await expect(preview, label).toHaveCount(hasUpload ? 1 : 0);
+        await expect(empty, label).toHaveCount(hasUpload ? 0 : 1);
+      }
+    }
+  }
+  await secondTab.close();
   await context.close();
 } finally {
   await browser?.close();
