@@ -81,9 +81,8 @@ export async function sessionCookie(origin) {
     const stat = await handle.stat();
     if (
       !stat.isFile() ||
-      stat.mode & 0o077 ||
       stat.size > 8192 ||
-      (process.getuid && stat.uid !== process.getuid())
+      (process.getuid && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))
     ) {
       throw new Error("会话文件权限无效。请重新登录");
     }

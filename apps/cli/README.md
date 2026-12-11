@@ -2,15 +2,9 @@
 
 用 `fumiao` 登录 Studio、执行工作区操作或调用接口。需要 Node.js 24 或更新版本。
 
-## 打包和安装
+## 安装
 
-在仓库根目录运行以下命令。
-
-```sh
-pnpm --filter @fumiao/cli pack --pack-destination /tmp
-npm install --global /tmp/fumiao-cli-0.2.0.tgz
-fumiao --help
-```
+从任意目录运行[项目 README 中的安装命令](https://github.com/ninjaz0/fumiao/blob/main/README.zh-CN.md#studio-cli)。Windows、Linux 和 macOS 使用同一条命令。安装后运行 `fumiao --help` 查看可用命令。
 
 ## 登录并选择工作区
 
@@ -78,6 +72,8 @@ fumiao api POST /api/assets --file cover.png
 ```
 
 部署新增 API 路由后，运行 `pnpm cli:generate` 更新命令目录。`pnpm cli:check` 核对目录与实际控制器的路由是否一致。
+
+更新 CLI 后，用 `git rev-parse HEAD:apps/cli` 取得已提交的 CLI 目录 ID，更新中英文项目 README 中的 GitHub 归档地址。
 
 ## 当前覆盖范围
 
