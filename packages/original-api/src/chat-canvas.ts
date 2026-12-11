@@ -1,6 +1,8 @@
 import type { Actor, Platform } from "@fumiao/platform/platform.js";
 import { one, type Sql } from "@fumiao/platform/db.js";
 import { requireValue } from "@fumiao/platform/security.js";
+import { directorRehearsal, stageDuration, validWorkbench, type StageFrame } from "@fumiao/web-compat/canvas-workbench.js";
+import { directorBasis } from "@fumiao/web-compat/director.js";
 import { OriginalLibrary } from "./library.js";
 import type { ChatContextInput } from "./chat-draft.js";
 import { canvasDocumentJson } from "./canvas-values.js";
@@ -82,7 +84,7 @@ export async function chatCanvasContext(
     }
   }
 
-  if (input.canvas_assistant) {
+  if (input.canvas_assistant || input.director_node) {
     requireValue(
       !("tokenId" in actor && actor.tokenId) && !input.writeback,
       403,
@@ -91,12 +93,12 @@ export async function chatCanvasContext(
   }
   const selected = new Set(input.selected_node_ids ?? input.node_ids);
   const baseResult: Record<string, any> = {
-    ...(input.canvas_assistant && {
+    ...(input.canvas_assistant && !input.director_node && {
       canvas_assistant: true,
       expected_revision: row.revision,
       selected_nodes: document.nodes.map((node: {id: string}) => node.id).filter((id: string) => selected.has(id)),
     }),
-    ...(row.body?.creativeTool && { official_openai: true }),
+    ...(row.body?.creativeTool && !input.director_node && { official_openai: true }),
     project: row.public_id,
     node: resolvedNode ? resolvedNode.id : "",
     title: resolvedNode ? resolvedNode.title : String(row.title ?? ""),
@@ -104,7 +106,50 @@ export async function chatCanvasContext(
     writeback: input.writeback,
   };
 
-  if (["describe","pose"].includes(row.body?.creativeTool?.id) && input.canvas_assistant &&
+  if (input.director_node) {
+    const director = document.nodes.find((node: { id: string }) => node.id === input.director_node);
+    requireValue(director?.workbench?.kind === "director" &&
+      validWorkbench(director.workbench, director.type), 409, "3D 导演台已移除或场景不可用");
+    const stage = directorRehearsal(director.workbench)!;
+    const frames = stage.frames ?? [];
+    const routes = new Map<string, (StageFrame["actors"][number] & { time: number })[]>();
+    for (const frame of frames) {
+      for (const actor of frame.actors) {
+        const keys = routes.get(actor.id) ?? [];
+        keys.push({ ...actor, time: frame.time });
+        routes.set(actor.id, keys);
+      }
+    }
+    const routeBudget = Math.max(2, Math.floor(160 / Math.max(1, routes.size)));
+    const yaw = (radians: number) => Math.round(radians * 180 / Math.PI);
+    baseResult.node = director.id;
+    baseResult.director_stage = {
+      node: director.id,
+      title: String(director.title ?? ""),
+      basis: await directorBasis(stage),
+      duration: stageDuration(stage),
+      background: stage.background,
+      ratio: stage.ratio,
+      camera: { eye: stage.eye, target: stage.target, lens: stage.lens },
+      cameras: stage.cameras ?? [],
+      objects: stage.objects.map(({ id, name, kind, position, scale, rotation, pose, hidden, locked }) => {
+        const keys = routes.get(id) ?? [];
+        const sampled = keys.length <= routeBudget ? keys : Array.from({ length: routeBudget }, (_, index) =>
+          keys[Math.round(index * (keys.length - 1) / (routeBudget - 1))]);
+        return {
+          id, name, kind, position, scale, yaw: yaw(rotation[1]), pose,
+          hidden: hidden === true, locked: locked === true,
+          ...(keys.length > sampled.length && { total_keys: keys.length }),
+          ...(sampled.length && { route: sampled.map((key) => ({
+            time: key.time, position: key.position, yaw: yaw(key.rotation[1]), pose: key.pose,
+          })) }),
+        };
+      }),
+      camera_keys: frames.filter(({ camera }) => camera !== false).map(({ time, eye, target, lens }) => ({ time, eye, target, lens })),
+    };
+  }
+
+  if (["describe","pose"].includes(row.body?.creativeTool?.id) && input.canvas_assistant && !input.director_node &&
       (selected.has("source-1-1") || selected.has("tool-frames"))) {
     const frames = document.nodes.find((n: {id:string}) => n.id === "tool-frames");
     const source = frames ?? document.nodes.find((n: {id:string}) => n.id === "source-1-1");

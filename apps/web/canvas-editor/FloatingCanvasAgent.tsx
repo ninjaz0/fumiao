@@ -7,6 +7,7 @@ import {
   type Message,
 } from "./chat/ChatWorkspace";
 import type { CanvasNode, Job } from "./types";
+import type { ApplyDirectorPlan } from "./workbench/director-plan";
 
 type WindowRect = { left: number; top: number; width: number; height: number };
 function fitWindow(rect?: WindowRect): WindowRect {
@@ -33,6 +34,7 @@ function fitWindow(rect?: WindowRect): WindowRect {
 
 export function FloatingCanvasAgent({
   portalHost,
+  director,
   allowedModels,
   onPose,
   draftSuggestion,
@@ -59,6 +61,7 @@ export function FloatingCanvasAgent({
   onPose?:(reply:string)=>Promise<void>;
   draftSuggestion?:{id:string;text:string};
   portalHost?:HTMLElement|null;
+  director?: { node: string; revision: number; apply: ApplyDirectorPlan };
   visible: boolean;
   onClose: () => void;
   workspace: number;
@@ -137,7 +140,7 @@ export function FloatingCanvasAgent({
       (input ?? dragHandle.current)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [visible]);
+  }, [visible, portalHost]);
 
   const windowHandle = (resize: boolean) => ({
     onPointerDown(e: React.PointerEvent<HTMLElement>) {
@@ -198,6 +201,12 @@ export function FloatingCanvasAgent({
       aria-label="AI 创作助手"
       hidden={!visible}
       style={{ ...rect, "--agent-height": rect.height + "px" } as React.CSSProperties}
+      onKeyDown={(event) => {
+        if (!portalHost || event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }}
     >
       <header className="fm-floating-agent-head">
         <button
@@ -226,16 +235,17 @@ export function FloatingCanvasAgent({
       </header>
       <div className="fm-floating-agent-chat">
         <div className="fm-agent-chat-host">
-          <ChatWorkspace onPose={onPose} allowedModels={allowedModels}
+          <ChatWorkspace key={director?.node ?? "canvas"} onPose={director ? undefined : onPose} allowedModels={allowedModels}
             compact
-            draftSuggestion={draftSuggestion}
-            stage={Boolean(portalHost)}
+            draftSuggestion={director ? undefined : draftSuggestion}
+            director={director}
+            node={director?.node}
             headerActionsHost={headerActions}
             onConversationTitle={setConversationTitle}
             references={{ nodes: canvasNodes, selected: selectedNodes, script: activeScript }}
             canvasRuns={runs}
-            onCanvasSend={onCanvasSend}
-            onCanvasRevision={onCanvasRevision}
+            onCanvasSend={director ? undefined : onCanvasSend}
+            onCanvasRevision={director ? undefined : onCanvasRevision}
             workspace={workspace}
             userId={userId}
             isAdmin={isAdmin}
@@ -256,7 +266,7 @@ export function FloatingCanvasAgent({
                 await flushScripts(scriptIds);
               }
               const nodeIds = [
-                ...(selectedNode ? [selectedNode.id] : []),
+                ...(!director && selectedNode ? [selectedNode.id] : []),
                 ...mentions
                   .filter((m) => m.kind === "node")
                   .map((m) => m.id),
@@ -265,17 +275,17 @@ export function FloatingCanvasAgent({
                 .slice(0, 6);
               return {
                 project: projectId,
-                canvas_assistant: true,
                 node: "",
-                selected_node_ids: selectedNodes.map((n) => n.id),
+                ...(director ? { director_node: director.node } : {
+                  canvas_assistant: true,
+                  selected_node_ids: selectedNodes.map((n) => n.id),
+                }),
                 expected_revision: await getCanvasRevision(),
                 ...(scriptIds.length ? { script_ids: scriptIds } : {}),
                 ...(nodeIds.length ? { node_ids: nodeIds } : {}),
               };
             }}
-            onApply={async (cid, message, mode, options) => {
-              await onApplyChatToCanvas(cid, message, mode, options);
-            }}
+            onApply={director ? undefined : onApplyChatToCanvas}
           />
         </div>
       </div>

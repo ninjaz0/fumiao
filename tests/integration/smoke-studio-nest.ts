@@ -41,6 +41,7 @@ import { verifyCanvasBatchRecovery } from "./canvas-batch-recovery.js";
 import { prepareModelAccess } from "./studio-model-access.js";
 import { modelProviderFixture, type ModelProvider } from "./studio-model-access-provider.js";
 import { studioBrowser } from "./studio-nest-browser.js";
+import { directorFixtureReply } from "./studio-3d-director.js";
 import { verifyStudioHTTPS } from "./studio-nest-https.js";
 import { studioPayment } from "./studio-nest-payment.js";
 import {
@@ -470,8 +471,8 @@ async function seed(platform: Platform) {
       concurrency: 1,
     });
   }
-  provider = await chatProviderFixture(
-    verifyingAssistant ? canvasAssistantReply : undefined,
+  provider = await chatProviderFixture((body) =>
+    directorFixtureReply(body) ?? (verifyingAssistant ? canvasAssistantReply(body) : undefined),
   );
   provider.setWire("stream", {
     raw: [
