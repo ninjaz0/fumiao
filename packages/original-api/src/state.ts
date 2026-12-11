@@ -98,13 +98,15 @@ export class OriginalState {
               { imageEnabled: settings.image_enabled },
             ),
             stamp = forecast.serverTime;
-          const models = await catalog.catalog(sql),
-            plugins = await this.providers(
-              sql,
-              models,
-              stamp,
-              settings.image_enabled,
-            );
+          const models = await catalog.catalog(sql);
+          // State adapters receive a mutable catalog. Group the database snapshot first.
+          const groups = StudioCatalog.groupModels(models);
+          const plugins = await this.providers(
+            sql,
+            models,
+            stamp,
+            settings.image_enabled,
+          );
           const listedPolicy = (policy: { revision: number; enabled: Record<string, boolean> }) => ({
             revision: policy.revision,
             enabled: Object.fromEntries(Object.entries(policy.enabled).filter(([id]) => Object.hasOwn(models, id))),
@@ -205,7 +207,7 @@ export class OriginalState {
               ).rows.map((r) => [r.id, r.form]),
               ...nativeForms,
             ]),
-            model_groups: await catalog.groups(sql),
+            model_groups: groups,
             model_policy: listedPolicy(await catalog.policy(sql)),
             model_access: await catalog.effective(sql, workspace.id),
             ...(!isToken

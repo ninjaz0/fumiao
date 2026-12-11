@@ -97,6 +97,30 @@ async function fixture(musePlugin: ProviderPlugin = museState) {
   };
 }
 
+test("state groups use the stored catalog even when a provider changes its input", async () => {
+  const f = await fixture();
+  try {
+    const adapter = f.plugins.find(
+      (p) => p.manifest.id === "compatible-images",
+    )!.originalState;
+    const configure = adapter.configuration;
+    adapter.configuration = (context) => {
+      context.catalog["muse-image"].family = "provider-only-family";
+      return configure(context);
+    };
+    const expected = await f.catalog.groups();
+    assert.ok(expected["muse-image"].models.includes("muse-image"));
+    const state = await f.read();
+    assert.equal(
+      state.model_catalog["muse-image"].family,
+      "provider-only-family",
+    );
+    assert.equal(JSON.stringify(state.model_groups), JSON.stringify(expected));
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("completed provider text with NUL remains readable through full state and canvas runs", async () => {
   const png = await sharp({
     create: { width: 16, height: 20, channels: 3, background: "blue" },
