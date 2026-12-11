@@ -33,7 +33,7 @@ type Stream = {
   tags?: { DURATION?: string };
 };
 
-type LastPacket = { pts: number; duration: number };
+type LastPacket = { pts: number; duration: number; position: string };
 
 function trackEnd(stream: Stream, last: LastPacket | undefined, fileStart: number, fallback: number) {
   // A B-frame's packet duration follows decode order. Only the *last
@@ -56,6 +56,39 @@ function trackEnd(stream: Stream, last: LastPacket | undefined, fileStart: numbe
     Number(parts[3]) -
     fileStart
   );
+}
+
+async function aacPresentationEnd(source: string, audio: Stream, last: LastPacket | undefined,
+  fileStart: number, packetEnd: number, signal: AbortSignal) {
+  const duration = Number(audio.duration);
+  const editedEnd = (Number(audio.start_time) || 0) + duration - fileStart;
+  const end = duration > 0 ? Math.min(packetEnd, editedEnd) : packetEnd;
+  if (!last || !/^\d+$/.test(last.position)) return end;
+
+  // An edit may start or end inside an AAC packet. Read the underlying media
+  // clock without edits and match the last presented packet by its byte offset.
+  // This also captures the short last sample of a fragment when the demuxer
+  // reports a full AAC frame for that packet on the presentation clock.
+  let mediaPts = NaN;
+  let mediaDuration = NaN;
+  let secondsPerTick = NaN;
+  await mediaCommand("ffprobe", [
+    "-v", "error", ...sourceInput, "-ignore_editlist", "1", "-max_pixels", String(maxSourcePixels),
+    "-select_streams", String(audio.index), "-show_entries", "packet=pts,pos:stream=time_base,duration_ts",
+    "-of", "csv=p=1", source,
+  ], 15_000, signal, true, {
+    onLine(line) {
+      const [section, value, field] = line.split(",");
+      if (section === "packet" && field === last.position) mediaPts = Number(value);
+      if (section === "stream") {
+        const [numerator, denominator] = value.split("/").map(Number);
+        secondsPerTick = numerator / denominator;
+        mediaDuration = Number(field);
+      }
+    },
+  });
+  const mediaRemaining = (mediaDuration - mediaPts) * secondsPerTick;
+  return mediaRemaining > 0 ? Math.min(end, last.pts - fileStart + mediaRemaining) : end;
 }
 
 function playbackTrack(streams: Stream[], kind: "audio" | "video", isMp4: boolean) {
@@ -145,31 +178,26 @@ export async function prepareFilmReshoot({
   const fileStart = isMp4 ? Math.max(0, demuxStart) : demuxStart;
   const fileDuration = Number(probe.format?.duration);
   const lastPackets = new Map<number, LastPacket>();
-  let audioStart = Number(audio?.start_time) || 0;
   await mediaCommand("ffprobe", [
     "-v", "error", ...sourceInput, "-max_pixels", String(maxSourcePixels),
-    "-show_entries", "packet=stream_index,pts_time,duration_time,flags", "-of", "csv=p=0", source,
+    "-show_entries", "packet=stream_index,pts_time,duration_time,pos,flags", "-of", "csv=p=0", source,
   ], 15_000, signal, true, {
     onLine(line) {
-      const [track, timestamp, span, flags] = line.split(",");
+      const [track, timestamp, span, position, flags] = line.split(",");
       const index = Number(track);
       const pts = Number(timestamp);
       if ((index !== video.index && index !== audio?.index) || flags?.includes("D") || !Number.isFinite(pts)) return;
-      if (index === audio?.index) audioStart = Math.min(audioStart, pts);
       if (pts > (lastPackets.get(index)?.pts ?? -Infinity)) {
-        lastPackets.set(index, { pts, duration: Number(span) });
+        lastPackets.set(index, { pts, duration: Number(span), position });
       }
     },
   });
   const pictureEnd = trackEnd(video, lastPackets.get(video.index), fileStart, fileDuration);
   const packetAudioEnd = audio ? trackEnd(audio, lastPackets.get(audio.index), fileStart, fileDuration) : 0;
-  const audioDuration = Number(audio?.duration);
-  // Fragmented MP4 duration includes AAC priming. FFprobe 6 can report the
-  // stream start as zero while returning that negative priming packet. Regular
-  // MP4 edits mark the priming packet discarded and already exclude its time.
-  const audioEnd = isMp4 && audio?.codec_name === "aac" && audioStart < 0 && audioDuration > 0
-    ? Math.min(packetAudioEnd, audioStart + audioDuration - fileStart)
+  const audioEnd = isMp4 && audio?.codec_name === "aac"
+    ? await aacPresentationEnd(source, audio, lastPackets.get(audio.index), fileStart, packetAudioEnd, signal)
     : packetAudioEnd;
+  const audioEndTick = Math.round(audioEnd * ticksPerSecond);
   const sourceEnd = Math.max(pictureEnd, audioEnd);
   requireValue(
     pictureEnd > 0 && sourceEnd <= maxSourceSeconds,
@@ -217,7 +245,7 @@ export async function prepareFilmReshoot({
     videoIndex: video.index,
     audioIndex: audio?.index,
     audioCodec: audio?.codec_name === "aac" ? "copy" : "aac",
-    lastAudioTick: audioEnd > 0 && audioEnd < packetAudioEnd ? Math.round(audioEnd * ticksPerSecond) : undefined,
+    lastAudioTick: audioEndTick > 0 && audioEndTick < Math.round(packetAudioEnd * ticksPerSecond) ? audioEndTick : undefined,
     color: reshootColor(video),
   };
 }

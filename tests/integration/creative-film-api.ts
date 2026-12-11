@@ -96,6 +96,19 @@ const sourceTimeline = (source: string) => prepareFilmReshoot({
   source, start: 0, end: 3, resolution: 480, signal: AbortSignal.timeout(10_000),
 });
 
+// The small FFmpeg fixture uses 32-bit boxes. The returned slices share its bytes.
+function mp4Children(parent: Buffer, type: string) {
+  const children: Buffer[] = [];
+  for (let offset = 0; offset < parent.length;) {
+    const size = parent.readUInt32BE(offset);
+    assert.ok(size >= 8 && offset + size <= parent.length);
+    if (parent.toString("ascii", offset + 4, offset + 8) === type)
+      children.push(parent.subarray(offset + 8, offset + size));
+    offset += size;
+  }
+  return children;
+}
+
 test("film export rejects a video track that ends before the audio or requested animation", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "studio-film-duration-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -324,6 +337,40 @@ test("creative-film API preserves original frames and audio around a private res
       .filter((packet) => Number(packet.pts_time) >= 0)
       .map((packet) => [packet.pts_time, packet.data_hash]);
     assert.deepEqual(audioPayloads(editedAudio), audioPayloads(moviePackets(delayed, "a:0")));
+  });
+
+  await t.test("preserves both ends of an ordinary MP4 edit starting inside an AAC packet", async () => {
+    const bytes = await readFile(original);
+    const [moov] = mp4Children(bytes, "moov");
+    assert.equal(mp4Children(moov, "mvhd")[0].readUInt32BE(12), 1000);
+    for (const track of mp4Children(moov, "trak")) {
+      const [media] = mp4Children(track, "mdia");
+      if (mp4Children(media, "hdlr")[0].toString("ascii", 8, 12) !== "soun") continue;
+      assert.equal(mp4Children(media, "mdhd")[0].readUInt32BE(12), 44100);
+      const [edit] = mp4Children(mp4Children(track, "edts")[0], "elst");
+      assert.equal(edit[0], 0);
+      assert.equal(edit.readUInt32BE(4), 1);
+      edit.writeUInt32BE(1910, 8); // Movie ticks. The edit presents 84,231 samples.
+      edit.writeInt32BE(1280, 12); // Media ticks. The first 256 samples of its second AAC packet are skipped.
+      mp4Children(track, "tkhd")[0].writeUInt32BE(1910, 20);
+    }
+    const source = join(dir, "partial-audio-edit.mp4");
+    await writeFile(source, bytes);
+    const packets = moviePackets(source, "a:1");
+    assert.equal(Math.round(Number(packets[0].pts_time) * 44100), -256);
+    const video = await upload(bytes, "video/mp4");
+    const result = await send(reader.token, { ...request, video });
+    assert.equal(result.status, 200, result.ok ? undefined : await result.text());
+    const output = join(dir, "reshoot-audio-edit.mp4");
+    await writeFile(output, Buffer.from(await result.arrayBuffer()));
+    const audio = probeMovie(output).streams.find((stream) => stream.codec_type === "audio")!;
+    assert.equal(Math.round(Number(audio.start_time) * 44100), 0);
+    assert.equal(Math.round(Number(audio.duration) * 44100), 84231);
+    const delivered = moviePackets(output, "a:0");
+    const identity = ({ pts_time, data_hash }: typeof packets[number]) => [pts_time, data_hash];
+    assert.deepEqual(delivered.map(identity), packets.map(identity));
+    const tail = delivered.at(-1)!;
+    assert.equal(Math.round(Number(tail.pts_time) * 44100) + Math.round(Number(tail.duration_time) * 44100), 84231);
   });
 
   await t.test("preserves uploaded VFR and retained timestamps through full and partial reshoots", async () => {
