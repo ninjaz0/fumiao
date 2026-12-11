@@ -445,6 +445,18 @@ test("state capability rejects remote manifests, ambiguous connections and malfo
     });
     await assert.rejects(f.read(), { status: 503 });
     image.originalState!.configuration = original;
+    const { id, version, originalState } = image.manifest;
+    const setFields = (fields: readonly string[]) =>
+      f.db.query(
+        "UPDATE plugin_versions SET manifest=jsonb_set(manifest,'{originalState,fields}',$3::jsonb) WHERE id=$1 AND version=$2",
+        [id, version, JSON.stringify(fields)],
+      );
+    for (const fields of [[], ["unknown"], [...originalState!.fields, "extra"]]) {
+      await setFields(fields);
+      await assert.rejects(f.read(), { status: 503, message: "原状态字段缺失或重复" });
+    }
+    await setFields(originalState!.fields);
+    assert.equal((await f.read()).images.configured, true);
     await f.p.createConnection(f.admin, {
       name: "ambiguous",
       pluginId: image.manifest.id,

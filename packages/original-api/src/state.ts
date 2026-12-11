@@ -287,7 +287,11 @@ export class OriginalState {
   ) {
     const rows = (
       await sql.query(
-        `SELECT DISTINCT v.id,v.version,v.manifest FROM ${await listedStudioCatalog(sql)} c JOIN plugin_versions v ON v.id=c.plugin_id AND v.version=c.plugin_version WHERE v.manifest->'originalState' IS NOT NULL`,
+        `SELECT v.id, v.version, v.manifest->'originalState'->'fields' AS fields
+         FROM (SELECT DISTINCT plugin_id, plugin_version FROM ${await listedStudioCatalog(sql)} AS catalog) AS listed
+         JOIN plugin_versions v ON (v.id, v.version) = (listed.plugin_id, listed.plugin_version)
+         WHERE v.manifest->'originalState' IS NOT NULL
+         ORDER BY v.id, v.version`,
       )
     ).rows;
     const hasPackages = await hasStudioPackages(sql);
@@ -295,8 +299,7 @@ export class OriginalState {
       byModel = new Map<string, ProviderPlugin>();
     for (const v of rows) {
       const plugin = await this.p.registry.resolve(sql, v.id, v.version),
-        adapter = plugin.originalState!,
-        policy = v.manifest.originalState;
+        adapter = plugin.originalState!;
       requireValue(adapter, 503, "原状态插件尚未安装");
       const accepts =
         !hasPackages ||
@@ -332,8 +335,8 @@ export class OriginalState {
       });
       requireValue(
         result &&
-          Object.keys(result).length === policy.fields.length &&
-          policy.fields.every(
+          Object.keys(result).length === v.fields.length &&
+          v.fields.every(
             (key: string) =>
               Object.hasOwn(result, key) && !Object.hasOwn(fields, key),
           ),
