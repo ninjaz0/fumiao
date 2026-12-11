@@ -18,6 +18,11 @@ import {
 } from "./model-access/published-routes.js";
 import { matcher } from "@fumiao/plugin-sdk/json-schema.js";
 
+type ModelCatalog = Record<
+  string,
+  StudioModel["descriptor"] & { hidden: boolean }
+>;
+
 export class PriceRevisionChangedError extends DomainError {
   constructor() {
     super(409, "积分价格已更新，请确认新价格后重新提交");
@@ -221,9 +226,7 @@ export class StudioCatalog {
     );
     await registerStudioModels(sql, manifest, false);
   }
-  async catalog(
-    sql: Sql = this.db,
-  ): Promise<Record<string, StudioModel["descriptor"] & { hidden: boolean }>> {
+  async catalog(sql: Sql = this.db): Promise<ModelCatalog> {
     const rows = (
       await sql.query(
         `SELECT c.* FROM ${await listedStudioCatalog(sql, "models")} c ORDER BY position,id`,
@@ -241,11 +244,14 @@ export class StudioCatalog {
     );
   }
   async groups(sql: Sql = this.db) {
+    return StudioCatalog.groupModels(await this.catalog(sql));
+  }
+  static groupModels(models: ModelCatalog) {
     const groups: Record<
       string,
       { kind: string; label: string; models: string[] }
     > = Object.create(null);
-    for (const [id, spec] of Object.entries(await this.catalog(sql))) {
+    for (const [id, spec] of Object.entries(models)) {
       if (spec.hidden) continue;
       const key = spec.family || id;
       const group = (groups[key] ||= {
