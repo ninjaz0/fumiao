@@ -14,11 +14,11 @@ The initial candidate set comes from the same subject rule used for the earlier 
 
 | Selection | Audited | Quantified | Example | Retired | Unresolved | Multi-fix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fix title | 134 | 36 | 85 | 6 | 7 | 33 |
+| Fix title | 134 | 38 | 83 | 6 | 7 | 33 |
 | Additional | 86 | 27 | 47 | 3 | 9 | 37 |
 | Diff screen | 14 | 6 | 8 | 0 | 0 | 5 |
 | Merge resolution | 7 | 1 | 6 | 0 | 0 | 4 |
-| Total | 241 | 70 | 146 | 9 | 16 | 79 |
+| Total | 241 | 72 | 144 | 9 | 16 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
@@ -36,6 +36,8 @@ The focused follow-up ran five new tests and promoted five rows to quantified. T
 For `dc5e41e7` the ESLint fixture applies the repository resolver and boundary rule from a package that declares the imported sibling. An unresolved-import diagnostic distinguishes a missing file from a forbidden relative path. The check detects removing either the `.js` to TypeScript alias or the workspace boundary. For `1a6b364a`, the retained production builds at `405842b3` and `34069209` (BUILD_ID `6nU9nS_eu3dT5kDdHQg3U` for the latter) trace the Studio route to a chunk containing Library, library-selection and the public asset-limits module. The source map entries in the latter match its Git blobs byte for byte. Chromium exercised the 200-item control on the separate combined build `1ab77ba1`.
 
 For `16c24309`, 24 server-rendered Settings cases vary the old and published GPU page lists, duplicate titles, role and requested route. They check the current navigation item, labels, visible profile or public page, and the saved option on the extension form. Removing title disambiguation or GPU alias resolution in separate copies breaks the assertions. GPU requests and clicks after hydration require browser coverage. For `198681c0`, the shot marker property exercises all four combinations of inline and standalone copies with no preference or either recorded line. It checks exact markdown, fresh IDs for the detached copies, and a stable second pass.
+
+For `058983e4` and `6788f096`, the released workspace notes program runs against a synthetic host that enforces the per-key UTF-8 value limit and installation key count. The tests check returned notices, rendered notes and actions, and stored note identities through migration and deletion. Inputs cross the 32-call, 200-row, 2,000-key and 262,144-byte boundaries. SQL rollback and the aggregate installation byte limit require separate checks. [Packaged notes tests](../../tests/advanced/example-extension.test.ts)
 
 ## Verification commands
 
