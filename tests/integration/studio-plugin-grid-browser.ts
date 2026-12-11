@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
-import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
+import { chromium, expect, type Browser, type Locator, type Page, type Request } from "@playwright/test";
 import { settings, setTab } from "./studio-settings-browser.js";
 
 const harness = spawn(
@@ -146,6 +146,125 @@ test("plugin drawer and contributed settings page keep their own heading styles"
   const heading = page.locator(".plugin-page > .page-heading");
   await expect(heading).toHaveText(/GPU 实例/);
   await expect(heading).toHaveCSS("margin-bottom", "0px");
+});
+
+test("installed versions show a disabled import action while an uninstalled plugin remains importable (#58)", async () => {
+  await setTab(page, "plugins");
+  const imports: string[] = [];
+  const onRequest = (request: Request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/admin/plugins/import") {
+      imports.push(request.url());
+    }
+  };
+  page.on("request", onRequest);
+  try {
+    for (const id of ["flow", "gpu", "muse", "example-reading-time"]) {
+      await page.getByLabel("选择插件文件").setInputFiles(`plugins/${id}/${id}.fmplugin.json`);
+      const preview = page.locator("form.plugin-overview");
+      await expect(preview).toBeVisible();
+      if (id === "example-reading-time") {
+        await expect(preview.getByRole("button", { name: "确认导入" })).toBeEnabled();
+      } else {
+        await expect(preview.getByRole("button", { name: "已安装", exact: true })).toBeDisabled();
+        await expect(preview.getByRole("status")).toHaveText("当前已安装相同版本，无需重复导入");
+      }
+      await preview.getByRole("button", { name: "取消", exact: true }).click();
+      await expect(preview).toHaveCount(0);
+    }
+    assert.deepEqual(imports, []);
+  } finally {
+    page.off("request", onRequest);
+  }
+});
+
+const serviceName = "隔离验收 Flow 服务";
+
+async function ensureFlowService() {
+  const url = "/api/admin/connections";
+  const existing = await page.request.get(url);
+  assert.equal(existing.status(), 200);
+  if ((await existing.json()).some((service: { name: string }) => service.name === serviceName)) return;
+  const created = await page.request.post(url, {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {
+      name: serviceName,
+      pluginId: "flow",
+      version: "2.0.0",
+      config: { baseUrl: "https://1.1.1.1", apiKey: "synthetic-flow" },
+    },
+  });
+  assert.equal(created.status(), 201, await created.text());
+}
+
+test("service-list failures preserve plugin cards and can recover inside a plugin drawer (#67)", async () => {
+  await ensureFlowService();
+  const endpoint = "**/api/admin/connections";
+  let reads = 0;
+  await setTab(page, "profile");
+  await page.route(endpoint, (route) => {
+    if (route.request().method() !== "GET" || ++reads > 2) return route.continue();
+    return route.fulfill({ status: 503, json: { detail: "服务列表暂不可用" } });
+  });
+  const drawer = page.getByRole("dialog", { name: /Flow2API/ });
+  try {
+    await setTab(page, "plugins");
+    const error = page.getByRole("alert").filter({ hasText: "服务列表暂不可用" });
+    await expect(error).toBeVisible();
+    const grid = page.locator(cards);
+    await expect(grid).toHaveCount(3);
+    await grid.filter({ hasText: "Flow2API" }).getByRole("button", { name: "设置", exact: true }).click();
+    const localError = drawer.getByRole("alert").filter({ hasText: "服务列表暂不可用" });
+    await expect(localError).toBeVisible();
+    const retry = localError.getByRole("button", { name: "重试", exact: true });
+    await retry.click();
+    await expect.poll(() => reads).toBe(2);
+    await expect(retry).toBeEnabled();
+    await expect(localError).toBeVisible();
+    await retry.click();
+    await expect(drawer.getByText(serviceName, { exact: true })).toBeVisible();
+    await expect(localError).toHaveCount(0);
+    await drawer.getByRole("button", { name: "关闭插件设置" }).click();
+    await expect(grid).toHaveCount(3);
+    assert.equal(reads, 3);
+  } finally {
+    await page.unroute(endpoint);
+    const close = drawer.getByRole("button", { name: "关闭插件设置" });
+    if (await close.isVisible()) await close.click();
+  }
+});
+
+test("each connection test replaces the last outcome for that service (#66)", async () => {
+  await ensureFlowService();
+  await setTab(page, "profile");
+  await setTab(page, "plugins");
+  await page.locator(cards).filter({ hasText: "Flow2API" })
+    .getByRole("button", { name: "设置", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: /Flow2API/ });
+  const service = drawer.locator(".plugin-service-card").filter({ hasText: serviceName });
+  const probe = service.getByRole("button", { name: "测试连接", exact: true });
+  const successes = service.getByRole("status").filter({ hasText: "连接成功" });
+  const failures = service.getByRole("alert").filter({ hasText: "连接测试超时" });
+  const endpoint = "**/api/admin/connections/*/health";
+  const statuses = [200, 504, 200, 504];
+  let sent = 0;
+  await page.route(endpoint, (route) => {
+    const status = statuses[sent++];
+    assert.ok(status, "Unexpected extra connection test");
+    return route.fulfill(status === 200
+      ? { status, json: { ready: true, models: ["veo-3.1"] } }
+      : { status, json: { detail: "连接测试超时" } });
+  });
+  try {
+    for (const status of statuses) {
+      await probe.click();
+      await expect(status === 200 ? successes : failures).toBeVisible();
+      await expect(status === 200 ? failures : successes).toHaveCount(0);
+    }
+    assert.equal(sent, statuses.length);
+  } finally {
+    await page.unroute(endpoint);
+    await drawer.getByRole("button", { name: "关闭插件设置" }).click();
+  }
 });
 
 async function retryRemoval(dialog: Locator, confirm: Locator, endpoint: string) {

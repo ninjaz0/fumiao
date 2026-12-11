@@ -6,6 +6,7 @@ import {
   RequestLifecycleError,
   ArtifactDownloadError,
   type Execution,
+  type OriginalDraft,
   manifestSchema,
 } from "@fumiao/plugin-sdk/index.js";
 import {
@@ -13,6 +14,56 @@ import {
   type chatHttp,
 } from "@fumiao/plugin-sdk/chat-transport.js";
 import { sandboxRequest } from "@fumiao/platform/sandbox-request.js";
+
+test("the installed Muse release forwards every supported Studio video duration (#216 request)", async () => {
+  const release = JSON.parse(await readFile("plugins/muse/muse.fmplugin.json", "utf8"));
+  const requests: unknown[] = [];
+  const remoteId = "task_" + "f".repeat(32);
+  const submit: typeof chatHttp = async (url, options) => {
+    assert.equal(url.pathname, "/v1/videos");
+    assert.equal(options.method, "POST");
+    requests.push(options.body);
+    return {
+      status: 200,
+      headers: {},
+      body: (async function* () {
+        yield Buffer.from(JSON.stringify({ id: remoteId, status: "queued" }));
+      })(),
+      close() {},
+    };
+  };
+  const adapter = await sandboxRequest(manifestSchema.parse(release.manifest), release.studioProgram, submit);
+  const policy = adapter.originalSubmission;
+  assert.ok(policy);
+  const durations = [5, 6, 8, 10];
+  for (const ratio of ["16:9", "9:16"]) {
+    for (const seconds of durations) {
+      const draft: OriginalDraft = {
+        kind: "video", model: "muse-video", prompt: "固定提示词", uid: randomUUID(),
+        refs: [], asset_packs: [], parent: null, price_revision: null, provided: [],
+        sampling_steps: 20, ratio, seconds,
+      };
+      policy.validate(draft, "before-retry");
+      const prepared = await policy.prepare(draft, {
+        references: [], owner: { id: 1, site: "fixture" },
+        async capacity() {},
+        async admit() {},
+      });
+      assert.equal(prepared.view.seconds, seconds);
+      assert.deepEqual(await adapter.submit({
+        kind: draft.kind, model: draft.model, jobId: randomUUID(), idempotencyKey: draft.uid,
+        config: { baseUrl: "https://1.1.1.1", apiKey: "local-fixture" },
+        signal: AbortSignal.timeout(5000),
+        input: { prompt: draft.prompt, params: prepared.params, references: [] },
+      }), { state: "pending", remoteId });
+      assert.deepEqual(requests.shift(), {
+        model: "muse-video", prompt: "固定提示词", aspect_ratio: ratio,
+        images: [], timeout: 600, duration: seconds,
+      });
+      assert.deepEqual(requests, []);
+    }
+  }
+});
 
 test("Muse uses bounded JSON policies for signed submissions, large frozen references, retry decisions, clocks and download recovery", async () => {
   const release = JSON.parse(

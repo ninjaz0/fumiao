@@ -123,7 +123,32 @@ try {
     assert.equal(saved.status(), 200, await saved.text());
 
     const page = await context.newPage();
+    const runsPath = `**/api/canvases/${project.id}/runs`;
+    let failure = { status: 503, detail: "生成记录暂不可用" };
+    await page.route(runsPath, (route) =>
+      failure.status
+        ? route.fulfill({ status: failure.status, json: { detail: failure.detail } })
+        : route.continue(),
+    );
     await page.goto(`/canvas/${project.id}?workspace=${workspace}`);
+    await page.getByRole("button", { name: "生成历史", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "生成历史" });
+    const historyError = history.getByRole("alert");
+    const emptyHistory = history.getByText("暂无生成记录", { exact: true });
+    await expect(historyError).toContainText(failure.detail);
+    await expect(emptyHistory).toHaveCount(0);
+    failure = { status: 504, detail: "读取生成记录超时" };
+    await history.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(historyError).toContainText(failure.detail);
+    await expect(emptyHistory).toHaveCount(0);
+    failure = { status: 0, detail: "" };
+    await history.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(historyError).toHaveCount(0);
+    await expect(emptyHistory).toBeVisible();
+    await page.unroute(runsPath);
+    await page.keyboard.press("Escape");
+    await expect(history).toBeHidden();
+
     await page.getByAltText(reference.title, { exact: true }).click();
     await page
       .getByRole("button", { name: "应用参考图到镜头", exact: true })
