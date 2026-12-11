@@ -11,7 +11,9 @@ import DOMPurify from 'dompurify';
 import {useChatQuote,quoteFunded,type ChatQuote} from './useChatQuote';
 import {ChatBill,type TurnBill} from './ChatBill';
 import {ModelSelect,canEditCanvas} from './ModelSelect';
-import {CanvasMentionInput, type CanvasReferences, type ChatTextField} from './CanvasMentionInput';
+import type {CanvasReferences, ChatTextField} from './CanvasMentionInput';
+import {CHAT_DRAFT_LIMIT as DRAFT_LIMIT, ChatDraftLimit, ChatPrompt} from './ChatComposer';
+import {loadChatWorkspace} from './load-workspace';
 import {editChatDraft, readChatDraft, storeChatDraft, type ChatDraft, type ChatReference} from './mentions';
 import {ConversationList,type Conversation} from './ConversationList';
 import {chatFreshness} from './freshness';
@@ -38,7 +40,6 @@ function Markdown({text}:{text:string}){
  const html=useMemo(()=>DOMPurify.sanitize(marked.parse(text,{async:false,gfm:true,breaks:true}) as string,{ALLOWED_TAGS:['p','br','strong','em','del','ul','ol','li','blockquote','pre','code','h1','h2','h3','h4','hr','a','table','thead','tbody','tr','th','td'],ALLOWED_ATTR:['href','title'],ALLOW_DATA_ATTR:false,ALLOWED_URI_REGEXP:/^(?:https?:|mailto:)/i}),[text]);
  return <div className="fm-chat-prose" dangerouslySetInnerHTML={{__html:html}} onClick={e=>{const a=(e.target as HTMLElement).closest('a');if(a){e.preventDefault();if(/^https?:|^mailto:/i.test(a.href))window.open(a.href,'_blank','noopener,noreferrer')}}}/>;
 }
-const DRAFT_LIMIT=12000,DRAFT_WARN=10800;
 const Credit=()=> <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1c1.7 7 4 9.3 11 11-7 1.7-9.3 4-11 11C10.3 16 8 13.7 1 12 8 10.3 10.3 8 12 1Z"/></svg>;
 
 // A new conversation remounts the mention editor to isolate its native undo history.
@@ -198,7 +199,7 @@ export function ChatWorkspace(props:Props){
   detachInheritedCreation();
   choose(id);
  };
- useEffect(()=>{alive.current=true;setListLoading(true);setListError('');void Promise.all([loadConfig(),inline?loadList():loadList().catch(()=>{})]).catch(e=>setError(e.message)).finally(()=>setLoading(false));const timer=setInterval(()=>{void loadConfig().catch(()=>{});void loadList().catch(()=>{})},10000);return()=>{alive.current=false;clearInterval(timer)}},[workspace,project,node]);
+ useEffect(()=>{alive.current=true;setListLoading(true);setListError('');void loadChatWorkspace(loadConfig,loadList,inline).catch(e=>setError(e.message)).finally(()=>setLoading(false));const timer=setInterval(()=>{void loadConfig().catch(()=>{});void loadList().catch(()=>{})},10000);return()=>{alive.current=false;clearInterval(timer)}},[workspace,project,node]);
  useEffect(()=>{if(input.current&&!inline){input.current.style.height='0px';input.current.style.height=Math.min(input.current.scrollHeight,180)+'px'}},[draft,cid,inline]);
  useEffect(()=>{
   if(!cid)return;let closed=false;const url='/api/chats/'+cid;
@@ -309,7 +310,8 @@ export function ChatWorkspace(props:Props){
  const priceLabel=native?'本次最高扣费':'每条完整回复';
  const priceHint=price==null?(native?(offered.error?'报价不可用':draft.trim()?'报价中':'按 Token 计费'):'未定价'):undefined;
  const cost=<span className="fm-chat-cost fm-number" title={price!=null?`${priceLabel} ${price} 积分，可用 ${config?.credits.available}`:priceHint} aria-label={price!=null?`${priceLabel} ${price} 积分`:priceHint}>{priceHint??<><Credit/>{native?'最高 ':''}{price}</>}</span>;
- const noModels=hasAvailableChatModels(config)===false;
+ const modelsAvailable=hasAvailableChatModels(config);
+ const noModels=modelsAvailable===false;
  const canConfigure=props.isAdmin??Boolean(props.onConfigureModels||props.configureHref);
  const configureLabel=props.configureLabel||'前往配置对话模型';
  const resolvedConfigureHref=props.configureHref||(props.onConfigureModels?undefined:chatSettingsHref(workspace));
@@ -434,7 +436,7 @@ export function ChatWorkspace(props:Props){
  // Their keys are prefixed because they share one parent. A dismissed cue hands keyboard focus back to the composer.
  const latestCue=usePresence(newBelow),noticeCue=usePresence(notice),deletedCue=usePresence(deleted),networkCue=usePresence(network),errorCue=usePresence(inline?error||inlineFailure:error);
  const refocus=(e:MouseEvent<HTMLElement>)=>{if(e.currentTarget.matches(':focus-visible'))input.current?.focus({preventScroll:true})};
- const draftLimit=draft.length>=DRAFT_WARN&&<p className="fm-chat-balance fm-chat-limit fm-number">{draft.length}/{DRAFT_LIMIT} 字{clipped>0&&<span role="alert">，已达上限，粘贴内容末尾 {clipped} 字未保留</span>}</p>;
+ const draftLimit=<ChatDraftLimit length={draft.length} clipped={clipped}/>;
  const draftConfirmBanner=pendingDraft!==null&&(
   <div
    className="fm-chat-notice fm-chat-draft-confirm"
@@ -476,7 +478,6 @@ export function ChatWorkspace(props:Props){
  const field:ChatTextField={
   ref:attachPrompt,
   'aria-label':'发送消息',value:draft,maxLength:DRAFT_LIMIT,rows:2,onPaste:measurePaste,
-  placeholder:noModels?'暂无可用模型':refs?(stage?'描述场景、走位和运镜，@ 引用剧本或节点…':'输入消息，@ 引用剧本或节点…'):compact?'说说你的修改想法…':'发送消息…',
   onChange:e=>updateDraft(e.currentTarget.value,(e.nativeEvent as InputEvent).inputType==='insertFromPaste',e.currentTarget.selectionStart),
   onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend&&draft.trim())void send()}},
  };
@@ -531,7 +532,7 @@ export function ChatWorkspace(props:Props){
     <form className="fm-chat-composer" onSubmit={e=>{e.preventDefault();if(canSend)void send()}}>
      {missingLabels.length>0&&<p className="fm-chat-balance" role="status">节点「{missingLabels.join('」、「')}」已从当前画布移除，发送时会忽略。</p>}
      {props.onCanvasRevision && model && !canEditCanvas(config?.models[model]) && <p className="fm-chat-balance">此模型仅支持对话。编辑画布或生成视频时，请选择支持工具调用的模型。</p>}
-     {refs&&!noModels?<CanvasMentionInput key={draftKey(cid)} references={refs} draft={chatDraft} inputRef={input} mentionButtonRef={attachMentionButton} field={field} onDraft={saveDraft}/>:<textarea {...field}/>}
+     <ChatPrompt conversationKey={draftKey(cid)} references={refs} modelsAvailable={modelsAvailable} stage={stage} compact={compact} draft={chatDraft} inputRef={input} mentionButtonRef={attachMentionButton} field={field} onDraft={saveDraft}/>
      {(model||running)&&<div className="fm-chat-composer-bottom">{model&&config&&<><ModelSelect models={config.models} value={model} disabled={busy||applying||running} onChange={setModel} canvas={Boolean(props.onCanvasRevision)}/>{cost}</>}{running?<button type="button" className="fm-chat-send" aria-label="停止回复" onClick={()=>void stop()} disabled={busy}><Square className="fm-state-change" size={15} fill="currentColor"/></button>:<button type="submit" className="fm-chat-send" aria-label="发送" disabled={!canSend||!draft.trim()}><ArrowUp className="fm-state-change" size={21}/></button>}</div>}
     </form>
     {draftLimit}
