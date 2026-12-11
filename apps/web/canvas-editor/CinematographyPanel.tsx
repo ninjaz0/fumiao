@@ -95,6 +95,7 @@ export function CinematographyPanel({
     <dialog
       ref={ref}
       data-motion-exit=""
+      closedby="any"
       className="cv-dialog fm-cine-panel"
       aria-labelledby={titleId}
       onCancel={(event) => {

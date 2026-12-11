@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDialogExit } from "../../app/dialog-motion";
 import { DirectVideo } from "../../app/media-playback";
 import {
   Box,
@@ -213,6 +214,10 @@ function DirectorScene({
     [playing, setPlaying] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const { dismiss } = useDialogExit(dialog, onClose, {
+    locked: busy,
+    onDismiss: () => setPlaying(false),
+  });
   // Recording and uploading can still be stopped without touching the canvas;
   // saving starts the write and only reports progress.
   const [output_, setOutput] = useState<{
@@ -605,8 +610,10 @@ function DirectorScene({
     <dialog
       ref={dialog}
       className="wb-dialog wb-director"
+      data-motion-exit=""
       aria-label="3D 导演台"
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         if (busy) return;
         if (help) dismissHelp();
@@ -615,7 +622,7 @@ function DirectorScene({
         else if (showTakes) setShowTakes(false);
         else if (captureMode) setCaptureMode(null);
         else if (tracing) setTracing(false);
-        else onClose();
+        else dismiss();
       }}
       onKeyDown={(e) => {
         if (
@@ -788,7 +795,7 @@ function DirectorScene({
           >
             <ImageIcon />
           </button>
-          <button aria-label="返回画布" disabled={busy} onClick={onClose}>
+          <button aria-label="返回画布" disabled={busy} onClick={dismiss}>
             <X />
           </button>
         </div>

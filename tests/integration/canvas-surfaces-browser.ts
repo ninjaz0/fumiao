@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, type Locator } from "@playwright/test";
 import { build } from "esbuild";
 import { OriginalCanvases, canvasConflict } from "@fumiao/original-api/canvases.js";
 import { ensureBuiltinEdgeTts } from "@fumiao/platform/tts/edge-plugin.js";
@@ -1255,4 +1255,51 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await expect(page.locator(`.react-flow__node[data-id="${shotId}"]`)).toHaveClass(/selected/);
     assert.deepEqual(await readGraph(), restored);
   });
+  await t.test("工作台退出时立即交还交互，嵌套素材库只关闭一层", async () => {
+    const project = await canvases.create(f.admin, { title: "工作台关闭" }, String(f.workspace.public_id));
+    await page.goto(new URL("/canvas/" + project.id, url).href);
+    const motion = await readFile("apps/web/app/motion.css", "utf8");
+    await page.addStyleTag({ content: motion + "\n:root { --motion-exit: 2s; }" });
+    const tools = page.getByRole("complementary", { name: "添加节点" });
+    const leaves = async (panel: Locator, action: () => Promise<void>) => {
+      const element = await panel.elementHandle();
+      assert.ok(element);
+      await action();
+      assert.equal(await element.evaluate(el => el.isConnected && !(el as HTMLDialogElement).open), true);
+      await page.keyboard.press("Shift");
+      await expect.poll(() => element.evaluate(el => el.isConnected)).toBe(false);
+      await element.dispose();
+    };
+    await tools.getByRole("button", { name: "主体", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "主体", exact: true });
+    const box = await settings.boundingBox();
+    assert.ok(box && box.x > 2);
+    await page.mouse.move(box.x + 8, box.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(1, 1);
+    await page.mouse.up();
+    await expect(settings).toHaveJSProperty("open", true);
+    await leaves(settings, () => page.mouse.click(1, 1));
+
+    await tools.getByRole("button", { name: "3D 导演台", exact: true }).click();
+    await page.getByRole("button", { name: "进入导演台", exact: true }).click();
+    await director.locator('input[type=file]').first().dispatchEvent("cancel", { bubbles: true });
+    await expect(director).toHaveJSProperty("open", true);
+    await leaves(director, () => director.getByRole("button", { name: "返回画布" }).click());
+
+    await tools.getByRole("button", { name: "时间线", exact: true }).click();
+    const timeline = page.getByRole("dialog", { name: "时间线", exact: true });
+    await timeline.locator('input[type=file][accept*="video"]').dispatchEvent("cancel", { bubbles: true });
+    await expect(timeline).toHaveJSProperty("open", true);
+    await leaves(timeline, () => page.keyboard.press("Escape"));
+
+    await tools.getByRole("button", { name: "图层编辑", exact: true }).click();
+    const fusion = page.getByRole("dialog", { name: "多图融合", exact: true });
+    await fusion.getByRole("button", { name: "添加图片", exact: true }).click();
+    await fusion.getByRole("button", { name: "从资产库添加", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "从资产库添加", exact: true });
+    await leaves(picker, () => page.keyboard.press("Escape"));
+    await expect(fusion).toHaveJSProperty("open", true);
+  });
+
 });
