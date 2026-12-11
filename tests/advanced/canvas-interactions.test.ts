@@ -671,6 +671,27 @@ test("resolveOptionMenuFloatingRect keeps OptionSelect listboxes within the view
   assert.equal(atRightEdge.width, 120);
 });
 
+test("floating option menus align with their trigger and stay inside every tested viewport", async () => {
+  const { resolveOptionMenuFloatingRect } = await import("../../apps/web/canvas-editor/types.js");
+  for (const windowWidth of [280, 320, 375, 768, 1440]) {
+    for (const width of [1, 79.5, windowWidth - 1, windowWidth, windowWidth + 60]) {
+      for (const left of [-15.5, 0, 31.25, windowWidth - width, windowWidth - 1]) {
+        for (const preferredDirection of ["up", "down"] as const) {
+          const menu = resolveOptionMenuFloatingRect({
+            windowWidth, windowHeight: 640, preferredDirection,
+            triggerRect: { top: 305, bottom: 338, left, width },
+          });
+          assert.equal(menu.width, Math.min(width, windowWidth));
+          assert.ok(menu.left >= 0 && menu.left + menu.width <= windowWidth);
+          if (left <= 0) assert.equal(menu.left, 0);
+          else if (left + width <= windowWidth) assert.equal(menu.left, left);
+          else assert.equal(menu.left + menu.width, windowWidth);
+        }
+      }
+    }
+  }
+});
+
 test("PR #223 Item 8: resolveEffectiveNarrationModel hides 音色描述 when node's saved commercial TTS model is disabled and falls back to edge-tts", async () => {
   const typesMod = (await import("../../apps/web/canvas-editor/types.js")) as Record<
     string,

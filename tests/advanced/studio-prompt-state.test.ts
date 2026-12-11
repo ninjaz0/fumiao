@@ -240,18 +240,28 @@ test("image to video retains references outside frame mode", (t) => {
 test("image to video preserves the unsent audio script and clears stale media", (t) => {
   t.after(installFakeEnv().restore);
   const state = makeState();
-  const previous = changeCreation(state, readDraft(state), "audio");
-  previous.draft.prompt = "这段语音草稿还没有发送。";
-  previous.draft.voiceDescription = "温柔自然，语速舒缓";
-  const next = imageToVideoDraft(state, previous, "img1");
-  assert.equal(next.suspendedAudioDraft?.draft.prompt, previous.draft.prompt);
-  assert.equal(next.suspendedMediaDraft, null);
-  assert.equal(next.draft.prompt, "");
-  const restored = changeCreation(state, next, "audio");
-  assert.equal(restored.draft.prompt, previous.draft.prompt);
-  assert.equal(restored.draft.voiceDescription, previous.draft.voiceDescription);
-  const again = imageToVideoDraft(state, next, "img2");
-  assert.deepEqual(again.suspendedAudioDraft, next.suspendedAudioDraft);
+  for (const prompt of ["", "这段语音草稿还没有发送。", "下一站🚉\n<Audio 1>"]) {
+    for (const voice of ["", "温柔自然，语速舒缓"]) {
+      for (const images of [["img1", "img2"], ["img2", "img1"]]) {
+        const media = readDraft(state);
+        media.draft.prompt = "旧视频草稿";
+        const audio = changeCreation(state, media, "audio");
+        audio.draft.prompt = prompt;
+        audio.draft.voiceDescription = voice;
+        const video = imageToVideoDraft(state, audio, images[0]);
+        const next = imageToVideoDraft(state, video, images[1]);
+        for (const handoff of [video, next]) {
+          assert.equal(handoff.suspendedMediaDraft, null);
+          assert.equal(handoff.draft.prompt, "");
+          assert.equal(handoff.suspendedAudioDraft?.draft.prompt, prompt);
+          const restored = changeCreation(state, handoff, "audio");
+          assert.equal(restored.draft.prompt, prompt);
+          assert.equal(restored.draft.voiceDescription, voice);
+        }
+        assert.deepEqual(next.suspendedAudioDraft, video.suspendedAudioDraft);
+      }
+    }
+  }
 });
 
 test("image to video validates frame images", (t) => {
@@ -1391,30 +1401,29 @@ test("submittedDraft keeps an image-only video model out of H3 reference mode", 
   });
   const session = readDraft(state);
 
-  const muse = {
-    ...session,
-    refs: ["img1"],
-    draft: {
-      ...normalizeParams(state, chooseModel(session.draft, "muse-video")),
-      prompt: "Muse 视频",
-    },
-  };
-  assert.equal(isH3(muse.draft), false);
-  const museReset = submittedDraft(muse);
-  assert.deepEqual(museReset.refs, []);
-  assert.equal(museReset.draft.prompt, "");
-  assert.equal(museReset.draft.videoModel, "muse-video");
-  assert.equal(museReset.draft.h3, undefined);
-  assert.equal(isH3(museReset.draft), false);
-
-  const h3 = {
-    ...session,
-    draft: changeH3Mode(state, session, "frames").draft,
-  };
-  const h3Reset = submittedDraft(h3);
-  assert.equal(isH3(h3Reset.draft), true);
-  assert.equal(h3Reset.draft.h3?.mode, "frames");
-  assert.equal(h3Reset.draft.h3?.first_frame, null);
+  for (const mode of [undefined, "reference", "frames"] as const) {
+    const draft = mode
+      ? changeH3Mode(state, session, mode).draft
+      : normalizeParams(state, chooseModel(session.draft, "muse-video"));
+    assert.equal(isH3(draft), mode !== undefined);
+    for (const refs of [[], ["img1"], ["img2", "img1"]]) {
+      for (const prompt of ["", "Muse 视频", "<Picture 1>\n下一镜"]) {
+        const reset = submittedDraft({ ...session, refs, draft: { ...draft, prompt } });
+        assert.deepEqual(reset.refs, []);
+        assert.equal(reset.draft.prompt, "");
+        assert.equal(reset.draft.videoModel, mode ? H3 : "muse-video");
+        assert.equal(reset.draft.h3?.mode, mode);
+        if (mode) {
+          assert.equal(reset.draft.h3?.first_frame, null);
+          assert.equal(reset.draft.h3?.last_frame, null);
+        } else {
+          assert.equal(reset.draft.h3, undefined);
+        }
+        assert.equal(isH3(reset.draft), mode !== undefined);
+        assert.deepEqual(submittedDraft(reset), reset);
+      }
+    }
+  }
 });
 
 test("#53 composerFeedback surfaces visible status and button reason for insufficient credits, unpriced specs, and limits", (t) => {

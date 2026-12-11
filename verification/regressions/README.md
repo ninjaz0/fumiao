@@ -14,11 +14,11 @@ The initial candidate set comes from the same subject rule used for the earlier 
 
 | Selection | Audited | Quantified | Example | Retired | Unresolved | Multi-fix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fix title | 134 | 31 | 87 | 6 | 10 | 33 |
-| Additional | 86 | 19 | 48 | 3 | 16 | 37 |
+| Fix title | 134 | 33 | 85 | 6 | 10 | 33 |
+| Additional | 86 | 20 | 47 | 3 | 16 | 37 |
 | Diff screen | 14 | 4 | 9 | 0 | 1 | 5 |
 | Merge resolution | 7 | 0 | 6 | 0 | 1 | 4 |
-| Total | 241 | 54 | 150 | 9 | 28 | 79 |
+| Total | 241 | 57 | 147 | 9 | 28 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
@@ -26,6 +26,8 @@ Each row describes the behavior and records any known limits. For current tests 
 - **Example** records an assertion for a concrete scenario or a few selected fixtures.
 - **Retired** records a removed product path. The evidence refers to the removal commit.
 - **Unresolved** records an outcome with no direct current assertion identified.
+
+Three later direct checks cover 250 option-menu geometry inputs, 27 post-submit draft resets, and 12 sequences of audio drafts handed off twice to video. These ran against the product functions with the standalone Node test runner.
 
 The table reports the strongest mapped evidence for each row. A multi-fix row can also contain unresolved or retired behaviors. Counts represent commits and can share a test. Quantified describes the scope of the inspected assertions. It does not represent a fresh execution or full coverage of a commit. The first pass ran the credit deduction property. The second pass inspected the existing assertions and checked the new archive property's syntax. It left that property's execution pending and did not promote a row on its basis.
 
