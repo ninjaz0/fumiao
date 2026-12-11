@@ -113,7 +113,6 @@ async function subtitleFilters(
   cues: readonly z.output<typeof cue>[],
   height: number,
 ) {
-  requireValue(/^[\w./-]+$/.test(directory), 500, "字幕临时目录不可用");
   const size = Math.max(2, Math.round(height * 0.052));
   const active = ({ start, end }: z.output<typeof cue>) =>
     `gte(t,${start})*lt(t,${end})`;
@@ -122,8 +121,8 @@ async function subtitleFilters(
   );
   return Promise.all(
     cues.map(async (item, index) => {
-      const file = join(directory, `cue-${index}.txt`);
-      await writeFile(file, item.text.replace(/\r\n?/g, "\n"), { mode: 0o600 });
+      const file = `cue-${index}.txt`;
+      await writeFile(join(directory, file), item.text.replace(/\r\n?/g, "\n"), { mode: 0o600 });
       const below = cues
         .slice(index + 1)
         .map(
@@ -303,6 +302,10 @@ export async function renderWorkspaceTimeline(
     const output = join(directory, "timeline.mp4");
     const filterFile = join(directory, "timeline.filters");
     await writeFile(filterFile, filters.join(";"), { mode: 0o600 });
+    const options = await mediaCommand("ffmpeg", ["-hide_banner", "-h", "long"], 10_000, signal);
+    const filterFileOption = /^-filter_complex_script\s/m.test(options)
+      ? "-filter_complex_script"
+      : "-/filter_complex";
     await mediaCommand(
       "ffmpeg",
       [
@@ -320,7 +323,7 @@ export async function renderWorkspaceTimeline(
         "-i",
         `anullsrc=r=48000:cl=stereo:d=${duration}`,
         ...inputs,
-        "-filter_complex_script",
+        filterFileOption,
         filterFile,
         "-map",
         `[${pictureOutput}]`,
@@ -346,6 +349,8 @@ export async function renderWorkspaceTimeline(
       ],
       150000,
       signal,
+      false,
+      directory,
     );
     const result = await stat(output);
     requireValue(

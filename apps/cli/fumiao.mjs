@@ -310,6 +310,10 @@ async function run() {
   await output(response, values.output, signal);
 }
 
+process.stdout.on("error", (error) => {
+  if (error.code !== "EPIPE") throw error;
+});
+
 try {
   await run();
 } catch (error) {

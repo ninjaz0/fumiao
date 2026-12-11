@@ -16,6 +16,7 @@ RUN find apps packages plugins -type f ! -name package.json -delete && find apps
 FROM node:24-bookworm-slim AS dependencies
 WORKDIR /app
 ENV COREPACK_HOME=/opt/corepack
+ENV FUMIAO_CHROMIUM_PATH=/usr/bin/chromium
 RUN corepack enable && apt-get update && apt-get install -y --no-install-recommends ffmpeg chromium fonts-noto-cjk git ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --from=manifests /app/apps apps

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { chromium, type BrowserContext } from "@playwright/test";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
 
@@ -10,15 +9,11 @@ export async function withStudioMediaBrowser<T>(
 ): Promise<T> {
   signal.throwIfAborted();
   requireValue(!running, 429, "媒体渲染繁忙，请稍后重试");
-  const systemBrowser = "/usr/bin/chromium";
-  const executablePath =
-    process.env.FUMIAO_CHROMIUM_PATH ||
-    (existsSync(systemBrowser) ? systemBrowser : undefined);
   running = true;
   try {
     const browser = await chromium
       .launch({
-        executablePath,
+        executablePath: process.env.FUMIAO_CHROMIUM_PATH || chromium.executablePath(),
         timeout: 10_000,
         args: [
           "--use-angle=swiftshader",

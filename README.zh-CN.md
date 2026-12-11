@@ -102,7 +102,7 @@
 准备好 Node.js 24 或更高版本及 npm 后，在 Windows、Linux 或 macOS 的任意目录运行同一条命令。
 
 ```sh
-npm install --global https://github.com/ninjaz0/fumiao/archive/98db629c1cde96d791627dd23da38865223f25e4.tar.gz
+npm install --global https://github.com/ninjaz0/fumiao/archive/9c3ea1940df08f548bf20a8fce6f853b101987b5.tar.gz
 ```
 
 运行 `fumiao --help` 检查安装结果。要查看画布列表，请在 Studio 创建具备 `canvas:read` 权限的工作区 API Token，并设置环境变量 `FUMIAO_TOKEN`。将下面的示例地址替换为你的 Studio 地址。

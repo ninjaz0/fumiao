@@ -57,7 +57,7 @@ fumiao assets director-photo --data-file scene.json --output photo.png
 
 创作影片的 JSON 通过 `tool` 选择生成、重拍、剪辑等操作。提供 `grid` 素材 ID、`gridSide`（2 或 4）和 `film`（时长、画幅、局部替换区间）。编辑既有影片时附上 `video` 素材 ID。数字人可用 `audio` 和 `portrait`。融合导出从 `workbench` 读取现有融合画布数据。传入 `layer` 可仅导出该图层。导演台拍照从 `scene` 读取现有场景，`camera` 可选择已保存的相机。
 
-服务端在隔离 Chromium 运行抠图和浏览器渲染算法。Docker 镜像内含这些依赖。直接启动服务时，可通过 `FUMIAO_CHROMIUM_PATH` 指定 Chromium 可执行文件。
+服务端在隔离 Chromium 中运行抠图和影片渲染。Docker 镜像已包含浏览器。直接在主机上运行 Studio 时，在仓库根目录执行 `pnpm exec playwright install chromium` 安装匹配的浏览器。也可将 `FUMIAO_CHROMIUM_PATH` 设为支持 H.264 视频和 AAC 音频的浏览器可执行文件路径。
 
 ## 调用命令目录中的接口
 
