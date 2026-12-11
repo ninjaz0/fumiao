@@ -14,11 +14,11 @@ The initial candidate set comes from the same subject rule used for the earlier 
 
 | Selection | Audited | Quantified | Example | Retired | Unresolved | Multi-fix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fix title | 134 | 35 | 86 | 6 | 7 | 33 |
-| Additional | 86 | 26 | 48 | 3 | 9 | 37 |
-| Diff screen | 14 | 5 | 9 | 0 | 0 | 5 |
+| Fix title | 134 | 36 | 85 | 6 | 7 | 33 |
+| Additional | 86 | 27 | 47 | 3 | 9 | 37 |
+| Diff screen | 14 | 6 | 8 | 0 | 0 | 5 |
 | Merge resolution | 7 | 1 | 6 | 0 | 0 | 4 |
-| Total | 241 | 67 | 149 | 9 | 16 | 79 |
+| Total | 241 | 70 | 146 | 9 | 16 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
@@ -29,7 +29,7 @@ Each row describes the behavior and records any known limits. For current tests 
 
 Three later direct checks cover 250 option-menu geometry inputs, 27 post-submit draft resets, and 12 sequences of audio drafts handed off twice to video. These ran against the product functions with the standalone Node test runner.
 
-The table reports the strongest mapped evidence for each row. A multi-fix row can also contain unresolved or retired behaviors. Counts represent commits and can share a test. Quantified describes the scope of the inspected assertions. It does not represent a fresh execution or full coverage of a commit. The first pass ran the credit deduction property. The second pass inspected the existing assertions and checked the new archive property's syntax. It left that property's execution pending and did not promote a row on its basis.
+The table reports the strongest mapped evidence for each row. A multi-fix row can also contain unresolved or retired behaviors. Counts represent commits and can share a test. Quantified describes the scope of the inspected assertions. It does not represent a fresh execution or full coverage of a commit. The platform suite at `bc299212` passed all 996 tests with PostgreSQL 18.7 and Redis 8.10.3. It exercised the six archive request orders with exact ticket manifests, including repeated shots and first-occurrence deduplication for library downloads.
 
 The focused follow-up ran five new tests and promoted five rows to quantified. The tests render the canvas and director prompts, the draft-length notice, and the Studio queue. They also exercise the initial chat loader and Studio startup diagnostic with synthetic responses. Each test failed in a scratch copy that restored the historical behavior. Existing fixtures supply two more quantified rows for restored canvas draft conflicts and address classification, and two example rows for director copy and export boundaries and settled revenue. Those four fixtures were inspected. The [recent commit screen](recent-commit-screen.md) records the commits after the frozen baseline and the separate local #253 branch.
 

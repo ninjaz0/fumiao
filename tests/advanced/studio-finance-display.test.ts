@@ -74,7 +74,7 @@ test("Studio recharge renders the configured range and the credits for its initi
     workspaces: [
       { id: 23, name: "测试空间", kind: "personal", member_count: 1, revision: 1 },
     ],
-  } as StudioState;
+  } satisfies Pick<StudioState, "workspace_id" | "workspaces">;
   const formattedYuan = new Intl.NumberFormat("en-US");
   const formattedCredits = new Intl.NumberFormat();
   for (const { min_yuan: min, max_yuan: max, initial } of rechargeCases) {
