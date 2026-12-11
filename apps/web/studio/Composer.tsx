@@ -803,32 +803,18 @@ export function Composer({
             </button>
           </div>
           <span className="submit-controls">
-            <span
-              className="composer-credit fm-number"
-              hidden={unavailable}
-              aria-label={model ? price.label : ""}
-              title={
-                model
-                  ? `${price.label}；当前空间可用 ${price.available} 积分`
-                  : undefined
-              }
-            >
-              {model &&
-                (price.amount === undefined ? (
-                  price.label
-                ) : (
-                  <>
-                    <svg
-                      className="credit-spark"
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                    >
-                      <path d="M12 2C13.4 8.7 15.3 10.6 22 12C15.3 13.4 13.4 15.3 12 22C10.6 15.3 8.7 13.4 2 12C8.7 10.6 10.6 8.7 12 2Z" />
-                    </svg>
-                    <span>{offered && "最高 "}{price.amount}</span>
-                  </>
-                ))}
-            </span>
+            {!unavailable && model && price.amount !== undefined && (
+              <span
+                className="composer-credit fm-number"
+                aria-label={price.label}
+                title={`${price.label}；当前空间可用 ${price.available} 积分`}
+              >
+                <svg className="credit-spark" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 2C13.4 8.7 15.3 10.6 22 12C15.3 13.4 13.4 15.3 12 22C10.6 15.3 8.7 13.4 2 12C8.7 10.6 10.6 8.7 12 2Z" />
+                </svg>
+                <span>{offered && "最高 "}{price.amount}</span>
+              </span>
+            )}
             <span className="composer-estimate fm-number" hidden={unavailable} aria-live="polite" title={hint}>
               {estimateLabel}
             </span>

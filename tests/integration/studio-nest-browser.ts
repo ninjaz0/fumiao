@@ -398,6 +398,7 @@ async function checkComposerCreditFeedback(
     audioAmount = null;
     await page.reload();
     await expect(status).toHaveText("当前模型尚未定价");
+    await expect(page.locator(".composer-credit")).toBeHidden();
     await expect(submit).toBeDisabled();
     await expect(submit).toHaveAttribute("title", "当前模型尚未定价");
 
