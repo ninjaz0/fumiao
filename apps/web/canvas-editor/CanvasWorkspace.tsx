@@ -1248,6 +1248,10 @@ export function CanvasWorkspace({
   const [applyingStoryboard, setApplyingStoryboard] = useState(false);
   const titleEdit = useRef<{ original: string; last: string } | null>(null);
   const managerTrigger = useRef<HTMLButtonElement>(null);
+  function closeAssetManager() {
+    setPanel(null);
+    managerTrigger.current?.focus({ preventScroll: true });
+  }
   const shareTrigger = useRef<HTMLButtonElement>(null);
   const [shareCopied, setShareCopied] = useState(false);
   useEffect(() => {
@@ -4053,6 +4057,7 @@ export function CanvasWorkspace({
     else if (!graphVisible || workbenchId ||
       (targetEl?.closest?.(graphInputSelector) && !targetEl.closest(".node-composer button"))) return false;
     else if (expandedComposer) setExpandedComposer(false);
+    else if (panel === "manager") closeAssetManager();
     else if (panel) setPanel(null);
     else return false;
     return true;
@@ -6739,7 +6744,7 @@ export function CanvasWorkspace({
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
       {graphVisible && panel === "manager" && <AssetManager width={assetWidth} maxWidth={maxAssetWidth} setWidth={setAssetPanelWidth} nodes={doc.value.document.nodes} runs={runsByNode} assets={assetItems}
-        close={()=>{setPanel(null);managerTrigger.current?.focus({preventScroll:true});}} focus={ids=>{
+        close={closeAssetManager} focus={ids=>{
           if (windowSize.w <= 760) setPanel(null);
           if (ids.length === 1) openCanvasNode(ids[0]);
           else {

@@ -263,6 +263,7 @@ try {
     await page.setViewportSize({ width: 720, height: 780 });
     await page.getByRole("tab", { name: "文档" }).click();
     await expect(page.getByText(fileAName).first()).toBeVisible();
+    await mainScriptEntry.dblclick();
     const headerBox = await page.locator(".canvas-header").boundingBox();
     const switcherBox = await page.locator(".fm-surface-switcher").boundingBox();
     const docWsBox = await page.locator(".fm-doc-workspace").boundingBox();
