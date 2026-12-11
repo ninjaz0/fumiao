@@ -45,8 +45,75 @@ const labels = [
   "帆船",
 ];
 const epoch = (d: Date | string) => Math.floor(new Date(d).getTime() / 1000);
+
+async function stateActor(sql: Sql, user: OriginalActor): Promise<OriginalActor> {
+  const current = await one(
+    sql,
+    "SELECT * FROM users WHERE id=$1 AND active AND deleted_at IS NULL",
+    [user.id],
+  );
+  requireValue(current, 401, "请先登录");
+  return {
+    ...(current as OriginalActor),
+    ...(user.tokenId
+      ? {
+          tokenId: user.tokenId,
+          tokenWorkspaceId: user.tokenWorkspaceId,
+          tokenWorkspacePublicId: user.tokenWorkspacePublicId,
+          tokenScopes: user.tokenScopes,
+        }
+      : {}),
+    ...(user.agentAction ? { agentAction: user.agentAction } : {}),
+  };
+}
+
 export class OriginalState {
   constructor(readonly p: Platform) {}
+  async readJob(user: OriginalActor, id: number, selected?: string) {
+    const [job] = await this.readWorkspaceJobs(user, selected, id);
+    requireValue(job, 404, "任务不存在");
+    return job;
+  }
+  async readWorkspaceJobs(user: OriginalActor, selected?: string, id?: number) {
+    return this.p.db.transaction(async (sql) => {
+      await sql.query(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+      );
+      const actor = await stateActor(sql, user);
+      const workspace = await new OriginalIdentity(this.p).activeWorkspace(
+        sql,
+        actor,
+        selected,
+      );
+      requireValue(workspace, 403, "无法访问这个工作区");
+      let jobIds: string[] | undefined;
+      if (id !== undefined) {
+        const row = await one(
+          sql,
+          "SELECT id FROM jobs WHERE workspace_id=$1 AND public_id=$2 AND deleted_at IS NULL",
+          [workspace.id, id],
+        );
+        if (!row) return [];
+        jobIds = [row.id];
+      }
+      const jobs = await this.projectSelectedJobs(sql, workspace.id, jobIds, true);
+      return actor.role === "admin" && !actor.tokenId
+        ? jobs
+        : jobs.map((job) => ({ ...job, node: null }));
+    });
+  }
+  async readWorkspaceAssets(user: OriginalActor, selected?: string) {
+    return this.p.db.transaction(async (sql) => {
+      const actor = await stateActor(sql, user);
+      const workspace = await new OriginalIdentity(this.p).activeWorkspace(
+        sql,
+        actor,
+        selected,
+      );
+      requireValue(workspace, 403, "无法访问这个工作区");
+      return new OriginalStateRecords().assets(sql, workspace.id);
+    });
+  }
   async read(
     user: OriginalActor,
     selected?: string,
@@ -55,24 +122,7 @@ export class OriginalState {
       try {
         return await this.p.db.transaction(async (sql) => {
           await sql.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-          const current = await one(
-            sql,
-            "SELECT * FROM users WHERE id=$1 AND active AND deleted_at IS NULL",
-            [user.id],
-          );
-          requireValue(current, 401, "请先登录");
-          const actor: OriginalActor = {
-              ...(current as OriginalActor),
-              ...(user.tokenId
-                ? {
-                    tokenId: user.tokenId,
-                    tokenWorkspaceId: user.tokenWorkspaceId,
-                    tokenWorkspacePublicId: user.tokenWorkspacePublicId,
-                    tokenScopes: user.tokenScopes,
-                  }
-                : {}),
-              ...(user.agentAction ? { agentAction: user.agentAction } : {}),
-            },
+          const actor = await stateActor(sql, user),
             isToken = Boolean(actor.tokenId),
             tokenScopes = new Set(actor.tokenScopes ?? []),
             isBrowserAdmin = !isToken && actor.role === "admin",
@@ -392,11 +442,19 @@ export class OriginalState {
    * rather than the studio-only "waiting for model" display override. */
   async canvasJobs(sql: Sql, workspace: string, jobIds?: readonly string[]) {
     if (jobIds && !jobIds.length) return [];
+    await new Executor(this.p).recoverOn(sql, true);
+    return this.projectSelectedJobs(sql, workspace, jobIds, false);
+  }
+  private async projectSelectedJobs(
+    sql: Sql,
+    workspace: string,
+    jobIds: readonly string[] | undefined,
+    admissionNote: boolean,
+  ) {
     const settings = await one(
       sql,
       "SELECT image_enabled FROM original_state_settings",
     );
-    await new Executor(this.p).recoverOn(sql, true);
     const forecast = await new QueueForecasts(this.p).read(sql, workspace, {
       imageEnabled: settings.image_enabled,
     });
@@ -413,7 +471,7 @@ export class OriginalState {
       forecast.serverTime,
       forecast.jobs,
       plugins.byModel,
-      { admissionNote: false, jobIds },
+      { admissionNote, jobIds },
     );
   }
   private async jobs(

@@ -18,6 +18,7 @@ const inputFlags = [
   "mov,matroska,webm,wav,mp3,flac,ogg,aac",
 ];
 const maxBytes = 64 << 20;
+const maxVideoPixels = 16_777_216;
 const aacSampleRates = new Set([7350, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000]);
 const posterFps = 10;
 const posterSide = 1920;
@@ -103,6 +104,7 @@ async function metadata(path: string, signal: AbortSignal) {
     videoFrames: Number(video?.nb_frames) || 0,
     width: video?.width ?? 0,
     height: video?.height ?? 0,
+    pixelRatio,
     sideways,
     displayWidth: sideways ? squareHeight : squareWidth,
     displayHeight: sideways ? squareWidth : squareHeight,
@@ -155,6 +157,38 @@ async function renderPosterGif(input: string, output: string, edit: PosterClip, 
   return size;
 }
 
+async function renderFramePng(input: string, output: string, time: number, meta: Awaited<ReturnType<typeof metadata>>, signal: AbortSignal) {
+  requireValue(
+    time >= (meta.picture.start ?? 0) && time < Math.min(meta.duration, meta.picture.end ?? meta.duration),
+    400, "所选时间没有视频画面",
+  );
+  const squareWidth = Math.max(1, Math.round(meta.width * meta.pixelRatio));
+  const width = meta.sideways ? meta.height : squareWidth;
+  const height = meta.sideways ? squareWidth : meta.height;
+  requireValue(Math.max(width, height) <= 8192 && width * height <= maxVideoPixels, 413, "视频显示尺寸超过画布上限");
+
+  const microseconds = Math.floor(time * 1_000_000);
+  // Retain the preceding keyframe and sample the frame displayed at the requested time.
+  const filters = [
+    "settb=AVTB",
+    `setpts=PTS-${microseconds}`,
+    "fps=1:start_time=0:round=up:eof_action=pass",
+    `scale=${width}:${height}`,
+    "setsar=1",
+  ];
+  await mediaCommand("ffmpeg", [
+    "-v", "error", "-xerror", "-nostdin", "-filter_threads", "1",
+    "-copyts", "-start_at_zero", ...inputFlags, "-threads", "2", "-max_pixels", String(maxVideoPixels),
+    "-ss", (microseconds / 1_000_000).toFixed(6), "-noaccurate_seek", "-i", input,
+    "-map", "0:V:0", "-vf", filters.join(","), "-frames:v", "1", "-map_metadata", "-1",
+    "-c:v", "png", "-pix_fmt", "rgba", "-threads", "1", "-f", "image2pipe", output,
+  ], 30000, signal);
+  const { size } = await stat(output);
+  requireValue(size > 0, 400, "所选时间没有视频画面");
+  requireValue(size <= maxBytes, 413, "取帧图片超过容量限制");
+  return size;
+}
+
 /** A clip edit produces a private download. The caller can import it through the usual workspace asset flow. */
 export async function renderCanvasMedia(
   storage: Storage,
@@ -166,12 +200,12 @@ export async function renderCanvasMedia(
   const parsed = clipSchema.safeParse(request);
   requireValue(parsed.success, 400, "剪辑参数无效");
   const edit = parsed.data;
-  if (edit.output !== "gif" && edit.preserveAudio) {
+  if ((edit.output === "audio" || edit.output === "video") && edit.preserveAudio) {
     requireValue(edit.output === "audio" && !edit.audioStem && !edit.preserveResolution && !edit.crop &&
       !edit.rotation && !edit.reverse && !edit.upscale && !edit.interpolate && !edit.lighting && !edit.sharpness,
       400, "原音格式仅适用于音频提取、修剪和变速");
   }
-  const r = edit.output === "gif" ? undefined : edit.crop;
+  const r = "crop" in edit ? edit.crop : undefined;
   requireValue(
     !r || (r.x + r.width <= 1.000001 && r.y + r.height <= 1.000001),
     400,
@@ -223,10 +257,17 @@ export async function renderCanvasMedia(
       video ? "素材没有视频画面" : "素材没有音轨",
     );
     requireValue(
-      meta.width * meta.height <= 16777216,
+      meta.width * meta.height <= maxVideoPixels,
       413,
       "视频尺寸超过画布上限",
     );
+    if (edit.output === "png") {
+      const output = join(directory, "frame.png");
+      const size = await renderFramePng(input, output, edit.time, meta, signal);
+      delivering = true;
+      await deliver(output, "image/png", size);
+      return;
+    }
     const end = Math.min(edit.end ?? duration, duration);
     const pictureStart = Math.max(edit.start, meta.picture.start ?? 0);
     const pictureEnd = Math.min(end, meta.picture.end ?? end);

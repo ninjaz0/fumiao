@@ -46,6 +46,10 @@ const posterSchema = editSchema.pick({ start: true, end: true }).extend({
   output: z.literal("gif"),
   posterRatio: z.number().finite().positive().optional(),
 }).strict();
-export const clipSchema = z.union([editSchema, nativeAudioSchema, posterSchema]);
+const frameSchema = z.object({
+  output: z.literal("png"),
+  time: z.number().finite().min(0).max(3600),
+}).strict();
+export const clipSchema = z.union([editSchema, nativeAudioSchema, posterSchema, frameSchema]);
 export type CanvasClipRequest = z.input<typeof clipSchema>;
 export type PosterClip = z.output<typeof posterSchema>;
