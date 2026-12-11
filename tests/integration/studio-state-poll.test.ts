@@ -10,6 +10,7 @@ import {
   type Browser,
   type Locator,
   type Page,
+  type Request,
 } from "@playwright/test";
 import type { CreditEntry, StudioState } from "../../apps/web/studio/state.js";
 import { settings, setTab } from "./studio-settings-browser.js";
@@ -354,9 +355,9 @@ async function checkPluginGeometry(page: Page) {
 
   await setTab(page, `extension/${pluginId}/export`);
   const extension = page.locator(".settings-content");
-  const format = extension.getByRole("combobox", { name: "字幕格式" });
-  const save = extension.getByRole("button", { name: "保存", exact: true });
-  const form = extension.locator("form").filter({ has: format });
+  const form = extension.locator("form").filter({ has: page.getByRole("combobox", { name: "字幕格式" }) });
+  const format = form.getByRole("combobox", { name: "字幕格式" });
+  const save = form.getByRole("button", { name: "保存", exact: true });
   expect(
     await verticalGap(extension.getByText("验收扩展 · 1.0.0"), form),
   ).toBeGreaterThanOrEqual(8);
@@ -588,30 +589,61 @@ test(
       baseURL,
       viewport: { width: 1440, height: 1000 },
     });
+    let showPoll!: () => void;
+    const firstShown = new Promise<void>((resolve) => { showPoll = resolve; });
+    const started = performance.now();
+    const time = () => performance.now() - started;
+    const reads = new Map<Request, { started: number; response?: number; finished?: number; failed?: string }>();
     try {
       const login = await context.request.post("/api/login", {
         data: { name: username, password },
       });
       assert.equal(login.status(), 200);
       const page = await context.newPage();
-      let reads = 0;
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/state") reads.set(request, { started: time() });
+      });
+      page.on("response", (response) => {
+        const read = reads.get(response.request());
+        if (read) read.response = time();
+      });
+      page.on("requestfinished", (request) => {
+        const read = reads.get(request);
+        if (read) read.finished = time();
+      });
+      page.on("requestfailed", (request) => {
+        const read = reads.get(request);
+        if (read) read.failed = request.failure()?.errorText ?? "failed";
+      });
+      const firstNickname = "来自慢速首读的昵称";
+      const pollNickname = "来自后续轮询的昵称";
+      let intercepted = 0;
       await page.route("**/api/state", async (route) => {
-        const read = ++reads;
+        const first = ++intercepted === 1;
         const response = await route.fetch();
-        if (read === 1)
-          await new Promise((resolve) => setTimeout(resolve, 24_000));
-        await route.fulfill({ response });
+        const state: StudioState = await response.json();
+        if (first) await new Promise((resolve) => setTimeout(resolve, 24_000));
+        else await firstShown;
+        await route.fulfill({
+          response,
+          json: { ...state, me: { ...state.me, nickname: first ? firstNickname : pollNickname } },
+        });
       });
-      const started = Date.now();
-      await page.goto("/studio");
-      await expect(page.locator(".account [data-current-name]")).toBeVisible({
-        timeout: 35_000,
-      });
-      console.log(
-        `Slow first state read opened Studio after ${Date.now() - started}ms`,
-      );
-      assert.equal(reads, 1, "slow first state read was abandoned");
+      await page.goto("/studio", { waitUntil: "domcontentloaded" });
+      const name = page.locator(".account [data-current-name]");
+      await expect(name).toHaveText(firstNickname, { timeout: 35_000 });
+      const [first, ...others] = reads.values();
+      assert.ok(first?.response !== undefined);
+      const arrived = first.response;
+      await expect.poll(() => first.finished).toBeDefined();
+      assert.equal(first.failed, undefined, "slow first state read was abandoned");
+      assert.ok(others.every((read) => read.started >= arrived),
+        "another state read started before the first response arrived");
+      showPoll();
+      await expect(name).toHaveText(pollNickname, { timeout: 12_000 });
     } finally {
+      showPoll();
+      console.log("Slow first state read and subsequent polls:", JSON.stringify([...reads.values()]));
       await context.close();
     }
   },
