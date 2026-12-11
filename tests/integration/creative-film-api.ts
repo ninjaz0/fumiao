@@ -250,6 +250,16 @@ test("creative-film API preserves original frames and audio around a private res
   );
   const animated = join(dir, "interpolated.mp4");
   await writeFile(animated, Buffer.from(await generated.arrayBuffer()));
+  const animation = JSON.parse(execFileSync("ffprobe", [
+    "-v", "error", "-show_entries", "stream=codec_type,duration,nb_frames",
+    "-of", "json", animated,
+  ], { encoding: "utf8" })).streams;
+  assert.equal(animation.length, 1);
+  assert.equal(animation[0].codec_type, "video");
+  assert.equal(Number(animation[0].nb_frames), 5 * 24);
+  assert.ok(Math.abs(Number(animation[0].duration) - 5) < 1 / 24);
+  const finalSecond = colorAt(animated, 4.9);
+  assert.ok(finalSecond[2] > 160 && finalSecond[0] < 80);
   const frames = allColors(animated);
   const first = frames.subarray(0, 3);
   const last = frames.subarray(-3);

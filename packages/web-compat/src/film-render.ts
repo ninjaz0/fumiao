@@ -102,8 +102,19 @@ export async function renderToolFilm(
   progress: (v: number) => void,
   resolution: 480 | 720 | 1080 = 720,
   gridSide: 2 | 4 = 2,
+  encodeStoryboard?: (
+    canvas: HTMLCanvasElement,
+    seconds: number,
+    draw: (time: number) => void,
+    signal: AbortSignal,
+    fps: number,
+  ) => Promise<File>,
 ) {
-  if (!recordingFormat() || !HTMLCanvasElement.prototype.captureStream)
+  const storyboard = id === "video-generate" ? encodeStoryboard : undefined;
+  if (
+    !storyboard &&
+    (!recordingFormat() || !HTMLCanvasElement.prototype.captureStream)
+  )
     throw new Error(
       "当前浏览器无法录制视频，请用支持 MediaRecorder 的浏览器打开画布",
     );
@@ -201,73 +212,74 @@ export async function renderToolFilm(
       motion = prepareFilmMotion(sheet, width, height, gridSide);
     let posted = -1;
     signal.throwIfAborted();
+    const draw = (t: number) => {
+      if (
+        raw &&
+        ((id === "reshoot" && (t < start || t >= end)) ||
+          (id === "extend" && t < original))
+      ) {
+        ctx.drawImage(raw, 0, 0, width, height);
+      } else if (portrait && analyser) {
+        analyser.getByteFrequencyData(bands);
+        const energy = (from: number, to: number) =>
+          bands.slice(from, to).reduce((a, b) => a + b, 0) / (to - from) / 255;
+        const voice = energy(2, 34),
+          mid = energy(10, 27),
+          low = energy(2, 9);
+        const pose =
+          voice < 0.07 ? 0 : voice < 0.18 ? 1 : low > mid * 1.5 ? 2 : 3;
+        ctx.drawImage(portrait, 0, 0, width, height);
+        tile(fx, sheet, pose);
+        feather(
+          fx,
+          width * film.x,
+          height * film.y,
+          width * 0.18,
+          height * 0.11,
+        );
+        ctx.drawImage(layer, 0, 0);
+      } else if (raw && (id === "video-edit" || id === "smart-edit")) {
+        ctx.drawImage(raw, 0, 0, width, height);
+        sequence(fx, sheet, t, seconds, false, gridSide, motion);
+        feather(
+          fx,
+          width * film.x,
+          height * film.y,
+          width * 0.33,
+          height * 0.33,
+        );
+        ctx.drawImage(layer, 0, 0);
+      } else {
+        sequence(
+          ctx,
+          sheet,
+          id === "extend" ? t - original : t - start,
+          id === "extend" ? film.seconds : end - start,
+          id !== "reframe" && gridSide === 2,
+          gridSide,
+          motion,
+        );
+        if (raw && id === "reframe")
+          ctx.drawImage(
+            raw,
+            ...aspectBox(width, height, raw.videoWidth, raw.videoHeight),
+          );
+      }
+      const percent = Math.min(100, Math.floor((100 * t) / seconds));
+      if (percent !== posted) {
+        posted = percent;
+        progress(percent);
+      }
+    };
+    const fps = 24;
+    if (storyboard) return await storyboard(cv, seconds, draw, signal, fps);
     const blob = await recordCanvas(
       cv,
       seconds,
-      (t) => {
-        if (
-          raw &&
-          ((id === "reshoot" && (t < start || t >= end)) ||
-            (id === "extend" && t < original))
-        ) {
-          ctx.drawImage(raw, 0, 0, width, height);
-        } else if (portrait && analyser) {
-          analyser.getByteFrequencyData(bands);
-          const energy = (from: number, to: number) =>
-            bands.slice(from, to).reduce((a, b) => a + b, 0) /
-            (to - from) /
-            255;
-          const voice = energy(2, 34),
-            mid = energy(10, 27),
-            low = energy(2, 9);
-          const pose =
-            voice < 0.07 ? 0 : voice < 0.18 ? 1 : low > mid * 1.5 ? 2 : 3;
-          ctx.drawImage(portrait, 0, 0, width, height);
-          tile(fx, sheet, pose);
-          feather(
-            fx,
-            width * film.x,
-            height * film.y,
-            width * 0.18,
-            height * 0.11,
-          );
-          ctx.drawImage(layer, 0, 0);
-        } else if (raw && (id === "video-edit" || id === "smart-edit")) {
-          ctx.drawImage(raw, 0, 0, width, height);
-          sequence(fx, sheet, t, seconds, false, gridSide, motion);
-          feather(
-            fx,
-            width * film.x,
-            height * film.y,
-            width * 0.33,
-            height * 0.33,
-          );
-          ctx.drawImage(layer, 0, 0);
-        } else {
-          sequence(
-            ctx,
-            sheet,
-            id === "extend" ? t - original : t - start,
-            id === "extend" ? film.seconds : end - start,
-            id !== "reframe" && gridSide === 2,
-            gridSide,
-            motion,
-          );
-          if (raw && id === "reframe")
-            ctx.drawImage(
-              raw,
-              ...aspectBox(width, height, raw.videoWidth, raw.videoHeight),
-            );
-        }
-        const percent = Math.min(100, Math.floor((100 * t) / seconds));
-        if (percent !== posted) {
-          posted = percent;
-          progress(percent);
-        }
-      },
+      draw,
       signal,
       track,
-      24,
+      fps,
       player,
     );
     if (!blob.size) throw new Error("视频录制为空，请重试");

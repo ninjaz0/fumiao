@@ -1,7 +1,7 @@
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { build } from "esbuild";
 import type { Route } from "@playwright/test";
 import sharp from "sharp";
@@ -75,10 +75,7 @@ let filmBusy = false;
 
 function filmScript() {
   renderer ??= build({
-    stdin: {
-      resolveDir: dirname(require.resolve("@fumiao/web-compat/film-render.js")),
-      contents: 'export {renderToolFilm} from "./film-render.js";',
-    },
+    entryPoints: [require.resolve("@fumiao/original-api/browser-film-export.js")],
     globalName: "studioFilm",
     platform: "browser",
     format: "iife",
@@ -299,7 +296,7 @@ export async function renderWorkspaceFilm(
       });
       await page.goto(origin);
       await page.addScriptTag({ content: await filmScript() });
-      type BrowserModule = typeof import("@fumiao/web-compat/film-render.js");
+      type BrowserModule = typeof import("./browser-film-export.js");
       await page.evaluate(
         ({ tool, film, grid, sources, resolution, gridSide, maxBytes }) => {
           const browser = window as unknown as {
@@ -318,6 +315,7 @@ export async function renderWorkspaceFilm(
                 () => {},
                 resolution,
                 gridSide,
+                browser.studioFilm.encodeStoryboard,
               )
               .then(
                 (file) => {
@@ -366,7 +364,7 @@ export async function renderWorkspaceFilm(
         "-protocol_whitelist",
         "file",
         "-format_whitelist",
-        "mov,matroska,webm",
+        tool === "video-generate" ? "ivf" : "mov,matroska,webm",
       ];
       const clip = JSON.parse(
         await mediaCommand(
