@@ -101,6 +101,7 @@ export function canSelect(job: Job) {
 export function useLibrary(
   state: StudioState | null,
   notify: (message: string) => void,
+  pendingFavorites: ReadonlyMap<string, boolean>,
 ) {
   const [filter, setFilter] = useState<LibraryFilter>({
     tab: "videos",
@@ -110,6 +111,7 @@ export function useLibrary(
   const preferenceKey = state && `${state.me.id}/${state.workspace_id}`;
   const preference = useRef<Partial<LibraryFilter> & { key: string | null }>({ key: null });
   const [selected, setSelected] = useState<string[]>([]);
+  const selectionSession = useRef(0);
   const [highlight, setHighlight] = useState<number | null>(null);
   const [downloading, setDownloading] = useState(false);
   const { records, visibleJobs, visibleAssets, visible } = useMemo(() => {
@@ -155,7 +157,7 @@ export function useLibrary(
   }, [state, filter]);
   const favorites = state?.favorites ?? [];
   const visibleKeys = useMemo(() => new Set(visible), [visible]);
-  const keys = selected.filter((key) => records.has(key) && (filter.scope !== "favorites" || favorites.includes(key)));
+  const keys = selected.filter((key) => records.has(key) && (filter.scope !== "favorites" || pendingFavorites.get(key) !== false));
   const { count, capacity, all } = assetSelectionScope(keys, visible);
   const selectionNote = keys.length > count ? `其中 ${keys.length - count} 项不在当前视图` : "";
 
@@ -167,6 +169,7 @@ export function useLibrary(
   }, [records]);
 
   function reset() {
+    selectionSession.current++;
     setSelecting(false);
     setSelected([]);
   }
@@ -228,8 +231,14 @@ export function useLibrary(
       keys.every((key) => isOwner(state, records.get(key)!)),
     downloading,
     setDownloading,
-    removeSelected: (removed: string[]) =>
-      setSelected((current) => current.filter((key) => !removed.includes(key))),
+    deselectOnSuccess(removed: string[]) {
+      const session = selectionSession.current;
+      const targets = new Set(removed.filter((key) => selected.includes(key)));
+      return () => {
+        if (session === selectionSession.current && targets.size)
+          setSelected((current) => current.filter((key) => !targets.has(key)));
+      };
+    },
   };
 }
 
@@ -394,10 +403,10 @@ export function Library({
                 >
                   <span>{library.count > 0 && <Icon name="check" />}</span>全选
                 </button>
-                <span
-                  className="selection-count fm-number"
-                  aria-live="polite"
-                >已选择 {keys.length} 项内容{library.selectionNote && `，${library.selectionNote}`}</span>
+                <span aria-live="polite">
+                  <span className="selection-count fm-number">已选择 {keys.length} 项内容</span>
+                  {library.selectionNote && <>，<span className="selection-scope-note">{library.selectionNote}</span></>}
+                </span>
                 <div className="bulk-actions">
                   {pluginButtons}
                   <button

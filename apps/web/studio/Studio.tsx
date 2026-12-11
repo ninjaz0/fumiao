@@ -137,18 +137,25 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const [serverState, setState] = useState<StudioState | null>(null);
   const [favoriteChanges, setFavoriteChanges] = useState<FavoriteChange[]>([]);
   const favoriteWrites = useRef(Promise.resolve());
-  const state = useMemo(() => {
-    if (!serverState || !favoriteChanges.length) return serverState;
-    const favorites = new Set(serverState.favorites);
+  const userId = serverState?.me.id;
+  const spaceId = serverState?.workspace_id;
+  const pendingFavorites = useMemo(() => {
+    const pending = new Map<string, boolean>();
     for (const change of favoriteChanges) {
-      if (serverState.me.id !== change.userId || serverState.workspace_id !== change.workspaceId) continue;
-      for (const key of change.keys) {
-        if (change.favorite) favorites.add(key);
-        else favorites.delete(key);
-      }
+      if (change.userId === userId && change.workspaceId === spaceId)
+        for (const key of change.keys) pending.set(key, change.favorite);
+    }
+    return pending;
+  }, [favoriteChanges, userId, spaceId]);
+  const state = useMemo(() => {
+    if (!serverState || !pendingFavorites.size) return serverState;
+    const favorites = new Set(serverState.favorites);
+    for (const [key, favorite] of pendingFavorites) {
+      if (favorite) favorites.add(key);
+      else favorites.delete(key);
     }
     return { ...serverState, favorites: [...favorites] };
-  }, [serverState, favoriteChanges]);
+  }, [serverState, pendingFavorites]);
   const [session, setSession] = useState<DraftSession | null>(null);
   const [hasDraftBackup, setHasDraftBackup] = useState(false);
   const [expired, setExpired] = useState(false);
@@ -236,7 +243,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     );
   }, []);
 
-  const library = useLibrary(state, notify);
+  const library = useLibrary(state, notify, pendingFavorites);
   const job =
     detail && "job" in detail
       ? state?.jobs.find(({ id }) => id === detail.job)
@@ -1369,7 +1376,9 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (!before || leaving.current || !keys.length) return;
     const change = { userId: before.me.id, workspaceId: before.workspace_id, keys, favorite };
     setFavoriteChanges((changes) => [...changes, change]);
-    const removedFromView = !favorite && page === "library" && !detail && !dialog && library.filter.scope === "favorites";
+    const unstarInFavorites = !favorite && page === "library" && library.filter.scope === "favorites";
+    const clearSelection = unstarInFavorites ? library.deselectOnSuccess(keys) : undefined;
+    const removedFromView = unstarInFavorites && !detail && !dialog;
     if (removedFromView) {
       notify("已取消收藏");
       setFavoriteUndo(change);
@@ -1395,7 +1404,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
         ++stateRead.current;
         active.current = { ...current, favorites: result.favorites };
         setState(active.current);
-        if (removedFromView) library.removeSelected(keys);
+        clearSelection?.();
       } catch (error) {
         if (!leaving.current && sameSpace(before, active.current)) {
           reportError((error as Error).message);

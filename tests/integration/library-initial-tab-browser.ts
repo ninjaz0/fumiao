@@ -73,15 +73,14 @@ try {
       h: 64,
       created,
     });
-    type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets">;
+    type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets"> & Partial<Pick<StudioState, "favorites">>;
     let library: Library = () => ({ jobs: [], assets: [] });
-    let favorites: string[] = [];
     let refreshGate: Promise<void> | undefined;
     await page.route("**/api/state", async (route) => {
       await refreshGate;
       const response = await route.fetch();
       const state: StudioState = await response.json();
-      await route.fulfill({ response, json: { ...state, ...library(state), favorites } });
+      await route.fulfill({ response, json: { ...state, ...library(state) } });
     });
     await page.route(
       (url) => url.pathname.startsWith("/media/"),
@@ -139,8 +138,10 @@ try {
     await arrive("语音", true);
     console.log("Leaving the library and coming back keeps the tab the person picked");
 
+    let writtenFavorites: string[] = [];
     library = state => ({
       jobs: [],
+      favorites: writtenFavorites,
       assets: Array.from({ length: 80 }, (_, i) => ({
         ...imageUpload(state, now - i),
         id: (i + 1).toString(16).padStart(32, "0"),
@@ -172,8 +173,8 @@ try {
       const { keys, favorite } = route.request().postDataJSON();
       writes.push(favorite);
       if (writes.length === 1) await firstWrite;
-      favorites = favorite ? keys : [];
-      await route.fulfill({ json: { favorites } });
+      writtenFavorites = favorite ? keys : [];
+      await route.fulfill({ json: { favorites: writtenFavorites } });
     });
     const star = cards.first().locator('[data-act="favorite"]');
     try {
@@ -186,7 +187,7 @@ try {
     }
     await expect.poll(() => writes).toEqual([true, false]);
     await star.press("Enter");
-    await expect.poll(() => favorites.length).toBe(1);
+    await expect.poll(() => writtenFavorites.length).toBe(1);
     await page.getByRole("tab", { name: "收藏夹" }).click();
     await star.press("Enter");
     const undo = page.getByRole("button", { name: "撤销", exact: true });
