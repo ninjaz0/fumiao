@@ -110,6 +110,7 @@ import {
   Crop,
   Clapperboard,
   BookOpen, Tags, Images, ClipboardPaste,
+  CopyPlus, Focus, WandSparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { referenceImageByteLimit } from "@fumiao/original-api/asset-limits";
@@ -5358,7 +5359,7 @@ export function CanvasWorkspace({
               return <section role="dialog" aria-label="分享画布" className="wb-share-panel cv-menu">
                 <h2>分享画布</h2>
                 <div className="wb-share-address"><input aria-label="画布分享链接" readOnly value={url.href} onFocus={e=>e.target.select()}/>
-                  <button onClick={async e => {
+                  <button className="primary" onClick={async e => {
                     const field = e.currentTarget.parentElement?.querySelector("input");
                     try {
                       await navigator.clipboard.writeText(url.href);
@@ -5371,7 +5372,7 @@ export function CanvasWorkspace({
                   }}>复制链接</button></div>
                 <strong>{personal?"仅自己可访问":"工作区成员可访问"}</strong>
                 <p>{personal?"只有你可以通过此链接访问画布":"「"+(space?.name || "当前团队")+"」成员可以通过此链接协作编辑画布"}</p>
-                {studio.me.role==="admin" && <button onClick={()=>void closeAndLeave("/studio?settings=workspaces")}>{personal?"创建团队":"管理团队空间"}</button>}
+                {studio.me.role==="admin" && <button className="secondary" onClick={()=>void closeAndLeave("/studio?settings=workspaces")}>{personal?"创建团队":"管理团队空间"}</button>}
               </section>;
             })()}
           </span>
@@ -5580,7 +5581,7 @@ export function CanvasWorkspace({
               图片
             </button>
             <button onClick={() => add("video")}>
-              <Film size={18} />
+              <SquarePlay size={18} />
               视频
             </button>
           </div>
@@ -5949,7 +5950,8 @@ export function CanvasWorkspace({
             onKeyDown={generateShortcut}
           />}
           {flowModel?.mode==='extend'&&<label className="cv-flow-source">来源视频<select aria-label="画布续写来源视频" value={single.params.flow_source_job||''} onChange={e=>patchParams({flow_source_job:Number(e.target.value)||null})}><option value="">请选择已完成的 Flow 视频</option>{flowSources.map(j=><option key={j.id} value={j.id}>#{j.id} · {j.prompt.slice(0,42)}</option>)}</select></label>}
-          {(flowInputError||h3InputError)&&<p className="cv-flow-hint" role="status">{flowInputError||h3InputError}</p>}
+          {/* The composer message below already carries the hint when it blocks generation. */}
+          {(flowInputError||h3InputError)&&(flowInputError||h3InputError)!==generationBlock&&<p className="cv-flow-hint" role="status">{flowInputError||h3InputError}</p>}
           {nativeMedia && form && <div className="fm-dynamic-form-fields" role="group" aria-label="模型专属参数">
             <ParameterFields form={form} keepHistorical values={nativeValues} change={values => {
               const { seconds, ...options } = values;
@@ -6393,10 +6395,13 @@ export function CanvasWorkspace({
                 setMenu(null);
               }}
             >
+              <Focus size={16} />
               缩放至选中项<span>⇧2</span>
             </button>
+            <div className="menu-divider" />
             <button aria-pressed={snap} onClick={()=>setSnap(!snap)}>网格吸附{snap&&<Check size={14}/>}</button>
             <button aria-pressed={scrollMode==="zoom"} onClick={()=>setScrollMode(scrollMode==="pan"?"zoom":"pan")}>滚轮缩放{scrollMode==="zoom"&&<Check size={14}/>}</button>
+            <div className="menu-divider" />
             {[0.5, 1, 2].map((z) => (
               <button
                 key={z}
@@ -6456,6 +6461,7 @@ export function CanvasWorkspace({
                 复制<span>{keyHint("⌘C","Ctrl+C")}</span>
               </button>
               <button onClick={() => paste(true)}>
+                <CopyPlus size={16} />
                 复制副本<span>{keyHint("⌘D","Ctrl+D")}</span>
               </button>
               <button disabled={single?.type !== "image" || !current?.media} onClick={() => {
@@ -6470,7 +6476,7 @@ export function CanvasWorkspace({
                 const box=e.currentTarget.closest<HTMLElement>(".context-menu");
                 if(box)box.style.top=Math.max(8,Math.min(context.y,windowSize.h-box.offsetHeight-8))+"px";
               }}>
-                <summary>素材操作</summary>
+                <summary><WandSparkles size={16} aria-hidden="true" />素材操作<ChevronRight size={14} aria-hidden="true" /></summary>
                 <div>
                   {(finishedKind==="image"
                     ? [...(editTemplate?["应用重绘结果"]:[]),"替换内容","编辑图片","在图层编辑器中打开","在多轨编辑器中打开","颜色标签",...Object.keys(legacyImageRecipes).filter(k=>!Object.hasOwn(imageRecipes,k))]
@@ -6508,6 +6514,7 @@ export function CanvasWorkspace({
                   )
                 }
               >
+                <ClipboardPaste size={16} />
                 粘贴<span>{keyHint("⌘V","Ctrl+V")}</span>
               </button>
             </>
