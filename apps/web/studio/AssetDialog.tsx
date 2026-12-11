@@ -241,6 +241,7 @@ export function AssetDialog({
       }
       ref={ref}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         dismiss();
       }}

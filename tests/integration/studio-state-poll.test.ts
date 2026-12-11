@@ -162,6 +162,20 @@ test("pending settings writes retain their dialogs, inputs, and inline errors", 
 
     await page.getByRole("button", { name: "更改头像" }).click();
     const upload = dialog.locator('input[type="file"]');
+    const pickerButton = dialog.getByRole("button", { name: "上传头像" });
+    const chooser = await context.newCDPSession(page);
+    try {
+      await chooser.send("Page.setInterceptFileChooserDialog", { enabled: true, cancel: true });
+      await upload.evaluate(input => input.addEventListener("cancel", event => {
+        if (event.isTrusted) input.setAttribute("data-picker-cancelled", "true");
+      }, { once: true }));
+      await pickerButton.click();
+      await expect(upload).toHaveAttribute("data-picker-cancelled", "true");
+      await expect(pickerButton).toBeFocused();
+    } finally {
+      await chooser.send("Page.setInterceptFileChooserDialog", { enabled: false });
+      await chooser.detach();
+    }
     const file = { name: "avatar.png", mimeType: "image/png", buffer: Buffer.from("test") };
     await failSave("/api/me/avatar", () => upload.setInputFiles(file));
     await expect(upload).toHaveValue("");
