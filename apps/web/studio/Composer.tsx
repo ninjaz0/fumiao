@@ -1,6 +1,7 @@
 import { ParameterFields } from "./ParameterFields";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -218,6 +219,8 @@ export function Composer({
   const offered = quoteFromEstimate(estimate);
   const price = quote(state, draft, offered);
   const available = modelAvailable(state, model);
+  const durationHintId = useId();
+  const showDurationHint = draft.kind === "video" && model === "muse-video" && available;
   const unavailable = Boolean(state.studio_plugins) && !available;
   const hasAvailableModel = Object.keys(modelsForKind(state, draft.kind)).some(
     (id) => modelAvailable(state, id),
@@ -755,6 +758,7 @@ export function Composer({
             data-menu="duration"
             aria-expanded={menu === "duration"}
             aria-label={durationName}
+            aria-describedby={showDurationHint ? durationHintId : undefined}
             hidden={
               unavailable || !!form?.parameterObject || (image && !form?.fields.image_quality)
             }
@@ -878,6 +882,9 @@ export function Composer({
         {notice}
       </button>
       <div className="composer-status" aria-live="polite">
+        {showDurationHint && (
+          <div id={durationHintId}>Muse 成片的实际时长可能与所选时长不同</div>
+        )}
         {statusMessage && <span className="fm-state-change" key={statusMessage}>{statusMessage}</span>}
       </div>
       {available && price.amount !== undefined && !price.allowed && (
