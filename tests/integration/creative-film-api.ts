@@ -5,9 +5,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import sharp from "sharp";
+import { verifyFilmVideoDuration } from "@fumiao/original-api/film-render.js";
 import { OriginalApiTokens } from "@fumiao/original-api/tokens.js";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { canvasesFixture } from "../helpers/canvases.js";
+
+test("film export rejects a video track that ends before the audio or requested animation", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "studio-film-duration-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "short-picture.mp4");
+  execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=24:d=0.75",
+    "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", path,
+  ]);
+  const signal = AbortSignal.timeout(10_000);
+  await assert.rejects(verifyFilmVideoDuration(path, signal), /影片录制不完整/);
+  await assert.rejects(verifyFilmVideoDuration(path, signal, 3), /影片录制不完整/);
+});
 
 test("creative-film API preserves original frames and audio around a private reshoot", async (t) => {
   const f = await canvasesFixture();

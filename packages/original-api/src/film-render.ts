@@ -175,6 +175,27 @@ async function stage(
   }
 }
 
+export async function verifyFilmVideoDuration(
+  path: string,
+  signal: AbortSignal,
+  expectedSeconds?: number,
+) {
+  const metadata = await mediaCommand("ffprobe", [
+    "-v", "error", "-protocol_whitelist", "file", "-f", "mov",
+    "-select_streams", "v:0", "-show_entries", "stream=duration:format=duration",
+    "-of", "json", path,
+  ], 10_000, signal, true);
+  const probe: { streams?: { duration?: string }[]; format?: { duration?: string } } = JSON.parse(metadata);
+  const videoSeconds = Number(probe.streams?.[0]?.duration);
+  const expected = expectedSeconds ?? Number(probe.format?.duration);
+  requireValue(
+    videoSeconds > 0 && expected > 0 &&
+      Math.abs(videoSeconds - expected) <= Math.min(0.25, expected / 4),
+    503,
+    "影片录制不完整，请稍后重试",
+  );
+}
+
 export async function renderWorkspaceFilm(
   media: OriginalMedia,
   actor: Actor,
@@ -425,6 +446,7 @@ export async function renderWorkspaceFilm(
     }
     const size = (await stat(output)).size;
     requireValue(size > 0 && size < maxBytes, 413, "导出影片过大或为空");
+    await verifyFilmVideoDuration(output, signal, tool === "video-generate" ? film.seconds : undefined);
     const current = await identity.activeWorkspace(db, actor, selected);
     requireValue(current?.id === workspace.id, 404, "内容不存在或无权访问");
     for (const [key, source] of assets) {
