@@ -1108,12 +1108,13 @@ async function start() {
   await seed(p);
   if (workspaceBenchmark) {
     let comparisonApiOrigin = apiOrigin;
+    let comparisonApi: ChildProcess | undefined;
     if (comparisonRoot && comparisonApiPort) {
       comparisonApiOrigin = `http://${host}:${comparisonApiPort}`;
-      const api = launch(node, [...typescript, "apps/api/src/main.ts"], {
+      comparisonApi = launch(node, [...typescript, "apps/api/src/main.ts"], {
         ...env, ...nestEnv, PORT: String(comparisonApiPort),
       }, comparisonRoot);
-      await eventually("comparison API", async () => (await fetch(comparisonApiOrigin + "/health")).ok, api);
+      await eventually("comparison API", async () => (await fetch(comparisonApiOrigin + "/health")).ok, comparisonApi);
     }
     if (comparisonOrigin) {
       const web = launch(
@@ -1135,8 +1136,19 @@ async function start() {
     }
     const { benchmarkWorkspace } = await import("./benchmark-workspace-load.js");
     assert.ok(modelProvider);
-    if (comparisonRoot && comparisonOrigin) {
+    if (comparisonApi && comparisonOrigin) {
       await benchmarkWorkspace(comparisonOrigin, webOrigin, user, modelProvider);
+      const guestWorkspaces = async (origin: string) => {
+        const response = await fetch(origin + "/api/workspaces");
+        await response.body?.cancel();
+        return response.status;
+      };
+      assert.equal(await guestWorkspaces(comparisonOrigin), 401);
+      assert.equal(await guestWorkspaces(webOrigin), 401);
+      await stop(comparisonApi);
+      assert.ok((await guestWorkspaces(comparisonOrigin)) >= 500);
+      assert.equal(await guestWorkspaces(webOrigin), 401);
+      console.log("Verified independent API routing after timed samples");
     } else {
       await benchmarkWorkspace(webOrigin, comparisonOrigin, user, modelProvider);
     }
