@@ -1,6 +1,6 @@
 # 架构治理记录
 
-起点为 `7dff1af1`。按[状态所有权与依赖图](ARCHITECTURE.md)定位调用方。每项记录对应一个可独立复验的行为边界。
+起点为 `7dff1af1`。依赖规则以 [workspace 检查器](../scripts/workspace-boundaries.mjs)为准。下列批次是历史记录，不是新的实施指令。每项记录对应一个可独立复验的行为边界。
 
 ## 基线
 
