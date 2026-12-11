@@ -3,7 +3,6 @@ import { DirectVideo } from "../../app/media-playback";
 import {
   Box,
   Camera,
-  Clapperboard,
   Copy,
   Move,
   Pause,
@@ -25,7 +24,6 @@ import {
   CameraIcon,
   Play,
   Plus,
-  RotateCcw,
   RotateCw,
   Scaling,
   Undo2,
