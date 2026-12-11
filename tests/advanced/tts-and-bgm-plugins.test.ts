@@ -881,6 +881,20 @@ test("F033 POST /api/canvases/:key/bgm enforces music-only models, atomic projec
   }
 });
 
+async function assertSpeechProjection(
+  f: Awaited<ReturnType<typeof canvasRunsFixture>>,
+  state: { canvas_speech_models: string[]; canvas_speech_default_models: string[] },
+) {
+  const canvasModels = await CanvasSubmissionModels.read(f.db, {
+    strict: false,
+    workspaceId: f.workspace.id,
+    vault: f.p.vault,
+    registry: f.p.registry,
+  });
+  assert.deepEqual(state.canvas_speech_models, canvasModels.availableSpeechModels());
+  assert.deepEqual(state.canvas_speech_default_models, canvasModels.speechDefaultModelIds());
+}
+
 test("PR #223 Round 2 Item 6: disabling saved tts-1 via policy, connection, plugin, or workspace permission falls back consistently to edge-tts across state, precheck, narrate, and dialogue while filtering BGM and preserving explicit disabled-model rejection & zero-engine block", async (t) => {
   const f = await canvasRunsFixture();
   t.after(() => f.cleanup());
@@ -1000,14 +1014,7 @@ test("PR #223 Round 2 Item 6: disabling saved tts-1 via policy, connection, plug
 
   // Baseline while tts-1 IS enabled: canvas_speech_models contains tts-1 & edge-tts, NEVER bgm-v1!
   const stateBefore = (await stateSvc.read(f.admin, wsPublicId)) as any;
-  const canvasModels = await CanvasSubmissionModels.read(f.db, {
-    strict: false,
-    workspaceId: f.workspace.id,
-    vault: f.p.vault,
-    registry: f.p.registry,
-  });
-  assert.deepEqual(stateBefore.canvas_speech_models, canvasModels.availableSpeechModels());
-  assert.deepEqual(stateBefore.canvas_speech_default_models, canvasModels.speechDefaultModelIds());
+  await assertSpeechProjection(f, stateBefore);
   assert.equal(stateBefore.canvas_speech_models.includes("tts-1"), true);
   assert.equal(stateBefore.canvas_speech_models.includes("edge-tts"), true);
   assert.equal(stateBefore.canvas_speech_models.includes("bgm-v1"), false);
@@ -1037,6 +1044,7 @@ test("PR #223 Round 2 Item 6: disabling saved tts-1 via policy, connection, plug
 
   // Meanwhile, canvas state, precheck (narration + dialogue), narrate, and narrateDialogue ALL fall back consistently to edge-tts @ 0 credits!
   const stateAfterPolicy = (await stateSvc.read(f.admin, wsPublicId)) as any;
+  await assertSpeechProjection(f, stateAfterPolicy);
   assert.equal(stateAfterPolicy.canvas_speech_models.includes("tts-1"), false);
   assert.equal(stateAfterPolicy.canvas_speech_models.includes("edge-tts"), true);
 
@@ -1094,6 +1102,7 @@ test("PR #223 Round 2 Item 6: disabling saved tts-1 via policy, connection, plug
     [ttsModelRow.id, f.workspace.id],
   );
   const stateAfterPerm = (await stateSvc.read(f.admin, wsPublicId)) as any;
+  await assertSpeechProjection(f, stateAfterPerm);
   assert.equal(stateAfterPerm.canvas_speech_models.includes("tts-1"), false);
   const preAfterPerm = await precheck.precheckCanvas(f.admin, canvasId, {
     expected_revision: 2,
@@ -1108,6 +1117,7 @@ test("PR #223 Round 2 Item 6: disabling saved tts-1 via policy, connection, plug
     `UPDATE connections SET enabled = FALSE WHERE plugin_id IN ('tts-commercial', 'edge-tts')`,
   );
   const stateNoSpeech = (await stateSvc.read(f.admin, wsPublicId)) as any;
+  await assertSpeechProjection(f, stateNoSpeech);
   assert.deepEqual(stateNoSpeech.canvas_speech_models, []);
   const preBlocked = await precheck.precheckCanvas(f.admin, canvasId, {
     expected_revision: 2,
@@ -1387,6 +1397,7 @@ test("PR #223 Round 3 Item 1 & Item 2: accepted dialogue retries survive disable
   const precheck = new OriginalBatchPrecheck(f.p);
 
   const stateEmptyKey = (await stateSvc.read(f.admin, wsPublicId)) as any;
+  await assertSpeechProjection(f, stateEmptyKey);
   assert.equal(
     stateEmptyKey.canvas_speech_models.includes("tts-1"),
     false,
@@ -1519,6 +1530,7 @@ test("PR #223 Round 3 Item 1 & Item 2: accepted dialogue retries survive disable
   );
 
   const stateWithPortable = (await stateSvc.read(f.admin, wsPublicId)) as any;
+  await assertSpeechProjection(f, stateWithPortable);
   assert.equal(stateWithPortable.model_forms["portable-tts-pro"]?.canvas, false);
   assert.equal(stateWithPortable.canvas_speech_models.includes("portable-tts-pro"), true);
   assert.equal(Array.isArray(stateWithPortable.canvas_speech_default_models), true);
@@ -1639,6 +1651,7 @@ test("PR #223 Round 4 Items 1, 2 & 4: dialogue old UID + bumped revision rejects
 
   // --- Item 2: tts-1 is sole policy-allowed default, connection enabled with apiKey="", no Edge TTS ---
   const stateUnconfigured = (await stateSvc.read(f.admin, wsPublicId)) as any;
+  await assertSpeechProjection(f, stateUnconfigured);
   assert.deepEqual(stateUnconfigured.canvas_speech_models, []);
 
   // Direct submit keeps legacy 503 behavior
@@ -1721,6 +1734,7 @@ test("PR #223 Round 4 Items 1, 2 & 4: dialogue old UID + bumped revision rejects
   // Wallet balance is 10: multi-tier tts-1 must NOT guess the first 50-credit wav tier or falsely block UI;
   // real server submission quotes 2 credits for ordinary narration/dialogue (accepted!) and 15 credits (> 10 -> 402!) for vip-clone!
   const stateMultiTier = (await stateSvc.read(f.admin, wsPublicId)) as any;
+  await assertSpeechProjection(f, stateMultiTier);
   assert.equal("canvas_speech_price_tiers" in stateMultiTier, false);
   const ordinaryPlan = typesMod.quoteCanvasSpeechPlan({
     studio: stateMultiTier,
