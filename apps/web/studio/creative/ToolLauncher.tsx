@@ -45,6 +45,7 @@ function SourceSlot({
   upload(files: File[]): Promise<void>;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLButtonElement>(null);
   const [picking, setPicking] = useState(false);
   const options = library.filter(
     (a) => slot.kinds.includes(a.kind) && !values.some((v) => v.id === a.id),
@@ -54,6 +55,13 @@ function SourceSlot({
     <fieldset
       className="creative-slot"
       disabled={disabled}
+      onKeyDown={(event) => {
+        if (!picking || event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        setPicking(false);
+        picker.current?.focus();
+      }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -93,14 +101,17 @@ function SourceSlot({
             <Upload size={16} />
             从本地上传
           </button>
-          <button
-            type="button"
-            aria-expanded={picking}
-            onClick={() => setPicking(!picking)}
-          >
-            <FolderOpen size={16} />
-            从资产库选择
-          </button>
+          {options.length > 0 && (
+            <button
+              type="button"
+              ref={picker}
+              aria-expanded={picking}
+              onClick={() => setPicking(!picking)}
+            >
+              <FolderOpen size={16} />
+              从资产库选择
+            </button>
+          )}
           <input
             hidden
             ref={file}
@@ -110,39 +121,36 @@ function SourceSlot({
             onChange={(e) => {
               const files = Array.from(e.target.files || []);
               e.target.value = "";
+              if (files.length) setPicking(false);
               void upload(files);
             }}
           />
         </div>
       )}
-      {picking && values.length < limit && (
+      {picking && options.length > 0 && values.length < limit && (
         <div className="creative-library" aria-label={slot.label + "资产库"}>
-          {options.length ? (
-            options.map((a) => (
-              <button
-                type="button"
-                key={a.id}
-                data-source-id={a.id}
-                title={a.title}
-                onClick={() => {
-                  set([...values, a]);
-                  setPicking(false);
-                }}
-              >
-                {a.kind !== "audio" && (
-                  <MediaImage
-                    id={a.id}
-                    variant={a.kind === "video" ? "poster" : "thumb"}
-                    alt=""
-                    loading="lazy"
-                  />
-                )}
-                <span>{a.title}</span>
-              </button>
-            ))
-          ) : (
-            <p>当前工作区没有可选素材</p>
-          )}
+          {options.map((a) => (
+            <button
+              type="button"
+              key={a.id}
+              data-source-id={a.id}
+              title={a.title}
+              onClick={() => {
+                set([...values, a]);
+                setPicking(false);
+              }}
+            >
+              {a.kind !== "audio" && (
+                <MediaImage
+                  id={a.id}
+                  variant={a.kind === "video" ? "poster" : "thumb"}
+                  alt=""
+                  loading="lazy"
+                />
+              )}
+              <span>{a.title}</span>
+            </button>
+          ))}
         </div>
       )}
     </fieldset>

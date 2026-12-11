@@ -205,6 +205,8 @@ try {
       if (tool) {
         await page.locator('nav [data-nav="tools"]').click();
         await page.locator("#card-image-remake").click();
+        await expect(page.getByRole("button", { name: "从本地上传" }).first()).toBeVisible();
+        await expect(page.getByRole("button", { name: "从资产库选择" })).toHaveCount(0);
       }
       let resume!: () => void;
       refreshGate = new Promise(resolve => { resume = resolve; });
