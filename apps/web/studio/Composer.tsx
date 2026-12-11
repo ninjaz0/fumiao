@@ -147,6 +147,7 @@ export function Composer({
   update,
   submit,
   upload,
+  cancelUpload,
   menu,
   open,
   close,
@@ -168,6 +169,7 @@ export function Composer({
   update: (session: DraftSession) => void;
   submit: () => void;
   upload: (files: FileList, frame?: FrameSlot) => void;
+  cancelUpload: () => void;
   menu: ComposerMenu | null;
   open: (
     kind: ComposerMenu,
@@ -877,6 +879,7 @@ export function Composer({
       </button>
       <div className="composer-status" aria-live="polite">
         {statusMessage && <span className="fm-state-change" key={statusMessage}>{statusMessage}</span>}
+        {uploading && <button type="button" className="quiet-button" onClick={cancelUpload}>取消上传</button>}
       </div>
       {available && price.amount !== undefined && !price.allowed && (
         <button className="quiet-button" onClick={onRecharge}>去充值</button>

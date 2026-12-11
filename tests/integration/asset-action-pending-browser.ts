@@ -116,6 +116,7 @@ try {
   await expect(field).toBeDisabled();
   release();
   await expect(field).toBeEnabled();
+  await expect(dialog.getByRole("alert")).toHaveText("备注保存失败");
   await expect(field).toHaveValue("提交的备注");
   await field.fill("失败后保留并修改的备注");
   await dialog.getByRole("button", { name: "取消", exact: true }).click();

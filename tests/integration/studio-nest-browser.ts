@@ -298,6 +298,12 @@ async function checkMobileSidebar(page: Page) {
   await expect(expand).toBeFocused();
   await expect(workspace).toHaveJSProperty("inert", false);
   await page.setViewportSize(viewport);
+  await expect(collapse).toBeVisible();
+  await collapse.click();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await expand.click();
+  await page.setViewportSize(viewport);
+  await expect(railExpand).toBeVisible();
   await railExpand.click();
   await page.keyboard.press("Escape");
   await expect(collapse).toBeVisible();
@@ -310,7 +316,7 @@ async function checkImageToVideoFrames(page: Page, studio: string, state: Studio
   const key = `fm-draft-${state.me.id}-workspace-${state.workspace_id}`;
   await page.addInitScript(({ key, model }) => {
     sessionStorage.setItem(key, JSON.stringify({
-      draft: { kind: "video", videoModel: model, h3: { mode: "frames" } },
+      draft: { kind: "video", videoModel: model, prompt: "保留未发送的分镜草稿", h3: { mode: "frames" } },
       refs: [],
     }));
   }, { key, model: H3 });
@@ -325,6 +331,9 @@ async function checkImageToVideoFrames(page: Page, studio: string, state: Studio
     .toHaveAttribute("data-key", image.result);
   await expect(page.locator('.h3-frame-preview[data-slot="last_frame"]'))
     .toHaveAttribute("data-key", "");
+  await page.getByRole("button", { name: "恢复刚才草稿" }).click();
+  await expect(page.locator("#prompt")).toHaveText("保留未发送的分镜草稿");
+  await expect(page.locator('.h3-frame-preview[data-slot="first_frame"]')).toHaveAttribute("data-key", "");
   await page.close();
 }
 

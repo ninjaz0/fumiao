@@ -437,12 +437,26 @@
 
   /* Expanded: the full composer in a bottom sheet over a dimmed page. The sheet
      grows up out of the bar it replaces. */
-  .composer-dock-backdrop {
+  button.composer-dock-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 30;
+    z-index: 13;
     background: rgb(0 0 0 / 32%);
-    animation: fm-fade var(--motion-sheet) var(--motion-ease-sheet);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity var(--motion-sheet-exit) var(--motion-ease-sheet),
+      visibility 0s linear var(--motion-sheet-exit);
+  }
+  button.composer-dock-backdrop[data-open] {
+    z-index: 30;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      opacity var(--motion-sheet) var(--motion-ease-sheet),
+      visibility 0s;
   }
   .composer-dock[data-narrow][data-expanded="true"] .composer-dock-sheet {
     position: fixed;
@@ -455,8 +469,6 @@
     border-radius: var(--mobile-panel-radius) var(--mobile-panel-radius) 0 0;
     background: var(--composer);
     box-shadow: 0 -8px 30px rgb(0 0 0 / 12%);
-    --motion-from-y: 24px;
-    animation: fm-reveal var(--motion-sheet) var(--motion-ease-sheet);
   }
   .composer-dock[data-narrow][data-expanded="true"] .composer {
     padding: 0 var(--mobile-gutter) var(--mobile-gutter);
@@ -470,6 +482,8 @@
     max-height: min(320px, 45dvh);
   }
   .composer-dock-handle {
+    touch-action: none;
+    cursor: grab;
     position: sticky;
     top: 0;
     z-index: 1;

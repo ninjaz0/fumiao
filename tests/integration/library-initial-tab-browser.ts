@@ -75,12 +75,13 @@ try {
     });
     type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets">;
     let library: Library = () => ({ jobs: [], assets: [] });
+    let favorites: string[] = [];
     let refreshGate: Promise<void> | undefined;
     await page.route("**/api/state", async (route) => {
       await refreshGate;
       const response = await route.fetch();
       const state: StudioState = await response.json();
-      await route.fulfill({ response, json: { ...state, ...library(state) } });
+      await route.fulfill({ response, json: { ...state, ...library(state), favorites } });
     });
     await page.route(
       (url) => url.pathname.startsWith("/media/"),
@@ -137,6 +138,64 @@ try {
     await home();
     await arrive("语音", true);
     console.log("Leaving the library and coming back keeps the tab the person picked");
+
+    library = state => ({
+      jobs: [],
+      assets: Array.from({ length: 80 }, (_, i) => ({
+        ...imageUpload(state, now - i),
+        id: (i + 1).toString(16).padStart(32, "0"),
+      })),
+    });
+    await page.goto("/studio?page=library");
+    const cards = page.locator("#library-grid .asset-card");
+    await expect(cards).toHaveCount(80);
+    await page.locator('[data-act="start-select"]').click();
+    await cards.first().locator(".asset-preview").click();
+    await tab("图片").press("Enter");
+    await expect(cards.first().locator(".asset-preview")).toHaveAttribute("aria-pressed", "true");
+    await page.locator('[data-act="cancel-select"]').click();
+    const opener = cards.nth(50).locator(".asset-preview");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.focus();
+    const scroll = await page.evaluate(() => scrollY);
+    assert.ok(scroll > 0);
+    await opener.press("Enter");
+    await expect(page.locator('[data-act="close-detail"]')).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    assert.equal(await page.evaluate(() => scrollY), scroll);
+
+    let releaseFavorite!: () => void;
+    const firstWrite = new Promise<void>(resolve => { releaseFavorite = resolve; });
+    const writes: boolean[] = [];
+    await page.route("**/api/favorites", async route => {
+      const { keys, favorite } = route.request().postDataJSON();
+      writes.push(favorite);
+      if (writes.length === 1) await firstWrite;
+      favorites = favorite ? keys : [];
+      await route.fulfill({ json: { favorites } });
+    });
+    const star = cards.first().locator('[data-act="favorite"]');
+    try {
+      await star.press("Enter");
+      await expect(star).toHaveAttribute("aria-pressed", "true");
+      await star.press("Enter");
+      await expect(star).toHaveAttribute("aria-pressed", "false");
+    } finally {
+      releaseFavorite();
+    }
+    await expect.poll(() => writes).toEqual([true, false]);
+    await star.press("Enter");
+    await expect.poll(() => favorites.length).toBe(1);
+    await page.getByRole("tab", { name: "收藏夹" }).click();
+    await star.press("Enter");
+    const undo = page.getByRole("button", { name: "撤销", exact: true });
+    await expect(cards).toHaveCount(0);
+    await expect(undo).toBeFocused();
+    await undo.press("Enter");
+    await expect(star).toBeFocused();
+    await expect(star).toHaveAttribute("aria-pressed", "true");
+    await page.unroute("**/api/favorites");
 
     library = state => ({ jobs: [videoJob(state, now - 600)], assets: [] });
     for (const entry of ["图片复刻", "首页"]) {

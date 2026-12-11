@@ -296,8 +296,14 @@
   border: 0;
   padding: 7px;
 }
-.creative-primary {
+.creative-launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
   margin-top: 20px;
+}
+.creative-primary {
   background: var(--text);
   color: var(--surface);
   border: 0;

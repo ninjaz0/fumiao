@@ -159,6 +159,28 @@ async function checkDockCollapseExpand(page: Page) {      // 创作页
   await dock.locator("#prompt").tap();
   await page.locator(".composer-dock-handle").tap();
   await expect(dock).toHaveAttribute("data-expanded", "false");
+
+  await dock.locator("#prompt").tap();
+  const sheet = dock.locator(".composer-dock-sheet");
+  const handle = dock.locator(".composer-dock-handle");
+  await handle.tap({ trial: true });
+  const bounds = await handle.boundingBox();
+  assert.ok(bounds);
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  const touch = await page.context().newCDPSession(page);
+  try {
+    for (const cancelled of [true, false]) {
+      const top = (await sheet.boundingBox())!.y;
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 90 }] });
+      await expect.poll(async () => Math.round((await sheet.boundingBox())!.y - top)).toBe(90);
+      await touch.send("Input.dispatchTouchEvent", { type: cancelled ? "touchCancel" : "touchEnd", touchPoints: [] });
+      await expect(dock).toHaveAttribute("data-expanded", String(cancelled));
+      if (cancelled) await expect.poll(async () => Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(top));
+    }
+  } finally {
+    await touch.detach();
+  }
 }
 
 async function hasImageReferenceModel(page: Page) {
