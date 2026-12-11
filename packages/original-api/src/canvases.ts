@@ -238,13 +238,15 @@ export class OriginalCanvases {
         const launchKey = hash(JSON.stringify([user.id,workspace.id,uid])).slice(0,32);
         const fingerprint = hash(JSON.stringify([session,document]));
         await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["tool-launch:" + launchKey]);
-        const prior = await one(sql, selectProject + `
-          WHERE d.workspace_id=$1 AND d.owner_id=$2 AND d.kind='canvas'
-            AND d.body ? 'launchHash' AND COALESCE(d.body->>'launchKey', d.public_id)=$3`,
+        const prior = await one(sql, `
+          SELECT public_id, deleted, body->>'launchHash' AS fingerprint FROM documents
+          WHERE workspace_id=$1 AND owner_id=$2 AND kind='canvas'
+            AND body ? 'launchHash' AND COALESCE(body->>'launchKey', public_id)=$3
+          FOR KEY SHARE`,
           [workspace.id, user.id, launchKey]);
         if (prior) {
-          requireValue(!prior.deleted && prior.body?.launchHash === fingerprint,409,"工具草稿已变更，请重新创建");
-          return this.publicProject(prior,user);
+          requireValue(!prior.deleted && prior.fingerprint === fingerprint,409,"工具草稿已变更，请重新创建");
+          return this.publicProject(await this.project(sql, user, prior.public_id), user);
         }
         await this.limit(sql,workspace.id);
         await configureCreativeOutput(this.p, sql, workspace.id, document);

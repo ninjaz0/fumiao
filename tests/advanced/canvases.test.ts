@@ -76,6 +76,54 @@ test("replaying a deleted creative launch preserves its replacement and outstand
   }
 });
 
+test("a creative launch during a committed deletion returns the current canvas", {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  await f.db.query("INSERT INTO studio_plugin_profile(mode) VALUES ('compatible') ON CONFLICT DO NOTHING");
+  const image = await f.asset("e".repeat(32));
+  const request = {
+    uid: randomUUID(), tool: "describe",
+    document: { nodes: [node("source-1-1", "image", { media_id: image.public_id, use_media: true })] },
+  };
+  const launch = () => f.canvases.create(f.admin, request);
+  const original = await launch();
+  const transaction = f.db.transaction.bind(f.db);
+  let hold!: (pid: number) => void, release!: () => void;
+  const deletingPid = new Promise<number>(resolve => { hold = resolve; });
+  const commit = new Promise<void>(resolve => { release = resolve; });
+  f.db.transaction = fn => transaction(async sql => {
+    f.db.transaction = transaction;
+    const result = await fn(sql);
+    hold(Number((await one(sql, "SELECT pg_backend_pid() AS pid")).pid));
+    await commit;
+    return result;
+  });
+  const deleting = f.canvases.remove(f.admin, original.id);
+  let retry: ReturnType<typeof launch> | undefined;
+  try {
+    const pid = await Promise.race([deletingPid, deleting.then(() => { throw new Error("Deletion committed before the test released it"); })]);
+    retry = launch();
+    let blocked;
+    for (let i = 0; i < 100 && !blocked; i++) {
+      blocked = await one(f.db, "SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))", [pid]);
+      if (!blocked) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(blocked, "The launch waited for the deleting transaction");
+    release();
+    await deleting;
+    const current = await retry;
+    assert.notEqual(current.id, original.id);
+    assert.deepEqual((await f.canvases.get(f.admin, current.id)).document, current.document);
+    assert.equal((await launch()).id, current.id);
+  } finally {
+    release();
+    await Promise.allSettled([deleting, retry]);
+    f.db.transaction = transaction;
+  }
+});
+
 test("Shot pack export bounds SQL reads and preserves the ordered private archive", async () => {
   const f = await canvasesFixture();
   try {
