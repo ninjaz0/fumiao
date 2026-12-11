@@ -110,23 +110,25 @@ async function gridGeometry() {
 
 test("plugin grid owns spacing and footers in both themes and on narrow screens", async () => {
   const footerInsets = Array.from({ length: 3 }, () => [0, 0, 0]);
-  const desktop = { columns: 2, topOffset: 0, rowGaps: [14], footerInsets };
-  expect(await gridGeometry()).toEqual(desktop);
-  await expect(page.locator(".plugin-heading p")).toHaveCSS(
-    "margin-bottom",
-    "0px",
-  );
-  const theme = page.getByRole("button", { name: "切换外观主题" });
-  await theme.click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  expect(await gridGeometry()).toEqual(desktop);
-  await page.setViewportSize({ width: 480, height: 960 });
-  expect(await gridGeometry()).toEqual({
-    columns: 1,
-    topOffset: null,
-    rowGaps: [14, 14],
-    footerInsets,
-  });
+  for (const theme of ["light", "dark"]) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    if (theme === "dark") await page.getByRole("button", { name: "切换外观主题" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+
+    for (const [width, height, columns] of [
+      [320, 568, 1], [390, 844, 1], [480, 960, 1],
+      [1120, 800, 2], [1280, 900, 2], [1440, 900, 2],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(gridGeometry, { message: `${theme}, ${width}×${height}` }).toEqual({
+        columns,
+        topOffset: columns === 2 ? 0 : null,
+        rowGaps: columns === 2 ? [14] : [14, 14],
+        footerInsets,
+      });
+      await expect(page.locator(".plugin-heading p")).toHaveCSS("margin-bottom", "0px");
+    }
+  }
 });
 
 test("plugin drawer and contributed settings page keep their own heading styles", async () => {
