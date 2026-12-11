@@ -1,4 +1,3 @@
-; The oversized-board branch of firstCanvasView, in screen coordinates.
 (set-logic QF_LRA)
 (define-fun min2 ((a Real) (b Real)) Real (ite (< a b) a b))
 (define-fun max2 ((a Real) (b Real)) Real (ite (> a b) a b))
@@ -13,8 +12,6 @@
 (define-fun x () Real (ite phone left (min2 200 (- right 40))))
 (define-fun y () Real (ite phone top (min2 140 (- bottom 32))))
 
-; If the proposed corner shows a node, use that node as the witness. Otherwise
-; the code places the first displayed node at (x,y), so its displacement is zero.
 (declare-const shows-node Bool)
 (declare-const dx Real)
 (declare-const dy Real)
@@ -23,10 +20,13 @@
 (define-fun nx () Real (+ x (ite shows-node dx 0.0)))
 (define-fun ny () Real (+ y (ite shows-node dy 0.0)))
 
-; Saved nodes are at least 160 by 100. This branch uses zoom >= 0.45.
 (declare-const w Real)
 (declare-const h Real)
-(assert (and (>= w 72) (>= h 45)))
+(define-fun min-zoom () Real 0.45)
+(define-fun min-node-width () Real 160.0)
+(define-fun min-node-height () Real 100.0)
+(assert (and (>= w (* min-node-width min-zoom)) (>= h (* min-node-height min-zoom))))
+(check-sat)
 (assert (or (< (- (min2 (+ nx w) right) (max2 nx left)) 40)
             (< (- (min2 (+ ny h) bottom) (max2 ny top)) 32)))
 (check-sat)

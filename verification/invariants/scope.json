@@ -16,6 +16,16 @@
       {"family":"grid", "proposition":"for each allowed row/column count 1..7, every integer dimension at least as large as the count is partitioned into contiguous nonempty intervals covering the dimension exactly","correspondence":"symbolic integer dimension, enumeration over the complete allowed axis-count domain, source markers for normal and last-cell allocation; Cartesian product gives the 2D math result","notProved":"this is integer geometry, not a proof of JavaScript floating-point for arbitrary huge dimensions, Sharp decoding, pixel color fidelity, storage transactionality or ownership"}
     ]
   },
+  "studioModels": {
+    "scope": "tests/proofs/README.md",
+    "files": [
+      "tests/proofs/asset-selection.smt2",
+      "tests/proofs/chat-revisions.smt2",
+      "tests/proofs/first-canvas-view.smt2",
+      "tests/proofs/script-draft-recovery.smt2",
+      "tests/proofs/token-cost.smt2"
+    ]
+  },
   "counterexamples": {
     "command":"node --import tsx verification/invariants/replay.mjs",
     "strictMode":"append --require-universal to exit nonzero while any rejected conjecture still has a witness",

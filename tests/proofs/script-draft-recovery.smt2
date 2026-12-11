@@ -1,4 +1,3 @@
-; The body comparison used by script-drafts.ts is equality. Text is opaque.
 (set-logic ALL)
 (declare-sort Text 0)
 (declare-datatype Status ((saved) (dirty) (conflict)))
@@ -34,8 +33,7 @@
   (and (distinct prior absent)
        (or (flag prior) (and (distinct (draft prior) remote) (distinct (base prior) revision)))))
 
-; A conflict retains both texts and the original revision through an edit,
-; close and another reopen. Since the new backup is flagged, the step repeats.
+(check-sat)
 (assert (or
   (and (= prior absent) (distinct current (session remote remote revision revision saved)))
   (and (distinct prior absent) (distinct (body current) (draft prior)))
