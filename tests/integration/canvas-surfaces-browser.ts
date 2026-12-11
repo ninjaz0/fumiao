@@ -1435,6 +1435,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const multi = page.getByRole("toolbar", { name: "多选批量操作" });
     const toast = page.locator(".canvas-toast");
     const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+    const nodeBody = (id: string) => node(id).locator(".node-content");
     const blankMenu = () => pane.click({ button: "right", position: { x: 1140, y: 320 } });
     const clearSelection = async () => {
       await root.press("Escape");
@@ -1449,7 +1450,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await expect(menu).toHaveCount(0);
     await expect(toast).toHaveCount(0);
     for (const [original, action] of [[note, "keyboard"], [text, "menu"]] as const) {
-      await node(original.id).click({ position: { x: 25, y: 55 } });
+      await nodeBody(original.id).click();
       await expect(node(original.id)).toHaveClass(/\bselected\b/);
       await root.press("ControlOrMeta+c");
       await expect(toast).toContainText("已复制 1 个节点");
@@ -1473,18 +1474,18 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     }
 
     for (const empty of [image, video]) {
-      await node(empty.id).click({ button: "right", position: { x: 25, y: 55 } });
+      await nodeBody(empty.id).click({ button: "right" });
       await expect(download).toBeDisabled();
       await expect(selection.getByRole("button", { name: "下载", exact: true })).toHaveCount(0);
       await page.keyboard.press("Escape");
     }
     await clearSelection();
-    await node(image.id).click({ position: { x: 25, y: 55 } });
-    await node(video.id).click({ modifiers: ["Shift"], position: { x: 25, y: 55 } });
+    await nodeBody(image.id).click();
+    await nodeBody(video.id).click({ modifiers: ["Shift"] });
     const batchDownload = multi.getByRole("button", { name: "批量下载" });
     await expect(multi.getByLabel("已选 2 个节点")).toBeVisible();
     await expect(batchDownload).toBeDisabled();
-    await node(note.id).click({ modifiers: ["Shift"], position: { x: 25, y: 55 } });
+    await nodeBody(note.id).click({ modifiers: ["Shift"] });
     await expect(multi.getByLabel("已选 3 个节点")).toBeVisible();
     await expect(batchDownload).toBeEnabled();
     await clearSelection();
@@ -1493,7 +1494,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       await titleInput.fill(title);
       await titleInput.press("Enter");
       await expect(titleInput).toHaveValue(title);
-      await node(original.id).click({ button: "right", position: { x: 25, y: 55 } });
+      await nodeBody(original.id).click({ button: "right" });
       await expect(download).toBeEnabled();
       const started = page.waitForEvent("download");
       await download.click();
@@ -1509,12 +1510,19 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const fitSelected = page.getByRole("button", { name: /^缩放至选中项/ });
     const viewport = page.locator(".react-flow__viewport");
     const transform = () => viewport.evaluate((element) => getComputedStyle(element).transform);
+    const finishedZoom = (zoom: number) => viewport.evaluate((element, { id, zoom }) => {
+      const saved = JSON.parse(localStorage.getItem("fm-canvas-view-" + id) ?? "null");
+      if (saved?.zoom !== zoom) return false;
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform);
+      return matrix.a === zoom && Math.abs(matrix.e - saved.x) < 0.001 && Math.abs(matrix.f - saved.y) < 0.001;
+    }, { id: project.id, zoom });
     await clearSelection();
     await zoom.click();
     await page.getByRole("button", { name: "50%", exact: true }).click();
     await expect(zoom).toHaveText("50%");
+    await expect.poll(() => finishedZoom(0.5)).toBe(true);
     const zoomed = await transform();
-    await node(image.id).click({ position: { x: 25, y: 55 } });
+    await nodeBody(image.id).click();
     await zoom.click();
     await expect(fitSelected).toBeEnabled();
     await page.keyboard.press("Escape");
@@ -1522,14 +1530,16 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await root.press("Shift+Digit2");
     await expect.poll(transform).not.toBe(zoomed);
     await expect(node(image.id)).toBeInViewport({ ratio: 0.9 });
+    await expect.poll(() => finishedZoom(1)).toBe(true);
+    const focused = await transform();
     await clearSelection();
     await zoom.click();
     await expect(fitSelected).toBeDisabled();
     await page.keyboard.press("Escape");
-    const before = await transform();
+    assert.equal(await transform(), focused);
     await root.press("Shift+Digit2");
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    assert.equal(await transform(), before);
+    assert.equal(await transform(), focused);
     await expect(node(image.id)).toBeInViewport({ ratio: 0.9 });
   });
 });
