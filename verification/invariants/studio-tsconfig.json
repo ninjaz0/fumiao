@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@fumiao/image-import/*.js": ["../../packages/image-import/src/*.ts"],
+      "@fumiao/original-api/*": ["../../packages/original-api/src/*.ts"],
+      "@fumiao/web-compat/*.js": ["../../packages/web-compat/src/*.ts"],
+      "@fumiao/plugin-sdk/*.js": ["../../packages/plugin-sdk/src/*.ts"],
+      "@fumiao/plugin-sdk/*": ["../../packages/plugin-sdk/src/*.ts"]
+    }
+  }
+}

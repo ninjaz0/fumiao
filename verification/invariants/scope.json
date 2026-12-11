@@ -11,19 +11,21 @@
     "method": "unbounded integer SMT, SAT check for every assumption set followed by negation of implication; sat is not proof, unknown/timeout fails",
     "claims": [
       {"family":"wallet", "proposition":"0 <= held <= balance is preserved by guarded hold, release, signed adjustment and settlement; settlement increases available balance by reserved minus charged","correspondence":"parses actual SET expressions and amount predicates for five SQL statements; assumes a single existing row, logical values are scaled integers, valid pre-state, nonnegative hold/release amount and 0 <= charged <= reserved <= held at settlement","notProved":"no proof of transaction isolation, whether all wallet writers satisfy preconditions, replay idempotence, absence of numeric overflow, or a per-job hold belonging to the correct job"},
-      {"family":"credit", "proposition":"signed magnitude quotient/remainder reconstruct integer units; token unit-price division on six-decimal rates is exact","correspondence":"scale read from SDK source, division/rate grammar checked against platform implementation; BigInt algebra plus actual runtime boundary checks","notProved":"SMT does not implement regex matching or string formatting; roundtrip for all strings was not proved"},
+      {"family":"credit", "proposition":"signed magnitude quotient/remainder reconstruct integer units; token unit-price division on six-decimal rates is exact","correspondence":"scale read from SDK source, Studio token replay compares platform tokenCost results to SMT charge terms on decimal strings and tests four invalid inputs","notProved":"SMT does not implement regex matching or string formatting; roundtrip for all strings was not proved"},
       {"family":"media", "proposition":"for images and milliseconds, charged is nonnegative and at most held, waived is nonnegative and charged plus waived equals the integer-truncated total","correspondence":"source-guarded BigInt calculation, nonnegative unit rate/hold, valid safe nonnegative count; direct replay of actual function","notProved":"provider measurements, interpretation of fractional trillionths below precision, and job-level reservation consistency"},
       {"family":"grid", "proposition":"for each allowed row/column count 1..7, every integer dimension at least as large as the count is partitioned into contiguous nonempty intervals covering the dimension exactly","correspondence":"symbolic integer dimension, enumeration over the complete allowed axis-count domain, source markers for normal and last-cell allocation; Cartesian product gives the 2D math result","notProved":"this is integer geometry, not a proof of JavaScript floating-point for arbitrary huge dimensions, Sharp decoding, pixel color fidelity, storage transactionality or ownership"}
     ]
   },
   "studioModels": {
     "scope": "tests/proofs/README.md",
-    "files": [
-      "tests/proofs/asset-selection.smt2",
-      "tests/proofs/chat-revisions.smt2",
-      "tests/proofs/first-canvas-view.smt2",
-      "tests/proofs/script-draft-recovery.smt2",
-      "tests/proofs/token-cost.smt2"
+    "replay": "sh tests/proofs/check.sh --replay [model-id]",
+    "method": "Each bounded input calls checkout TypeScript. Z3 simplifies the observed equalities using the same SMT function definitions as the symbolic obligations.",
+    "models": [
+      {"id": "asset-selection", "file": "tests/proofs/asset-selection.smt2", "behavior": "assetSelectionScope, allAssetsSelected, selectAllAssets", "expected": ["sat", "unsat"]},
+      {"id": "chat-revisions", "file": "tests/proofs/chat-revisions.smt2", "behavior": "chatFreshness (accept and remove)", "expected": ["sat", "unsat"]},
+      {"id": "first-canvas-view", "file": "tests/proofs/first-canvas-view.smt2", "behavior": "firstCanvasView (oversized board)", "expected": ["sat", "unsat"]},
+      {"id": "script-draft-recovery", "file": "tests/proofs/script-draft-recovery.smt2", "behavior": "reconcileLoadedScriptDraft, reconcileRenamedOpenScriptSession, scriptDraftEditStatus, buildPersistedScriptDraftForSession", "expected": ["sat", "unsat", "sat", "unsat", "sat"]},
+      {"id": "token-cost", "file": "tests/proofs/token-cost.smt2", "behavior": "tokenCost", "expected": ["sat", "unsat"]}
     ]
   },
   "canvasSaves": {

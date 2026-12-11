@@ -108,9 +108,6 @@ if scale != 10**12:
     raise ValueError("Revisit decimal scale and fixed-point model")
 obligation("credits/magnitude integer quotient and remainder reconstruct units", "true",
            f"(let ((m (ite (< b 0) (- b) b))) (= b (* (ite (< b 0) (- 1) 1) (+ (* (div m {scale}) {scale}) (mod m {scale})))))")
-price = source("packages/platform/src/credit-amount.ts")
-if "tokens * (creditUnits(perMillion) / 1_000_000n)" not in price or r"\d{1,6}" not in price:
-    raise ValueError("Revisit token pricing model")
 # q denotes a rate in millionths of one credit per million tokens. Its fixed-point
 # representation is q*10^6. No truncation can occur for this price grammar.
 obligation("credits/token rate division is exact", "(and (<= 0 q) (<= 0 c))",
@@ -159,7 +156,7 @@ for name, assumptions, claim, expected in cases:
     check(name, preamble + f"\n(assert {assumptions})\n(check-sat)\n(assert (not {claim}))\n(check-sat)", "sat", expected)
 
 scope = json.loads(source("verification/invariants/scope.json"))
-for path in scope["studioModels"]["files"]:
-    check(path, source(path), "sat", "unsat")
+for model in scope["studioModels"]["models"]:
+    check(model["file"], source(model["file"]), *model["expected"])
 canvas_saves = scope["canvasSaves"]
 check(canvas_saves["model"], source(canvas_saves["model"]), *canvas_saves["expected"])
