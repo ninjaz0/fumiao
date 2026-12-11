@@ -234,6 +234,76 @@ try {
       }
       console.log(entry + "上传后，工作区刷新前即可在图片标签看到该素材");
     }
+
+    await page.unrouteAll({ behavior: "wait" });
+    const readState = async (): Promise<StudioState> => {
+      const result = await context.request.get("/api/state");
+      assert.equal(result.status(), 200);
+      return result.json();
+    };
+    const original = await readState();
+    const headers = { Origin: origin, "X-Workspace-Id": String(original.workspace_id) };
+    const upload = await context.request.post("/api/assets", {
+      headers: { ...headers, "Content-Type": "image/png", "X-File-Name": "undo.png" },
+      data: pixel,
+    });
+    assert.equal(upload.status(), 200);
+    const assetKey = `asset:${(await upload.json() as Asset).id}`;
+    const favoriteButton = page.locator(`[data-act="favorite"][data-key="${assetKey}"]`);
+    for (const undoFails of [false, true]) {
+      const seed = await context.request.put("/api/favorites", { headers, data: { keys: [assetKey], favorite: true } });
+      assert.equal(seed.status(), 200);
+      await page.goto("/studio?page=library");
+      await page.getByRole("tab", { name: "收藏夹" }).click();
+      await tab("图片").click();
+      await expect(favoriteButton).toHaveAttribute("aria-pressed", "true");
+      const writes: boolean[] = [];
+      let release!: () => void;
+      const holdResponse = new Promise<void>(resolve => { release = resolve; });
+      await page.route("**/api/favorites", async route => {
+        const { keys, favorite } = route.request().postDataJSON();
+        assert.deepEqual(keys, [assetKey]);
+        assert.equal(route.request().headers()["x-workspace-id"], String(original.workspace_id));
+        writes.push(favorite);
+        if (favorite && undoFails) {
+          await route.fulfill({ status: 503, json: { detail: "收藏恢复失败" } });
+          return;
+        }
+        const result = await route.fetch();
+        assert.equal(result.status(), 200);
+        if (!favorite) await holdResponse;
+        await route.fulfill({ response: result });
+      });
+      try {
+        await favoriteButton.click();
+        await expect.poll(async () => (await readState()).favorites.includes(assetKey)).toBe(false);
+        await page.getByRole("button", { name: "撤销", exact: true }).click();
+        await expect(favoriteButton).toHaveAttribute("aria-pressed", "true");
+        await page.getByRole("button", { name: "画布", exact: true }).click();
+      } finally {
+        release();
+      }
+      if (undoFails) {
+        await expect(page.locator("#toast")).toHaveText("收藏恢复失败");
+        assert.equal(new URL(page.url()).pathname, "/studio");
+      } else {
+        await page.waitForURL(url => url.pathname === "/canvas");
+      }
+      assert.deepEqual(writes, [false, true]);
+      const persisted = await readState();
+      assert.equal(persisted.me.id, original.me.id);
+      assert.equal(persisted.workspace_id, original.workspace_id);
+      assert.equal(persisted.favorites.includes(assetKey), !undoFails);
+      if (!undoFails) {
+        await page.goBack();
+        await page.reload();
+        await page.getByRole("tab", { name: "收藏夹" }).click();
+        await tab("图片").click();
+        await expect(favoriteButton).toHaveAttribute("aria-pressed", "true");
+      }
+      await page.unroute("**/api/favorites");
+    }
+    console.log("Undo before opening canvas writes false then true in the original workspace, survives return and reload, and reports failed undo before departure");
   } finally {
     await page.unrouteAll({ behavior: "wait" });
     await context.close();

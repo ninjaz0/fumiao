@@ -105,21 +105,57 @@ try {
   await expect(note).toBeHidden();
   await expect(page.locator('[data-act="batch-delete"]')).toBeDisabled();
 
-  const selectSecond = page.locator(`[data-act="image-detail"][data-key="${key(1)}"]`);
-  await selectSecond.click();
+  deleteFirst = false;
+  favorites = fixture().map(asset => `asset:${asset.id}`);
+  await page.goto("/studio?page=library");
+  await page.getByRole("tab", { name: "收藏夹" }).click();
+  await page.locator('[data-act="start-select"]').click();
+  const card = (i: number) => page.locator(`[data-act="image-detail"][data-key="${key(i)}"]`);
+  const selectSecond = card(1);
   const unstar = page.locator('[data-act="batch-favorite"]');
-  let fail!: () => void;
-  const stalled = new Promise<void>(resolve => { fail = resolve; });
-  await page.route("**/api/favorites", async route => {
-    await stalled;
-    await route.fulfill({ status: 503, json: { detail: "收藏暂存失败" } });
-  }, { times: 1 });
-  await unstar.click();
-  await expect(count).toHaveText("已选择 0 项内容");
-  await expect(note).toBeHidden();
-  fail();
+  async function failUnstarAfter(editSelection: () => Promise<void>) {
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/favorites", async route => {
+      await delayed;
+      await route.fulfill({ status: 503, json: { detail: "收藏暂存失败" } });
+    }, { times: 1 });
+    try {
+      await Promise.all([page.waitForRequest("**/api/favorites"), unstar.click()]);
+      await expect(selectSecond).toHaveCount(0);
+      await expect(count).toHaveText("已选择 0 项内容");
+      await expect(note).toBeHidden();
+      await editSelection();
+    } finally {
+      release();
+    }
+    await expect(selectSecond).toBeVisible();
+  }
+  await selectSecond.click();
+  await failUnstarAfter(async () => {
+    await card(2).click();
+    await expect(card(2)).toHaveAttribute("aria-pressed", "true");
+    await expect(count).toHaveText("已选择 1 项内容");
+  });
   await expect(selectSecond).toHaveAttribute("aria-pressed", "true");
-  await expect(count).toHaveText("已选择 1 项内容");
+  await expect(card(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(count).toHaveText("已选择 2 项内容");
+  await card(2).click();
+  await failUnstarAfter(async () => {
+    await toggle.click();
+    await expect(count).toHaveText("已选择 199 项内容");
+    await expect(toggle).toBeChecked();
+    await card(200).click();
+    await expect(card(200)).toHaveAttribute("aria-pressed", "false");
+  });
+  await expect(selectSecond).toHaveAttribute("aria-pressed", "true");
+  await expect(card(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(count).toHaveText("已选择 200 项内容");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(count).toHaveText("已选择 0 项内容");
+  console.log("A failed unstar restores the selected asset, preserves later clicks, and reserves its place under the 200-item cap");
+  await selectSecond.click();
   await page.route("**/api/favorites", async route => {
     assert.deepEqual(route.request().postDataJSON(), { keys: [`asset:${key(1)}`], favorite: false });
     favorites = favorites.filter(id => id !== `asset:${key(1)}`);
