@@ -11,19 +11,12 @@ export function createCanvasRunsTracker<J>(options: {
   let seq = 0;
   let lastSuccessSeq = 0;
   let currentRuns: J[] = [];
-  // Only the latest issued request in the current generation counts as "in flight".
-  // Obsolete superseded requests neither block polling nor satisfy ensureFresh!
-  let latestWait: Promise<void> | null = null;
-  let wakeLatestWait: (() => void) | null = null;
+  let latestInFlight = false;
   const stateChangeWaiters = new Set<() => void>();
 
   const notifyStateChange = () => {
-    if (stateChangeWaiters.size === 0) return;
-    const waiters = Array.from(stateChangeWaiters);
+    for (const wake of stateChangeWaiters) wake();
     stateChangeWaiters.clear();
-    for (const wake of waiters) {
-      wake();
-    }
   };
 
   const waitNextChange = (): Promise<void> =>
@@ -42,14 +35,11 @@ export function createCanvasRunsTracker<J>(options: {
     seq = 0;
     lastSuccessSeq = 0;
     currentRuns = initialRuns;
-    const wake = wakeLatestWait;
-    latestWait = null;
-    wakeLatestWait = null;
-    wake?.();
+    latestInFlight = false;
     notifyStateChange();
   };
 
-  const getCurrentRuns = () => currentRuns;
+  const snapshot = (runsKnown: boolean) => ({ runs: currentRuns, runsKnown });
 
   const runFetch = async <Extra>(
     fetcher: () => Promise<{ runs: J[]; extra: Extra }>,
@@ -64,153 +54,92 @@ export function createCanvasRunsTracker<J>(options: {
   ): Promise<J[]> => {
     const myGen = generation;
     const mySeq = ++seq;
-    // Immediately wake any waiter that was waiting on a now-superseded request
-    const prevWake = wakeLatestWait;
-    let resolveMyWait!: () => void;
-    const myWait = new Promise<void>((resolve) => {
-      resolveMyWait = resolve;
-    });
-    latestWait = myWait;
-    wakeLatestWait = resolveMyWait;
-    prevWake?.();
+    const isLatest = () => myGen === generation && mySeq === seq;
+    const canCommit = () => isLatest() && checkAlive(hooks?.isAlive);
+    latestInFlight = true;
     notifyStateChange();
 
+    let incoming: J[] | undefined;
     let fetchError: unknown;
-    let fetchOk = false;
-    let rawIncoming: J[] = [];
-
-    const task = (async (): Promise<void> => {
+    const fetchRuns = async () => {
       try {
         hooks?.onStart?.();
-        const { runs: incoming, extra } = await fetcher();
-        rawIncoming = incoming;
-        fetchOk = true;
-        const active =
-          myGen === generation &&
-          mySeq === seq &&
-          checkAlive(hooks?.isAlive);
-        if (active) {
-          const nextRuns = options.reconcile(currentRuns, incoming);
-          // Synchronously update readable snapshot & success watermark BEFORE resolving the Promise or scheduling React state updates
-          currentRuns = nextRuns;
+        const { runs, extra } = await fetcher();
+        incoming = runs;
+        if (canCommit()) {
+          currentRuns = options.reconcile(currentRuns, runs);
           lastSuccessSeq = mySeq;
-          hooks?.onCommit?.(nextRuns, extra);
+          hooks?.onCommit?.(currentRuns, extra);
         }
       } catch (err) {
         fetchError = err;
-        const active =
-          myGen === generation &&
-          mySeq === seq &&
-          checkAlive(hooks?.isAlive);
-        if (active) {
-          hooks?.onError?.(err);
-        }
+        if (canCommit()) hooks?.onError?.(err);
       } finally {
-        if (myGen === generation && mySeq === seq) {
-          latestWait = null;
-          wakeLatestWait = null;
+        if (isLatest()) {
+          latestInFlight = false;
           hooks?.onFinally?.();
         }
-        resolveMyWait();
-        notifyStateChange();
+        if (!latestInFlight) notifyStateChange();
       }
-    })();
+    };
 
-    await task;
-
-    if (!fetchOk) {
+    await fetchRuns();
+    if (!incoming) {
       if (hooks?.silent) return [];
       throw fetchError;
     }
     if (myGen === generation && lastSuccessSeq >= mySeq) {
       return currentRuns;
     }
-    return rawIncoming;
+    return incoming;
   };
 
   const ensureFresh = async (
     freshFetch: () => Promise<J[]>,
   ): Promise<CanvasRunsSnapshot<J>> => {
     const startGen = generation;
-    const entrySeq = seq;
-    const latestWasInFlightAtEntry = latestWait !== null;
+    const stillAlive = () => generation === startGen && checkAlive();
+    const reuseInFlight = latestInFlight;
 
-    while (generation === startGen && checkAlive() && latestWait !== null) {
-      await latestWait;
-    }
-    if (generation !== startGen || !checkAlive()) {
-      return { runs: currentRuns, runsKnown: false };
-    }
-    if (
-      latestWasInFlightAtEntry &&
-      entrySeq > 0 &&
-      lastSuccessSeq === seq &&
-      seq >= entrySeq
-    ) {
-      return { runs: currentRuns, runsKnown: true };
-    }
+    while (stillAlive() && latestInFlight) await waitNextChange();
+    if (!stillAlive()) return snapshot(false);
+    if (reuseInFlight && lastSuccessSeq === seq) return snapshot(true);
 
     const beforeFreshSeq = seq;
-    let standaloneDone = false;
-    let standaloneOk = false;
-    let standaloneRuns: J[] = [];
-
-    let rawPromise: Promise<J[]> | null = null;
+    // A standalone load has no request sequence. A tracked fetch issued while it
+    // is pending takes precedence, even if the standalone promise never settles.
+    let standaloneRuns: J[] | null | undefined;
+    const settle = (runs: J[] | null) => {
+      standaloneRuns = runs;
+      if (!latestInFlight) notifyStateChange();
+    };
     try {
-      rawPromise = freshFetch();
+      void freshFetch().then(settle, () => settle(null));
     } catch {
-      standaloneDone = true;
-      standaloneOk = false;
+      standaloneRuns = null;
     }
 
-    // Attach rejection handling immediately so superseded/reset in-flight requests never cause unhandled rejections,
-    // while waiting on wakeable latestWait instead of awaiting rawPromise directly.
-    if (rawPromise !== null) {
-      void rawPromise.then(
-        (res) => {
-          standaloneDone = true;
-          standaloneOk = true;
-          standaloneRuns = res;
-          notifyStateChange();
-        },
-        () => {
-          standaloneDone = true;
-          standaloneOk = false;
-          notifyStateChange();
-        },
-      );
-    }
-
-    while (generation === startGen && checkAlive()) {
-      if (seq > beforeFreshSeq) {
-        if (latestWait === null) break;
-        await latestWait;
-        continue;
-      }
-      if (standaloneDone) break;
+    while (
+      stillAlive() &&
+      (latestInFlight || (seq === beforeFreshSeq && standaloneRuns === undefined))
+    ) {
       await waitNextChange();
     }
-
-    if (generation !== startGen || !checkAlive()) {
-      return { runs: currentRuns, runsKnown: false };
-    }
-    if (seq > beforeFreshSeq) {
-      return { runs: currentRuns, runsKnown: lastSuccessSeq === seq };
-    }
-    if (standaloneOk) {
+    if (!stillAlive()) return snapshot(false);
+    if (seq !== beforeFreshSeq) return snapshot(lastSuccessSeq === seq);
+    if (standaloneRuns) {
       const nextSeq = ++seq;
-      const nextRuns = options.reconcile(currentRuns, standaloneRuns);
-      currentRuns = nextRuns;
+      currentRuns = options.reconcile(currentRuns, standaloneRuns);
       lastSuccessSeq = nextSeq;
-      return { runs: currentRuns, runsKnown: true };
+      return snapshot(true);
     }
-    return { runs: currentRuns, runsKnown: false };
+    return snapshot(false);
   };
 
   return {
     reset,
-    getCurrentRuns,
-    hasInFlight: () => latestWait !== null,
+    getCurrentRuns: () => currentRuns,
+    hasInFlight: () => latestInFlight,
     runFetch,
     ensureFresh,
   };
