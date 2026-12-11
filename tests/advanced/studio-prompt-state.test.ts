@@ -513,6 +513,43 @@ test("#47 readPrompt preserves line breaks across contentEditable blocks and sta
   );
 });
 
+test("#47 multiline prompts preserve both blank-line runs through serialization and repaint", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = makeState();
+  for (const before of [0, 1, 2]) {
+    for (const after of [0, 1, 2]) {
+      const first = "  分镜🎬";
+      const lines = [
+        first,
+        ...Array<string>(before).fill(""),
+        "混音",
+        ...Array<string>(after).fill(""),
+        "片尾  ",
+      ];
+      const expected = lines.join("\n");
+      for (const input of ["div", "p", "\n", "\r\n", "\r"]) {
+        const editor = document.createElement("div");
+        if (input === "div" || input === "p") {
+          editor.append(first);
+          for (const line of lines.slice(1)) {
+            const block = document.createElement(input);
+            block.append(line || document.createElement("br"));
+            editor.append(block);
+          }
+        } else {
+          editor.append(lines.join(input));
+        }
+        const witness = JSON.stringify({ before, after, input });
+        const saved = readPrompt(editor, state, []);
+        assert.equal(saved, expected, witness);
+        const repainted = document.createElement("div");
+        paintPrompt(repainted, state, [], saved, false);
+        assert.equal(readPrompt(repainted, state, []), expected, witness);
+      }
+    }
+  }
+});
+
 test("#51 readPrompt only converts @图片N when a matching picture ref exists", (t) => {
   const env = installFakeEnv();
   t.after(() => env.restore());
@@ -806,6 +843,76 @@ test("#88 changeCreation isolates audio draft from video/image drafts and restor
   assert.equal(freshVideo.suspendedAudioDraft?.draft.prompt, "欢迎使用弗淼语音生成");
 });
 
+test("#88 image and video drafts keep their own edits across audio switches and reloads", (t) => {
+  t.after(installFakeEnv().restore);
+  const state = makeState();
+  const base = readDraft(state);
+  const fields = ({ draft, refs }: DraftSession) => ({
+    kind: draft.kind,
+    prompt: draft.prompt,
+    seed: draft.seed,
+    refs,
+    packs: draft.packs ?? [],
+  });
+  const reload = (session: DraftSession, persisted: boolean) => {
+    if (!persisted) return session;
+    writeDraft(state, session);
+    return readDraft(state);
+  };
+  const emptyAudio = {
+    kind: "audio", prompt: "", seed: "", refs: [], packs: [],
+  };
+  for (const kind of ["image", "video"] as const) {
+    const mediaFields = {
+      kind,
+      prompt: `<Picture 1> ${kind}\n第二行 <Picture 2>`,
+      seed: "76543",
+      refs: ["img1"],
+      packs: [{ id: "pack-1", revision: 1, media: ["img2"] }],
+    };
+    const media: DraftSession = {
+      ...base,
+      refs: mediaFields.refs,
+      draft: {
+        ...base.draft,
+        kind,
+        model: state.images.default_model,
+        prompt: mediaFields.prompt,
+        seed: mediaFields.seed,
+        packs: mediaFields.packs,
+      },
+    };
+    for (const [reloadAudio, reloadMedia] of [
+      [false, false], [true, false], [false, true], [true, true],
+    ]) {
+      const witness = `${kind}, reload audio ${reloadAudio}, reload media ${reloadMedia}`;
+      const audio = changeCreation(state, structuredClone(media), "audio");
+      assert.deepEqual(fields(audio), emptyAudio, witness);
+
+      const prompt = `旁白 ${kind}\n保留 @图片1`;
+      const seed = "321";
+      const voiceDescription = `voice-${kind}`;
+      const editedAudio = {
+        ...audio,
+        draft: { ...audio.draft, prompt, seed, voiceDescription },
+      };
+      const resumed = changeCreation(state, reload(editedAudio, reloadAudio), kind);
+      assert.deepEqual(fields(resumed), mediaFields, witness);
+
+      const revisedPrompt = mediaFields.prompt + "\n片尾";
+      const editedMedia = { ...resumed, draft: { ...resumed.draft, prompt: revisedPrompt } };
+      const revisited = changeCreation(state, reload(editedMedia, reloadMedia), "audio");
+      assert.deepEqual(fields(revisited), { ...emptyAudio, prompt, seed }, witness);
+      assert.equal(revisited.draft.voiceDescription, voiceDescription, witness);
+      assert.deepEqual(
+        fields(changeCreation(state, revisited, kind)),
+        { ...mediaFields, prompt: revisedPrompt },
+        witness,
+      );
+    }
+  }
+});
+
 test("restoring a saved reference draft removes deleted image tokens and renumbers survivors", (t) => {
   const env = installFakeEnv();
   t.after(() => env.restore());
@@ -1067,6 +1174,54 @@ test("#90 seedError and normalizeParams enforce model seed minimum and maximum b
   assert.equal(seedError(unboundedForm, "0"), "");
   assert.equal(seedError(unboundedForm, "4294967296"), "");
   assert.equal(seedError(unboundedForm, "9007199254740992"), "请输入有效的非负整数");
+});
+
+test("#90 seed validation and draft normalization agree on each configured inclusive interval", (t) => {
+  t.after(installFakeEnv().restore);
+  const base = makeState();
+  const draft = readDraft(base).draft;
+  for (const [minimum, maximum] of [
+    [1, 1],
+    [2, 7],
+    [17, 22],
+    [4_294_967_291, 4_294_967_295],
+    [Number.MAX_SAFE_INTEGER - 3, Number.MAX_SAFE_INTEGER],
+  ]) {
+    const state: StudioState = {
+      ...base,
+      model_forms: {
+        ...base.model_forms,
+        [H3]: {
+          ...base.model_forms[H3],
+          fields: {
+            ...base.model_forms[H3].fields,
+            seed: { type: "integer", minimum, maximum },
+          },
+        },
+      },
+    };
+    const form = modelForm(state, draft);
+    for (let seed = minimum; seed <= maximum; seed++) {
+      const input = ` ${seed} `;
+      const witness = `${seed} within ${minimum}–${maximum}`;
+      assert.equal(seedError(form, input), "", witness);
+      assert.equal(
+        normalizeParams(state, { ...draft, seed: input }).seed,
+        String(seed),
+        witness,
+      );
+    }
+    for (const seed of [minimum - 1, maximum + 1]) {
+      const input = String(seed);
+      const witness = `${seed} outside ${minimum}–${maximum}`;
+      assert.equal(
+        seedError(form, input),
+        `随机种子需为 ${minimum}–${maximum} 之间的整数`,
+        witness,
+      );
+      assert.equal(normalizeParams(state, { ...draft, seed: input }).seed, "", witness);
+    }
+  }
 });
 
 test("#86 packReferences aligns prompt chips, @图片N conversion, and reindexing with backend expansion order", (t) => {
@@ -2192,6 +2347,48 @@ function referencePromptParts(order: PromptReference[]): PromptPart[] {
 function referenceIds(refs: PromptReference[]) {
   return refs.map(({ id }) => id);
 }
+
+test("#51 picture mentions resolve only canonical ordinals among attached pictures", (t) => {
+  t.after(installFakeEnv().restore);
+  const pictures: PromptReference[] = Array.from(
+    { length: 10 },
+    (_, index) => ({ id: `picture-${index + 1}`, type: "Picture" }),
+  );
+  const video: PromptReference = { id: "video", type: "Video" };
+  const audio: PromptReference = { id: "audio", type: "Audio" };
+  const state = referenceState([video, ...pictures, audio]);
+  const mentions = [
+    ...pictures.map((_, index) => `@图片${index + 1}`),
+    "@图片11",
+    "@图片0",
+    "@图片01",
+    "@图片010",
+    "@图片9007199254740993",
+  ];
+  const literal = mentions.join(" / ");
+  for (let count = 0; count <= pictures.length; count++) {
+    const attached = pictures.slice(0, count);
+    const refs = referenceIds([video, ...attached, audio]);
+    const expected = [
+      ...attached.map((_, index) => `<Picture ${index + 1}>`),
+      ...mentions.slice(count),
+    ].join(" / ");
+    const witness = `${count} attached pictures`;
+    const editor = document.createElement("div");
+    editor.append(literal);
+    assert.equal(readPrompt(editor, state, refs, true), literal, witness);
+    const saved = readPrompt(editor, state, refs);
+    assert.equal(saved, expected, witness);
+    paintPrompt(editor, state, refs, saved, false);
+    assert.equal(readPrompt(editor, state, refs), expected, witness);
+    const chips = editor.querySelectorAll<HTMLElement>("[data-refid]");
+    assert.deepEqual(
+      Array.from(chips, (chip) => chip.dataset.refid),
+      referenceIds(attached),
+      witness,
+    );
+  }
+});
 
 test("generated Studio draft hydration keeps typed tokens bound through deletion and resave", (t) => {
   const { restore } = installFakeEnv();
