@@ -51,6 +51,7 @@ import {
   prepareStudioRestore,
 } from "./studio-nest-restore.js";
 import { mediaProviderFixture } from "./studio-nest-restore-media.js";
+import { museRuntimeCases, verifyMuseRuntime } from "./studio-muse-runtime.js";
 import { auditRoutes } from "./studio-nest-routes.js";
 import { verifyRemoteProvider } from "./studio-remote-provider.js";
 import { verifyStudioReplicas } from "./studio-nest-replicas.js";
@@ -60,6 +61,7 @@ const restoring = process.argv.includes("--restore");
 const https = process.argv.includes("--https");
 const remoteProvider = process.argv.includes("--remote-provider");
 const replicas = process.argv.includes("--replicas");
+const museRuntime = process.argv.includes("--muse-runtime");
 const workspaceBenchmark = process.argv.includes("--benchmark-workspace");
 const useS3 = restoring || replicas || process.argv.includes("--s3");
 const nextDist = process.env.FUMIAO_NEXT_DIST || ".next";
@@ -458,7 +460,7 @@ async function seed(platform: Platform) {
   });
   const verifyingAssistant = process.argv.includes("--canvas-assistant");
   if (verifyingAssistant) {
-    mediaProvider = await mediaProviderFixture(lighthousePrompt);
+    mediaProvider = await mediaProviderFixture({ flowPrompt: lighthousePrompt });
     mediaProvider.recover();
     const video = await platform.createConnection(admin, {
       name: "Loopback canvas video",
@@ -945,6 +947,7 @@ async function start() {
     !https &&
     !remoteProvider &&
     !replicas &&
+    !museRuntime &&
     !workspaceBenchmark &&
     !process.argv.includes("--serve")
   )
@@ -959,14 +962,17 @@ async function start() {
     FUMIAO_NEXT_DIST: nextDist,
   };
   const production = ["scripts/dev-studio.ts", "--production"];
-  if (!https && !remoteProvider && !replicas && !process.argv.includes("--serve"))
+  if (museRuntime)
+    mediaProvider = await mediaProviderFixture({ museVideos: museRuntimeCases });
+  else if (!https && !remoteProvider && !replicas && !process.argv.includes("--serve"))
     modelProvider = await modelProviderFixture();
+  const providerFixtureUrl = mediaProvider?.url ?? modelProvider?.url;
   const nestEnv = {
     ...previewEnv,
     ...(comparisonOrigin ? { STUDIO_ADDITIONAL_ORIGINS: comparisonOrigin } : {}),
     STUDIO_ENV_FILE: profile,
-    ...(modelProvider ? {
-      STUDIO_MODEL_FIXTURE: modelProvider.url,
+    ...(providerFixtureUrl ? {
+      STUDIO_MODEL_FIXTURE: providerFixtureUrl,
       NODE_OPTIONS: "--import=" + new URL("./studio-model-access-transport.ts", import.meta.url).href,
     } : {}),
     ...(payment ? { NODE_EXTRA_CA_CERTS: payment.certificate } : {}),
@@ -1089,6 +1095,11 @@ async function start() {
       directory,
       profileEnv.REDIS_URL,
     );
+    return;
+  }
+  if (museRuntime) {
+    assert.ok(mediaProvider);
+    await verifyMuseRuntime(p, webOrigin, user, directory, mediaProvider);
     return;
   }
   await seed(p);
