@@ -151,7 +151,8 @@ export async function verifyAssistantUndoDuringCollaboration(
           await expect(title).toHaveValue("海岸片场", { timeout: 20000 });
         } else {
           await expect.poll(async () => {
-            const saved: Project = await (await context.request.get(url, { headers })).json();
+            const response = await context.request.get(url, { headers, maxRetries: 1 });
+            const saved: Project = await response.json();
             return saved.title;
           }, { timeout: 20000 }).toBe("海岸片场");
           await expect(title).toHaveValue(project.title);

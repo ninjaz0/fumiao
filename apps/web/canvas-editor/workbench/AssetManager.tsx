@@ -14,7 +14,12 @@ import {
   LayoutGrid,
   List,
   Search,
+  Settings2,
+  SquarePlay,
+  StickyNote,
+  Type,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import type { CanvasNode, Job } from "../types";
 import { names } from "../types";
@@ -24,6 +29,19 @@ import { PanelWidthHandle } from "./PanelWidthHandle";
 import { useEditorPopover } from "../use-editor-popover";
 import { VideoThumb } from "../VideoThumb";
 import type { WorkAsset } from "./CompositionEditor";
+
+/** Nodes without media show the icon of their kind, as on the canvas. */
+const placeholderIcons: Partial<Record<string, LucideIcon>> = {
+  text: Type,
+  video: SquarePlay,
+  audio: AudioLines,
+  sticky: StickyNote,
+  plugin: Settings2,
+};
+function KindIcon({ type }: { type: string }) {
+  const Icon = placeholderIcons[type] ?? Image;
+  return <Icon />;
+}
 
 const tagNames: Record<string, string> = {
   mint: "青绿色",
@@ -381,11 +399,8 @@ export function AssetManager({
                   />
                 ) : i.media && i.type === "video" ? (
                   <VideoThumb mediaId={i.media} />
-                ) : i.type === "audio" ? (
-                  <AudioLines />
-
                 ) : (
-                  <Image />
+                  <KindIcon type={i.type} />
                 )}
               </span>
               <span>{i.title}</span>
