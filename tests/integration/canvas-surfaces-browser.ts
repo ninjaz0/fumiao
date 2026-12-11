@@ -14,7 +14,7 @@ import { OriginalScriptDocuments } from "@fumiao/original-api/script-documents.j
 import { parseScriptBreakdown, stampScriptShotIds, syncScriptBreakdownToCanvas } from "../../apps/web/canvas-editor/script-fusion.js";
 import { newNode, type CanvasNode } from "../../apps/web/canvas-editor/types.js";
 import { assetClip } from "../../apps/web/canvas-editor/workbench/sequence.js";
-import { stageFrame } from "../../apps/web/canvas-editor/workbench/stage-animation.js";
+import { sampleStage, stageFrame } from "../../apps/web/canvas-editor/workbench/stage-animation.js";
 import type { createStageView } from "../../apps/web/canvas-editor/workbench/stage-renderer.js";
 import { chatsFixture } from "../helpers/chats.js";
 import { activateCanvasRunPlugins } from "../helpers/canvas-runs.js";
@@ -391,7 +391,7 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
       try {
         view.update(scene, null, "translate");
         view.update(scene, null, "translate");
-        view.preview(canvas, { id: "shot", name: "测试机位", eye: scene.eye, target: scene.target, lens: scene.lens }, "1:1");
+        view.preview(canvas, scene, "1:1");
         video.width = video.height = 512;
         view.recordFrame(video);
         const image = await createImageBitmap(await view.capture("1:1"));
@@ -451,6 +451,80 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     assert.ok(sampled.time > 0 && sampled.time < 8);
     assert.deepEqual(sampled.actors, []);
     assert.ok(Math.abs(sampled.lens - (30 + sampled.time * 5)) < 0.001, JSON.stringify(sampled));
+  });
+
+  await t.test("窄屏可绘制路线、编辑关键帧并保留静态预演，拖动播放头不写入画布", async () => {
+    const project = await canvases.create(f.admin, { title: "手动走位和运镜" });
+    const scene = { ...emptyStage(), objects: [framedCube], duration: 6 };
+    await canvases.save(f.admin, project.id, {
+      title: project.title,
+      expected_revision: project.revision,
+      document: { nodes: [{ ...newNode("image", 0, 0, 1), id: "manual-stage", workbench: { kind: "director", scene } }] },
+    });
+    await page.setViewportSize({ width: 375, height: 812 });
+    try {
+      await page.goto(new URL("/canvas/" + project.id, url).href);
+      await page.getByRole("button", { name: "进入导演台" }).click();
+      await expect(director.getByLabel("预设运镜")).toHaveCount(0);
+      const viewport = director.getByLabel("3D 场景视口");
+      assert.ok((await viewport.boundingBox())!.height > 400);
+      await director.getByRole("button", { name: "展开资产面板" }).click();
+      await expect(director.getByRole("tab", { name: "角色" })).toBeVisible();
+      await director.getByRole("button", { name: "收起资产面板" }).click();
+      await director.getByRole("tab", { name: "动态预演" }).click();
+      await director.getByRole("button", { name: "展开对象与属性面板" }).click();
+      await director.getByRole("button", { name: framedCube.name, exact: true }).click();
+      await director.getByRole("button", { name: "收起对象与属性面板" }).click();
+      await director.getByRole("button", { name: "绘制轨迹" }).click();
+      const area = (await director.getByLabel("运动轨迹绘图区").boundingBox())!;
+      await page.mouse.move(area.x + area.width * 0.34, area.y + area.height * 0.55);
+      await page.mouse.down();
+      await page.mouse.move(area.x + area.width * 0.58, area.y + area.height * 0.63, { steps: 4 });
+      await page.mouse.up();
+      await director.getByRole("button", { name: "应用轨迹" }).click();
+      const timeline = director.getByRole("region", { name: "预演轨道" });
+      const firstKey = timeline.getByRole("button", { name: framedCube.name + " 0 秒关键帧" });
+      const lastKey = timeline.getByRole("button", { name: framedCube.name + " 3 秒关键帧" });
+      await expect(firstKey).toBeVisible();
+      await lastKey.press("Enter");
+      await expect(director.getByLabel("预演时间")).toHaveValue("3");
+      await lastKey.press("Shift+ArrowRight");
+      await expect(timeline.getByRole("button", { name: framedCube.name + " 3.1 秒关键帧" })).toBeVisible();
+      await director.getByRole("button", { name: "撤销场景操作" }).click();
+      await expect(lastKey).toBeVisible();
+      await firstKey.press("Enter");
+      await director.getByLabel("预设运镜").selectOption("环绕");
+      await expect(timeline.getByRole("button", { name: "机位 3 秒关键帧" })).toBeVisible();
+      const save = director.getByRole("button", { name: "保存场景" });
+      await save.click();
+      await expect(save).toHaveText("已保存");
+      const before = await canvases.get(f.admin, project.id);
+      const workbench = before.document.nodes[0].workbench!;
+      assert.deepEqual(workbench.scene, scene);
+      const position = (stage: Stage, time: number) => sampleStage(stage, time).objects[0].position;
+      assert.notDeepEqual(position(workbench.rehearsal!, 0), position(workbench.rehearsal!, 3));
+
+      await director.getByLabel("预演时间").fill("2");
+      await director.getByRole("button", { name: "展开对象与属性面板" }).click();
+      await expect(director.getByLabel("位置X", { exact: true })).toHaveValue(
+        String(Number(position(workbench.rehearsal!, 2)[0].toFixed(2))),
+      );
+      await save.click();
+      assert.equal((await canvases.get(f.admin, project.id)).revision, before.revision);
+      await director.getByLabel("位置X", { exact: true }).fill("5");
+      await save.click();
+      await expect.poll(async () => {
+        const next = (await canvases.get(f.admin, project.id)).document.nodes[0].workbench!;
+        return position(next.rehearsal!, 2)[0];
+      }).toBe(5);
+      await director.getByRole("button", { name: "返回画布" }).click();
+      await page.reload();
+      await page.getByRole("button", { name: "进入导演台" }).click();
+      await expect(director.getByRole("tab", { name: "动态预演" })).toHaveAttribute("aria-selected", "true");
+      await expect(director.getByRole("button", { name: framedCube.name + " 2 秒关键帧" })).toBeVisible();
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
   });
 
   await t.test("导演台撤销和重做以协作者最新场景为起点", async () => {

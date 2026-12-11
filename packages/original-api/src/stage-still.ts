@@ -181,7 +181,7 @@ export async function renderWorkspaceStageStill(
           );
           try {
             view.update(scene, null, "select");
-            const blob = await view.capture(ratio, true);
+            const blob = await view.capture(ratio, scene, true);
             return await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
               reader.onerror = () => reject(reader.error);

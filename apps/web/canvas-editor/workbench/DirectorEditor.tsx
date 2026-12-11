@@ -1,10 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { DirectVideo } from "../../app/media-playback";
 import {
   Box,
   Camera,
   Copy,
-  Focus,
   Move,
   Pause,
   PersonStanding,
@@ -40,10 +39,13 @@ import {
 } from "lucide-react";
 import {
   emptyStage,
+  directorRehearsal,
   joints,
   meshSize,
   stageMeshBudget,
   stageItems,
+  stageDuration,
+  stageLimits,
   stageRatios,
   type Workbench,
   type Stage,
@@ -51,6 +53,7 @@ import {
   type StageTake,
   type Vec3,
 } from "@fumiao/web-compat/canvas-workbench";
+import { directorBasis } from "@fumiao/web-compat/director";
 import { createStageView, type TransformMode } from "./stage-renderer";
 import {
   sampleStage,
@@ -59,6 +62,7 @@ import {
   actorAction,
   stageActions,
 } from "./stage-animation";
+import { applyDirectorPlan, type ApplyDirectorPlan } from "./director-plan";
 import { PanelWidthHandle } from "./PanelWidthHandle";
 import { StageCompass } from "./StageCompass";
 import { StageTimeline } from "./StageTimeline";
@@ -73,6 +77,7 @@ type Shared = {
   assets: WorkAsset[];
   upload(file: File): Promise<WorkAsset>;
   assistant(): void;
+  assistantOpen: boolean;
   agentHost(element: HTMLDivElement | null): void;
   /** Both stop before writing once `signal` aborts, and call `commit` right
       before the write that can no longer be taken back. */
@@ -82,36 +87,75 @@ type Shared = {
   flush(): Promise<unknown>;
   saved: string;
 };
-type Props = Shared & { workbench: Workbench; save(value: Workbench): void };
+type Props = Shared & { workbench: Workbench; save(value: Workbench): void; planRef: Ref<ApplyDirectorPlan> };
 type Mode = "static" | "dynamic";
-export default function DirectorEditor({ workbench, save, ...shared }: Props) {
-  const mode = workbench.mode ?? "static";
+type SceneControls = {
+  busy(): boolean;
+  applyPlan(stage: Stage): void;
+};
+
+export default function DirectorEditor({ workbench, save, planRef, ...shared }: Props) {
+  const mode = workbench.mode ?? (workbench.scene?.frames?.length ? "dynamic" : "static");
   const [switching, setSwitching] = useState(false);
+  const [planSaveError, setPlanSaveError] = useState("");
+  const currentWorkbench = useRef(workbench);
+  const sceneControls = useRef<SceneControls>(null);
+  const planUndo = useRef<Stage | null>(null);
+  currentWorkbench.current = workbench;
   const scene =
     mode === "static"
       ? workbench.scene!
-      : (workbench.rehearsal ?? workbench.scene!);
+      : directorRehearsal(workbench)!;
+  useLayoutEffect(() => {
+    if (mode === "dynamic") planUndo.current = null;
+  }, [mode]);
+  useImperativeHandle(planRef, () => async (plan, basis) => {
+    const controls = sceneControls.current;
+    if (!controls || controls.busy()) throw new Error("请在当前操作完成后应用方案");
+    setPlanSaveError("");
+    await shared.flush();
+    const current = currentWorkbench.current;
+    const base = directorRehearsal(current)!;
+    const matches = await directorBasis(base) === basis;
+    if (!sceneControls.current || controls !== sceneControls.current || controls.busy())
+      throw new Error("导演台已切换或正在拍摄，请返回后重试");
+    if (!matches || base !== directorRehearsal(currentWorkbench.current))
+      throw new Error("预演场景已修改，请让 Agent 根据当前场景重新编排");
+    const next = applyDirectorPlan(base, plan);
+    if (mode === "dynamic") controls.applyPlan(next);
+    else {
+      planUndo.current = base;
+      save({ ...currentWorkbench.current, mode: "dynamic", rehearsal: next });
+    }
+    try {
+      await shared.flush();
+    } catch (error) {
+      setPlanSaveError((error as Error).message);
+      throw error;
+    }
+  });
   function switchMode(sync: boolean) {
     const source = workbench.scene!;
     const ids = new Set(source.objects.map((o) => o.id));
     const previous = workbench.rehearsal;
+    planUndo.current = null;
     const dynamic: Stage = sync
       ? {
           ...source,
-          duration: previous?.duration ?? source.duration,
-          fps: previous?.fps ?? source.fps,
+          duration: stageDuration(previous ?? source),
+          fps: (previous ?? source).fps,
           objects: source.objects.map((o) => {
             const earlier = previous?.objects.find((p) => p.id === o.id);
             return {
               ...o,
-              pose: earlier?.pose ?? "standing",
-              joints: earlier?.joints,
+              pose: earlier?.pose ?? o.pose,
+              joints: earlier?.joints ?? o.joints,
             };
           }),
-          frames: previous?.frames?.map((f) => ({
+          frames: (previous ?? source).frames?.map((f) => ({
             ...f,
             actors: f.actors.filter((a) => ids.has(a.id)),
-          })),
+          })).filter((f) => f.camera !== false || f.actors.length),
         }
       : (previous ?? emptyStage());
     setSwitching(false);
@@ -122,16 +166,23 @@ export default function DirectorEditor({ workbench, save, ...shared }: Props) {
       key={mode}
       {...shared}
       initial={scene}
+      initialUndo={mode === "dynamic" ? planUndo.current : null}
+      controlsRef={sceneControls}
+      planSaveError={shared.saved === "保存失败" ? planSaveError : ""}
       modeTab={mode}
       onChange={(next) =>
         save({
           ...workbench,
+          mode,
           [mode === "dynamic" ? "rehearsal" : "scene"]: next,
         })
       }
       onTab={(next) => {
         if (next === mode) return;
-        if (next === "static") save({ ...workbench, mode: next });
+        if (next === "static") {
+          planUndo.current = null;
+          save({ ...workbench, mode: next });
+        }
         // Nothing to overwrite yet: bring the static layout along without asking.
         else if (!workbench.rehearsal) switchMode(true);
         else setSwitching(true);
@@ -159,6 +210,9 @@ export default function DirectorEditor({ workbench, save, ...shared }: Props) {
 }
 type SceneProps = Shared & {
   initial: Stage;
+  initialUndo: Stage | null;
+  controlsRef: Ref<SceneControls>;
+  planSaveError: string;
   modeTab: Mode;
   onChange(scene: Stage): void;
   onTab(m: Mode): void;
@@ -180,13 +234,41 @@ function stageSnapshot(scene: Stage) {
     );
   });
 }
+function StageNumber({
+  label, value, min, max, step, disabled, change,
+}: {
+  label: string; value: number; min: number; max: number;
+  step: number | "any"; disabled?: boolean; change(value: number): void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return <input
+    type="number" aria-label={label} value={draft ?? value}
+    min={min} max={max} step={step} disabled={disabled}
+    onChange={(event) => setDraft(event.currentTarget.value)}
+    onBlur={(event) => {
+      const next = event.currentTarget.valueAsNumber;
+      if (draft !== null && next !== value && next >= min && next <= max) change(next);
+      setDraft(null);
+    }}
+    onKeyDown={(event) => {
+      if (event.key === "Enter") event.currentTarget.blur();
+      if (event.key === "Escape" && draft !== null) {
+        event.preventDefault();
+        setDraft(null);
+      }
+    }} />;
+}
 function DirectorScene({
   initial,
+  initialUndo,
+  controlsRef,
+  planSaveError,
   modeTab,
   onTab,
   cancelSwitch,
   switching,
   assistant,
+  assistantOpen,
   agentHost,
   takes,
   recall,
@@ -199,6 +281,7 @@ function DirectorScene({
   flush,
   saved,
 }: SceneProps) {
+  type CameraPose = Pick<Stage, "eye" | "target" | "lens">;
   const dialog = useRef<HTMLDialogElement>(null),
     host = useRef<HTMLDivElement>(null),
     view = useRef<ReturnType<typeof createStageView> | null>(null);
@@ -211,6 +294,8 @@ function DirectorScene({
     [playing, setPlaying] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [recordingTime, setRecordingTime] = useState(0);
+  const [cameraDraft, setCameraDraft] = useState<Partial<CameraPose> | null>(null);
   // Recording and uploading can still be stopped without touching the canvas;
   // saving starts the write and only reports progress.
   const [output_, setOutput] = useState<{
@@ -245,20 +330,33 @@ function DirectorScene({
   const [rightWidth, setRightWidth] = useState(() =>
     Math.round(Math.max(185, Math.min(390, window.innerWidth * 0.177))),
   );
-  const [assetsOpen, setAssetsOpen] = useState(true),
-    [propsOpen, setPropsOpen] = useState(true),
-    [myAssets, setMyAssets] = useState(false),
-    [timelineOpen, setTimelineOpen] = useState(false),
+  const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 680px)").matches);
+  const [deskAssets, setDeskAssets] = useState(true), [deskProps, setDeskProps] = useState(true);
+  const [phonePanel, setPhonePanel] = useState<"assets" | "properties" | null>(null);
+  const assetsOpen = narrow ? phonePanel === "assets" : deskAssets;
+  const propsOpen = narrow ? phonePanel === "properties" : deskProps;
+  const setAssetsOpen = (open: boolean) => narrow ? setPhonePanel(open ? "assets" : null) : setDeskAssets(open);
+  const setPropsOpen = (open: boolean) => narrow ? setPhonePanel(open ? "properties" : null) : setDeskProps(open);
+  const dynamic = modeTab === "dynamic";
+  useEffect(() => {
+    const media = matchMedia("(max-width: 680px)");
+    const change = () => { setNarrow(media.matches); setPhonePanel(null); };
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
+  const [myAssets, setMyAssets] = useState(false),
+    [timelineOpen, setTimelineOpen] = useState(() => dynamic && Boolean(initial.frames?.length)),
     [loop, setLoop] = useState(true),
     [versions, setVersions] = useState(false);
-  const [cameraId, setCameraId] = useState<string | null>(null),
+  const [cameraId, setCameraId] = useState(""),
     [walkMode, setWalkMode] = useState(true);
   const [tracing, setTracing] = useState(false);
   const [path, setPath] = useState<{ x: number; y: number; at: Vec3 }[]>([]);
   const [motionDuration, setMotionDuration] = useState(3);
   useEffect(() => {
-    view.current?.trace(tracing);
-  }, [tracing]);
+    setTracing(false);
+    setPath([]);
+  }, [selected]);
   function dismissHelp() {
     setHelp(false);
     try {
@@ -273,12 +371,10 @@ function DirectorScene({
     if (!at) return;
     setPath((prev) => {
       const last = prev.at(-1);
-      if (
-        prev.length >= 16 ||
-        (last && Math.hypot(x - last.x, y - last.y) < 0.035)
-      )
+      if (last && Math.hypot(x - last.x, y - last.y) < 0.035)
         return prev;
-      return [...prev, { x, y, at }];
+      const points = prev.length < 128 ? prev : prev.filter((_, index) => index % 2 === 0);
+      return [...points, { x, y, at }];
     });
   }
   function applyMotion(
@@ -287,15 +383,19 @@ function DirectorScene({
     const end = Math.min(duration, time + motionDuration);
     if (end <= time) {
       setError("请将播放头移到时间轴结束前");
-      return;
+      return false;
     }
     try {
+      setPlaying(false);
       patch({ frames: make(time, end) });
+      setTimelineOpen(true);
       setError("");
       setTracing(false);
       setPath([]);
+      return true;
     } catch (err) {
       setError((err as Error).message);
+      return false;
     }
   }
   const modelFile = useRef<HTMLInputElement>(null);
@@ -340,14 +440,19 @@ function DirectorScene({
     }
   }
   const history = useRef<{ past: Stage[]; future: Stage[] }>({
-    past: [],
+    past: initialUndo ? [initialUndo] : [],
     future: [],
   });
-  const chosenCamera =
-    stage.cameras?.find((c) => c.id === cameraId) ?? stage.cameras?.[0];
-  const object = stage.objects.find((o) => o.id === selected);
-  const duration =
-    stage.duration ?? Math.max(20, stage.frames?.at(-1)?.time ?? 0);
+  const duration = stageDuration(stage);
+  const timeRef = useRef(time);
+  timeRef.current = Math.min(time, duration);
+  const hasCameraTrack = dynamic && stage.frames?.some((frame) => frame.camera !== false);
+  const displayed = useMemo(() => {
+    const sampled = dynamic ? sampleStage(stage, Math.min(time, duration)) : stage;
+    return cameraDraft && !playing ? { ...sampled, ...cameraDraft } : sampled;
+  }, [stage, time, dynamic, duration, cameraDraft, playing]);
+  const chosenCamera = stage.cameras?.find((c) => c.id === cameraId);
+  const object = displayed.objects.find((o) => o.id === selected);
   const fps = stage.fps ?? 30;
   onChangeRef.current = onChange;
   useLayoutEffect(() => {
@@ -359,6 +464,9 @@ function DirectorScene({
     history.current = { past: [], future: [] };
     latest.current = initial;
     setStage(initial);
+    setPlaying(false);
+    setCameraDraft(null);
+    setTime((current) => Math.min(current, stageDuration(initial)));
   }, [initial]);
   function update(next: Stage, record = true) {
     if (JSON.stringify(latest.current) === JSON.stringify(next)) return;
@@ -379,6 +487,9 @@ function DirectorScene({
     if (next) {
       dest.push(latest.current);
       update(next, false);
+      setPlaying(false);
+      setCameraDraft(null);
+      setTime((current) => Math.min(current, stageDuration(next)));
     }
   }
   function storeCamera() {
@@ -386,9 +497,9 @@ function DirectorScene({
     const c = {
       id: crypto.randomUUID(),
       name: "机位 " + ((stage.cameras?.length ?? 0) + 1),
-      eye: stage.eye,
-      target: stage.target,
-      lens: stage.lens,
+      eye: displayed.eye,
+      target: displayed.target,
+      lens: displayed.lens,
     };
     patch({ cameras: [...(stage.cameras ?? []), c] });
     setCameraId(c.id);
@@ -396,12 +507,31 @@ function DirectorScene({
   function patch(part: Partial<Stage>) {
     update({ ...latest.current, ...part });
   }
+  function editCamera(part: Partial<CameraPose>) {
+    if (hasCameraTrack) {
+      setCameraDraft((draft) => ({ ...draft, ...part }));
+    } else patch(part);
+  }
   function edit(id: string, change: Partial<StageObject>) {
-    patch({
-      objects: latest.current.objects.map((o) =>
-        o.id === id ? { ...o, ...change } : o,
-      ),
-    });
+    const model = latest.current;
+    const { position, rotation, scale, pose, joints, ...properties } = change;
+    const transform = { position, rotation, scale, pose, joints };
+    const values = Object.fromEntries(Object.entries(transform).filter(([, value]) => value !== undefined));
+    const keyed = dynamic && model.frames?.some((frame) => frame.actors.some((a) => a.id === id));
+    const objects = model.objects.map((o) => o.id === id
+      ? { ...o, ...properties, ...(!keyed && !o.locked && values) }
+      : o);
+    try {
+      if (keyed && Object.keys(values).length && !model.objects.find((o) => o.id === id)?.locked) {
+        const at = timeRef.current;
+        const sampled = sampleStage({ ...model, objects }, at);
+        const positioned = sampled.objects.map((o) => o.id === id ? { ...o, ...values } : o);
+        const frames = setTrackKey({ ...sampled, objects: positioned }, id, at);
+        patch({ objects, frames });
+      } else patch({ objects });
+    } catch (error) {
+      setError((error as Error).message);
+    }
   }
   function add(
     kind: StageObject["kind"],
@@ -455,22 +585,33 @@ function DirectorScene({
   }
   function remove() {
     if (object?.locked) return;
-    patch({ objects: stage.objects.filter((o) => o.id !== selected) });
+    patch({
+      objects: stage.objects.filter((o) => o.id !== selected),
+      frames: stage.frames?.map((frame) => ({
+        ...frame, actors: frame.actors.filter((actor) => actor.id !== selected),
+      })).filter((frame) => frame.camera !== false || frame.actors.length),
+    });
+    setTracing(false);
+    setPath([]);
     select(null);
   }
-  function moveCamera(eye: Vec3, target: Vec3) {
-    if (!operation.current) patch({ eye, target });
-  }
+  const viewEvents = useRef({ edit, editCamera });
+  viewEvents.current = { edit, editCamera };
+  const [backgroundRevision, redrawPreview] = useState(0);
+  const [gpu, setGpu] = useState(true);
   useLayoutEffect(() => {
     dialog.current?.showModal();
     if (!host.current) return;
     const v = createStageView(host.current, {
       select,
-      move: edit,
-      camera: moveCamera,
+      move: (id, coords) => viewEvents.current.edit(id, coords),
+      camera: (eye, target) => {
+        if (!operation.current) viewEvents.current.editCamera({ eye, target });
+      },
+      textureLoaded: () => redrawPreview((n) => n + 1),
     });
     view.current = v;
-    v.update(latest.current, null, "translate");
+    setGpu(v.webgl);
     return () => {
       abort.current?.abort();
       view.current = null;
@@ -478,46 +619,53 @@ function DirectorScene({
     };
   }, []);
   useLayoutEffect(() => {
-    if (!operation.current) view.current?.update(stage, selected, mode);
-  }, [stage, selected, mode]);
+    if (!operation.current) view.current?.update(displayed, playing ? null : selected, mode);
+  }, [displayed, selected, mode, playing]);
   useLayoutEffect(() => {
-    if (preview.current && chosenCamera && !busy)
-      view.current?.preview(preview.current, chosenCamera, stage.ratio);
-  }, [stage, chosenCamera, busy]);
+    view.current?.trace(tracing || playing || busy);
+  }, [tracing, playing, busy]);
+  useLayoutEffect(() => {
+    if (preview.current && !busy)
+      view.current?.preview(preview.current, chosenCamera ?? displayed, stage.ratio);
+  }, [displayed, chosenCamera, busy, previewOpen, backgroundRevision]);
   useEffect(() => {
     if (!playing) return;
-    const start = performance.now() - (time >= duration ? 0 : time * 1000),
-      model = latest.current;
+    const at = timeRef.current;
+    const start = performance.now() - (at >= duration ? 0 : at * 1000);
     let raf = 0;
     const tick = () => {
       if (operation.current) return;
       const elapsed = (performance.now() - start) / 1000;
       const t = loop ? elapsed % duration : Math.min(duration, elapsed);
       setTime(t);
-      const sampled = sampleStage(model, t);
-      view.current?.update(sampled, null, mode);
-      if (preview.current && chosenCamera && previewOpen)
-        view.current?.preview(preview.current, chosenCamera, sampled.ratio);
       if (t < duration) raf = requestAnimationFrame(tick);
       else setPlaying(false);
     };
     tick();
-    return () => {
-      cancelAnimationFrame(raf);
-      view.current?.update(latest.current, selected, mode);
-    };
-  }, [playing, loop, duration, chosenCamera, previewOpen]);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, loop, duration]);
   function seek(t: number) {
     setTime(t);
     setPlaying(false);
-    const s = sampleStage(latest.current, t);
-    update(s);
+    setCameraDraft(null);
+    setPath([]);
+    setTracing(false);
   }
+  useImperativeHandle(controlsRef, () => ({
+    busy: () => operation.current,
+    applyPlan: (next) => {
+      update(next);
+      seek(0);
+      setCameraId("");
+      setPreviewOpen(true);
+      setTimelineOpen(true);
+      setError("");
+    },
+  }), []);
   function addKey() {
     try {
-      const current = latest.current;
-      const view = playing ? sampleStage(current, time) : current;
-      patch({ frames: setTrackKey(view, null, time) });
+      patch({ frames: setTrackKey(displayed, null, timeRef.current) });
+      setCameraDraft(null);
     } catch (error) {
       setError((error as Error).message);
     }
@@ -529,43 +677,38 @@ function DirectorScene({
     setBusy(true);
     setPlaying(false);
     setError("");
+    setRecordingTime(0);
     const controller = new AbortController();
     abort.current = controller;
     const target = archiveOnly ? "takes" : "canvas";
     setOutput({ target, phase: video ? "recording" : "uploading" });
     try {
       const shot = stage.cameras?.find((c) => c.id === shootCamera);
-      const shotStage = (s: Stage) =>
-        shot
-          ? { ...s, eye: shot.eye, target: shot.target, lens: shot.lens }
-          : s;
       let blob: Blob;
       if (video) {
-        const surface = host.current?.querySelector("canvas");
-        if (!surface) throw new Error("视频录制需要启用浏览器图形加速");
+        if (!renderer.webgl) throw new Error("视频录制需要启用浏览器图形加速");
         const [w, h] = stage.ratio.split(":").map(Number);
         const frame = document.createElement("canvas");
         frame.width = w >= h ? 1280 : Math.round((1280 * w) / h);
         frame.height = Math.round((frame.width * h) / w);
-        const ctx = frame.getContext("2d");
-        if (!ctx) throw new Error("无法创建录像");
-        renderer.update(shotStage(sampleStage(stage, 0)), null, mode);
-        renderer.recordFrame(frame);
+        const draw = (seconds: number) => {
+          const frameStage = sampleStage(stage, seconds);
+          renderer.update(frameStage, null, mode, false);
+          renderer.recordFrame(frame, shot ?? frameStage);
+          setRecordingTime(seconds);
+        };
+        draw(0);
         blob = await recordCanvas(
           frame,
           duration,
-          (t) => {
-            renderer.update(shotStage(sampleStage(stage, t)), null, mode);
-            renderer.recordFrame(frame);
-            setTime(t);
-          },
+          draw,
           controller.signal,
           undefined,
           fps,
         );
       } else {
-        renderer.update(shotStage(stage), null, mode);
-        blob = await renderer.capture(stage.ratio);
+        renderer.update(displayed, null, mode);
+        blob = await renderer.capture(stage.ratio, shot ?? displayed);
       }
       controller.signal.throwIfAborted();
       setOutput({ target, phase: "uploading" });
@@ -588,14 +731,18 @@ function DirectorScene({
       operation.current = false;
       setBusy(false);
       setOutput(null);
-      view.current?.update(latest.current, selected, mode);
+      if (view.current) {
+        const current = latest.current;
+        const sampled = dynamic ? sampleStage(current, timeRef.current) : current;
+        view.current.update({ ...sampled, ...cameraDraft }, selected, mode);
+      }
     }
   }
   const outputLabel = (target: "canvas" | "takes") =>
     output_?.target !== target
       ? null
       : output_.phase === "recording"
-        ? `正在录制 ${Math.min(100, Math.round((time / Math.max(duration, 0.001)) * 100))}%`
+        ? `正在录制 ${Math.min(100, Math.round((recordingTime / duration) * 100))}%`
         : output_.phase === "uploading"
           ? "正在上传…"
           : "正在保存…";
@@ -609,10 +756,11 @@ function DirectorScene({
         if (busy) return;
         if (help) dismissHelp();
         else if (switching) cancelSwitch();
+        else if (assistantOpen) assistant();
         else if (versions) setVersions(false);
         else if (showTakes) setShowTakes(false);
         else if (captureMode) setCaptureMode(null);
-        else if (tracing) setTracing(false);
+        else if (tracing) { setTracing(false); setPath([]); }
         else onClose();
       }}
       onKeyDown={(e) => {
@@ -624,11 +772,12 @@ function DirectorScene({
           (e.target as HTMLElement).closest(".fm-floating-agent")
         )
           return;
-        if ((e.target as HTMLElement).closest("input,select,textarea") || busy)
+        if ((e.target as HTMLElement).closest("input,select,textarea") || busy || playing)
           return;
         const k = e.key.toLowerCase(),
           mod = e.metaKey || e.ctrlKey;
         if (mod && k === "z") travel(e.shiftKey);
+        else if (dynamic && !mod && k === "i" && (e.shiftKey || !walkMode)) addKey();
         else if (
           walkMode &&
           !mod &&
@@ -636,8 +785,8 @@ function DirectorScene({
           "wasdeqijkl".includes(k)
         ) {
           const factor = e.shiftKey ? 3 : 1,
-            origin = stage.eye,
-            aim = stage.target;
+            origin = displayed.eye,
+            aim = displayed.target;
           const dx = aim[0] - origin[0],
             dy = aim[1] - origin[1],
             dz = aim[2] - origin[2];
@@ -654,7 +803,7 @@ function DirectorScene({
             );
             const angle =
               yaw + (k === "j" ? 1 : k === "l" ? -1 : 0) * 0.035 * factor;
-            patch({
+            editCamera({
               target: [
                 origin[0] + Math.sin(angle) * Math.cos(pitch) * size,
                 origin[1] + Math.sin(pitch) * size,
@@ -677,10 +826,9 @@ function DirectorScene({
             ];
             if (object && !object.locked)
               edit(object.id, { position: shift(object.position) });
-            else if (!object) patch({ eye: shift(origin), target: shift(aim) });
+            else if (!object) editCamera({ eye: shift(origin), target: shift(aim) });
           }
-        } else if (k === "i") addKey();
-        else if (k === "l" && object)
+        } else if (k === "l" && object)
           edit(object.id, { locked: !object.locked });
         else if (k === "h" && object)
           edit(object.id, { hidden: !object.hidden });
@@ -694,9 +842,9 @@ function DirectorScene({
         else if (k === "e" || k === "2") setMode("rotate");
         else if (k === "r" || k === "3") setMode("scale");
         else if (k === "q")
-          patch({ eye: emptyStage().eye, target: emptyStage().target });
+          editCamera({ eye: emptyStage().eye, target: emptyStage().target });
         else if (k === "f" && object)
-          patch({
+          editCamera({
             target: [
               object.position[0],
               object.position[1] + 0.8,
@@ -718,7 +866,7 @@ function DirectorScene({
         e.stopPropagation();
       }}
     >
-      <header>
+      <header inert={Boolean(help || switching)}>
         <strong className="wb-director-title">
           3D导演台{" "}
           <button aria-label="导演视角操作" onClick={() => setHelp(true)}>
@@ -733,6 +881,7 @@ function DirectorScene({
           </button>
           <button
             aria-label="保存场景"
+            disabled={busy}
             onClick={() => void flush().catch((e) => setError(e.message))}
           >
             <Save />
@@ -757,8 +906,10 @@ function DirectorScene({
             <button
               className="wb-movie-export"
               aria-label="导出视频"
-              disabled={busy}
+              disabled={busy || !gpu}
+              title={gpu ? undefined : "视频录制需要启用浏览器图形加速"}
               onClick={() => {
+                setShootCamera(chosenCamera?.id ?? "");
                 setCaptureMode("video");
                 setShowTakes(false);
               }}
@@ -772,6 +923,7 @@ function DirectorScene({
             aria-label="拍摄"
             disabled={busy}
             onClick={() => {
+              setShootCamera(chosenCamera?.id ?? "");
               setCaptureMode("image");
               setShowTakes(false);
             }}
@@ -782,6 +934,7 @@ function DirectorScene({
             title="镜头素材"
             aria-label="镜头素材"
             aria-pressed={showTakes}
+            disabled={busy}
             onClick={() => setShowTakes(!showTakes)}
           >
             <ImageIcon />
@@ -821,6 +974,7 @@ function DirectorScene({
         }
         data-assets={assetsOpen}
         data-properties={propsOpen}
+        inert={Boolean(busy || help || switching)}
       >
         <aside hidden={!assetsOpen}>
           <h3>
@@ -1108,14 +1262,15 @@ function DirectorScene({
               <PanelRight />
             </button>
           )}
-          {chosenCamera && (
+          {gpu && (
             <div className="wb-live-camera" style={{ width: previewWidth }}>
               <div className="wb-camera-bar">
                 <select
                   aria-label="预览机位"
-                  value={chosenCamera.id}
+                  value={chosenCamera?.id ?? ""}
                   onChange={(e) => setCameraId(e.target.value)}
                 >
+                  <option value="">{dynamic ? "当前预演机位" : "导演视角"}</option>
                   {stage.cameras?.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
@@ -1136,10 +1291,10 @@ function DirectorScene({
                     ref={preview}
                     aria-label="独立机位预览"
                   />
-                  <div className="wb-actions">
+                  {chosenCamera && <div className="wb-actions">
                     <button
                       onClick={() =>
-                        patch({
+                        editCamera({
                           eye: chosenCamera.eye,
                           target: chosenCamera.target,
                           lens: chosenCamera.lens,
@@ -1156,9 +1311,9 @@ function DirectorScene({
                             c.id === chosenCamera.id
                               ? {
                                   ...c,
-                                  eye: stage.eye,
-                                  target: stage.target,
-                                  lens: stage.lens,
+                                  eye: displayed.eye,
+                                  target: displayed.target,
+                                  lens: displayed.lens,
                                 }
                               : c,
                           ),
@@ -1179,7 +1334,7 @@ function DirectorScene({
                     >
                       <Trash2 />
                     </button>
-                  </div>
+                  </div>}
                   <input
                     type="range"
                     aria-label="拖动调整预览大小"
@@ -1192,7 +1347,7 @@ function DirectorScene({
               )}
             </div>
           )}
-          <button className="wb-stage-chat" onClick={assistant}>
+          <button className="wb-stage-chat" aria-expanded={assistantOpen} onClick={assistant}>
             <MessageSquare />
             描述场景、角色走位和运镜
           </button>
@@ -1237,10 +1392,10 @@ function DirectorScene({
             >
               WASD
             </button>
-            <button
+            {dynamic && <button
               aria-label="绘制轨迹"
               title="在地面上绘制所选对象的轨迹"
-              disabled={!object || object.locked || busy}
+              disabled={!object || object.locked || busy || playing}
               aria-pressed={tracing}
               onClick={() => {
                 setTracing(!tracing);
@@ -1248,7 +1403,7 @@ function DirectorScene({
               }}
             >
               <Route />
-            </button>
+            </button>}
           </div>
           <div className="wb-frame-space">
             <div
@@ -1318,21 +1473,23 @@ function DirectorScene({
             </div>
           </div>
           <StageCompass
-            stage={stage}
+            stage={displayed}
             reset={() =>
-              patch({ eye: emptyStage().eye, target: emptyStage().target })
+              editCamera({ eye: emptyStage().eye, target: emptyStage().target })
             }
-            view={(eye) => patch({ eye, target: [0, 0.9, 0] })}
+            view={(eye) => editCamera({ eye, target: [0, 0.9, 0] })}
           />
           <div className="wb-view-presets">
-            <select
+            {dynamic && <select
               aria-label="预设运镜"
+              disabled={playing}
               value=""
               onChange={(e) => {
                 const move = e.target.value;
                 if (!move) return;
-                const origin = stage.eye,
-                  target = object?.position ?? stage.target;
+                const origin = displayed.eye;
+                const [x, y, z] = object?.position ?? displayed.target;
+                const target: Vec3 = object ? [x, y + object.scale[1] * 0.9, z] : [x, y, z];
                 const points = Array.from({ length: 7 }, (_, i): Vec3 => {
                   const t = i / 6,
                     dx = origin[0] - target[0],
@@ -1355,32 +1512,29 @@ function DirectorScene({
                     target[2] + dz * s,
                   ];
                 });
-                applyMotion((a, b) =>
-                  motionKeys(stage, null, points, a, b).map((f) =>
-                    f.time >= a && f.time <= b ? { ...f, target } : f,
-                  ),
-                );
+                if (applyMotion((a, b) =>
+                  motionKeys(displayed, null, points, a, b, target),
+                )) {
+                  setCameraDraft(null);
+                  setCameraId("");
+                }
               }}
             >
               <option value="">预设运镜</option>
               {["推进", "拉远", "横移", "升高", "环绕"].map((p) => (
                 <option key={p}>{p}</option>
               ))}
-            </select>
+            </select>}
             {tracing && (
               <button
-                disabled={path.length < 2 || !object}
-                onClick={() =>
-                  applyMotion((start, end) =>
-                    motionKeys(
-                      stage,
-                      object!.id,
-                      path.map((p) => p.at),
-                      start,
-                      end,
-                    ),
-                  )
-                }
+                disabled={path.length < 2 || !object || object.locked || playing}
+                onClick={() => {
+                  if (!object || object.locked) return;
+                  const count = Math.min(16, path.length);
+                  const points = Array.from({ length: count }, (_, index) =>
+                    path[Math.round(index * (path.length - 1) / (count - 1))].at);
+                  applyMotion((start, end) => motionKeys(stage, object.id, points, start, end));
+                }}
               >
                 应用轨迹
               </button>
@@ -1388,7 +1542,7 @@ function DirectorScene({
             {Object.entries(views).map(([name, eye]) => (
               <button
                 key={name}
-                onClick={() => patch({ eye, target: [0, 0.9, 0] })}
+                onClick={() => editCamera({ eye, target: [0, 0.9, 0] })}
               >
                 {name}
               </button>
@@ -1497,13 +1651,13 @@ function DirectorScene({
               </select>
             </label>
             <label>
-              焦距 {Math.round(stage.lens)} mm
+              焦距 {Math.round(displayed.lens)} mm
               <input
                 type="range"
                 min="12"
                 max="150"
-                value={stage.lens}
-                onChange={(e) => patch({ lens: +e.target.value })}
+                value={displayed.lens}
+                onChange={(e) => editCamera({ lens: +e.target.value })}
               />
             </label>
             <label>
@@ -1578,6 +1732,7 @@ function DirectorScene({
                     姿势
                     <select
                       value={object.pose}
+                      disabled={object.locked || playing}
                       onChange={(e) =>
                         edit(object.id, {
                           pose: e.target.value as StageObject["pose"],
@@ -1594,26 +1749,11 @@ function DirectorScene({
                   (object.kind === "person" || object.rig) && (
                     <details>
                       <summary>动作库</summary>
-                      <label>
-                        动作时长（秒）
-                        <input
-                          type="number"
-                          min=".5"
-                          max="15"
-                          step=".5"
-                          value={motionDuration}
-                          onChange={(e) =>
-                            setMotionDuration(
-                              Math.min(15, Math.max(0.5, +e.target.value)),
-                            )
-                          }
-                        />
-                      </label>
                       <div className="wb-presets">
                         {Object.entries(stageActions).map(([k, v]) => (
                           <button
                             key={k}
-                            disabled={object.locked}
+                            disabled={object.locked || playing}
                             onClick={() =>
                               applyMotion((a, b) =>
                                 actorAction(
@@ -1644,6 +1784,7 @@ function DirectorScene({
                           max="160"
                           step="1"
                           value={object.joints?.[k as keyof typeof joints] ?? 0}
+                          disabled={object.locked || playing}
                           onChange={(e) =>
                             edit(object.id, {
                               joints: {
@@ -1677,28 +1818,21 @@ function DirectorScene({
                     {object[key].map((v, j) => (
                       <label key={j}>
                         {"XYZ"[j]}
-                        <input
-                          type="number"
-                          step=".1"
-                          disabled={object.locked}
-                          aria-label={["位置", "旋转", "缩放"][i] + "XYZ"[j]}
+                        <StageNumber
+                          step={0.1}
+                          min={key === "scale" ? 0.01 : key === "position" ? -1000 : Math.ceil(-180000 / Math.PI)}
+                          max={key === "scale" ? 100 : key === "position" ? 1000 : Math.floor(180000 / Math.PI)}
+                          disabled={object.locked || playing}
+                          label={["位置", "旋转", "缩放"][i] + "XYZ"[j]}
                           value={Number(
                             (key === "rotation"
                               ? (v * 180) / Math.PI
                               : v
                             ).toFixed(2),
                           )}
-                          onChange={(e) => {
-                            if (!e.target.value) return;
+                          change={(value) => {
                             const a = [...object[key]] as Vec3;
-                            a[j] = Math.min(
-                              key === "scale" ? 100 : 1000,
-                              Math.max(
-                                key === "scale" ? 0.01 : -1000,
-                                Number(e.target.value) *
-                                  (key === "rotation" ? Math.PI / 180 : 1),
-                              ),
-                            );
+                            a[j] = key === "rotation" ? value * Math.PI / 180 : value;
                             edit(object.id, { [key]: a });
                           }}
                         />
@@ -1711,7 +1845,7 @@ function DirectorScene({
                     <Copy />
                     复制
                   </button>
-                  <button onClick={remove}>
+                  <button onClick={remove} disabled={object.locked || playing}>
                     <Trash2 />
                     删除
                   </button>
@@ -1723,15 +1857,16 @@ function DirectorScene({
       </div>
       {modeTab === "dynamic" && timelineOpen && (
         <StageTimeline
-          stage={stage}
+          stage={displayed}
           time={time}
-          apply={update}
+          apply={(frames) => patch({ frames })}
           seek={seek}
           notify={setError}
+          disabled={Boolean(busy || help || switching)}
         />
       )}
       {modeTab === "dynamic" && (
-        <footer>
+        <footer inert={Boolean(busy || help || switching)}>
           <button
             aria-label="时间轴"
             aria-expanded={timelineOpen}
@@ -1744,7 +1879,14 @@ function DirectorScene({
           <button
             aria-label={playing ? "暂停预演" : "播放预演"}
             disabled={busy}
-            onClick={() => setPlaying(!playing)}
+            onClick={() => {
+              if (!playing) {
+                setCameraDraft(null);
+                setTracing(false);
+                setPath([]);
+              }
+              setPlaying(!playing);
+            }}
           >
             {playing ? <Pause /> : <Play />}
           </button>
@@ -1790,45 +1932,30 @@ function DirectorScene({
           </label>
           <label>
             总时长
-            <input
-              type="number"
-              aria-label="总时长"
+            <StageNumber
+              label="总时长"
               min={Math.max(1, stage.frames?.at(-1)?.time ?? 0)}
-              max="120"
+              max={stageLimits.duration}
+              step="any"
               value={duration}
-              onChange={(e) => {
-                const seconds = e.currentTarget.valueAsNumber;
-                if (
-                  Number.isFinite(seconds) &&
-                  seconds >= Math.max(1, stage.frames?.at(-1)?.time ?? 0) &&
-                  seconds <= 120
-                ) {
-                  patch({ duration: seconds });
-                  setTime((t) => Math.min(t, seconds));
-                }
+              change={(seconds) => {
+                if (seconds === duration) return;
+                patch({ duration: seconds });
+                setTime((t) => Math.min(t, seconds));
               }}
             />
           </label>
-          {(stage.frames ?? []).map((f) => (
-            <button
-              key={f.time}
-              title={"机位 " + f.time + " 秒"}
-              onClick={() => seek(f.time)}
-            >
-              <Focus />
-              {f.time}s
-            </button>
-          ))}
-          {stage.frames?.some((f) => f.time === time) && (
-            <button
-              aria-label="移除当前关键帧"
-              onClick={() =>
-                patch({ frames: stage.frames?.filter((f) => f.time !== time) })
-              }
-            >
-              <Trash2 />
-            </button>
-          )}
+          <label>
+            动作时长
+            <StageNumber
+              label="动作时长（秒）"
+              min={0.5}
+              max={15}
+              step={0.5}
+              value={motionDuration}
+              change={setMotionDuration}
+            />
+          </label>
         </footer>
       )}
       {captureMode && (
@@ -1837,10 +1964,11 @@ function DirectorScene({
             视角
             <select
               aria-label="拍摄视角"
+              disabled={busy}
               value={shootCamera}
               onChange={(e) => setShootCamera(e.target.value)}
             >
-              <option value="">导演视角</option>
+              <option value="">{captureMode === "video" ? "当前预演机位" : "导演视角"}</option>
               {stage.cameras?.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -1852,6 +1980,7 @@ function DirectorScene({
             画幅
             <select
               aria-label="拍摄画幅"
+              disabled={busy}
               value={stage.ratio}
               onChange={(e) =>
                 patch({ ratio: e.target.value as Stage["ratio"] })
@@ -1862,7 +1991,7 @@ function DirectorScene({
               ))}
             </select>
           </label>
-          <button
+            <button
             title="保存到镜头素材"
             disabled={busy}
             onClick={() => void output(captureMode === "video", true)}
@@ -1910,6 +2039,7 @@ function DirectorScene({
               K / L 旋转视角。
             </p>
             <p>0 选择，1 移动，2 旋转，3 缩放。选中物体后按 G 落到地面。</p>
+            <p>动态预演可绘制走位、添加预设运镜。按 Shift + I 记录当前机位。</p>
             <button onClick={dismissHelp}>知道了</button>
           </section>
         </div>
@@ -1955,7 +2085,7 @@ function DirectorScene({
       )}
 
 
-      {error && <p role="alert">{error}</p>}
+      {(error || planSaveError) && <p role="alert">{error || planSaveError}</p>}
     </dialog>
   );
 }

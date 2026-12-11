@@ -1,19 +1,22 @@
 import { useRef, useState } from "react";
-import { Camera, Diamond, Plus, UserRound } from "lucide-react";
-import { type Stage } from "@fumiao/web-compat/canvas-workbench";
-import { setTrackKey } from "./stage-animation";
+import { Camera, Diamond, Plus, Trash2, UserRound } from "lucide-react";
+import { stageDuration, type Stage, type StageFrame } from "@fumiao/web-compat/canvas-workbench";
+import { removeTrackKey, setTrackKey } from "./stage-animation";
+type TrackKey = { track: string | null; time: number };
 export function StageTimeline({
   stage,
   time,
   apply,
   seek,
   notify,
+  disabled,
 }: {
   stage: Stage;
   time: number;
-  apply(s: Stage): void;
+  apply(frames: StageFrame[]): void;
   seek(t: number): void;
   notify(s: string): void;
+  disabled: boolean;
 }) {
   const [zoom, setZoom] = useState(1),
     [onlyKeys, setOnlyKeys] = useState(false);
@@ -22,22 +25,40 @@ export function StageTimeline({
     from: number;
     to: number;
   } | null>(null);
+  const [selected, setSelected] = useState<TrackKey | null>(null);
   const pending = useRef<typeof drag>(null);
   const frames = stage.frames ?? [],
-    range = (stage.duration ?? 20) / zoom;
+    duration = stageDuration(stage);
+  const rows = [
+    { id: null, name: "机位", locked: false },
+    ...stage.objects.map((o) => ({ id: o.id, name: o.name, locked: o.locked })),
+  ];
+  const keysFor = (id: string | null) => frames.filter((frame) => id === null
+    ? frame.camera !== false : frame.actors.some((actor) => actor.id === id));
+  const canRemove = selected && keysFor(selected.track).some((key) => key.time === selected.time) &&
+    rows.some((row) => row.id === selected.track && !row.locked);
+  const choose = (track: string | null, time: number) => {
+    seek(time);
+    setSelected({ track, time });
+  };
   const change = (id: string | null, t: number, from?: number) => {
     try {
-      apply({ ...stage, frames: setTrackKey(stage, id, t, from) });
+      apply(setTrackKey(stage, id, t, from));
+      choose(id, t);
     } catch (e) {
       notify((e as Error).message);
     }
   };
-  const rows = [
-    { id: null, name: "机位" },
-    ...stage.objects.map((o) => ({ id: o.id, name: o.name })),
-  ];
+  const remove = (track: string | null, time: number) => {
+    apply(removeTrackKey(stage, track, time));
+    setSelected(null);
+  };
+  const pointerTime = (clientX: number, strip: HTMLElement) => {
+    const r = strip.getBoundingClientRect();
+    return Math.min(duration, Math.round(Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * duration * 10) / 10);
+  };
   return (
-    <section className="wb-timeline" aria-label="预演轨道">
+    <section className="wb-timeline" aria-label="预演轨道" inert={disabled}>
       <div className="wb-time-heading">
         <strong>时间轴</strong>
         <label>
@@ -59,15 +80,15 @@ export function StageTimeline({
             onChange={(e) => setZoom(+e.target.value)}
           />
         </label>
+        <button aria-label="删除选中的关键帧" disabled={!canRemove}
+          onClick={() => selected && remove(selected.track, selected.time)}>
+          <Trash2 />
+        </button>
       </div>
       <div className="wb-time-rows">
+        <div style={{ width: `${100 * zoom}%` }}>
         {rows.map((row) => {
-          const keys = frames.filter(
-            (f) =>
-              (row.id === null
-                ? f.camera !== false
-                : f.actors.some((a) => a.id === row.id)) && f.time <= range,
-          );
+          const keys = keysFor(row.id);
           if (onlyKeys && !keys.length) return null;
           return (
             <div className="wb-track-row" key={row.id ?? "camera"}>
@@ -77,6 +98,7 @@ export function StageTimeline({
               </span>
               <button
                 aria-label={"为" + row.name + "添加关键帧"}
+                disabled={row.locked}
                 onClick={() => change(row.id, time)}
               >
                 <Plus />
@@ -85,34 +107,36 @@ export function StageTimeline({
                 className="wb-track-strip"
                 onClick={(e) => {
                   if (e.target !== e.currentTarget) return;
-                  const r = e.currentTarget.getBoundingClientRect();
-                  seek(
-                    Math.round(
-                      Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) *
-                        range *
-                        10,
-                    ) / 10,
-                  );
+                  setSelected(null);
+                  seek(pointerTime(e.clientX, e.currentTarget));
                 }}
               >
                 <i
-                  style={{ left: Math.min(100, (time / range) * 100) + "%" }}
+                  style={{ left: Math.min(100, (time / duration) * 100) + "%" }}
                 />
                 {keys.map((key) => (
                   <button
                     key={key.time}
                     className="wb-key"
-                    aria-label={row.name + " " + key.time + " 秒关键帧"}
+                    aria-label={row.name + " " + Number(key.time.toFixed(2)) + " 秒关键帧"}
+                    aria-pressed={selected?.track === row.id && selected.time === key.time}
                     style={{
                       left:
                         ((drag?.track === row.id && drag?.from === key.time
                           ? drag.to
                           : key.time) /
-                          range) *
+                          duration) *
                           100 +
                         "%",
                     }}
                     onKeyDown={(e) => {
+                      if (row.locked) return;
+                      if (e.key === "Delete" || e.key === "Backspace") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        remove(row.id, key.time);
+                        return;
+                      }
                       if (
                         e.shiftKey &&
                         ["ArrowLeft", "ArrowRight"].includes(e.key)
@@ -124,7 +148,7 @@ export function StageTimeline({
                           Math.max(
                             0,
                             Math.min(
-                              stage.duration ?? 20,
+                              duration,
                               Math.round(
                                 (key.time +
                                   (e.key === "ArrowLeft" ? -0.1 : 0.1)) *
@@ -137,6 +161,7 @@ export function StageTimeline({
                       }
                     }}
                     onPointerDown={(e) => {
+                      if (row.locked || e.button !== 0 || !e.isPrimary) return;
                       e.preventDefault();
                       e.currentTarget.setPointerCapture(e.pointerId);
                       pending.current = {
@@ -152,19 +177,9 @@ export function StageTimeline({
                         !e.currentTarget.hasPointerCapture(e.pointerId)
                       )
                         return;
-                      const r =
-                        e.currentTarget.parentElement!.getBoundingClientRect();
                       pending.current = {
                         ...pending.current,
-                        to:
-                          Math.round(
-                            Math.max(
-                              0,
-                              Math.min(1, (e.clientX - r.left) / r.width),
-                            ) *
-                              range *
-                              10,
-                          ) / 10,
+                        to: pointerTime(e.clientX, e.currentTarget.parentElement!),
                       };
                       setDrag(pending.current);
                     }}
@@ -172,14 +187,17 @@ export function StageTimeline({
                       const p = pending.current;
                       if (p) {
                         if (p.from !== p.to) change(p.track, p.to, p.from);
-                        else seek(p.from);
+                        else choose(p.track, p.from);
                       }
                       pending.current = null;
                       setDrag(null);
                     }}
-                    onPointerCancel={() => {
+                    onLostPointerCapture={() => {
                       pending.current = null;
                       setDrag(null);
+                    }}
+                    onClick={(event) => {
+                      if (event.detail === 0 || row.locked) choose(row.id, key.time);
                     }}
                   >
                     <Diamond />
@@ -189,6 +207,7 @@ export function StageTimeline({
             </div>
           );
         })}
+        </div>
       </div>
     </section>
   );
