@@ -7,7 +7,7 @@ import {
   type ToolMedia,
 } from "@fumiao/web-compat/creative-tools";
 import { stageFrame } from "../../canvas-editor/workbench/stage-animation";
-import { emptyStage, type Vec3 } from "@fumiao/web-compat/canvas-workbench";
+import { directorWorkbench, emptyStage, type Vec3 } from "@fumiao/web-compat/canvas-workbench";
 import { newNode, type CanvasNode, type Doc } from "../../canvas-editor/types";
 import { type StudioState } from "../state";
 
@@ -204,7 +204,7 @@ export function creativeDocument(
           name: "前景白模",
           color: "#ccd6dd",
           position: [-1.7, 0, -1],
-          rotation: [0, 20, 0],
+          rotation: [0, Math.PI / 9, 0],
           scale: [0.8, 0.8, 0.8],
           pose: "standing",
         },
@@ -238,7 +238,7 @@ export function creativeDocument(
     Object.assign(n, {
       id: "tool-output",
       title: tool.title,
-      workbench: { kind: "director", scene },
+      workbench: directorWorkbench(scene),
     });
     nodes.push(n);
   } else if (film || !editor) {

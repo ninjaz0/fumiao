@@ -7,6 +7,7 @@ import {
   type Message,
 } from "./chat/ChatWorkspace";
 import type { CanvasNode, Job } from "./types";
+import type { ApplyDirectorPlan } from "./workbench/director-plan";
 
 type WindowRect = { left: number; top: number; width: number; height: number };
 function windowMargin(width: number) {
@@ -46,6 +47,7 @@ function adjustWindow(rect: WindowRect, resize: boolean, dx: number, dy: number)
 
 export function FloatingCanvasAgent({
   portalHost,
+  director,
   allowedModels,
   onPose,
   draftSuggestion,
@@ -74,6 +76,7 @@ export function FloatingCanvasAgent({
   draftSuggestion?:{id:string;text:string};
   portalHost?:HTMLElement|null;
   dismissLayerRef?: React.RefObject<(() => boolean) | null>;
+  director?: { node: string; revision: number; apply: ApplyDirectorPlan };
   visible: boolean;
   onClose: () => void;
   workspace: number;
@@ -247,17 +250,18 @@ export function FloatingCanvasAgent({
       </header>
       <div className="fm-floating-agent-chat">
         <div className="fm-agent-chat-host">
-          <ChatWorkspace onPose={onPose} allowedModels={allowedModels}
+          <ChatWorkspace key={director?.node ?? "canvas"} onPose={director ? undefined : onPose} allowedModels={allowedModels}
             compact
             dismissLayerRef={dismissLayerRef}
-            draftSuggestion={draftSuggestion}
-            stage={Boolean(portalHost)}
+            draftSuggestion={director ? undefined : draftSuggestion}
+            director={director}
+            node={director?.node}
             headerActionsHost={headerActions}
             onConversationTitle={setConversationTitle}
             references={{ nodes: canvasNodes, selected: selectedNodes, script: activeScript }}
             canvasRuns={runs}
-            onCanvasSend={onCanvasSend}
-            onCanvasRevision={onCanvasRevision}
+            onCanvasSend={director ? undefined : onCanvasSend}
+            onCanvasRevision={director ? undefined : onCanvasRevision}
             workspace={workspace}
             userId={userId}
             isAdmin={isAdmin}
@@ -278,7 +282,7 @@ export function FloatingCanvasAgent({
                 await flushScripts(scriptIds);
               }
               const nodeIds = [
-                ...(selectedNode ? [selectedNode.id] : []),
+                ...(!director && selectedNode ? [selectedNode.id] : []),
                 ...mentions
                   .filter((m) => m.kind === "node")
                   .map((m) => m.id),
@@ -287,17 +291,17 @@ export function FloatingCanvasAgent({
                 .slice(0, 6);
               return {
                 project: projectId,
-                canvas_assistant: true,
                 node: "",
-                selected_node_ids: selectedNodes.map((n) => n.id),
+                ...(director ? { director_node: director.node } : {
+                  canvas_assistant: true,
+                  selected_node_ids: selectedNodes.map((n) => n.id),
+                }),
                 expected_revision: await getCanvasRevision(),
                 ...(scriptIds.length ? { script_ids: scriptIds } : {}),
                 ...(nodeIds.length ? { node_ids: nodeIds } : {}),
               };
             }}
-            onApply={async (cid, message, mode, options) => {
-              await onApplyChatToCanvas(cid, message, mode, options);
-            }}
+            onApply={director ? undefined : onApplyChatToCanvas}
           />
         </div>
       </div>

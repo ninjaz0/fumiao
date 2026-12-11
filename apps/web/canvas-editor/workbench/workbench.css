@@ -606,7 +606,7 @@
   border: 0;
   border-radius: 0;
 }
-.wb-director header {
+.wb-director > header {
   position: relative;
   height: 52px;
   padding: 0 14px;
@@ -795,44 +795,72 @@
   background: #262626;
 }
 @media (max-width: 680px) {
-  .wb-director header strong > button {
+  .wb-director > header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title actions" "tabs tabs";
+    height: auto;
+    padding: 6px 8px;
+  }
+  .wb-director > header strong {
+    grid-area: title;
+    font-size: 11px;
+  }
+  .wb-director > header strong > button span {
     display: none;
   }
-  .wb-director header strong {
-    font-size: 11px;
+  .wb-director .wb-mode-tabs {
+    grid-area: tabs;
+    justify-self: center;
+    position: static;
+    transform: none;
   }
   .wb-director .wb-mode-tabs button {
     padding: 3px 7px;
   }
-  .wb-director header .wb-actions {
-    gap: 0;
+  .wb-director > header .wb-actions {
+    grid-area: actions;
+    gap: 2px;
   }
-  .wb-director header .wb-actions button {
-    padding: 3px;
-    min-width: 23px;
+  .wb-director > header button {
+    padding: 4px;
+    min-width: 26px;
   }
   .wb-director .wb-stage-layout {
-    grid-template-columns: 1fr 1fr;
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
   .wb-director .wb-stage-layout > aside {
-    padding: 5px;
+    position: absolute;
+    inset-block: 0;
+    z-index: 4;
+    width: min(290px, calc(100% - 32px));
+    max-height: none;
+    background: var(--wb-bg);
+    box-shadow: 0 6px 20px #0007;
+  }
+  .wb-director .wb-stage-layout > aside:first-child {
+    inset-inline-start: 0;
+  }
+  .wb-director .wb-stage-layout > aside:last-child {
+    inset-inline-end: 0;
   }
   .wb-director .wb-stage-tools {
     flex-direction: row;
-    max-width: 94%;
-    top: 3px;
-    left: 3px;
+    max-width: calc(100% - 64px);
+    top: 5px;
+    left: 50%;
+    translate: -50% 0;
     gap: 0;
   }
   .wb-director .wb-stage-tools button {
     padding: 3px;
   }
   .wb-director .wb-live-camera {
-    top: 41px;
-    max-width: 32%;
-  }
-  .wb-live-camera .wb-actions {
-    display: none;
+    top: 42px;
+    right: 6px;
+    max-width: 42%;
   }
   .wb-director .wb-stage-chat {
     font-size: 10px;
@@ -840,6 +868,13 @@
   }
   .wb-director .wb-view-presets {
     bottom: 2px;
+  }
+  .wb-director > footer {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .wb-director > footer > input {
+    flex: 1 1 80px;
   }
 }
 .wb-more {
@@ -990,9 +1025,16 @@
   fill: #a7d6e5;
   stroke: #d0e4eb;
 }
+.wb-key[aria-pressed="true"] svg {
+  fill: #fff;
+  stroke: #fff;
+}
+.wb-time-heading button {
+  margin-inline-start: auto;
+}
 @media (max-width: 680px) {
   .wb-timeline {
-    height: 72px;
+    height: clamp(90px, 18dvh, 140px);
   }
   .wb-track-row {
     grid-template-columns: 72px 22px 1fr;
@@ -1286,14 +1328,8 @@
   .wb-share-link {
     padding: 0 4px;
   }
-  .wb-director .wb-scene-inspector {
-    max-height: 36vh;
-  }
   .wb-outliner {
     min-height: 55px;
-  }
-  .wb-director .wb-stage-layout:has(aside[hidden]) {
-    grid-template-columns: 1fr;
   }
 }
 .wb-manager {
@@ -1821,7 +1857,7 @@
 .wb-stage-agent-anchor .fm-floating-agent-head {display:flex;min-height:48px;border:0;padding:4px 10px;gap:2px;}
 .wb-stage-agent-anchor .fm-agent-drag {display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
 .wb-stage-agent-anchor .fm-chat-messages:has(.fm-chat-empty) {display:grid;align-content:center;min-height:100%;padding:12px;}
-.wb-stage-agent-anchor .fm-chat-empty:has(h2):not(.fm-chat-empty-unavailable) > :is(svg,p,.fm-chat-starters) {display:none;}
+.wb-stage-agent-anchor .fm-chat-empty:has(h2):not(.fm-chat-empty-unavailable) > svg {display:none;}
 .wb-stage-agent-anchor .fm-chat.fm-chat-compact .fm-chat-empty {margin:0;}
 .wb-stage-agent-anchor .fm-chat.fm-chat-compact .fm-chat-empty h2 {font-weight:400;font-size:23px;color:#f5f5f5;}
 .wb-stage-agent-anchor .fm-chat.fm-chat-compact .fm-chat-compose-area {padding:0 5px 16px;}

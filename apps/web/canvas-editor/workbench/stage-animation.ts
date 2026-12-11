@@ -1,8 +1,10 @@
-import type {
-  Stage,
-  StageFrame,
-  StageObject,
-  Vec3,
+import {
+  stageDuration,
+  stageLimits,
+  type Stage,
+  type StageFrame,
+  type StageObject,
+  type Vec3,
 } from "@fumiao/web-compat/canvas-workbench";
 export function stageFrame(stage: Stage, time: number): StageFrame {
   return {
@@ -105,6 +107,22 @@ function emptyTrackFrame(frame: StageFrame): StageFrame {
   return { ...frame, camera: false, actors: [] };
 }
 
+function clearTrackKey(frame: StageFrame, track: string | null): StageFrame {
+  return track === null
+    ? { ...frame, camera: false }
+    : { ...frame, actors: frame.actors.filter((actor) => actor.id !== track) };
+}
+
+function hasKeys(frame: StageFrame) {
+  return frame.camera !== false || frame.actors.length > 0;
+}
+
+export function removeTrackKey(stage: Stage, track: string | null, time: number) {
+  return (stage.frames ?? [])
+    .map((frame) => frame.time === time ? clearTrackKey(frame, track) : frame)
+    .filter(hasKeys);
+}
+
 function copyTrackKey(
   frame: StageFrame,
   source: StageFrame,
@@ -124,6 +142,29 @@ function copyTrackKey(
   return { ...frame, actors: [...frame.actors.filter((a) => a.id !== track), actor] };
 }
 
+export function replaceStageTracks(
+  stage: Stage,
+  tracks: readonly { id: string | null; keys: readonly StageFrame[] }[],
+) {
+  const frames = new Map((stage.frames ?? []).map((frame) => [frame.time, frame]));
+  for (const { id, keys } of tracks) {
+    if (!keys.length) continue;
+    const first = keys[0].time;
+    const last = keys[keys.length - 1].time;
+    for (const [time, frame] of frames) {
+      if (time >= first && time <= last && hasTrackKey(frame, id)) {
+        frames.set(time, clearTrackKey(frame, id));
+      }
+    }
+    for (const key of keys) {
+      frames.set(key.time, copyTrackKey(frames.get(key.time) ?? emptyTrackFrame(key), key, id));
+    }
+  }
+  const next = [...frames.values()].filter(hasKeys).sort((a, b) => a.time - b.time);
+  if (next.length > stageLimits.frames) throw new Error("最多设置 40 个关键帧，请减少路线点或移除旧关键帧");
+  return next;
+}
+
 export function setTrackKey(
   stage: Stage,
   track: string | null,
@@ -137,24 +178,17 @@ export function setTrackKey(
         : frames.find((f) => f.time === from);
   if (
     !source || !hasTrackKey(source, track) ||
-    time < 0 || time > (stage.duration ?? 20) || from === time
+    !Number.isFinite(time) || time < 0 || time > stageDuration(stage) || from === time
   )
     return frames;
-  let rest = frames
-    .map((f) => {
-      if (f.time !== from) return f;
-      return track === null
-        ? { ...f, camera: false }
-        : { ...f, actors: f.actors.filter((a) => a.id !== track) };
-    })
-    .filter((f) => f.camera !== false || f.actors.length);
+  let rest = from === undefined ? frames : removeTrackKey(stage, track, from);
   const dest = rest.find((f) => f.time === time) ??
     emptyTrackFrame(stageFrame(sampleStage(stage, time), time));
   const key = copyTrackKey(dest, source, track);
   rest = [...rest.filter((f) => f.time !== time), key].sort(
     (a, b) => a.time - b.time,
   );
-  if (rest.length > 40) throw new Error("最多设置 40 个关键帧");
+  if (rest.length > stageLimits.frames) throw new Error("最多设置 40 个关键帧");
   return rest;
 }
 /** Insert keys for one channel without resetting the camera or another actor's animation. */
@@ -163,18 +197,14 @@ function addMotion(
   track: string | null,
   start: number,
   end: number,
-  steps: number,
+  times: number[],
   change: (frame: StageFrame, t: number) => StageFrame,
 ) {
   if (track !== null && !stage.objects.some((object) => object.id === track))
     throw new Error("场景对象已移除");
   const frames = stage.frames ?? [];
-  const timestamps = new Set([...frames.map((f) => f.time), start, end]);
-  for (let i = 1; i < steps; i++) {
-    const time = Math.round((start + ((end - start) * i) / steps) * 100) / 100;
-    if (time > start && time < end) timestamps.add(time);
-  }
-  if (timestamps.size > 40)
+  const timestamps = new Set([...frames.map((f) => f.time), ...times]);
+  if (timestamps.size > stageLimits.frames)
     throw new Error("此段动作会超过 40 个关键帧，请缩短轨迹或移除部分关键帧");
   return [...timestamps]
     .sort((a, b) => a - b)
@@ -195,14 +225,27 @@ export function motionKeys(
   points: Vec3[],
   start: number,
   end: number,
+  target?: Vec3,
 ) {
   if (points.length < 2 || start >= end)
     throw new Error("至少需要两个轨迹点，且开始时间须早于结束时间");
-  return addMotion(stage, id, start, end, points.length - 1, (frame, t) => {
-    const at = t * (points.length - 1),
-      left = Math.floor(at),
-      right = Math.min(points.length - 1, left + 1);
-    const position = vector(points[left], points[right], at - left);
+  // Travel at a steady speed through every drawn point, even when hand drawing
+  // produced widely spaced samples on one leg and dense samples around a turn.
+  const checkpoints = [{ point: points[0], distance: 0 }];
+  for (const point of points.slice(1)) {
+    const prev = checkpoints.at(-1)!;
+    const distance = Math.hypot(...point.map((coordinate, axis) => coordinate - prev.point[axis]));
+    if (distance > 0.0001) checkpoints.push({ point, distance: prev.distance + distance });
+  }
+  if (checkpoints.length < 2) throw new Error("轨迹点需要分开");
+  const length = checkpoints.at(-1)!.distance;
+  const route = checkpoints.map(({ point, distance }) => ({
+    point,
+    time: mix(start, end, distance / length),
+  }));
+  return addMotion(stage, id, start, end, route.map((key) => key.time), (frame) => {
+    const { start: left, end: right, t } = interval(route, frame.time)!;
+    const position = vector(left.point, right.point, t);
     return id
       ? {
           ...frame,
@@ -210,7 +253,7 @@ export function motionKeys(
             a.id === id ? { ...a, position } : a,
           ),
         }
-      : { ...frame, eye: position };
+      : { ...frame, eye: position, ...(target && { target }) };
   });
 }
 export const stageActions = {
@@ -226,7 +269,8 @@ export function actorAction(
   start: number,
   end: number,
 ) {
-  return addMotion(stage, object.id, start, end, 8, (frame, t) => {
+  const times = Array.from({ length: 9 }, (_, index) => mix(start, end, index / 8));
+  return addMotion(stage, object.id, start, end, times, (frame, t) => {
     const swing = Math.sin(t * Math.PI * (action === "run" ? 4 : 2)),
       power = action === "run" ? 42 : 26;
     const arms =

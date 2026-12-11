@@ -1,7 +1,7 @@
 import { creativeTools, type ToolDefinition } from "@fumiao/web-compat/creative-tools";
 import dynamic from "next/dynamic";
 import {orderedCanvasRefs} from "@fumiao/web-compat/canvas-references";
-import {emptyStage,outputKinds,truncateCanvasLabel,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
+import {directorWorkbench,emptyStage,outputKinds,truncateCanvasLabel,workbenchNames,type WorkbenchKind,type Workbench,type StageTake,type Stage} from "@fumiao/web-compat/canvas-workbench";
 import ToolSettings, {toolIcons} from "./workbench/ToolSettings";
 import {AudioComposer, canvasAudioModels} from "./workbench/AudioComposer";
 import {assetClip} from "./workbench/sequence";
@@ -1125,10 +1125,23 @@ export function CanvasWorkspace({
     setMenu(choice);
   }
   const [stageChatHost,setStageChatHost]=useState<HTMLDivElement|null>(null);
+  const [stageAssistantOpen, setStageAssistantOpen] = useState(false);
+  const applyStagePlan = useRef<import("./workbench/director-plan").ApplyDirectorPlan>(null);
+  useEffect(() => { setStageAssistantOpen(false); }, [workbenchId]);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantMounted, setAssistantMounted] = useState(false);
   const dismissAssistantLayer = useRef<(() => boolean) | null>(null);
   const assistantLauncher = useRef<HTMLButtonElement>(null);
+  const stageAssistantLauncher = useRef<HTMLButtonElement>(null);
+  function dismissStageAssistant() {
+    setStageAssistantOpen(false);
+    stageAssistantLauncher.current?.focus({ preventScroll: true });
+  }
+  function toggleStageAssistant(opener?: HTMLButtonElement) {
+    if (opener) stageAssistantLauncher.current = opener;
+    if (!stageAssistantOpen) setStageAssistantOpen(true);
+    else if (opener || !dismissAssistantLayer.current?.()) dismissStageAssistant();
+  }
   const assistantOpener = useRef<HTMLElement | null>(null);
   const returnAssistantFocus = useRef(false);
   function openAssistant(opener = document.activeElement) {
@@ -3619,7 +3632,7 @@ export function CanvasWorkspace({
       ),
       node = newNode("image", spot.x, spot.y, 1);
     node.title = truncateCanvasLabel(source.title, 60) + " · 动作捕捉";
-    node.workbench = { kind: "director", scene: stage };
+    node.workbench = directorWorkbench(stage);
     doc.change((d) => ({
       ...d,
       document: {
@@ -6731,7 +6744,17 @@ export function CanvasWorkspace({
             </Modal>
           );
         }
-        if(data.kind==="director"&&data.scene)return <DirectorEditor key={toolNode.id} workbench={data} flush={doc.flush} saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"} takes={data.takes??[]} archive={(f,signal,commit)=>archiveStageTake(toolNode,f,signal,commit)} recall={t=>placeWorkbenchOutput(toolNode,{id:t.media,kind:t.kind,title:t.name},false)} assets={workAssets} upload={importWorkbenchFile} save={change} agentHost={setStageChatHost} assistant={opener=>{setSelected([toolNode.id]);openAssistant(opener)}} onOutput={(f,signal,commit)=>publishWorkbenchFile(toolNode,f,signal,commit)} onClose={close}/>;
+        if (data.kind === "director" && data.scene) return (
+          <DirectorEditor key={toolNode.id} workbench={data} planRef={applyStagePlan} flush={doc.flush}
+            saved={doc.status === "saved" ? "已保存" : doc.status === "error" || doc.status === "conflict" ? "保存失败" : "保存中"}
+            takes={data.takes ?? []} archive={(f, signal, commit) => archiveStageTake(toolNode, f, signal, commit)}
+            recall={(take) => placeWorkbenchOutput(toolNode, { id: take.media, kind: take.kind, title: take.name }, false)}
+            assets={workAssets} upload={importWorkbenchFile} save={change}
+            agentHost={setStageChatHost} assistantOpen={stageAssistantOpen}
+            assistant={toggleStageAssistant}
+            onOutput={(f, signal, commit) => publishWorkbenchFile(toolNode, f, signal, commit)}
+            onClose={close} />
+        );
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={(file, signal)=>publishWorkbenchFile(toolNode,file,signal)} close={close}/>;
         return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
       })()}
@@ -7464,7 +7487,7 @@ export function CanvasWorkspace({
           <span className="fm-agent-orb-label">AI 创作助手</span>
         </button>
       )}
-      {assistantMounted && <FloatingCanvasAgent allowedModels={project.tool_models?.chat}
+      {(assistantMounted || Boolean(stageChatHost && stageAssistantOpen)) && <FloatingCanvasAgent allowedModels={stageChatHost ? undefined : project.tool_models?.chat}
         onPose={session?.id === "pose" ? async reply => {
           const src=nodeById.get("source-1-1"),media=toolMedia("source-1-1","video");
           if (!src || !media) throw new Error("原视频已移除，请重新创建动作捕捉画布");
@@ -7474,11 +7497,21 @@ export function CanvasWorkspace({
           checkEditSource(src.id,media,1,1);
           savePose(stage,src);setAssistantOpen(false);await doc.flush();
         } : undefined} portalHost={stageChatHost}
-        visible={assistantOpen}
+        director={stageChatHost && toolNode?.workbench?.kind === "director" ? {
+          node: toolNode.id,
+          revision: doc.revision.current,
+          apply: async (plan, basis) => {
+            const apply = applyStagePlan.current;
+            if (!apply) throw new Error("请先打开对应的 3D 导演台");
+            await apply(plan, basis);
+            dismissStageAssistant();
+          },
+        } : undefined}
+        visible={stageChatHost ? stageAssistantOpen : assistantOpen}
         dismissLayerRef={dismissAssistantLayer}
         draftSuggestion={suggestion}
         runs={runById}
-        onClose={dismissAssistant}
+        onClose={stageChatHost ? dismissStageAssistant : dismissAssistant}
         workspace={project.workspace}
         userId={initial.me.id}
         isAdmin={studio.me.role === "admin"}

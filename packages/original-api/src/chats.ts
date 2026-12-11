@@ -456,7 +456,7 @@ export class OriginalChats {
   private async turnContext(sql: Sql, actor: Actor, workspace: string, input: ChatContextInput, chatId: string | null, retry: number | null) {
     const current = await chatCanvasContext(this.p,sql,actor,workspace,input);
     const context = retry && chatId ? await retryChatContext(sql,chatId,retry) : current;
-    const linked = !context.official_openai && chatId && await one(sql,
+    const linked = !context.official_openai && !context.director_stage && chatId && await one(sql,
       "SELECT 1 FROM canvas_chat_links l JOIN documents d ON d.id=l.project_id WHERE l.conversation_id=$1 AND d.workspace_id=$2 AND d.body ? 'creativeTool' LIMIT 1",
       [chatId,workspace]);
     return current.official_openai || linked ? {...context,official_openai:true} : context;
