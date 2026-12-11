@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1735,7 +1736,7 @@ export const ScriptWorkspace = forwardRef<
       onOverwriteScriptConflict={overwriteScriptConflict}
       onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
       onEditCanvasNode={onEditCanvasNode}
-      canvasEditSession={canvasEditSession}
+      canvasEditSession={active ? canvasEditSession : undefined}
       onFocusCanvasNode={onFocusCanvasNode}
       onOpenNodeInSplit={(nodeId) => {
         const found = canvasDoc.nodes.find((n) => n.id === nodeId);
@@ -2558,7 +2559,7 @@ function EditorPaneBody({
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
-  canvasEditSession: CanvasEditSession;
+  canvasEditSession?: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onOpenNodeInSplit: (nodeId: string) => void;
   onOpenLinkedScript: (
@@ -2580,6 +2581,7 @@ function EditorPaneBody({
     }
     return (
       <CanvasNodeDocumentEditor
+        key={node.id}
         node={node}
         canvasDoc={canvasDoc}
         runs={runs}
@@ -3539,13 +3541,20 @@ function CanvasNodeDocumentEditor({
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
-  editSession: CanvasEditSession;
+  editSession?: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onOpenLinkedScript: (
     docId: string,
     target?: { line?: number; anchor?: string; shotId?: string },
   ) => void;
 }) {
+  const finishEdit = useRef<(() => void) | null>(null);
+  const finishNarration = useCallback(() => {
+    const end = finishEdit.current;
+    finishEdit.current = null;
+    end?.();
+  }, []);
+  useLayoutEffect(() => finishNarration, [editSession?.end, finishNarration, node.type]);
   const resolved = resolveNode(node, runs);
   const incomingNodes = canvasDoc.edges
     .filter((e) => e.target === node.id)
@@ -3788,8 +3797,11 @@ function CanvasNodeDocumentEditor({
                 maxLength={300}
                 value={node.narration_text ?? ""}
                 placeholder="输入该镜头的旁白配音或字幕文本…"
-                onFocus={editSession.begin}
-                onBlur={editSession.end}
+                onFocus={() => {
+                  editSession?.begin();
+                  finishEdit.current = editSession?.end ?? null;
+                }}
+                onBlur={finishNarration}
                 onChange={(e) =>
                   onEditNode(
                     node.id,

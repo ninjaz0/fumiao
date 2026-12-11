@@ -1324,7 +1324,8 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     await narration.pressSequentially(" Next stop!");
     const secondEdit = firstEdit + " Next stop!";
     await expect(narration).toHaveValue(secondEdit);
-    await canvasTab.click();
+    await expect(narration).toBeFocused();
+    await canvasTab.evaluate((tab: HTMLElement) => tab.click());
 
     const savedNarration = async () =>
       (await canvases.get(f.admin, project.id)).document.nodes
