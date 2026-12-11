@@ -31,6 +31,7 @@ const node = (id: string, type = "text", other: any = {}) => ({
 test("replaying a deleted creative launch preserves its replacement and outstanding jobs", async (t) => {
   const f = await canvasesFixture();
   t.after(f.cleanup);
+  await f.db.query("INSERT INTO studio_plugin_profile(mode) VALUES ('compatible') ON CONFLICT DO NOTHING");
   const image = await f.asset("d".repeat(32));
   for (const [layout, jobNumber, jobState] of [
     ["legacy", 701, "queued"], ["current", 702, "running"],
