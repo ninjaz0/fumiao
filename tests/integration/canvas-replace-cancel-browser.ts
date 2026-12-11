@@ -313,6 +313,17 @@ const pngFile = async () => sharp({
 
 type DroppedFile = { name: string; type: string; bytes: number[] };
 
+function contrastRatio(colors: string[]) {
+  const [fg, bg] = colors.map(rgb => {
+    const [r, g, b] = rgb.match(/[\d.]+/g)!.map(value => {
+      const c = Number(value) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  });
+  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+}
+
 async function dropFiles(page: Page, files: DroppedFile[]) {
   await page.locator(".react-flow__pane").evaluate((pane, files) => {
     const dataTransfer = new DataTransfer();
@@ -395,14 +406,7 @@ test("cancelling a batch upload keeps the completed file and accepts the next dr
         const style = getComputedStyle(button);
         return [style.color, style.backgroundColor];
       });
-      const [fg, bg] = colors.map(rgb => {
-        const [r, g, b] = rgb.match(/[\d.]+/g)!.map(value => {
-          const c = Number(value) / 255;
-          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      });
-      const contrast = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      const contrast = contrastRatio(colors);
       t.diagnostic(`${colorScheme} upload cancellation contrast: ${contrast.toFixed(2)}:1`);
       contrasts.push(contrast);
     }
@@ -441,7 +445,18 @@ test("a subject image upload shows progress and can be cancelled, retried and re
     status: 503, json: { detail: "素材暂时无法上传" },
   }), { times: 1 });
   await input.setInputFiles(file);
-  await expect(dialog.getByRole("alert")).toHaveText("素材暂时无法上传");
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toHaveText("素材暂时无法上传");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+    const colors = await alert.evaluate(node => [
+      getComputedStyle(node).color, getComputedStyle(node.closest("dialog")!).backgroundColor,
+    ]);
+    const contrast = contrastRatio(colors);
+    t.diagnostic(`${colorScheme} subject upload error contrast: ${contrast.toFixed(2)}:1`);
+    assert.ok(contrast >= 4.5, `${colorScheme} upload error must remain readable`);
+  }
   await input.setInputFiles(file);
   await expect(dialog.locator("img.wb-subject-preview")).toBeVisible();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
