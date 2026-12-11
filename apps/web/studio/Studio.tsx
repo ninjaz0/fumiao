@@ -1475,7 +1475,7 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
       )?.kind === "team";
     confirmDelete(
       `删除所选 ${keys.length} 项内容？`,
-      `删除后将从${team ? "团队" : "个人空间的"}资产和收藏夹中移除，无法恢复。`,
+      `${library.selectionNote ? library.selectionNote + "。" : ""}删除后将从${team ? "团队" : "个人空间的"}资产和收藏夹中移除，无法恢复。`,
       async () => {
         const { deleted } = await api<{ deleted: number }>(
           workspaceId.current,

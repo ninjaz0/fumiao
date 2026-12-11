@@ -155,8 +155,9 @@ export function useLibrary(
   }, [state, filter]);
   const favorites = state?.favorites ?? [];
   const visibleKeys = useMemo(() => new Set(visible), [visible]);
-  const keys = selected.filter((key) => visibleKeys.has(key));
+  const keys = selected.filter((key) => records.has(key) && (filter.scope !== "favorites" || favorites.includes(key)));
   const { count, capacity, all } = assetSelectionScope(keys, visible);
+  const selectionNote = keys.length > count ? `其中 ${keys.length - count} 项不在当前视图` : "";
 
   useEffect(() => {
     setSelected((current) => {
@@ -213,6 +214,7 @@ export function useLibrary(
     highlight,
     clearHighlight: () => setHighlight(null),
     count,
+    selectionNote,
     all,
     selectAll,
     hasVisible: !!visible.length,
@@ -395,7 +397,7 @@ export function Library({
                 <span
                   className="selection-count fm-number"
                   aria-live="polite"
-                >{`已选择 ${keys.length} 项内容`}</span>
+                >已选择 {keys.length} 项内容{library.selectionNote && `，${library.selectionNote}`}</span>
                 <div className="bulk-actions">
                   {pluginButtons}
                   <button
