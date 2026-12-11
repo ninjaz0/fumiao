@@ -14,6 +14,7 @@ import type { Project, Studio } from "./types";
 export default function CanvasEditor({ loadingLogo }: { loadingLogo: string }) {
   const [loaded, setLoaded] = useState<{ project: Project; studio: Studio; uploadReport: UploadReport | null }>();
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     let active = true;
@@ -39,7 +40,7 @@ export default function CanvasEditor({ loadingLogo }: { loadingLogo: string }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
 
   return (
     <div id="canvas-root">
@@ -47,6 +48,10 @@ export default function CanvasEditor({ loadingLogo }: { loadingLogo: string }) {
         <main className="canvas-error">
           <h1>画布暂时无法打开</h1>
           <p>{error}</p>
+          <button type="button" className="secondary" onClick={() => {
+            setError("");
+            setAttempt(value => value + 1);
+          }}>重试</button>
           <a href={workspaceURL("/canvas")}>返回画布列表</a>
         </main>
       ) : loaded ? (
@@ -54,14 +59,14 @@ export default function CanvasEditor({ loadingLogo }: { loadingLogo: string }) {
           <CanvasWorkspace key={loaded.project.id} {...loaded} />
         </ReactFlowProvider>
       ) : (
-        <div className="canvas-loading">
+        <div className="canvas-loading" role="status" aria-label="正在加载画布" aria-busy="true">
           <img
             src={mounted ? "/static/mark.svg" : loadingLogo}
             alt=""
             width={mounted ? undefined : 48}
             height={mounted ? undefined : 48}
           />
-          <strong>弗淼 AIGC</strong>
+          <strong>{attempt ? "正在重试…" : "弗淼 AIGC"}</strong>
         </div>
       )}
     </div>

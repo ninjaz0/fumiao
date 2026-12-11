@@ -279,12 +279,39 @@ test("login and registration password fields support accessible show/hide toggle
     await expect(pwInput).toHaveAttribute("type", "text");
     await page.goBack();
     await expect(page.getByRole("heading", { name: "注册账户" })).toBeVisible();
+    await expect(page.getByLabel("昵称")).toHaveValue("新用户");
+    await expect(page.getByLabel("邀请码")).toHaveValue("INVITE-2026");
+    await expect(pwInput).toHaveValue("");
     await expect(pwInput).toHaveAttribute("type", "password");
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
+  }
+});
+
+test("a completed login cannot redirect a user who has moved on to registration", async () => {
+  const page = await browser!.newPage({ baseURL });
+  try {
+    await page.goto("/studio");
+    await page.getByLabel("用户名", { exact: true }).fill("login-user");
+    await page.getByLabel("密码", { exact: true }).fill("login-pass");
+    await page.evaluate(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, init) => input === "/api/login"
+        ? new Promise(resolve => window.addEventListener("finish-login", () => resolve(Response.json({})), { once: true }))
+        : fetch(input, init);
+    });
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await page.getByRole("link", { name: "注册", exact: true }).click();
+    await page.getByLabel("昵称").fill("正在注册");
+    await page.evaluate(() => window.dispatchEvent(new Event("finish-login")));
+    await page.waitForLoadState("networkidle");
+    await expect(page).toHaveURL(/#register$/);
+    await expect(page.getByLabel("昵称")).toHaveValue("正在注册");
+  } finally {
+    await page.close();
   }
 });
 

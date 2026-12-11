@@ -4,9 +4,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import { Download, Favorite, ReferenceMedia } from "./AssetMedia";
+import { motionMs } from "../app/motion";
 import { Icon } from "./Icon";
 import { isOwner } from "./Library";
 import { PREVIEW_LABELS, assetMetadataItems } from "./media-metadata";
@@ -57,6 +59,12 @@ export function openDialogFor(element: HTMLElement) {
   return dialog?.open ? dialog : null;
 }
 
+function onBackdrop(event: PointerEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget) return false;
+  const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+  return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+}
+
 function stopDialogMedia(container: ParentNode | null) {
   if (!container) return;
   for (const media of container.querySelectorAll<HTMLMediaElement>(
@@ -105,11 +113,12 @@ export function AssetDialog({
   onClose: () => void;
   notify: (message: string) => void;
   state: StudioState | null;
-  onFavorite?: (key: string, saved: boolean) => void;
+  onFavorite?: (key: string, saved: boolean, reportError: (message: string) => void) => void;
   onUse?: (id: string) => string | null | undefined;
   onDelete?: (id: string, button: HTMLButtonElement) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const outsidePointer = useRef<number | null>(null);
   const closeFrame = useRef(0);
   const shownDialog = useRef(dialog);
   const confirmationPending = useRef(false);
@@ -134,6 +143,8 @@ export function AssetDialog({
 
   useLayoutEffect(() => {
     const element = ref.current;
+    const closingPreview = !dialog && shownDialog.current?.content.kind === "preview";
+    let releasePreview: number | undefined;
     shownDialog.current = dialog;
     confirmationPending.current = false;
     if (dialog) {
@@ -161,8 +172,11 @@ export function AssetDialog({
       // A finished confirmation leaves its buttons busy while it fades out; re-enable
       // them once it is gone, so the next one can start on 取消.
       setConfirming(false);
+      if (closingPreview)
+        releasePreview = window.setTimeout(() => setPrevious(null), motionMs("--motion-exit"));
     }
     return () => {
+      clearTimeout(releasePreview);
       cancelAnimationFrame(closeFrame.current);
       if (dialog?.content.kind === "preview") stopDialogMedia(element);
     };
@@ -172,6 +186,12 @@ export function AssetDialog({
     if (confirmationPending.current) return;
     stopDialogMedia(ref.current);
     ref.current?.close();
+  }
+
+  function dismiss() {
+    if (confirmationPending.current) return;
+    if (content?.kind === "confirm" && content.onCancel) content.onCancel();
+    else closeDialog();
   }
 
   async function confirm(values: Record<string, string> = {}) {
@@ -192,25 +212,19 @@ export function AssetDialog({
       }
     } catch (error) {
       const message = (error as Error).message;
-      notify(message);
       if (shownDialog.current === dialog) {
         confirmationPending.current = false;
         setConfirming(false);
-        if (content.kind === "confirm") setDialogError(message);
-      }
+        setDialogError(message);
+      } else notify(message);
     }
   }
 
   return (
     <dialog
       id="modal"
-      data-motion-exit={
-        content?.kind === "settings" ||
-        content?.kind === "confirm" ||
-        content?.kind === "plugin-action"
-          ? ""
-          : undefined
-      }
+      closedby="any"
+      data-motion-exit=""
       aria-label={previewLabel}
       aria-labelledby={
         content && content.kind !== "preview" ? "modal-heading" : undefined
@@ -227,8 +241,9 @@ export function AssetDialog({
       }
       ref={ref}
       onCancel={(event) => {
-        if (confirmationPending.current) event.preventDefault();
-        else stopDialogMedia(ref.current);
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        dismiss();
       }}
       onClose={(event) => {
         if (event.currentTarget.open) return;
@@ -256,16 +271,15 @@ export function AssetDialog({
           onClose();
         });
       }}
-      onClick={(event) => {
-        if (event.target !== event.currentTarget) return;
-        const bounds = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom
-        )
-          closeDialog();
+      onPointerDown={(event) => {
+        if ("closedBy" in event.currentTarget) return;
+        outsidePointer.current = event.button === 0 && onBackdrop(event) ? event.pointerId : null;
+      }}
+      onPointerCancel={() => { outsidePointer.current = null; }}
+      onPointerUp={(event) => {
+        if (outsidePointer.current !== event.pointerId) return;
+        outsidePointer.current = null;
+        if (onBackdrop(event)) dismiss();
       }}
     >
       <div id="dialog-body">
@@ -279,9 +293,9 @@ export function AssetDialog({
             {content.body}
           </SettingsDialogPending.Provider>
         )}
-        {dialog?.content.kind === "preview" &&
+        {content?.kind === "preview" &&
           (() => {
-            const { id, mediaKind, manage } = dialog.content;
+            const { id, mediaKind, manage } = content;
             const asset = state?.assets.find((item) => item.id === id);
             const effectiveKind = asset?.kind ?? mediaKind;
             const meta = assetMetadataItems(asset, effectiveKind);
@@ -338,7 +352,13 @@ export function AssetDialog({
                         <Favorite
                           id={key}
                           saved={saved}
-                          change={onFavorite}
+                          change={(key, next) => {
+                            setDialogError("");
+                            onFavorite(key, next, (message) => {
+                              if (shownDialog.current === dialog && ref.current?.open) setDialogError(message);
+                              else notify(message);
+                            });
+                          }}
                           detail
                         />
                       )}
@@ -401,6 +421,7 @@ export function AssetDialog({
                 />
               </label>
             ))}
+            {dialogError && <p role="alert" className="dialog-error danger">{dialogError}</p>}
             <div className="buttons">
               <button
                 type="button"
@@ -433,14 +454,7 @@ export function AssetDialog({
                 id="back"
                 className="ghost"
                 disabled={confirming}
-                onClick={() => {
-                  if (content.onCancel) {
-                    setDialogError("");
-                    content.onCancel();
-                  } else {
-                    closeDialog();
-                  }
-                }}
+                onClick={dismiss}
               >
                 取消
               </button>
@@ -470,7 +484,7 @@ export function AssetDialog({
         type="button"
         aria-label="关闭对话框"
         disabled={confirming}
-        onClick={closeDialog}
+        onClick={dismiss}
       >
         <Icon name="close" />
       </button>

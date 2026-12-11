@@ -263,7 +263,7 @@ try {
     await page.setViewportSize({ width: 720, height: 780 });
     await page.getByRole("tab", { name: "文档" }).click();
     await expect(page.getByText(fileAName).first()).toBeVisible();
-    await page.getByRole("treeitem").filter({ hasText: fileAName }).dblclick();
+    await mainScriptEntry.dblclick();
     const headerBox = await page.locator(".canvas-header").boundingBox();
     const switcherBox = await page.locator(".fm-surface-switcher").boundingBox();
     const docWsBox = await page.locator(".fm-doc-workspace").boundingBox();
@@ -332,7 +332,27 @@ try {
     await agentPanel.getByRole("button", {name:"调整助手窗口大小"}).press("ArrowUp");
     const adjusted = await agentPanel.boundingBox();
     assert.ok(adjusted && adjusted.y < initial.y && adjusted.height < initial.height && adjusted.width < initial.width);
-    await agentPanel.getByRole("button", {name:"收起 AI 创作助手"}).click();
+    const assistantDraft = agentPanel.getByRole("textbox", {name:"发送消息"});
+    await assistantDraft.fill("工作中的分镜");
+    await assistantDraft.press("End");
+    await assistantDraft.pressSequentially("@");
+    await expect(agentPanel.getByRole("listbox")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(agentPanel.getByRole("listbox")).toBeHidden();
+    await expect(assistantDraft).toBeFocused();
+    const historyToggle = agentPanel.getByRole("button", {name:"对话历史", exact:true});
+    await historyToggle.click();
+    await expect(agentPanel.getByRole("button", {name:"关闭对话历史"})).toBeFocused();
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Escape");
+    await expect(historyToggle).toBeFocused();
+    await page.locator(".canvas-workspace").focus();
+    await page.keyboard.press("Escape");
+    await expect(launcher).toBeFocused();
+    await launcher.click();
+    await expect(assistantDraft).toHaveValue("工作中的分镜@");
+    await assistantDraft.fill("");
+    await page.keyboard.press("Escape");
     await expect(launcher).toBeFocused();
 
     await page.getByRole("tab", { name: "文档", exact: true }).click();
@@ -413,6 +433,14 @@ try {
       page.getByRole("tab", { selected: true }).filter({ hasText: fileBName }),
     ).toBeVisible();
     await page.getByRole("button", { name: "原文", exact: true }).click();
+    const imagePicker = page.getByRole("button", { name: "插入资产图片" });
+    await imagePicker.click();
+    await page.getByRole("button", { name: "关闭图片选择" }).press("Escape");
+    await expect(imagePicker).toBeFocused();
+    await imagePicker.click();
+    await page.getByRole("button", { name: "页内查找" }).click();
+    await expect(imagePicker).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "关闭页内查找" }).click();
     const docBUnsavedDraft = `# EP02 雨巷\n\n### S01 雨巷 夜 外\n\n△${heroBefore}撑伞走过青石板路。\n△本地未保存草稿绝不能被替换清空！`;
     await sourceEditor.fill(docBUnsavedDraft);
     await expect(page.getByText("保存失败（本地草稿已保留）")).toBeVisible({
@@ -428,6 +456,12 @@ try {
     const queryInput = searchDialog.getByRole("textbox", {
       name: "查找文本",
     });
+    await expect(queryInput).toBeFocused();
+    await queryInput.press("Escape");
+    const searchButton = page.getByRole("button", { name: "工作区全文搜索与替换" });
+    await expect(searchButton).toBeFocused();
+    await expect(sourceEditor).toHaveValue(docBUnsavedDraft);
+    await searchButton.click();
     const replaceInput = searchDialog.getByRole("textbox", {
       name: "替换文本",
     });

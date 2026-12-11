@@ -58,8 +58,8 @@ export function Sidebar({
   state,
   page,
   collapsed,
+  drawerClosed,
   menu,
-  accountOpened,
   navigate,
   collapse,
   open,
@@ -67,8 +67,8 @@ export function Sidebar({
   state: StudioState;
   page: Exclude<Destination, "canvas"> | "settings";
   collapsed: boolean;
+  drawerClosed: boolean;
   menu: Menu | null;
-  accountOpened: boolean;
   navigate: (page: Destination | "settings") => void;
   collapse: (event: MouseEvent<HTMLButtonElement>) => void;
   open: (kind: Menu, anchor: HTMLButtonElement) => void;
@@ -83,7 +83,7 @@ export function Sidebar({
   ];
   return (
     <>
-      <aside className="side">
+      <aside className="side" inert={drawerClosed}>
         <div className="side-head">
           <button
             className="brand-button"
@@ -167,7 +167,8 @@ export function Sidebar({
             data-menu="account"
             aria-label="账户"
             title={name}
-            aria-expanded={accountOpened ? menu === "account" : undefined}
+            aria-haspopup="dialog"
+            aria-expanded={menu === "account"}
             onClick={(event) => open("account", event.currentTarget)}
           >
             <Avatar member={state.me} />

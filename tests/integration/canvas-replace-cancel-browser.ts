@@ -7,6 +7,7 @@ import { chromium, expect, type Browser, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { newNode, type CanvasNode, type Project, type Studio } from "../../apps/web/canvas-editor/types.js";
 import { assetClip } from "../../apps/web/canvas-editor/workbench/sequence.js";
+import { textContrast } from "../helpers/text-contrast.js";
 
 let baseURL: string;
 let username: string;
@@ -375,6 +376,81 @@ test("mixed file drops fill the last slot with a successful upload and report ev
   await page.getByRole("button", { name: "撤销画布操作" }).click();
   await expect.poll(async () => (await read(project)).document.nodes.length).toBe(399);
   assert.deepEqual((await read(project)).document, project.document);
+});
+
+test("cancelling a batch upload keeps the completed file and accepts the next drop", async t => {
+  const { page, create, read } = await canvasSession(t);
+  const project = await create("取消素材上传");
+  await openFromStudio(page, project);
+  const bytes = [...await pngFile()];
+  const files = ["已完成.png", "传输中.png", "尚未开始.png"].map(name => ({ name, type: "image/png", bytes }));
+  await whileUploading(page, 2, files, async () => {
+    const cancel = page.getByRole("button", { name: "取消上传" });
+    await page.setViewportSize({ width: 375, height: 667 });
+    const contrasts: number[] = [];
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      const colors = await cancel.evaluate(button => {
+        const style = getComputedStyle(button);
+        return [style.color, style.backgroundColor];
+      });
+      const contrast = textContrast(colors);
+      t.diagnostic(`${colorScheme} upload cancellation contrast: ${contrast.toFixed(2)}:1`);
+      contrasts.push(contrast);
+    }
+    assert.ok(Math.min(...contrasts) >= 4.5, "upload cancellation must stay readable in both themes");
+    await cancel.click();
+    await expect(page.locator(".canvas-toast")).toContainText("已取消上传，已导入 1/3 项");
+  });
+  await dropFiles(page, [{ ...files[2], name: "新上传.png" }]);
+  await expect.poll(async () => (await read(project)).document.nodes.map(n => n.title)).toEqual(["已完成.png", "新上传.png"]);
+});
+
+test("a subject image upload shows progress and can be cancelled, retried and replaced", async t => {
+  const { page, create } = await canvasSession(t);
+  await openFromStudio(page, await create("主体参考图上传"));
+  await page.getByRole("complementary", { name: "添加节点" }).getByRole("button", { name: "主体", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "主体", exact: true });
+  const input = dialog.locator('input[type="file"]');
+  const file = { name: "主体.png", mimeType: "image/png", buffer: await pngFile() };
+  await dialog.getByLabel("主体描述").fill("保留这个描述");
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/assets", async route => {
+    await held;
+    await route.fulfill({ status: 503, json: { detail: "已取消的请求" } });
+  }, { times: 1 });
+  try {
+    await Promise.all([page.waitForRequest("**/api/assets"), input.setInputFiles(file)]);
+    await expect(dialog.getByRole("status")).toHaveText("正在上传主体图…");
+    await dialog.getByRole("button", { name: "取消上传" }).click();
+    await expect(dialog.getByRole("button", { name: "上传主体图" })).toBeFocused();
+    await expect(dialog.getByLabel("选择主体参考图")).toHaveValue("");
+  } finally {
+    release();
+  }
+  await page.route("**/api/assets", route => route.fulfill({
+    status: 503, json: { detail: "素材暂时无法上传" },
+  }), { times: 1 });
+  await input.setInputFiles(file);
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toHaveText("素材暂时无法上传");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+    const colors = await alert.evaluate(node => [
+      getComputedStyle(node).color, getComputedStyle(node.closest("dialog")!).backgroundColor,
+    ]);
+    const contrast = textContrast(colors);
+    t.diagnostic(`${colorScheme} subject upload error contrast: ${contrast.toFixed(2)}:1`);
+    assert.ok(contrast >= 4.5, `${colorScheme} upload error must remain readable`);
+  }
+  await input.setInputFiles(file);
+  await expect(dialog.locator("img.wb-subject-preview")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByLabel("主体描述")).toHaveValue("保留这个描述");
 });
 
 test("undoing a batch drop preserves a canvas rename made during the final upload", async t => {

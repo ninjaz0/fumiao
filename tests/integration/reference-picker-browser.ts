@@ -143,6 +143,33 @@ try {
     }
     await expect(page.locator(".save-state")).toHaveText("已保存");
     const projectPath = `/api/canvases/${canvas.id}`;
+    const submitted: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**" + projectPath + "/nodes/shot/candidates", async route => {
+      submitted.push(route.request().postDataJSON().uid);
+      if (submitted.length === 1) {
+        await held;
+        await route.fulfill({ status: 503, json: { detail: "候选提交暂时失败" } });
+      } else await route.fulfill({ json: { ids: [1, 2], count: 2 } });
+    });
+    await countButton.click();
+    await page.getByRole("button", { name: "2 个候选" }).click();
+    await send.click();
+    const candidates = page.getByRole("dialog", { name: "生成两个候选" });
+    const confirm = candidates.getByRole("button", { name: /确认生成/ });
+    await confirm.click();
+    try {
+      await expect(candidates.getByRole("button", { name: "正在提交…" })).toBeDisabled();
+      await page.keyboard.press("Escape");
+      await expect(candidates).toBeVisible();
+      await expect.poll(() => submitted.length).toBe(1);
+    } finally { release(); }
+    await expect(candidates.getByRole("alert")).toHaveText("候选提交暂时失败");
+    await confirm.click();
+    await expect(candidates).toBeHidden();
+    assert.equal(submitted.length, 2);
+    assert.equal(submitted[0], submitted[1]);
     const project = await (await context.request.get(projectPath, { headers })).json();
     const source = { ...newNode("image", -300, 100, 1), id: "source", media_id: asset.id, use_media: true };
     const linked = await context.request.put(projectPath + "/document", { headers, data: {

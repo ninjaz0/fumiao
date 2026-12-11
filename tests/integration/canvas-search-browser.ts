@@ -223,6 +223,12 @@ test("canvas archive can be undone and restored after opening the original link"
   await more.focus();
   await more.press("Enter");
   await expect(archive).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await more.press("Enter");
+  await expect(archive).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(more).toBeFocused();
   const archiveEndpoint = `**/api/canvases/${originalLink.split("/").at(-1)!.split("?")[0]}/archive`;

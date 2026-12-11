@@ -20,8 +20,10 @@ export function upload(
   file: File,
   onProgress: (n: number) => void,
   source?: {media: string; seconds: number},
+  signal?: AbortSignal,
 ): Promise<{ id: string; w: number; h: number; first_frame?:boolean; resized?:boolean }> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/assets");
     xhr.withCredentials = true;
@@ -43,6 +45,10 @@ export function upload(
       else reject(new Error(body.detail || "上传失败"));
     };
     xhr.onerror = () => reject(new Error("上传中断，请重试"));
+    const abort = () => xhr.abort();
+    xhr.onabort = () => reject(new DOMException("已取消上传", "AbortError"));
+    xhr.onloadend = () => signal?.removeEventListener("abort", abort);
+    signal?.addEventListener("abort", abort, { once: true });
     xhr.send(file);
   });
 }

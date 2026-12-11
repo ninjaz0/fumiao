@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
+import { verifyFavoriteNavigation } from "../helpers/studio-favorite-navigation.js";
 import type { Asset, Job, StudioState } from "../../apps/web/studio/state.js";
 
 // The library opens on the tab that holds the newest work, whether a job or an
@@ -73,7 +74,7 @@ try {
       h: 64,
       created,
     });
-    type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets">;
+    type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets"> & Partial<Pick<StudioState, "favorites">>;
     let library: Library = () => ({ jobs: [], assets: [] });
     let refreshGate: Promise<void> | undefined;
     await page.route("**/api/state", async (route) => {
@@ -138,6 +139,66 @@ try {
     await arrive("语音", true);
     console.log("Leaving the library and coming back keeps the tab the person picked");
 
+    let writtenFavorites: string[] = [];
+    library = state => ({
+      jobs: [],
+      favorites: writtenFavorites,
+      assets: Array.from({ length: 80 }, (_, i) => ({
+        ...imageUpload(state, now - i),
+        id: (i + 1).toString(16).padStart(32, "0"),
+      })),
+    });
+    await page.goto("/studio?page=library");
+    const cards = page.locator("#library-grid .asset-card");
+    await expect(cards).toHaveCount(80);
+    await page.locator('[data-act="start-select"]').click();
+    await cards.first().locator(".asset-preview").click();
+    await tab("图片").press("Enter");
+    await expect(cards.first().locator(".asset-preview")).toHaveAttribute("aria-pressed", "true");
+    await page.locator('[data-act="cancel-select"]').click();
+    const opener = cards.nth(50).locator(".asset-preview");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.focus();
+    const scroll = await page.evaluate(() => scrollY);
+    assert.ok(scroll > 0);
+    await opener.press("Enter");
+    await expect(page.locator('[data-act="close-detail"]')).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    assert.equal(await page.evaluate(() => scrollY), scroll);
+
+    let releaseFavorite!: () => void;
+    const firstWrite = new Promise<void>(resolve => { releaseFavorite = resolve; });
+    const writes: boolean[] = [];
+    await page.route("**/api/favorites", async route => {
+      const { keys, favorite } = route.request().postDataJSON();
+      writes.push(favorite);
+      if (writes.length === 1) await firstWrite;
+      writtenFavorites = favorite ? keys : [];
+      await route.fulfill({ json: { favorites: writtenFavorites } });
+    });
+    const star = cards.first().locator('[data-act="favorite"]');
+    try {
+      await star.press("Enter");
+      await expect(star).toHaveAttribute("aria-pressed", "true");
+      await star.press("Enter");
+      await expect(star).toHaveAttribute("aria-pressed", "false");
+    } finally {
+      releaseFavorite();
+    }
+    await expect.poll(() => writes).toEqual([true, false]);
+    await star.press("Enter");
+    await expect.poll(() => writtenFavorites.length).toBe(1);
+    await page.getByRole("tab", { name: "收藏夹" }).click();
+    await star.press("Enter");
+    const undo = page.getByRole("button", { name: "撤销", exact: true });
+    await expect(cards).toHaveCount(0);
+    await expect(undo).toBeFocused();
+    await undo.press("Enter");
+    await expect(star).toBeFocused();
+    await expect(star).toHaveAttribute("aria-pressed", "true");
+    await page.unroute("**/api/favorites");
+
     library = state => ({ jobs: [videoJob(state, now - 600)], assets: [] });
     for (const entry of ["图片复刻", "首页"]) {
       await page.goto("/studio");
@@ -146,6 +207,8 @@ try {
       if (tool) {
         await page.locator('nav [data-nav="tools"]').click();
         await page.locator("#card-image-remake").click();
+        await expect(page.getByRole("button", { name: "从本地上传" }).first()).toBeVisible();
+        await expect(page.getByRole("button", { name: "从资产库选择" })).toHaveCount(0);
       }
       let resume!: () => void;
       refreshGate = new Promise(resolve => { resume = resolve; });
@@ -172,6 +235,9 @@ try {
       }
       console.log(entry + "上传后，工作区刷新前即可在图片标签看到该素材");
     }
+
+    await page.unrouteAll({ behavior: "wait" });
+    await verifyFavoriteNavigation(page, origin, pixel);
   } finally {
     await page.unrouteAll({ behavior: "wait" });
     await context.close();

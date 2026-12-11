@@ -7,6 +7,7 @@ import {
 } from "react";
 import { api } from "./api";
 import { openDialogFor } from "./AssetDialog";
+import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 import { Icon } from "./Icon";
 import {
   creditDecimal,
@@ -467,7 +468,7 @@ export function RechargeForm({
   const amountField = useRef<HTMLInputElement>(null);
   const [method, setMethod] = useState(config.methods[0]?.id ?? "");
   const notice = config.methods.find((option) => option.id === method)?.notice;
-  const [busy, setBusy] = useState(false);
+  const { saving: busy, begin, finish } = useSettingsDialogSave();
   const [message, setMessage] = useState("");
   const request = useRef({ fingerprint: "", uid: "" });
   const hasMethods = config.methods.length > 0;
@@ -499,7 +500,7 @@ export function RechargeForm({
     const fingerprint = JSON.stringify(payload);
     if (fingerprint !== request.current.fingerprint)
       request.current = { fingerprint, uid: crypto.randomUUID() };
-    setBusy(true);
+    if (!begin()) return;
     setMessage("正在创建订单…");
     try {
       const order = await api<Order>(
@@ -511,7 +512,7 @@ export function RechargeForm({
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 
@@ -649,21 +650,21 @@ export function RechargeHistory({
   config,
   workspace,
   detail,
-  notify,
 }: {
   config: RechargeConfig;
   workspace: number;
   detail: (id: string, button: HTMLButtonElement) => void;
-  notify: Notify;
 }) {
   const [orders, setOrders] = useState(config.orders);
   const [before, setBefore] = useState(
     orders.length === 30 ? orders.at(-1)?.id : undefined,
   );
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   async function more(button: HTMLButtonElement) {
     if (busy || before === undefined) return;
     setBusy(true);
+    setMessage("");
     try {
       const next = await api<RechargeConfig>(
         String(workspace),
@@ -673,7 +674,7 @@ export function RechargeHistory({
       setOrders((orders) => [...orders, ...next.orders]);
       setBefore(next.orders.length === 30 ? next.orders.at(-1)?.id : undefined);
     } catch (error) {
-      notify((error as Error).message);
+      if (openDialogFor(button)) setMessage((error as Error).message);
     } finally {
       setBusy(false);
     }
@@ -705,15 +706,17 @@ export function RechargeHistory({
           <p className="empty-note">暂无充值记录</p>
         )}
       </div>
+      {message && <p className="form-message" role="alert">{message}</p>}
       {before !== undefined && (
         <div className="ledger-list-more">
           <button
             className="quiet-button"
             id="recharge-more"
-            disabled={busy}
+            aria-busy={busy}
+            aria-disabled={busy}
             onClick={(event) => void more(event.currentTarget)}
           >
-            加载更多
+            <SavingLabel saving={busy} label={message ? "重试" : "加载更多"} pending="正在加载…" />
           </button>
         </div>
       )}

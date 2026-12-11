@@ -1,9 +1,11 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { AdminSave, AdminOpen, AdminConfirm } from "./settings-admin";
 import { openDialogFor } from "./AssetDialog";
+import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 import { Icon } from "./Icon";
 import { Avatar } from "./Navigation";
 import { PasswordDialog } from "./SettingsProfile";
+import { usernamePattern } from "../auth/username";
 
 import { displayName, type StudioState } from "./state";
 
@@ -145,17 +147,14 @@ export function Members({
 }
 
 function AddMember({ request, refresh, notify }: AdminSave) {
-  const [saving, setSaving] = useState(false);
+  const { saving, begin, finish } = useSettingsDialogSave();
   const [message, setMessage] = useState("");
-  const pending = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
-    pending.current = true;
-    setSaving(true);
+    if (!begin()) return;
     setMessage("");
     try {
       await request("/api/users", {
@@ -168,8 +167,8 @@ function AddMember({ request, refresh, notify }: AdminSave) {
       notify("成员已添加");
     } catch (error) {
       setMessage((error as Error).message);
-      pending.current = false;
-      setSaving(false);
+    } finally {
+      finish();
     }
   }
 
@@ -181,8 +180,13 @@ function AddMember({ request, refresh, notify }: AdminSave) {
           用户名
           <input
             name="username"
+            disabled={saving}
             minLength={2}
             maxLength={32}
+            pattern={usernamePattern}
+            title="2–32 位中英文、数字或 _ . -"
+            autoCapitalize="none"
+            spellCheck={false}
             autoComplete="off"
             required
           />
@@ -190,13 +194,14 @@ function AddMember({ request, refresh, notify }: AdminSave) {
         <label className="formlabel">
           {"昵称 "}
           <small>选填</small>
-          <input name="nickname" maxLength={40} autoComplete="off" />
+          <input name="nickname" maxLength={40} autoComplete="off" disabled={saving} />
         </label>
         <label className="formlabel">
           初始密码
           <input
             type="password"
             name="password"
+            disabled={saving}
             minLength={10}
             maxLength={200}
             placeholder="至少 10 位"
@@ -207,8 +212,8 @@ function AddMember({ request, refresh, notify }: AdminSave) {
         <p className="form-message" role="alert">
           {message}
         </p>
-        <button className="primary" type="submit" disabled={saving}>
-          添加
+        <button className="primary" type="submit" disabled={saving} aria-busy={saving}>
+          <SavingLabel saving={saving} label="添加" pending="正在添加…" />
         </button>
       </form>
     </>

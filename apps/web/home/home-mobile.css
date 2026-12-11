@@ -41,15 +41,6 @@
     border-radius: 10px;
   }
 
-  html[lang] body .top-actions .text-link {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 8px;
-  }
-
   html[lang] body .top-actions .button.small {
     position: relative;
     min-height: 38px;
@@ -375,11 +366,5 @@
     min-width: 44px;
     min-height: 44px;
     padding: 0 6px;
-  }
-}
-
-@media (max-width: 380px) {
-  html[lang] body .top-actions .text-link.guest-only {
-    display: none;
   }
 }

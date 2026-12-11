@@ -47,6 +47,18 @@
   color: var(--cv-danger);
 }
 
+.upload-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+}
+
+.upload-progress .secondary {
+  flex-shrink: 0;
+  color: var(--cv-text);
+}
+
 .run-list-state {
   display: flex;
   flex-direction: column;
@@ -808,19 +820,16 @@ button[aria-expanded="true"] > .fm-ui-chevron:not(.fm-choice-chevron) {
   color: var(--cv-text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
-.cv-menu.fm-option-menu {
-  top: calc(100% + 5px);
-  left: 0;
-  max-height: 320px;
-}
-.cv-menu.fm-option-menu.fm-option-fixed {
+.cv-menu.fm-option-fixed {
   position: fixed;
-  z-index: 90;
+  inset: var(--option-edge) auto auto var(--option-left);
+  width: var(--option-width);
   margin: 0;
+  color: inherit;
 }
-.cv-menu.fm-option-menu.fm-option-up {
+.cv-menu.fm-option-fixed.fm-option-up {
   top: auto;
-  bottom: calc(100% + 5px);
+  bottom: var(--option-edge);
 }
 .node-composer:has(.cv-menu) {
   z-index: 38;

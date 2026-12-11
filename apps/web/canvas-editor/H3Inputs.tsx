@@ -1,5 +1,6 @@
-import {useEffect,useRef,useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
 import {Plus,X,ArrowLeftRight,Mic,AtSign} from 'lucide-react';
+import {useDialogExit} from '../app/dialog-motion';
 import {DirectAudio,DirectVideo} from '../app/media-playback';
 import {frameAspectMatches,assetReferenceType} from './h3References';
 import {uploadH3} from './api';
@@ -8,8 +9,11 @@ export const mediaType=assetReferenceType;
 export function H3Inputs({options,ids,assets,onChange,onAsset,onMention,onBusy}:{options:H3Options;ids:string[];assets:Asset[];onChange:(options:H3Options,ids:string[])=>void;onAsset:(a:Asset)=>void;onMention:(token:string)=>void;onBusy:(busy:boolean)=>void}) {
  const picker=useRef<HTMLInputElement>(null),target=useRef<'first_frame'|'last_frame'|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[preview,setPreview]=useState<string|null>(null);
- const previewDialog=useRef<HTMLDialogElement>(null),previewReturn=useRef<HTMLElement|null>(null);
- useEffect(()=>{if(preview){previewReturn.current=document.activeElement as HTMLElement;previewDialog.current?.showModal();}return ()=>{previewDialog.current?.close();if(previewReturn.current?.isConnected)previewReturn.current.focus();};},[preview]);
+ const previewDialog=useRef<HTMLDialogElement>(null);
+ const {dismiss:closePreview}=useDialogExit(previewDialog,()=>setPreview(null),{
+   onDismiss:()=>previewDialog.current?.querySelector<HTMLMediaElement>('video,audio')?.pause(),
+ });
+ useLayoutEffect(()=>{if(preview)previewDialog.current?.showModal()},[preview]);
  const dragged=useRef<string|null>(null);
  function reorder(id:string,to:number) {
    const from=ids.indexOf(id);
@@ -51,6 +55,6 @@ export function H3Inputs({options,ids,assets,onChange,onAsset,onMention,onBusy}:
  onKeyDown={e=>{if(e.shiftKey && (e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();e.stopPropagation();reorder(id,ids.indexOf(id)+(e.key==='ArrowRight'?1:-1))}}}
  title="拖动调整顺序，或使用 Shift 和左右方向键"><div className="cv-h3-card"><button aria-label={'预览'+label(id)} onClick={()=>setPreview(id)}>{media(id)}<span>{label(id)}</span></button><button className="cv-h3-remove" disabled={busy} aria-label={'移除'+label(id)} onClick={()=>onChange({...options,video_audio:options.video_audio?.filter(k=>k!==id)},ids.filter(k=>k!==id))}><X size={12}/></button></div><button className="cv-h3-mention" aria-label={'引用'+label(id)} onClick={()=>onMention(`<${mediaType(asset(id))} ${ids.filter(k=>mediaType(asset(k))===mediaType(asset(id))).indexOf(id)+1}>`)}><AtSign size={12}/>引用</button>{(asset(id)?.kind==='ref_video'||asset(id)?.kind==='video')&&asset(id)?.has_audio!==false&&<label className="cv-h3-sound"><input type="checkbox" checked={options.video_audio?.includes(id)||false} onChange={e=>onChange({...options,video_audio:e.target.checked?[...(options.video_audio||[]),id]:options.video_audio?.filter(k=>k!==id)},ids)}/>声音</label>}</div>)}<button className="cv-h3-add" disabled={busy} onClick={()=>choose(null)}><Plus size={20}/><span>参考内容</span></button></div>}
  {busy&&<p role="status">正在上传素材…</p>}{error&&<p className="error" role="alert">{error}</p>}
- {preview&&<dialog ref={previewDialog} className="cv-h3-preview" aria-label="参考素材预览" onCancel={e=>{e.preventDefault();setPreview(null);}} onKeyDown={e=>{if(e.key==='Escape')e.stopPropagation();}}>{media(preview,true)}<button type="button" className="secondary" autoFocus onClick={()=>setPreview(null)}>关闭预览</button></dialog>}
+ {preview&&<dialog ref={previewDialog} data-motion-exit="" closedby="any" className="cv-h3-preview" aria-label="参考素材预览" onCancel={e=>{e.preventDefault();closePreview();}} onKeyDown={e=>{if(e.key==='Escape')e.stopPropagation();}}>{media(preview,true)}<button type="button" className="secondary" autoFocus onClick={closePreview}>关闭预览</button></dialog>}
  </div>;
 }
