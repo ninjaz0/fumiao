@@ -35,6 +35,15 @@
     "replay": "node --import tsx verification/invariants/canvas-save-replay.mjs --require-stale-rejection",
     "claims": "Same-row revision exclusion under a serialized parent lock. Reusing a removed public key admits a stale update at an equal revision. With a fresh public key, the old address cannot change the replacement."
   },
+  "scriptShotIds": {
+    "model": "verification/invariants/script-shot-ids.smt2",
+    "expected": ["sat", "unsat", "sat", "unsat"],
+    "claims": "Each draw that emits a marker avoids initial markers, preferred bindings and earlier allocations in the draft. Reserving it preserves that invariant for the next draw. Two distinct UUIDs witness an alias under the old unconditional emission rule.",
+    "replay": "node --import tsx --test --test-concurrency=1 --test-isolation=none --test-name-pattern='^script shot markers' tests/advanced/historical-properties.test.ts",
+    "correspondence": "The model abstracts the set seeded in stampScriptShotIds and the retry and insert in allocateFreshShotId. The product tests check exact Markdown and a fixed second pass for a noncolliding sequence, the UUID witness, a copied marker with a distinct later marker, and an unwritten binding with its original canvas node and media.",
+    "scope": "Fresh allocation within one stamp pass. The line-walk argument assumes existing and preferred IDs match [a-zA-Z0-9_-]{3,64}, one marker at most per physical line, and standalone markers consumed by their intended beat. The walk keeps at most one occurrence of each old ID and writes an unused preferred ID at its one designated line. Newly generated IDs avoid both groups, so the resulting markers are unique and a second pass leaves them in place. There are 2^40 prefixes. The retry loop terminates with probability one given independent uniform draws and a free prefix. The model checks safety for arbitrary draws, with no deterministic bound on retries.",
+    "notProved": "The model takes marker placement and parsed inputs as premises. The stamper's pending-marker flag and the parser's standalone association can differ in mixed dialogue, table or heading layouts. Canvas fallback allocation reserves its assigned IDs, so an unmarked parsed beat may still draw a later graph preference. The claim ends at one document's in-memory stamping pass."
+  },
   "counterexamples": {
     "command":"node --import tsx verification/invariants/replay.mjs",
     "strictMode":"append --require-universal to exit nonzero while any rejected conjecture still has a witness",

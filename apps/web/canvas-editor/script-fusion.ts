@@ -193,6 +193,15 @@ function normalizeSig(text: string): string {
     .slice(0, 160);
 }
 
+function allocateFreshShotId(reservedIds: Set<string>): string {
+  let id: string;
+  do {
+    id = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
+  } while (reservedIds.has(id));
+  reservedIds.add(id);
+  return id;
+}
+
 export function stampScriptShotIds(
   markdown: string,
   preferredLineByShotId: Record<string, number> = {},
@@ -212,7 +221,7 @@ export function stampScriptShotIds(
   }
   const keptDuplicateIds = new Set<string>();
   const preferredIdByLine = new Map(Object.entries(preferredLineByShotId).map(([id, line]) => [line, id]));
-  const freshShotId = () => `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
+  const reservedIds = new Set([...idCounts.keys(), ...preferredIdByLine.values()]);
   let pendingIdForNextBeat = false;
 
   for (const [i, line] of lines.entries()) {
@@ -229,7 +238,7 @@ export function stampScriptShotIds(
         if (atPreferredLine && !keptDuplicateIds.has(id)) {
           keptDuplicateIds.add(id);
         } else {
-          lines[i] = line.replace(SHOT_COMMENT_SINGLE_RE, `<!-- fm-shot:${freshShotId()} -->`);
+          lines[i] = line.replace(SHOT_COMMENT_SINGLE_RE, `<!-- fm-shot:${allocateFreshShotId(reservedIds)} -->`);
           changed = true;
         }
       }
@@ -237,7 +246,7 @@ export function stampScriptShotIds(
     } else if (isShotStart) {
       if (!pendingIdForNextBeat) {
         const preferred = preferredIdByLine.get(lineNum);
-        const shotId = preferred && !idCounts.has(preferred) ? preferred : freshShotId();
+        const shotId = preferred && !idCounts.has(preferred) ? preferred : allocateFreshShotId(reservedIds);
         lines[i] = `${line} <!-- fm-shot:${shotId} -->`;
         changed = true;
       }
@@ -1101,12 +1110,7 @@ export function syncScriptBreakdownToCanvas(
       assignedShotIds.add(preferred);
       return preferred;
     }
-    let fresh = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    while (assignedShotIds.has(fresh)) {
-      fresh = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    }
-    assignedShotIds.add(fresh);
-    return fresh;
+    return allocateFreshShotId(assignedShotIds);
   };
 
   // 2. Sync Shot Chains (Text Prompt Node + Optional Grid Image + Video Shot Node)
