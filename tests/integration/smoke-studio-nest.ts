@@ -910,10 +910,13 @@ async function writeProfile(
 async function start() {
   // Bind fresh services to loopback and ignore shell application settings.
   const comparisonBuild = workspaceBenchmark && process.env.STUDIO_COMPARE_DIST;
+  const comparisonRoot = workspaceBenchmark ? process.env.STUDIO_COMPARE_ROOT : undefined;
+  assert.ok(!comparisonRoot || comparisonBuild, "A comparison checkout requires STUDIO_COMPARE_DIST");
   const [dbPort, redisPort, apiPort, webPort, ...extraPorts] = await freePorts(
-    (useS3 ? 12 : 4) + (replicas ? 2 : 0) + (comparisonBuild ? 1 : 0),
+    (useS3 ? 12 : 4) + (replicas ? 2 : 0) + (comparisonBuild ? 1 : 0) + (comparisonRoot ? 1 : 0),
   );
   const comparisonPort = comparisonBuild ? extraPorts.pop() : undefined;
+  const comparisonApiPort = comparisonRoot ? extraPorts.pop() : undefined;
   const s3Ports = extraPorts.slice(0, 8);
   for (const key of Object.keys(process.env))
     if (/^(AWS|S3)_/.test(key)) delete process.env[key];
@@ -1093,6 +1096,14 @@ async function start() {
   }
   await seed(p);
   if (workspaceBenchmark) {
+    let comparisonApiOrigin = apiOrigin;
+    if (comparisonRoot && comparisonApiPort) {
+      comparisonApiOrigin = `http://${host}:${comparisonApiPort}`;
+      const api = launch(node, [...typescript, "apps/api/src/main.ts"], {
+        ...env, ...nestEnv, PORT: String(comparisonApiPort),
+      }, comparisonRoot);
+      await eventually("comparison API", async () => (await fetch(comparisonApiOrigin + "/health")).ok, api);
+    }
     if (comparisonOrigin) {
       const web = launch(
         node,
@@ -1100,9 +1111,10 @@ async function start() {
         {
           ...previewEnv,
           FUMIAO_NEXT_DIST: process.env.STUDIO_COMPARE_DIST,
-          FUMIAO_REPOSITORY_ROOT: process.cwd(),
-          API_INTERNAL_URL: apiOrigin,
+          FUMIAO_REPOSITORY_ROOT: comparisonRoot ?? process.cwd(),
+          API_INTERNAL_URL: comparisonApiOrigin,
         },
+        comparisonRoot,
       );
       await eventually(
         "comparison web",
@@ -1112,7 +1124,11 @@ async function start() {
     }
     const { benchmarkWorkspace } = await import("./benchmark-workspace-load.js");
     assert.ok(modelProvider);
-    await benchmarkWorkspace(webOrigin, comparisonOrigin, user, modelProvider);
+    if (comparisonRoot && comparisonOrigin) {
+      await benchmarkWorkspace(comparisonOrigin, webOrigin, user, modelProvider);
+    } else {
+      await benchmarkWorkspace(webOrigin, comparisonOrigin, user, modelProvider);
+    }
     return;
   }
   if (process.argv.includes("--canvas-batch-recovery")) {

@@ -1,5 +1,3 @@
-// Run with the production smoke fixture and --benchmark-workspace. Set
-// STUDIO_COMPARE_DIST to a second Next build to interleave the two frontends.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -127,7 +125,6 @@ async function seed(origin: string, user: object, provider: ModelProvider) {
 
 type Fixture = Awaited<ReturnType<typeof seed>>;
 async function preparePage(page: Page, origin: string, fixture: Fixture) {
-  // A workspace link can override the default team without changing the member's selection.
   const url = origin + "/studio?workspace=" + fixture.personal.id;
   const stateRequests: Request[] = [];
   const record = (request: Request) => {
@@ -166,7 +163,6 @@ async function preparePage(page: Page, origin: string, fixture: Fixture) {
   }
   page.off("request", record);
   await page.goto(origin + "/studio");
-  // Reopen a real job to save the published model and a draft through the UI.
   await page.locator("#job-" + fixture.ids[0] + ' [data-act="edit"]').click();
   await page.locator("#prompt").fill(savedPrompt);
   const [refreshed] = await Promise.all([
@@ -347,8 +343,7 @@ async function measure(page: Page, origin: string, fixture: Fixture) {
   };
 }
 
-// Exercise a failed first quote and a burst of price-changing edits outside the timed runs.
-async function checkQuoteRetry(page: Page, origin: string) {
+async function verifyQuoteRetryAndEditDebounce(page: Page, origin: string) {
   const quantities: number[] = [];
   await page.clock.install();
   await page.route("**/api/estimate", async (route) => {
@@ -368,7 +363,6 @@ async function checkQuoteRetry(page: Page, origin: string) {
   await expect(submit).toBeEnabled();
   assert.deepEqual(quantities, [1, 1]);
 
-  // Pause debounce timers while the member changes the quantity several times.
   await page.clock.pauseAt(
     new Date(await page.evaluate(() => Date.now() + 2000)),
   );
@@ -426,7 +420,7 @@ export async function benchmarkWorkspace(
       }
     }
     const last = sides[sides.length - 1];
-    await checkQuoteRetry(last.page, last.url);
+    await verifyQuoteRetryAndEditDebounce(last.page, last.url);
     const runs = samples.filter((sample) => sample.round > 0);
     const report = {
       chromium: browser.version(),
@@ -438,8 +432,8 @@ export async function benchmarkWorkspace(
       viewport,
       role: "member",
       selectedTeam: teamName,
-      cache:
-        "Warm profile per build; primed full navigation; same member, persisted draft, database and API. Loopback without throttling.",
+      cache: "Warm browser profile per build. Both use the same member, draft and database on loopback without throttling.",
+      api: process.env.STUDIO_COMPARE_ROOT ? "Each checkout serves its own API" : "Shared API",
       warmups: samples.filter((sample) => sample.round === 0),
       runs,
     };
