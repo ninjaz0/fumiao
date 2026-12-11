@@ -405,15 +405,16 @@ export async function benchmarkWorkspace(
       const page = await context.newPage();
       await preparePage(page, url, fixture);
       await page.goto("about:blank");
-      sides.push({ page, url });
+      sides.push({ page, url, side: comparison && url === origin ? "baseline" : "candidate" });
     }
     const samples = [];
     for (let round = 0; round <= 9; round++) {
-      for (const [i, side] of sides.entries()) {
+      const order = round > 0 && round % 2 === 0 ? [...sides].reverse() : sides;
+      for (const side of order) {
         const sample = await measure(side.page, side.url, fixture);
         samples.push({
           round,
-          side: comparison && i === 0 ? "baseline" : "candidate",
+          side: side.side,
           ...sample,
         });
         await side.page.goto("about:blank");
