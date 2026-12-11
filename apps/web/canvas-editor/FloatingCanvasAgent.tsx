@@ -49,6 +49,7 @@ export function FloatingCanvasAgent({
   allowedModels,
   onPose,
   draftSuggestion,
+  dismissLayerRef,
   visible,
   onClose,
   workspace,
@@ -72,6 +73,7 @@ export function FloatingCanvasAgent({
   onPose?:(reply:string)=>Promise<void>;
   draftSuggestion?:{id:string;text:string};
   portalHost?:HTMLElement|null;
+  dismissLayerRef?: React.RefObject<(() => boolean) | null>;
   visible: boolean;
   onClose: () => void;
   workspace: number;
@@ -216,7 +218,7 @@ export function FloatingCanvasAgent({
         if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing) return;
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        if (!dismissLayerRef?.current?.()) onClose();
       }}
       style={{ ...rect, "--agent-height": rect.height + "px" } as React.CSSProperties}
     >
@@ -248,6 +250,7 @@ export function FloatingCanvasAgent({
         <div className="fm-agent-chat-host">
           <ChatWorkspace onPose={onPose} allowedModels={allowedModels}
             compact
+            dismissLayerRef={dismissLayerRef}
             draftSuggestion={draftSuggestion}
             stage={Boolean(portalHost)}
             headerActionsHost={headerActions}

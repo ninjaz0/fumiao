@@ -68,14 +68,17 @@ export function parseStoryboard(text:string):SuggestedShot[]{
   return {title:r.title,prompt:r.prompt,narration:r.narration,seconds:r.seconds};
  });
 }
-export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConfigureModels}:{
+export function AiStoryboard({workspace,userId,project,onApply,onApplyingChange,onRecharge,onConfigureModels}:{
  workspace:number;userId:number;project:string;onApply:(shots:SuggestedShot[],options:StoryboardApplyOptions)=>Promise<void>;
- onRecharge:()=>void;onConfigureModels?:()=>void;
+ onApplyingChange?:(applying:boolean)=>void;onRecharge:()=>void;onConfigureModels?:()=>void;
 }){
  const key=`fm-storyboard-${userId}-${workspace}-${project}`;
  const acceptConversation=useMemo(chatFreshness,[key]);
  const [draft]=useState(()=>restoreStoryboard(localStorage.getItem(key+'-proposal')||'[]'));
- const [config,setConfig]=useState<any>(),[model,setModel]=useState(''),[brief,setBrief]=useState(()=>localStorage.getItem(key+'-brief')||''),[cid,setCid]=useState(()=>localStorage.getItem(key+'-chat')||''),[shots,setShots]=useState<SuggestedShot[]>(draft.shots),[running,setRunning]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[complete,setComplete]=useState(false);
+ const [config,setConfig]=useState<any>(),[model,setModel]=useState(''),[brief,setBrief]=useState(()=>localStorage.getItem(key+'-brief')||''),[cid,setCid]=useState(()=>localStorage.getItem(key+'-chat')||''),[shots,setShots]=useState<SuggestedShot[]>(draft.shots),[running,setRunning]=useState(false),[sending,setSending]=useState(false),[error,setError]=useState(''),[complete,setComplete]=useState(false);
+ const [connection,setConnection]=useState<"live"|"retrying"|"closed">("live");
+ const [connectionAttempt,setConnectionAttempt]=useState(0);
+ const [configError,setConfigError]=useState("");
  const [shotMessage,setShotMessage]=useState(draft.message);
  // These are candidate message IDs. Only the scoped server receipt can supply a bill.
  const [shotSource,setShotSource]=useState<ReplySource|null>(()=>
@@ -111,10 +114,12 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
  const [stopping,setStopping]=useState(false);
  const stopPending=useRef(false);
  const [applying,setApplying]=useState(false);
+ const busy=sending||applying;
  const req=(path:string,body?:unknown)=>chatRequest(workspace,path,body);
  const updateConfig=(c:any)=>{setConfig(c);setModel(m=>m in c.models?m:c.default_model||Object.keys(c.models)[0]||'')};
- useEffect(()=>{let active=true;const refresh=()=>req('/api/chat/config').then(c=>{if(active)updateConfig(c)}).catch(e=>{if(active)setError(e.message)});void refresh();const timer=setInterval(()=>void refresh(),10000);try{pending.current=JSON.parse(localStorage.getItem(key+'-pending')||'null')}catch{}return()=>{active=false;clearInterval(timer)}},[workspace]);
+ useEffect(()=>{let active=true;const refresh=()=>req('/api/chat/config').then(c=>{if(active){updateConfig(c);setConfigError("")}}).catch(e=>{if(active)setConfigError(e.message)});void refresh();const timer=setInterval(()=>void refresh(),10000);try{pending.current=JSON.parse(localStorage.getItem(key+'-pending')||'null')}catch{}return()=>{active=false;clearInterval(timer)}},[workspace]);
  useEffect(()=>{
+  setConnection("live");
   if(!cid)return;let closed=false;
   const accept=(s:any)=>{
    if(closed || s.conversation.id!==cid || (s.conversation.workspace!=null&&s.conversation.workspace!==workspace) || (s.conversation.owner!=null&&s.conversation.owner!==userId))return;
@@ -138,10 +143,26 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
    pending.current=null;localStorage.removeItem(key+'-pending');
    setResult(cid,m);
   };
-  void req('/api/chats/'+cid).then(accept).catch(e=>setError(e.message));
-  const events=new EventSource('/api/chats/'+cid+'/events?workspace='+workspace);events.onmessage=e=>accept(JSON.parse(e.data));
+  const events=new EventSource('/api/chats/'+cid+'/events?workspace='+workspace);
+  const unavailable=()=>{
+   if(closed)return;
+   closed=true;events.close();setConnection("live");setRunning(false);
+   if(pending.current?.cid===cid){pending.current=null;localStorage.removeItem(key+'-pending')}
+   setError("这段分镜对话已删除或无法访问，已有分镜仍可编辑");
+  };
+  void req('/api/chats/'+cid).then(accept).catch(e=>{
+   if(e.status===403||e.status===404)unavailable();
+  });
+  events.onmessage=e=>{
+   if(closed)return;
+   setConnection("live");accept(JSON.parse(e.data));
+  };
+  events.onerror=()=>{
+   if(!closed)setConnection(events.readyState===EventSource.CLOSED?"closed":"retrying");
+  };
+  events.addEventListener('unavailable',unavailable);
   return()=>{closed=true;events.close()};
- },[acceptConversation,cid,userId,workspace]);
+ },[acceptConversation,cid,userId,workspace,connectionAttempt]);
  useEffect(()=>{
   if(!shots.length)return;
   // Keep the legacy shape while awaiting verification; source:null explicitly
@@ -164,7 +185,7 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
  const price=storedCap ?? (native?offered.quote?.max_charge:config?.pricing.items.find((p:any)=>p.key===model+'|reply')?.amount);
  const funded = !!pending.current || (!!config && quoteFunded(config.credits.exact?.available,config.credits.available,price));
  const send=async()=>{
-  setBusy(true);setError('');
+  setSending(true);setError('');
   try{
    if(!pending.current){
     if(native&&!offered.quote)return;
@@ -183,7 +204,7 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
     pending.current=null;localStorage.removeItem(key+'-pending');
     setResult(p.cid,reply);
    }
-  }catch(e){if((e as any).status && (e as any).status<500){offered.refresh();pending.current=null;localStorage.removeItem(key+'-pending');void req('/api/chat/config').then(updateConfig);}setError((e as Error).message)}finally{setBusy(false)}
+  }catch(e){if((e as any).status && (e as any).status<500){offered.refresh();pending.current=null;localStorage.removeItem(key+'-pending');void req('/api/chat/config').then(updateConfig).catch(error=>setConfigError(error.message));}setError((e as Error).message)}finally{setSending(false)}
  };
  const stop=async()=>{
   if(stopPending.current)return;
@@ -225,17 +246,21 @@ export function AiStoryboard({workspace,userId,project,onApply,onRecharge,onConf
   <div className="storyboard-request">{model&&config?.models[model]&&<>
    <ModelSelect models={config.models} value={model} disabled={busy||running} onChange={setModel}/>
    {price!=null&&<span className="fm-number">{`文字生成 · ${native||storedCap?"最高 ":""}${price} 积分`}</span>}
-  </>}{running?<><span className="fm-state-change" role="status">{stopping?'正在停止…':'正在拟定分镜…'}</span><button className="secondary" disabled={stopping} onClick={()=>void stop()}>停止</button></>:model&&<button className="primary" disabled={busy||!brief.trim()||!config?.models[model]||!funded} onClick={()=>void send()}>{busy?'提交中…':pending.current?'重试确认':complete&&error?'重新拟定':'拟定分镜'}</button>}</div>
+  </>}{running?<><span className="fm-state-change" role="status">{stopping?'正在停止…':'正在拟定分镜…'}</span><button className="secondary" disabled={stopping} aria-busy={stopping} onClick={()=>void stop()}>停止</button></>:model&&<button className="primary" aria-busy={sending} disabled={busy||!brief.trim()||!config?.models[model]||!funded} onClick={()=>void send()}>{sending?'提交中…':pending.current?'重试确认':complete&&error?'重新拟定':'拟定分镜'}</button>}</div>
   {!running&&config&&(!model
    ? <p role="status">当前空间暂无可用对话模型{onConfigureModels
     ? <button className="secondary" type="button" onClick={onConfigureModels}>前往配置对话模型</button>
     : "，请联系管理员开通"}</p>
    : price==null ? <p role="status">{native?(offered.error||(brief.trim()?"正在报价":"按 Token 计费")):"当前对话模型尚未定价"}{native&&offered.error&&<button type="button" onClick={offered.refresh}>重新报价</button>}</p>
    : !funded && <p role="status">当前空间积分不足<button className="secondary" type="button" onClick={onRecharge}>去充值</button></p>)}
-  {error&&<p className="error" role="alert">{error}</p>}
+  {connection!=="live" && <p role="status" className="fm-state-change">
+   {connection==="closed"?"分镜状态连接已中断":running?"正在重新连接，分镜会在后台继续拟定":"正在重新连接分镜状态…"}
+   {connection==="closed"&&<button type="button" className="secondary" onClick={()=>setConnectionAttempt(n=>n+1)}>重新连接</button>}
+  </p>}
+  {(error||configError)&&<p className="error" role="alert">{error||configError}</p>}
   {latestReceipt?.cid===cid && (latestReceipt.cid!==shotSource?.cid || latestReceipt.message!==shotSource.message) && showReceipt(latestReceipt,false)}
 
-  {!!shots.length&&<>{showReceipt(shotSource,true)}<div className="storyboard-proposal">{shots.map((shot,i)=><section key={i}><label>镜头 {i+1}<input value={shot.title} maxLength={80} onChange={e=>setShots(rows=>rows.map((r,j)=>j===i?{...r,title:e.target.value}:r))}/></label><label>画面<textarea rows={3} value={shot.prompt} maxLength={12000} onChange={e=>setShots(rows=>rows.map((r,j)=>j===i?{...r,prompt:e.target.value}:r))}/></label><label>旁白<textarea rows={2} maxLength={300} value={shot.narration} onChange={e=>setShots(rows=>rows.map((r,j)=>j===i?{...r,narration:e.target.value}:r))}/></label><div className="storyboard-seconds" role="group" aria-label={`镜头 ${i+1} 时长`}>{([5,10,15] as const).map(seconds=><button key={seconds} aria-pressed={shot.seconds===seconds} onClick={()=>setShots(rows=>rows.map((r,j)=>j===i?{...r,seconds}:r))}>{seconds}s</button>)}</div></section>)}</div>
-   <div className="dialog-actions"><span className="fm-number">{shots.length} 个镜头 · {shots.reduce((t,s)=>t+s.seconds,0)} 秒</span><button className="primary" disabled={busy||shots.some(s=>!s.title.trim()||!s.prompt.trim())} onClick={async()=>{setBusy(true);setApplying(true);try{await onApply(shots,{generationMode,tailChain,gridLayout})}catch(e){setError((e as Error).message)}finally{setBusy(false);setApplying(false)}}}>{applying?'正在加入画布…':'采用分镜，不生成视频'}</button></div></>}
+  {!!shots.length&&<>{showReceipt(shotSource,true)}<div className="storyboard-proposal">{shots.map((shot,i)=><section key={i}><label>镜头 {i+1}<input disabled={applying} value={shot.title} maxLength={80} onChange={e=>setShots(rows=>rows.map((r,j)=>j===i?{...r,title:e.target.value}:r))}/></label><label>画面<textarea disabled={applying} rows={3} value={shot.prompt} maxLength={12000} onChange={e=>setShots(rows=>rows.map((r,j)=>j===i?{...r,prompt:e.target.value}:r))}/></label><label>旁白<textarea disabled={applying} rows={2} maxLength={300} value={shot.narration} onChange={e=>setShots(rows=>rows.map((r,j)=>j===i?{...r,narration:e.target.value}:r))}/></label><div className="storyboard-seconds" role="group" aria-label={`镜头 ${i+1} 时长`}>{([5,10,15] as const).map(seconds=><button key={seconds} disabled={applying} aria-pressed={shot.seconds===seconds} onClick={()=>setShots(rows=>rows.map((r,j)=>j===i?{...r,seconds}:r))}>{seconds}s</button>)}</div></section>)}</div>
+   <div className="dialog-actions"><span className="fm-number">{shots.length} 个镜头 · {shots.reduce((t,s)=>t+s.seconds,0)} 秒</span><button className="primary" aria-busy={applying} disabled={busy||running||shots.some(s=>!s.title.trim()||!s.prompt.trim())} onClick={async()=>{setError('');setApplying(true);onApplyingChange?.(true);try{await onApply(shots,{generationMode,tailChain,gridLayout})}catch(e){setError((e as Error).message)}finally{setApplying(false);onApplyingChange?.(false)}}}>{applying?'正在加入画布…':'采用分镜，不生成视频'}</button></div></>}
  </div>
 }
