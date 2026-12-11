@@ -169,7 +169,6 @@ export function Settings({
             config={config}
             workspace={workspace}
             detail={openOrder}
-            notify={notify}
           />
         ) : (
           <RechargeForm

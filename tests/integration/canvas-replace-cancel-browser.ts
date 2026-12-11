@@ -386,30 +386,66 @@ test("cancelling a batch upload keeps the completed file and accepts the next dr
   await whileUploading(page, 2, files, async () => {
     const cancel = page.getByRole("button", { name: "取消上传" });
     await page.setViewportSize({ width: 375, height: 667 });
+    const contrasts: number[] = [];
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
       await expect(cancel).toBeInViewport({ ratio: 1 });
-      const contrast = await cancel.evaluate(button => {
-        function luminance(rgb: string) {
-          const [r, g, b] = rgb.match(/[\d.]+/g)!.map(value => {
-            const c = Number(value) / 255;
-            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-          });
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        }
+      const colors = await cancel.evaluate(button => {
         const style = getComputedStyle(button);
-        const fg = luminance(style.color);
-        const bg = luminance(style.backgroundColor);
-        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+        return [style.color, style.backgroundColor];
       });
-      assert.ok(contrast >= 4.5, `${colorScheme} upload cancellation contrast: ${contrast.toFixed(2)}`);
+      const [fg, bg] = colors.map(rgb => {
+        const [r, g, b] = rgb.match(/[\d.]+/g)!.map(value => {
+          const c = Number(value) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      });
+      const contrast = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      t.diagnostic(`${colorScheme} upload cancellation contrast: ${contrast.toFixed(2)}:1`);
+      contrasts.push(contrast);
     }
+    assert.ok(Math.min(...contrasts) >= 4.5, "upload cancellation must stay readable in both themes");
     await cancel.click();
     await expect(page.locator(".canvas-toast")).toContainText("已取消上传，已导入 1/3 项");
   });
   await dropFiles(page, [{ ...files[2], name: "新上传.png" }]);
   await expect.poll(async () => (await read(project)).document.nodes.map(n => n.title)).toEqual(["已完成.png", "新上传.png"]);
+});
+
+test("a subject image upload shows progress and can be cancelled, retried and replaced", async t => {
+  const { page, create } = await canvasSession(t);
+  await openFromStudio(page, await create("主体参考图上传"));
+  await page.getByRole("complementary", { name: "添加节点" }).getByRole("button", { name: "主体", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "主体", exact: true });
+  const input = dialog.locator('input[type="file"]');
+  const file = { name: "主体.png", mimeType: "image/png", buffer: await pngFile() };
+  await dialog.getByLabel("主体描述").fill("保留这个描述");
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/assets", async route => {
+    await held;
+    await route.fulfill({ status: 503, json: { detail: "已取消的请求" } });
+  }, { times: 1 });
+  try {
+    await Promise.all([page.waitForRequest("**/api/assets"), input.setInputFiles(file)]);
+    await expect(dialog.getByRole("status")).toHaveText("正在上传主体图…");
+    await dialog.getByRole("button", { name: "取消上传" }).click();
+    await expect(dialog.getByRole("button", { name: "上传主体图" })).toBeFocused();
+    await expect(dialog.getByLabel("选择主体参考图")).toHaveValue("");
+  } finally {
+    release();
+  }
+  await page.route("**/api/assets", route => route.fulfill({
+    status: 503, json: { detail: "素材暂时无法上传" },
+  }), { times: 1 });
+  await input.setInputFiles(file);
+  await expect(dialog.getByRole("alert")).toHaveText("素材暂时无法上传");
+  await input.setInputFiles(file);
+  await expect(dialog.locator("img.wb-subject-preview")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByLabel("主体描述")).toHaveValue("保留这个描述");
 });
 
 test("undoing a batch drop preserves a canvas rename made during the final upload", async t => {

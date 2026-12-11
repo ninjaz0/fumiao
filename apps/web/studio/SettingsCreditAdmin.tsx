@@ -75,7 +75,6 @@ export function CreditAdmin({
           workspace={account.workspace}
           initial={result}
           request={request}
-          notify={notify}
         />,
         opener,
         "account-sheet",
@@ -190,8 +189,7 @@ function AccountHistory({
   workspace,
   initial,
   request,
-  notify,
-}: Pick<AdminSave, "request" | "notify"> & {
+}: Pick<AdminSave, "request"> & {
   workspace: number;
   initial: CreditHistory;
 }) {
@@ -201,6 +199,7 @@ function AccountHistory({
   );
   const loading = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const account = initial.accounts.find(
     (account) => account.workspace === workspace,
   );
@@ -209,6 +208,7 @@ function AccountHistory({
     if (loading.current || before === undefined) return;
     loading.current = true;
     setBusy(true);
+    setMessage("");
     try {
       const result = (await request(
         creditHistoryPath(workspace) + "&before=" + before,
@@ -219,7 +219,7 @@ function AccountHistory({
         result.history.length === 50 ? result.history.at(-1)?.id : undefined,
       );
     } catch (error) {
-      if (openDialogFor(button)) notify((error as Error).message);
+      if (openDialogFor(button)) setMessage((error as Error).message);
     } finally {
       loading.current = false;
       setBusy(false);
@@ -230,6 +230,7 @@ function AccountHistory({
     <>
       <h2 id="modal-heading">{`${account?.name || ""} · 积分明细`}</h2>
       <CreditLedger rows={rows} />
+      {message && <p className="form-message" role="alert">{message}</p>}
       {before !== undefined && (
         <div className="ledger-list-more">
           <button
@@ -237,10 +238,11 @@ function AccountHistory({
             data-act="credit-more"
             data-workspace={workspace}
             data-before={before}
-            disabled={busy}
+            aria-busy={busy}
+            aria-disabled={busy}
             onClick={(event) => void more(event.currentTarget)}
           >
-            加载更多
+            <SavingLabel saving={busy} label={message ? "重试" : "加载更多"} pending="正在加载…" />
           </button>
         </div>
       )}

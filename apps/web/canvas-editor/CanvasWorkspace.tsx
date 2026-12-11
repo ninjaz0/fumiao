@@ -6756,7 +6756,7 @@ export function CanvasWorkspace({
             onClose={close} />
         );
         if(data.kind==="timeline"||data.kind==="layers")return <CompositionEditor key={toolNode.id} data={data} assets={workAssets} change={change} upload={importWorkbenchFile} output={(file, signal)=>publishWorkbenchFile(toolNode,file,signal)} close={close}/>;
-        return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={importWorkbenchFile} close={close}/>;
+        return <ToolSettings key={toolNode.id} node={toolNode} change={p=>edit(toolNode.id,p)} assets={workAssets} onUpload={(file, signal)=>importWorkbenchFile(file, undefined, signal)} close={close}/>;
       })()}
       {graphVisible && panel === "manager" && <AssetManager width={assetWidth} maxWidth={maxAssetWidth} setWidth={setAssetPanelWidth} nodes={doc.value.document.nodes} runs={runsByNode} assets={assetItems}
         close={closeAssetManager} focus={ids=>{

@@ -112,6 +112,64 @@ test("finishing a nickname save preserves subsequent edits across settings tabs"
   }
 });
 
+test("history dialogs retain their rows and retry pagination in place", async () => {
+  const { context, page } = await openStudio();
+  const orders = Array.from({ length: 31 }, (_, i) => ({
+    id: "order-" + i, amount: 100, credits: 10, created: 1000 - i, method: "test", state: "paid",
+  }));
+  const history = Array.from({ length: 51 }, (_, i) => ({
+    id: 100 - i, action: "adjust", amount: 1, created: 1000 - i,
+  }));
+  const cases = [
+    {
+      tab: "credits", open: '[data-act="recharge-history"]', row: ".recharge-order-row",
+      first: "**/api/recharge", next: "**/api/recharge?before=*",
+      initial: { orders: orders.slice(0, 30) }, last: { orders: orders.slice(30) }, count: 30,
+    },
+    {
+      tab: "creditAdmin", open: '[data-act="credit-history"]', row: ".credit-ledger-row",
+      first: "**/api/admin/credits?workspace=*", next: "**/api/admin/credits?workspace=*&before=*",
+      initial: { accounts: [], history: history.slice(0, 50) }, last: { history: history.slice(50) }, count: 50,
+    },
+  ];
+  try {
+    await settings(page);
+    await page.setViewportSize({ width: 375, height: 667 });
+    for (const view of cases) {
+      await setTab(page, view.tab);
+      await page.route(view.first, route => route.fulfill({ json: view.initial }), { times: 1 });
+      await page.locator(view.open).first().click();
+      const dialog = page.getByRole("dialog");
+      const rows = dialog.locator(view.row);
+      await expect(rows).toHaveCount(view.count);
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      await page.route(view.next, async route => {
+        await pending;
+        await route.fulfill({ status: 503, json: { detail: "暂时无法读取记录" } });
+      }, { times: 1 });
+      try {
+        await dialog.getByRole("button", { name: "加载更多" }).click();
+        await expect(dialog.getByRole("button", { name: "正在加载…" })).toBeDisabled();
+      } finally {
+        release();
+      }
+      await expect(dialog.getByRole("alert")).toHaveText("暂时无法读取记录");
+      await expect(dialog.getByRole("alert")).toBeInViewport();
+      await expect(rows).toHaveCount(view.count);
+      await expect(dialog.getByRole("button", { name: "重试" })).toBeFocused();
+      await page.route(view.next, route => route.fulfill({ json: view.last }), { times: 1 });
+      await page.keyboard.press("Enter");
+      await expect(rows).toHaveCount(view.count + 1);
+      await expect(dialog.getByRole("alert")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test("pending settings writes retain their dialogs, inputs, and inline errors", async () => {
   const { context, page } = await openStudio();
   const dialog = page.locator("#modal[open]");
