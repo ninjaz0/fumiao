@@ -2,7 +2,7 @@ import { MAX_ASSET_SELECTION } from "@fumiao/original-api/asset-limits";
 
 export function allAssetsSelected(keys: string[], visible: string[]) {
   const count = visible.filter((key) => keys.includes(key)).length;
-  return count > 0 && count >= Math.min(visible.length, MAX_ASSET_SELECTION);
+  return count > 0 && (count === visible.length || keys.length === MAX_ASSET_SELECTION);
 }
 
 export function selectAllAssets(keys: string[], visible: string[]) {

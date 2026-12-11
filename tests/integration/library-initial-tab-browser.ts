@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
+import { MAX_ASSET_SELECTION } from "@fumiao/original-api/asset-limits";
 import type { Asset, Job, StudioState } from "../../apps/web/studio/state.js";
 
 // The library opens on the tab that holds the newest work, whether a job or an
@@ -73,7 +74,7 @@ try {
       h: 64,
       created,
     });
-    type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets">;
+    type Library = (state: StudioState) => Pick<StudioState, "jobs" | "assets"> & Partial<Pick<StudioState, "favorites">>;
     let library: Library = () => ({ jobs: [], assets: [] });
     let refreshGate: Promise<void> | undefined;
     await page.route("**/api/state", async (route) => {
@@ -114,6 +115,29 @@ try {
       await arrive(expected);
       console.log(`The library opens on ${expected} for ${label}`);
     }
+
+    const ids = Array.from({ length: MAX_ASSET_SELECTION + 1 }, (_, i) => (i + 1).toString(16).padStart(32, "0"));
+    let favorites = ids.map(id => "asset:" + id);
+    library = state => ({
+      jobs: [],
+      assets: ids.map(id => ({ ...imageUpload(state, now), id })),
+      favorites,
+    });
+    await page.goto("/studio");
+    await arrive("图片");
+    await page.getByRole("tab", { name: "收藏夹" }).click();
+    await page.getByRole("button", { name: "多选" }).click();
+    const all = page.getByRole("checkbox", { name: "全选当前分类" });
+    await all.click();
+    await expect(page.locator(".selection-count")).toHaveText(`已选择 ${MAX_ASSET_SELECTION} 项内容`);
+    const first = page.locator(`[data-asset-key="asset:${ids[0]}"]`);
+    await expect(first).toHaveCount(1);
+    favorites = favorites.slice(1);
+    await expect(first).toHaveCount(0, { timeout: 20_000 });
+    await expect(all).toBeChecked();
+    await all.click();
+    await expect(page.locator(".selection-count")).toHaveText("已选择 1 项内容");
+    await expect(all).not.toBeChecked();
 
     // A tab someone picked outranks the newest work when they come back.
     library = uploadedLast;
