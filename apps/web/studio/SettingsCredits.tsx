@@ -7,6 +7,7 @@ import {
 } from "react";
 import { api } from "./api";
 import { openDialogFor } from "./AssetDialog";
+import { useSettingsDialogSave } from "./SettingsDialogSave";
 import { Icon } from "./Icon";
 import {
   creditDecimal,
@@ -467,7 +468,7 @@ export function RechargeForm({
   const amountField = useRef<HTMLInputElement>(null);
   const [method, setMethod] = useState(config.methods[0]?.id ?? "");
   const notice = config.methods.find((option) => option.id === method)?.notice;
-  const [busy, setBusy] = useState(false);
+  const { saving: busy, begin, finish } = useSettingsDialogSave();
   const [message, setMessage] = useState("");
   const request = useRef({ fingerprint: "", uid: "" });
   const hasMethods = config.methods.length > 0;
@@ -499,7 +500,7 @@ export function RechargeForm({
     const fingerprint = JSON.stringify(payload);
     if (fingerprint !== request.current.fingerprint)
       request.current = { fingerprint, uid: crypto.randomUUID() };
-    setBusy(true);
+    if (!begin()) return;
     setMessage("正在创建订单…");
     try {
       const order = await api<Order>(
@@ -511,7 +512,7 @@ export function RechargeForm({
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
-      setBusy(false);
+      finish();
     }
   }
 

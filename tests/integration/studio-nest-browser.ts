@@ -1206,7 +1206,10 @@ export async function studioBrowser(
     await prompt.fill(audioScript);
     await voiceSettings.click();
     await voice.fill(voiceDescription);
-    await page.getByRole("button", { name: "确定", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await voiceSettings.click();
+    await expect(voice).toHaveValue(voiceDescription);
+    await page.keyboard.press("Escape");
     await page.locator(`#job-${jobId} .asset-preview`).click();
     await page.getByRole("button", { name: "生成视频", exact: true }).click();
     await expect(creation).toHaveText("视频生成");
