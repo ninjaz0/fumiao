@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   CreateBucketCommand,
@@ -914,6 +914,22 @@ async function start() {
   const comparisonBuild = workspaceBenchmark && process.env.STUDIO_COMPARE_DIST;
   const comparisonRoot = workspaceBenchmark ? process.env.STUDIO_COMPARE_ROOT : undefined;
   assert.ok(!comparisonRoot || comparisonBuild, "A comparison checkout requires STUDIO_COMPARE_DIST");
+  const benchmark = workspaceBenchmark ? await import("./benchmark-workspace-load.js") : undefined;
+  const builds = benchmark && comparisonRoot && comparisonBuild ? {
+    baseline: await benchmark.workspaceBenchmarkBuild(comparisonRoot, comparisonBuild),
+    candidate: await benchmark.workspaceBenchmarkBuild(process.cwd(), nextDist),
+  } : undefined;
+  if (builds) {
+    const { baseline, candidate } = builds;
+    assert.ok(
+      baseline.checkout !== candidate.checkout &&
+        !baseline.checkout.startsWith(candidate.checkout + sep) &&
+        !candidate.checkout.startsWith(baseline.checkout + sep),
+      "Use independent, non-nested checkouts",
+    );
+  } else if (comparisonBuild) {
+    await access(resolve("apps/web", comparisonBuild, "BUILD_ID"));
+  }
   const [dbPort, redisPort, apiPort, webPort, ...extraPorts] = await freePorts(
     (useS3 ? 12 : 4) + (replicas ? 2 : 0) + (comparisonBuild ? 1 : 0) + (comparisonRoot ? 1 : 0),
   );
@@ -972,7 +988,7 @@ async function start() {
   const providerFixtureUrl = mediaProvider?.url ?? modelProvider?.url;
   const nestEnv = {
     ...previewEnv,
-    ...(comparisonOrigin ? { STUDIO_ADDITIONAL_ORIGINS: comparisonOrigin } : {}),
+    ...(comparisonOrigin && !comparisonRoot ? { STUDIO_ADDITIONAL_ORIGINS: comparisonOrigin } : {}),
     STUDIO_ENV_FILE: profile,
     ...(providerFixtureUrl ? {
       STUDIO_MODEL_FIXTURE: providerFixtureUrl,
@@ -1106,25 +1122,34 @@ async function start() {
     return;
   }
   await seed(p);
-  if (workspaceBenchmark) {
+  if (benchmark) {
     let comparisonApiOrigin = apiOrigin;
     let comparisonApi: ChildProcess | undefined;
-    if (comparisonRoot && comparisonApiPort) {
-      comparisonApiOrigin = `http://${host}:${comparisonApiPort}`;
-      comparisonApi = launch(node, [...typescript, "apps/api/src/main.ts"], {
-        ...env, ...nestEnv, PORT: String(comparisonApiPort),
-      }, comparisonRoot);
-      await eventually("comparison API", async () => (await fetch(comparisonApiOrigin + "/health")).ok, comparisonApi);
-    }
-    if (comparisonOrigin) {
+    if (comparisonOrigin && comparisonBuild) {
+      const comparisonEnv = {
+        ...nestEnv,
+        ...profileEnv,
+        STUDIO_PUBLIC_URL: comparisonOrigin,
+        STUDIO_PORT: String(comparisonPort),
+        LEGACY_API_PORT: String(comparisonApiPort ?? apiPort),
+        STUDIO_RUNTIME_DIRECTORY: join(directory, "comparison-preview"),
+        FUMIAO_NEXT_DIST: comparisonBuild,
+      };
+      if (comparisonRoot && comparisonApiPort) {
+        comparisonApiOrigin = `http://${host}:${comparisonApiPort}`;
+        comparisonApi = launch(node, [...typescript, "apps/api/src/main.ts"], {
+          ...comparisonEnv, API_HOST: host, PORT: String(comparisonApiPort), PUBLIC_URL: comparisonOrigin,
+        }, comparisonRoot);
+        await eventually("comparison API", async () => (await fetch(comparisonApiOrigin + "/health")).ok, comparisonApi);
+      }
       const web = launch(
         node,
         ["node_modules/next/dist/bin/next", "start", "apps/web", "-H", host, "-p", String(comparisonPort)],
         {
-          ...previewEnv,
-          FUMIAO_NEXT_DIST: process.env.STUDIO_COMPARE_DIST,
+          ...comparisonEnv,
           FUMIAO_REPOSITORY_ROOT: comparisonRoot ?? process.cwd(),
           API_INTERNAL_URL: comparisonApiOrigin,
+          NEXT_TELEMETRY_DISABLED: "1",
         },
         comparisonRoot,
       );
@@ -1134,10 +1159,12 @@ async function start() {
         web,
       );
     }
-    const { benchmarkWorkspace } = await import("./benchmark-workspace-load.js");
     assert.ok(modelProvider);
-    if (comparisonApi && comparisonOrigin) {
-      await benchmarkWorkspace(comparisonOrigin, webOrigin, user, modelProvider);
+    if (builds) {
+      assert.ok(comparisonApi && comparisonOrigin);
+      await benchmark.benchmarkWorkspace(
+        { baseline: comparisonOrigin, candidate: webOrigin }, user, modelProvider, builds,
+      );
       const guestWorkspaces = async (origin: string) => {
         const response = await fetch(origin + "/api/workspaces");
         await response.body?.cancel();
@@ -1150,7 +1177,10 @@ async function start() {
       assert.equal(await guestWorkspaces(webOrigin), 401);
       console.log("Verified independent API routing after timed samples");
     } else {
-      await benchmarkWorkspace(webOrigin, comparisonOrigin, user, modelProvider);
+      const sites = comparisonOrigin
+        ? { baseline: webOrigin, candidate: comparisonOrigin }
+        : { candidate: webOrigin };
+      await benchmark.benchmarkWorkspace(sites, user, modelProvider);
     }
     return;
   }

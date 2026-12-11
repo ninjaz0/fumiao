@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { cpus, loadavg, totalmem } from "node:os";
+import { join } from "node:path";
 import {
   chromium,
   expect,
@@ -20,6 +23,21 @@ const jobCount = 12;
 const viewport = { width: 1440, height: 1000 };
 const digest = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+export async function workspaceBenchmarkBuild(directory: string, dist: string) {
+  const checkout = await realpath(directory);
+  const api = createRequire(join(checkout, "apps/api/src/main.ts"));
+  const originalApi = await realpath(api.resolve("@fumiao/original-api/identity.js"));
+  const platform = await realpath(api.resolve("@fumiao/platform/runtime.js"));
+  assert.equal(originalApi, join(checkout, "packages/original-api/src/identity.ts"));
+  assert.equal(platform, join(checkout, "packages/platform/src/runtime.ts"));
+  const buildId = (await readFile(join(checkout, "apps/web", dist, "BUILD_ID"), "utf8")).trim();
+  assert.ok(buildId, `Missing production build ID in ${checkout}`);
+  const commit = execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  return { checkout, commit, dist, buildId, originalApi, platform };
+}
+
+type BenchmarkBuild = Awaited<ReturnType<typeof workspaceBenchmarkBuild>>;
 
 async function seed(origin: string, user: object, provider: ModelProvider) {
   const admin = studio(origin);
@@ -384,16 +402,19 @@ async function verifyQuoteRetryAndEditDebounce(page: Page, origin: string) {
 }
 
 export async function benchmarkWorkspace(
-  origin: string,
-  comparison: string | undefined,
+  sites: { baseline?: string; candidate: string },
   user: object,
   provider: ModelProvider,
+  builds?: { baseline: BenchmarkBuild; candidate: BenchmarkBuild },
 ) {
-  const fixture = await seed(origin, user, provider);
+  const fixture = await seed(sites.baseline ?? sites.candidate, user, provider);
   const browser = await chromium.launch();
+  const samples: Array<Awaited<ReturnType<typeof measure>> & { round: number; side: string }> = [];
   try {
     const sides = [];
-    for (const url of comparison ? [origin, comparison] : [origin]) {
+    for (const side of ["baseline", "candidate"] as const) {
+      const url = sites[side];
+      if (!url) continue;
       const context = await browser.newContext({ viewport });
       await context.addCookies([
         {
@@ -405,9 +426,8 @@ export async function benchmarkWorkspace(
       const page = await context.newPage();
       await preparePage(page, url, fixture);
       await page.goto("about:blank");
-      sides.push({ page, url, side: comparison && url === origin ? "baseline" : "candidate" });
+      sides.push({ page, url, side });
     }
-    const samples = [];
     for (let round = 0; round <= 9; round++) {
       const order = round > 0 && round % 2 === 0 ? [...sides].reverse() : sides;
       for (const side of order) {
@@ -420,29 +440,7 @@ export async function benchmarkWorkspace(
         await side.page.goto("about:blank");
       }
     }
-    const last = sides[sides.length - 1];
-    await verifyQuoteRetryAndEditDebounce(last.page, last.url);
     const runs = samples.filter((sample) => sample.round > 0);
-    const report = {
-      chromium: browser.version(),
-      node: process.version,
-      cpu: cpus()[0].model,
-      cores: cpus().length,
-      memory: totalmem(),
-      load: loadavg(),
-      viewport,
-      role: "member",
-      selectedTeam: teamName,
-      cache: "Warm browser profile per build. Both use the same member, draft and database on loopback without throttling.",
-      api: process.env.STUDIO_COMPARE_ROOT ? "Each checkout serves its own API" : "Shared API",
-      warmups: samples.filter((sample) => sample.round === 0),
-      runs,
-    };
-    if (process.env.STUDIO_BENCHMARK_OUTPUT)
-      await writeFile(
-        process.env.STUDIO_BENCHMARK_OUTPUT,
-        JSON.stringify(report, null, 2) + "\n",
-      );
     assert.equal(
       new Set(runs.map((r) => r.stateHash)).size,
       1,
@@ -453,6 +451,9 @@ export async function benchmarkWorkspace(
       1,
       "Quote changed across runs",
     );
+    const candidate = sides.find((side) => side.side === "candidate");
+    assert.ok(candidate);
+    await verifyQuoteRetryAndEditDebounce(candidate.page, candidate.url);
     for (const tag of new Set(runs.map((run) => run.side))) {
       const values = runs
         .filter((run) => run.side === tag)
@@ -465,6 +466,30 @@ export async function benchmarkWorkspace(
       });
     }
   } finally {
-    await browser.close();
+    try {
+      if (process.env.STUDIO_BENCHMARK_OUTPUT) {
+        const report = {
+          chromium: browser.version(),
+          node: process.version,
+          cpu: cpus()[0].model,
+          cores: cpus().length,
+          memory: totalmem(),
+          load: loadavg(),
+          viewport,
+          role: "member",
+          selectedTeam: teamName,
+          cache: "Warm browser profile per build. Both use the same member, draft and database on loopback without throttling.",
+          sites,
+          builds,
+          api: builds ? "Each checkout serves its own API" : "Shared API",
+          fixture: "One migrated database and one worker. All 12 image jobs complete before browser warmup.",
+          warmups: samples.filter((sample) => sample.round === 0),
+          runs: samples.filter((sample) => sample.round > 0),
+        };
+        await writeFile(process.env.STUDIO_BENCHMARK_OUTPUT, JSON.stringify(report, null, 2) + "\n");
+      }
+    } finally {
+      await browser.close();
+    }
   }
 }
