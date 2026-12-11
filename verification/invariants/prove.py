@@ -160,3 +160,5 @@ for model in scope["studioModels"]["models"]:
     check(model["file"], source(model["file"]), *model["expected"])
 canvas_saves = scope["canvasSaves"]
 check(canvas_saves["model"], source(canvas_saves["model"]), *canvas_saves["expected"])
+shot_ids = scope["scriptShotIds"]
+check(shot_ids["model"], source(shot_ids["model"]), *shot_ids["expected"])
