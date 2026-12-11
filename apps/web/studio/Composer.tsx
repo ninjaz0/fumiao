@@ -147,6 +147,7 @@ export function Composer({
   update,
   submit,
   upload,
+  cancelUpload,
   menu,
   open,
   close,
@@ -168,6 +169,7 @@ export function Composer({
   update: (session: DraftSession) => void;
   submit: () => void;
   upload: (files: FileList, frame?: FrameSlot) => void;
+  cancelUpload: () => void;
   menu: ComposerMenu | null;
   open: (
     kind: ComposerMenu,
@@ -687,6 +689,7 @@ export function Composer({
             data-menu="creation"
             aria-label="创作类型"
             aria-expanded={menu === "creation"}
+            disabled={uploading}
             onClick={opener("creation")}
           >
             <Icon name={creationIcon} />
@@ -704,7 +707,7 @@ export function Composer({
             aria-label={"选择模型，当前" + modelName}
             aria-expanded={menu === "image-model"}
             hidden={unavailable && !hasAvailableModel && !model}
-            disabled={unavailable && !hasAvailableModel}
+            disabled={uploading || (unavailable && !hasAvailableModel)}
             onClick={opener("image-model")}
           >
             <Icon name="model" />
@@ -800,32 +803,18 @@ export function Composer({
             </button>
           </div>
           <span className="submit-controls">
-            <span
-              className="composer-credit fm-number"
-              hidden={unavailable}
-              aria-label={model ? price.label : ""}
-              title={
-                model
-                  ? `${price.label}；当前空间可用 ${price.available} 积分`
-                  : undefined
-              }
-            >
-              {model &&
-                (price.amount === undefined ? (
-                  price.label
-                ) : (
-                  <>
-                    <svg
-                      className="credit-spark"
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                    >
-                      <path d="M12 2C13.4 8.7 15.3 10.6 22 12C15.3 13.4 13.4 15.3 12 22C10.6 15.3 8.7 13.4 2 12C8.7 10.6 10.6 8.7 12 2Z" />
-                    </svg>
-                    <span>{offered && "最高 "}{price.amount}</span>
-                  </>
-                ))}
-            </span>
+            {!unavailable && model && price.amount !== undefined && (
+              <span
+                className="composer-credit fm-number"
+                aria-label={price.label}
+                title={`${price.label}；当前空间可用 ${price.available} 积分`}
+              >
+                <svg className="credit-spark" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 2C13.4 8.7 15.3 10.6 22 12C15.3 13.4 13.4 15.3 12 22C10.6 15.3 8.7 13.4 2 12C8.7 10.6 10.6 8.7 12 2Z" />
+                </svg>
+                <span>{offered && "最高 "}{price.amount}</span>
+              </span>
+            )}
             <span className="composer-estimate fm-number" hidden={unavailable} aria-live="polite" title={hint}>
               {estimateLabel}
             </span>
@@ -877,6 +866,7 @@ export function Composer({
       </button>
       <div className="composer-status" aria-live="polite">
         {statusMessage && <span className="fm-state-change" key={statusMessage}>{statusMessage}</span>}
+        {uploading && <button type="button" className="quiet-button" onClick={cancelUpload}>取消上传</button>}
       </div>
       {available && price.amount !== undefined && !price.allowed && (
         <button className="quiet-button" onClick={onRecharge}>去充值</button>

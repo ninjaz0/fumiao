@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { creditUnits, formatCredits } from "@fumiao/plugin-sdk/credit-amount.js";
 import { openDialogFor } from "./AssetDialog";
+import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 import { CreditLedger } from "./SettingsCredits";
 import type { AdminOpen, AdminSave } from "./settings-admin";
 import {
@@ -74,7 +75,6 @@ export function CreditAdmin({
           workspace={account.workspace}
           initial={result}
           request={request}
-          notify={notify}
         />,
         opener,
         "account-sheet",
@@ -189,8 +189,7 @@ function AccountHistory({
   workspace,
   initial,
   request,
-  notify,
-}: Pick<AdminSave, "request" | "notify"> & {
+}: Pick<AdminSave, "request"> & {
   workspace: number;
   initial: CreditHistory;
 }) {
@@ -200,6 +199,7 @@ function AccountHistory({
   );
   const loading = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const account = initial.accounts.find(
     (account) => account.workspace === workspace,
   );
@@ -208,6 +208,7 @@ function AccountHistory({
     if (loading.current || before === undefined) return;
     loading.current = true;
     setBusy(true);
+    setMessage("");
     try {
       const result = (await request(
         creditHistoryPath(workspace) + "&before=" + before,
@@ -218,7 +219,7 @@ function AccountHistory({
         result.history.length === 50 ? result.history.at(-1)?.id : undefined,
       );
     } catch (error) {
-      if (openDialogFor(button)) notify((error as Error).message);
+      if (openDialogFor(button)) setMessage((error as Error).message);
     } finally {
       loading.current = false;
       setBusy(false);
@@ -229,6 +230,7 @@ function AccountHistory({
     <>
       <h2 id="modal-heading">{`${account?.name || ""} · 积分明细`}</h2>
       <CreditLedger rows={rows} />
+      {message && <p className="form-message" role="alert">{message}</p>}
       {before !== undefined && (
         <div className="ledger-list-more">
           <button
@@ -236,10 +238,11 @@ function AccountHistory({
             data-act="credit-more"
             data-workspace={workspace}
             data-before={before}
-            disabled={busy}
+            aria-busy={busy}
+            aria-disabled={busy}
             onClick={(event) => void more(event.currentTarget)}
           >
-            加载更多
+            <SavingLabel saving={busy} label={message ? "重试" : "加载更多"} pending="正在加载…" />
           </button>
         </div>
       )}
@@ -261,8 +264,7 @@ function CreditAdjustment({
   const [rawAmount, setRawAmount] = useState("");
   const [badInput, setBadInput] = useState(false);
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  const { saving: busy, begin, finish } = useSettingsDialogSave();
 
   const evaluation = evaluateCreditAdjustment(
     rawAmount,
@@ -282,7 +284,7 @@ function CreditAdjustment({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current || evaluation.error) return;
+    if (evaluation.error) return;
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
     const values = new FormData(form);
@@ -297,8 +299,7 @@ function CreditAdjustment({
       setMessage(prepared.error);
       return;
     }
-    pending.current = true;
-    setBusy(true);
+    if (!begin()) return;
     setMessage("");
     try {
       await request("/api/admin/credits/adjust", prepared.payload);
@@ -307,8 +308,8 @@ function CreditAdjustment({
       notify("积分已调整");
     } catch (error) {
       setMessage((error as Error).message);
-      pending.current = false;
-      setBusy(false);
+    } finally {
+      finish();
     }
   }
 
@@ -405,8 +406,9 @@ function CreditAdjustment({
         className="primary"
         type="submit"
         disabled={busy || Boolean(evaluation.error)}
+        aria-busy={busy}
       >
-        确认调整
+        <SavingLabel saving={busy} label="确认调整" pending="正在调整…" />
       </button>
     </form>
   );

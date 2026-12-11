@@ -2,7 +2,15 @@ import { Header, ThemeButton } from "./controls";
 import { Scene, Ribbon } from "./scenes";
 import "./home-mobile.css";
 
-/** Original homepage structure and copy, rendered by React. CSS remains pinned. */
+function StudioEntryLabel() {
+  return (
+    <>
+      <span className="guest-only">登录工作台</span>
+      <span className="member-only">进入工作台</span>
+    </>
+  );
+}
+
 export default function Home({ logo }: { logo: string }) {
   return (
     <>
@@ -147,12 +155,8 @@ export default function Home({ logo }: { logo: string }) {
               {"\n          "}
             </ThemeButton>
             {"\n          "}
-            <a className="text-link guest-only" href="/studio#login">
-              {"登录"}
-            </a>
-            {"\n          "}
             <a className="button primary small" href="/studio">
-              {"进入工作台"}
+              <StudioEntryLabel />
             </a>
             {"\n        "}
           </div>
@@ -186,7 +190,7 @@ export default function Home({ logo }: { logo: string }) {
               <div className="cta-row">
                 {"\n              "}
                 <a className="button primary" href="/studio">
-                  {"进入工作台"}
+                  <StudioEntryLabel />
                   <svg className="icon" aria-hidden="true">
                     <use href="#i-arrow"></use>
                   </svg>
@@ -850,7 +854,7 @@ export default function Home({ logo }: { logo: string }) {
             <div className="cta-row">
               {"\n            "}
               <a className="button primary" href="/studio">
-                {"进入工作台"}
+                <StudioEntryLabel />
                 <svg className="icon" aria-hidden="true">
                   <use href="#i-arrow"></use>
                 </svg>
@@ -885,7 +889,7 @@ export default function Home({ logo }: { logo: string }) {
           {"\n        "}
           <nav className="foot-links" aria-label="站点入口">
             {"\n          "}
-            <a href="/studio">{"工作台"}</a>
+            <a className="member-only" href="/studio">{"工作台"}</a>
             {"\n          "}
             <a className="guest-only" href="/studio#login">
               {"登录"}

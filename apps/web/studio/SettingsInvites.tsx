@@ -11,6 +11,7 @@ import {
 import { useRef, useState, type FormEvent } from "react";
 import type { AdminSave, AdminOpen, AdminConfirm } from "./settings-admin";
 import { openDialogFor } from "./AssetDialog";
+import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 import type { InviteCode, StudioState } from "./state";
 
 const statuses = {
@@ -456,8 +457,7 @@ function InviteDialog({
   const [team, setTeam] = useState(
     teams.some(({ id }) => id === item?.team_id) ? String(item?.team_id) : "",
   );
-  const [saving, setSaving] = useState(false);
-  const pending = useRef(false);
+  const { saving, begin, finish } = useSettingsDialogSave();
   const nameField = useRef<HTMLInputElement>(null);
   const expiresField = useRef<HTMLInputElement>(null);
   const amountField = useRef<HTMLInputElement>(null);
@@ -469,6 +469,9 @@ function InviteDialog({
   const customExpiresInvalid =
     custom && (customExpires === null || customExpires <= nowSeconds);
   const validCredits = grant ? parseInviteCredits(amount) : null;
+  const nameError = message === "请填写邀请码名称";
+  const dateError = message === "到期时间需要晚于当前时间";
+  const amountError = grant && validCredits === null && message.startsWith("赠送积分");
   const expiryOptions = [
     ["7", "7 天"],
     ["30", "30 天"],
@@ -508,7 +511,6 @@ function InviteDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current) return;
     const form = event.currentTarget;
     const label = name.trim();
     if (!label) {
@@ -553,8 +555,7 @@ function InviteDialog({
       team_id: Number(team) || null,
       ...(item ? { expected_revision: item.revision } : {}),
     };
-    pending.current = true;
-    setSaving(true);
+    if (!begin()) return;
     setMessage("");
     try {
       await request(
@@ -568,8 +569,8 @@ function InviteDialog({
       notify(item ? "邀请码已保存" : "邀请码已创建");
     } catch (error) {
       setMessage((error as Error).message);
-      pending.current = false;
-      setSaving(false);
+    } finally {
+      finish();
     }
   }
 
@@ -620,6 +621,9 @@ function InviteDialog({
           <input
             ref={nameField}
             name="label"
+            disabled={saving}
+            aria-invalid={nameError || undefined}
+            aria-describedby={nameError ? "invite-error" : undefined}
             maxLength={40}
             placeholder="如：创作体验、项目组"
             value={name}
@@ -631,7 +635,7 @@ function InviteDialog({
             required
           />
         </label>
-        <fieldset className="ledger-expiry">
+        <fieldset className="ledger-expiry" disabled={saving}>
           <legend>有效期</legend>
           <div className="ledger-segments">
             {expiryOptions.map(([value, label]) => (
@@ -653,12 +657,14 @@ function InviteDialog({
           <input
             ref={expiresField}
             name="expires"
+            aria-invalid={dateError || undefined}
+            aria-describedby={dateError ? "invite-error" : undefined}
             type="datetime-local"
             min={minDate}
             value={date}
             onChange={(event) => changeDate(event.currentTarget.value)}
             required={custom}
-            disabled={!custom}
+            disabled={saving || !custom}
           />
         </label>
         <div className="invite-grant-row">
@@ -668,6 +674,7 @@ function InviteDialog({
               type="checkbox"
               role="switch"
               name="grant"
+              disabled={saving}
               aria-labelledby="invite-grant-label"
               checked={grant}
               onChange={(event) => {
@@ -690,13 +697,15 @@ function InviteDialog({
             <input
               ref={amountField}
               name="amount"
+              aria-invalid={amountError || undefined}
+              aria-describedby={amountError ? "invite-error" : undefined}
               type="number"
               min={1}
               max={maxInitialCredits}
               step={1}
               value={amount}
               onChange={(event) => changeAmount(event.currentTarget.value)}
-              disabled={!grant}
+              disabled={saving || !grant}
               required={grant}
             />
             <small>发放至新成员的个人空间</small>
@@ -709,6 +718,7 @@ function InviteDialog({
             {[100, 500, 1000, 5000].map((preset) => (
               <button
                 key={preset}
+                disabled={saving}
                 className="ledger-button"
                 type="button"
                 onClick={() => changeAmount(String(preset))}
@@ -722,6 +732,7 @@ function InviteDialog({
           注册后加入
           <select
             name="team"
+            disabled={saving}
             value={team}
             onChange={(event) => setTeam(event.currentTarget.value)}
           >
@@ -734,7 +745,7 @@ function InviteDialog({
           </select>
         </label>
         {item && <p className="invite-form-help">修改只影响之后注册的成员。</p>}
-        <p className="form-message" role="alert">
+        <p id="invite-error" className="form-message" role="alert">
           {message}
         </p>
       </div>
@@ -743,6 +754,7 @@ function InviteDialog({
           type="button"
           className="ledger-button ledger-quiet"
           id="cancel-invite"
+          disabled={saving}
           onClick={(event) => openDialogFor(event.currentTarget)?.close()}
         >
           取消
@@ -751,8 +763,9 @@ function InviteDialog({
           className="ledger-button ledger-primary"
           type="submit"
           disabled={saving}
+          aria-busy={saving}
         >
-          {item ? "保存" : "创建邀请码"}
+          <SavingLabel saving={saving} label={item ? "保存" : "创建邀请码"} />
         </button>
       </footer>
     </form>

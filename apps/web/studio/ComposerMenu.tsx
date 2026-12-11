@@ -289,7 +289,6 @@ export function ComposerMenuContents({
   const form = modelForm(state, draft);
   const fields = form?.fields ?? {};
   const [search, setSearch] = useState("");
-  const voice = useRef<HTMLTextAreaElement>(null);
   const dragged = useRef<string | null>(null);
   const selectedReferences = packReferences(session);
   const packCount = draft.packs?.length ?? 0;
@@ -416,8 +415,9 @@ export function ComposerMenuContents({
                 icon={icon}
                 selected={h3Options(draft.h3).mode === value}
                 pick={() => {
-                  if (uploading || value === h3Options(draft.h3).mode) return;
-                  update(changeH3Mode(state, session, value));
+                  if (uploading) return;
+                  if (value !== h3Options(draft.h3).mode)
+                    update(changeH3Mode(state, session, value));
                   close(true);
                 }}
               />
@@ -542,18 +542,19 @@ export function ComposerMenuContents({
                 maxLength={fields.instruction?.maxLength}
                 aria-label="音色描述"
                 placeholder="例如：温柔自然的女声，语速舒缓，使用普通话"
-                ref={voice}
                 defaultValue={draft.voiceDescription}
+                onChange={(event) => {
+                  const voiceDescription = event.currentTarget.value.trim();
+                  if (voiceDescription !== draft.voiceDescription) patch({ voiceDescription });
+                }}
               />
             </label>
             <button
               className="primary"
               data-act="save-voice"
-              onClick={() =>
-                save({ voiceDescription: voice.current!.value.trim() })
-              }
+              onClick={() => close(true)}
             >
-              确定
+              完成
             </button>
           </>
         );
@@ -703,18 +704,18 @@ export function ComposerMenuContents({
                       )}
                       {manage && direct && (
                         <>
-                          <button
-                            className="icon-button"
-                            data-act="ref-left"
-                            data-key={id}
-                            aria-label={"前移" + label}
-                            title="前移"
-                            onClick={() =>
-                              moveReference(id, refs.indexOf(id) - 1)
-                            }
-                          >
-                            <Icon name="back" />
-                          </button>
+                          {refs[0] !== id && (
+                            <button
+                              className="icon-button"
+                              data-act="ref-left"
+                              data-key={id}
+                              aria-label={"前移" + label}
+                              title="前移"
+                              onClick={() => moveReference(id, refs.indexOf(id) - 1)}
+                            >
+                              <Icon name="back" />
+                            </button>
+                          )}
                           <button
                             className="icon-button"
                             data-act="unref"

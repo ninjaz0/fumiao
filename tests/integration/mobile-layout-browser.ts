@@ -159,6 +159,28 @@ async function checkDockCollapseExpand(page: Page) {      // 创作页
   await dock.locator("#prompt").tap();
   await page.locator(".composer-dock-handle").tap();
   await expect(dock).toHaveAttribute("data-expanded", "false");
+
+  await dock.locator("#prompt").tap();
+  const sheet = dock.locator(".composer-dock-sheet");
+  const handle = dock.locator(".composer-dock-handle");
+  await handle.tap({ trial: true });
+  const bounds = await handle.boundingBox();
+  assert.ok(bounds);
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  const touch = await page.context().newCDPSession(page);
+  try {
+    for (const cancelled of [true, false]) {
+      const top = (await sheet.boundingBox())!.y;
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + 90 }] });
+      await expect.poll(async () => Math.round((await sheet.boundingBox())!.y - top)).toBe(90);
+      await touch.send("Input.dispatchTouchEvent", { type: cancelled ? "touchCancel" : "touchEnd", touchPoints: [] });
+      await expect(dock).toHaveAttribute("data-expanded", String(cancelled));
+      if (cancelled) await expect.poll(async () => Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(top));
+    }
+  } finally {
+    await touch.detach();
+  }
 }
 
 async function hasImageReferenceModel(page: Page) {
@@ -1092,7 +1114,7 @@ async function checkHomeAndLogin(browser: Browser, origin: string) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "320×568 首页无横向滚动");
     const narrowTopRow = (await page.locator(".top-row").boundingBox())!;
     assert.ok(narrowTopRow.height <= 60, `320×568 首页顶栏一行放下: ${narrowTopRow.height}`);
-    await expect(page.locator(".top-actions .text-link.guest-only")).toBeHidden();
+    await expect(page.locator(".top-actions").getByRole("link")).toHaveCount(1);
 
     // 1440×900 桌面端首页保持原布局不变
     await page.setViewportSize({ width: 1440, height: 900 });

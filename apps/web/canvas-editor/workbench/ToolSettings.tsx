@@ -70,26 +70,54 @@ export default function ToolSettings({
   change(p: Partial<CanvasNode>): void;
   close(): void;
   assets: WorkAsset[];
-  onUpload(f: File): Promise<WorkAsset>;
+  onUpload(f: File, signal: AbortSignal): Promise<WorkAsset>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     file = useRef<HTMLInputElement>(null),
-    uploadSeq = useRef(0),
+    upload = useRef<AbortController | null>(null),
+    [uploading, setUploading] = useState(false),
     [error, setError] = useState("");
   const kind = node.workbench!.kind,
     subject = kind === "subject",
     options = presets[kind as keyof typeof presets] ?? [],
     Icon = toolIcons[kind];
-  // X and Escape leave with the shared dialog exit, then return to the canvas.
-  const { dismiss, kept } = useDialogExit(dialog, close);
+  function cancelUpload() {
+    upload.current?.abort();
+    upload.current = null;
+    setUploading(false);
+  }
+  const { dismiss, kept } = useDialogExit(dialog, close, { onDismiss: cancelUpload });
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, [kept]);
+  useEffect(() => () => upload.current?.abort(), []);
+
+  async function uploadSubject(image: File) {
+    upload.current?.abort();
+    const controller = new AbortController();
+    upload.current = controller;
+    setUploading(true);
+    setError("");
+    try {
+      const asset = await onUpload(image, controller.signal);
+      if (!controller.signal.aborted && dialog.current?.open)
+        change({ media_id: asset.id, use_media: true, active_job: null });
+    } catch (error) {
+      if (!controller.signal.aborted && dialog.current?.open) setError((error as Error).message);
+    } finally {
+      if (upload.current === controller) {
+        upload.current = null;
+        setUploading(false);
+      }
+    }
+  }
+
   return (
     <dialog
       className="wb-dialog wb-settings"
       ref={dialog}
       data-motion-exit=""
+      closedby="any"
       aria-label={workbenchNames[kind]}
       onCancel={(e) => {
         // A file picker closed without a choice sends its own cancel here.
@@ -139,7 +167,7 @@ export default function ToolSettings({
                 aria-label="选择主体参考图"
                 value={node.media_id ?? ""}
                 onChange={(e) => {
-                  uploadSeq.current++;
+                  cancelUpload();
                   setError("");
                   change({
                     media_id: e.target.value || null,
@@ -158,7 +186,12 @@ export default function ToolSettings({
                   ))}
               </select>
             </label>
-            <button onClick={() => file.current?.click()}>上传主体图</button>
+            <div className="wb-actions">
+              <button type="button" onClick={uploading ? cancelUpload : () => file.current?.click()}>
+                {uploading ? "取消上传" : "上传主体图"}
+              </button>
+              {uploading && <span role="status">正在上传主体图…</span>}
+            </div>
             <input
               hidden
               ref={file}
@@ -167,23 +200,7 @@ export default function ToolSettings({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";
-                if (!f) return;
-                const seq = ++uploadSeq.current;
-                setError("");
-                void onUpload(f)
-                  .then((a) => {
-                    if (dialog.current?.open && uploadSeq.current === seq) {
-                      change({
-                        media_id: a.id,
-                        use_media: true,
-                        active_job: null,
-                      });
-                    }
-                  })
-                  .catch((err) => {
-                    if (dialog.current?.open && uploadSeq.current === seq)
-                      setError((err as Error).message);
-                  });
+                if (f) void uploadSubject(f);
               }}
             />
           </>

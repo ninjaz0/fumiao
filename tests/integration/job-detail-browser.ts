@@ -133,6 +133,7 @@ try {
     const quoteAsked = page.waitForRequest("**/api/estimate");
     await page.locator(`[data-act="again"][data-id="${ids[0]}"]`).click();
     await quoteAsked;
+    await expect(page.locator('[data-act="again"]')).toHaveAccessibleName("正在获取报价…");
     await page.locator('[data-act="next"]').click();
     await expect(prompts).toHaveText("提示词 B");
     const referenceButton = page.getByRole("button", { name: "预览参考素材1", exact: true });

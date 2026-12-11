@@ -103,6 +103,7 @@ function ProjectActions({
   onDelete: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { shown } = usePresence(open);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -122,7 +123,20 @@ function ProjectActions({
 
   const restore = archived && project.can_delete;
   return (
-    <div className="project-actions canvas-card-actions" ref={root}>
+    <div
+      className="project-actions canvas-card-actions"
+      ref={root}
+      onBlur={e => {
+        if (e.relatedTarget !== trigger.current && !menu.current?.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={e => {
+        if (open && e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
       <IconButton
         icon={
           restore
@@ -168,25 +182,16 @@ function ProjectActions({
           )}
         </button>
       )}
-      {open && (
+      {(open || shown) && (
         <div
-          className="cv-menu canvas-card-menu"
+          className="cv-menu canvas-card-menu fm-canvas-menu-motion"
+          inert={!open}
+          aria-hidden={!open || undefined}
+          data-leaving={!open || undefined}
           role="menu"
           aria-label={project.title + "的操作"}
           ref={menu}
-          onBlur={(e) => {
-            if (
-              e.relatedTarget !== trigger.current &&
-              !e.currentTarget.contains(e.relatedTarget as Node)
-            )
-              setOpen(false);
-          }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              close();
-              return;
-            }
             const items = Array.from(
               e.currentTarget.querySelectorAll("button"),
             );

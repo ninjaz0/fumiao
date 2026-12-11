@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import sharp from "sharp";
+import { textContrast } from "../helpers/text-contrast.js";
 import {
   newNode,
   type CanvasNode,
@@ -89,7 +90,22 @@ export async function verifyColorGrade(
     mimeType: "text/plain",
     buffer: Buffer.from("LUT_3D_SIZE 2\n0 0 0"),
   });
-  await expect(panel.getByRole("alert")).toBeVisible();
+  const alert = panel.getByRole("alert");
+  await expect(alert).toBeVisible();
+  const originalScheme = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  try {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      const colors = await alert.evaluate(node => [
+        getComputedStyle(node).color, getComputedStyle(node.parentElement!).backgroundColor,
+      ]);
+      const contrast = textContrast(colors);
+      assert.ok(contrast >= 4.5, `${colorScheme} LUT error contrast: ${contrast.toFixed(2)}:1`);
+    }
+  } finally {
+    await page.emulateMedia({ colorScheme: originalScheme });
+  }
   await expect(confirm).toBeDisabled();
   await input.setInputFiles({
     name: "swap.cube",
