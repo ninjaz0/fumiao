@@ -205,6 +205,64 @@ async function encodeVideoPosterFromFile(
   };
 }
 
+type EncodedDerivative = {
+  buffer: Buffer;
+  width: number;
+  height: number;
+  mime: string;
+};
+
+async function saveDerivative(
+  p: Platform,
+  assetId: string,
+  variant: DerivativeVariant,
+  encode: () => Promise<EncodedDerivative>,
+  onFailure: () => Promise<void>,
+  signal?: AbortSignal,
+): Promise<DerivativeRow | null> {
+  const objectKey = `deriv-${randomUUID().replaceAll("-", "")}`;
+  let uploaded = false;
+  try {
+    const encoded = await encode();
+    signal?.throwIfAborted();
+    await p.storage.put(objectKey, encoded.buffer, encoded.mime);
+    uploaded = true;
+    const saved = await one(
+      p.db,
+      `INSERT INTO asset_derivatives(asset_id, variant, object_key, mime, width, height, size, state)
+       VALUES($1, $2, $3, $4, $5, $6, $7, 'ready')
+       ON CONFLICT (asset_id, variant) DO UPDATE SET
+         object_key = excluded.object_key,
+         mime = excluded.mime,
+         width = excluded.width,
+         height = excluded.height,
+         size = excluded.size,
+         state = 'ready'
+       WHERE asset_derivatives.state <> 'ready'
+       RETURNING *`,
+      [
+        assetId,
+        variant,
+        objectKey,
+        encoded.mime,
+        encoded.width,
+        encoded.height,
+        encoded.buffer.length,
+      ],
+    );
+    if (!saved) {
+      // Another worker won the race. Do not retain our duplicate object.
+      await p.storage.remove(objectKey).catch(() => {});
+      return getReadyDerivative(p.db, assetId, variant);
+    }
+    return saved as DerivativeRow;
+  } catch {
+    if (uploaded) await p.storage.remove(objectKey).catch(() => {});
+    await onFailure();
+    return null;
+  }
+}
+
 export async function materializeDerivativeFromSource(
   p: Platform,
   assetId: string,
@@ -237,67 +295,20 @@ export async function materializeDerivativeFromSource(
   );
   if (existing) return existing;
 
-  const objectKey = `deriv-${randomUUID().replaceAll("-", "")}`;
-  let uploaded = false;
-  try {
-    let encoded: {
-      buffer: Buffer;
-      width: number;
-      height: number;
-      mime: string;
-    };
-    if (variant === "thumb") {
-      encoded = await encodeImageThumb(
-        "path" in source ? source.path : Buffer.from(source.bytes),
-      );
-    } else if ("path" in source) {
-      encoded = await encodeVideoPosterFromFile(source.path, signal);
-    } else {
-      const dir = await mkdtemp(join(tmpdir(), "fumiao-poster-inline-"));
-      try {
-        const videoFile = join(dir, "input.bin");
-        await writeFile(videoFile, source.bytes, { mode: 0o600, signal });
-        encoded = await encodeVideoPosterFromFile(videoFile, signal);
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
+  const encode = async () => {
+    if (variant === "thumb")
+      return encodeImageThumb("path" in source ? source.path : Buffer.from(source.bytes));
+    if ("path" in source) return encodeVideoPosterFromFile(source.path, signal);
+    const dir = await mkdtemp(join(tmpdir(), "fumiao-poster-inline-"));
+    try {
+      const videoFile = join(dir, "input.bin");
+      await writeFile(videoFile, source.bytes, { mode: 0o600, signal });
+      return await encodeVideoPosterFromFile(videoFile, signal);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
-    signal?.throwIfAborted();
-    await p.storage.put(objectKey, encoded.buffer, encoded.mime);
-    uploaded = true;
-    const saved = await one(
-      p.db,
-      `INSERT INTO asset_derivatives(asset_id, variant, object_key, mime, width, height, size, state)
-       VALUES($1, $2, $3, $4, $5, $6, $7, 'ready')
-       ON CONFLICT (asset_id, variant) DO UPDATE SET
-         object_key = excluded.object_key,
-         mime = excluded.mime,
-         width = excluded.width,
-         height = excluded.height,
-         size = excluded.size,
-         state = 'ready'
-       WHERE asset_derivatives.state <> 'ready'
-       RETURNING *`,
-      [
-        assetId,
-        variant,
-        objectKey,
-        encoded.mime,
-        encoded.width,
-        encoded.height,
-        encoded.buffer.length,
-      ],
-    );
-    if (!saved) {
-      await p.storage.remove(objectKey).catch(() => {});
-      return getReadyDerivative(p.db, assetId, variant);
-    }
-    return saved as DerivativeRow;
-  } catch {
-    if (uploaded) await p.storage.remove(objectKey).catch(() => {});
-    await releaseInlineClaim();
-    return null;
-  }
+  };
+  return saveDerivative(p, assetId, variant, encode, releaseInlineClaim, signal);
 }
 
 /**
@@ -324,81 +335,33 @@ export async function generateDerivative(
   );
   if (existing?.state === "ready") return existing as DerivativeRow;
 
-  const objectKey = `deriv-${randomUUID().replaceAll("-", "")}`;
-  let uploaded = false;
-  try {
-    let encoded: {
-      buffer: Buffer;
-      width: number;
-      height: number;
-      mime: string;
-    };
-
+  const encode = async () => {
     const mimeType = normalizeMediaMime(asset.mime);
     if (variant === "thumb") {
-      if (!mimeType.startsWith("image/")) {
+      if (!mimeType.startsWith("image/"))
         throw new Error("Thumbnail derivative requires an image asset");
-      }
-      const stream = await p.storage.stream(asset.object_key);
-      const raw = await buffer(stream);
-      encoded = await encodeImageThumb(raw);
-    } else {
-      if (!mimeType.startsWith("video/")) {
-        throw new Error("Poster derivative requires a video asset");
-      }
-      const dir = await mkdtemp(join(tmpdir(), "fumiao-poster-"));
-      try {
-        const videoFile = join(dir, "input.bin");
-        const stream = await p.storage.stream(asset.object_key);
-        await pipeline(stream, createWriteStream(videoFile));
-        encoded = await encodeVideoPosterFromFile(videoFile);
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
+      return encodeImageThumb(await buffer(await p.storage.stream(asset.object_key)));
     }
-
-    await p.storage.put(objectKey, encoded.buffer, encoded.mime);
-    uploaded = true;
-    const saved = await one(
-      p.db,
-      `INSERT INTO asset_derivatives(asset_id, variant, object_key, mime, width, height, size, state)
-       VALUES($1, $2, $3, $4, $5, $6, $7, 'ready')
-       ON CONFLICT (asset_id, variant) DO UPDATE SET
-         object_key = excluded.object_key,
-         mime = excluded.mime,
-         width = excluded.width,
-         height = excluded.height,
-         size = excluded.size,
-         state = 'ready'
-       WHERE asset_derivatives.state <> 'ready'
-       RETURNING *`,
-      [
-        assetId,
-        variant,
-        objectKey,
-        encoded.mime,
-        encoded.width,
-        encoded.height,
-        encoded.buffer.length,
-      ],
-    );
-    if (!saved) {
-      // Another worker replica won the race and already marked this derivative ready.
-      // Remove our duplicate object so private storage never accumulates orphan keys.
-      await p.storage.remove(objectKey).catch(() => {});
-      return getReadyDerivative(p.db, assetId, variant);
+    if (!mimeType.startsWith("video/"))
+      throw new Error("Poster derivative requires a video asset");
+    const dir = await mkdtemp(join(tmpdir(), "fumiao-poster-"));
+    try {
+      const videoFile = join(dir, "input.bin");
+      await pipeline(await p.storage.stream(asset.object_key), createWriteStream(videoFile));
+      return await encodeVideoPosterFromFile(videoFile);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
-    return saved as DerivativeRow;
-  } catch {
-    if (uploaded) await p.storage.remove(objectKey).catch(() => {});
+  };
+  const markFailed = async () => {
     await p.db
       .query(
         `UPDATE asset_derivatives SET state='failed' WHERE asset_id=$1 AND variant=$2 AND state='pending'`,
         [assetId, variant],
       )
       .catch(() => {});
-    return null;
-  }
+  };
+  return saveDerivative(p, assetId, variant, encode, markFailed);
 }
 
 export async function getReadyDerivative(

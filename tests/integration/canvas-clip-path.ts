@@ -223,10 +223,17 @@ export async function verifyCanvasClip(
     ]);
     assert.ok(rgb.length === 3 && Math.max(...rgb) - Math.min(...rgb) < 6);
     for (const [label, channel] of [["首帧",0],["尾帧",2]] as const) {
+      const previous = await read();
+      const existing = new Set(previous.document.nodes.map(n => n.id));
+      const original = previous.document.nodes.find(n => n.id === node.id);
+      assert.equal(original?.media_id, id);
+      assert.equal(original?.use_media, true);
       await pickFilm();
       await page.getByRole("button", {name:"截取帧",exact:true}).click();
       await page.getByRole("button", {name:label,exact:true}).click();
-      const image = async () => (await read()).document.nodes.find(n=>n.title==="双色短片 · "+label)?.media_id;
+      const image = async () => (await read()).document.nodes.find(
+        n => !existing.has(n.id) && n.type === "image" && n.title === node.title + " · " + label,
+      )?.media_id;
       await expect.poll(image).toBeTruthy();
       const pixel = await page.evaluate(async id => {
         const im=new Image();im.src="/media/"+id;await im.decode();
@@ -234,7 +241,10 @@ export async function verifyCanvasClip(
         const ctx=c.getContext("2d")!;ctx.drawImage(im,0,0,1,1);
         return Array.from(ctx.getImageData(0,0,1,1).data);
       },await image());
-      assert.ok(pixel[channel]>210 && pixel[2-channel]<35, label+"应取自实际视频对应端点");
+      assert.ok(
+        pixel[channel] > 210 && pixel[2 - channel] < 35,
+        label + "应取自实际视频对应端点，实际 RGBA: " + pixel.join(", "),
+      );
     }
     for (const tool of ["补帧","超清"] as const) {
       const before = new Set((await read()).document.nodes.map(n=>n.id));

@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chromium, expect } from "@playwright/test";
+import type { Asset, StudioState } from "../../apps/web/studio/state.js";
+
+const harness = spawn(process.execPath, ["--import", "tsx", "tests/integration/smoke-studio-nest.ts", "--serve"], {
+  env: process.env, stdio: ["ignore", "pipe", "pipe"],
+});
+const stopped = once(harness, "exit");
+const bootstrap = /Isolated Studio (http:\/\/[^\s]+)\/studio\nSynthetic login ([^\s]+) \/ ([^\s]+)/;
+let output = "";
+const startupOutput = () => output.replace(/^Synthetic login .+$/gm, "Synthetic login [redacted]");
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+try {
+  const [, origin, user, password] = await new Promise<RegExpMatchArray>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Synthetic Studio startup timed out\n${startupOutput()}`)), 180_000);
+    function collect(chunk: Buffer) {
+      output += chunk.toString();
+      const found = output.match(bootstrap);
+      if (!found) return;
+      clearTimeout(timer);
+      resolve(found);
+    }
+    harness.stdout.on("data", collect);
+    harness.stderr.on("data", collect);
+    harness.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Synthetic Studio exited before startup (${code})\n${startupOutput()}`));
+    });
+  });
+  browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ baseURL: origin, viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await page.goto("/studio");
+  await page.locator('[name="user"]').fill(user);
+  await page.locator('[name="pw"]').fill(password);
+  await page.locator('.auth-form [type="submit"]').click();
+  await expect(page.locator(".shell")).toBeVisible();
+  const response = await context.request.get("/api/state");
+  assert.ok(response.ok());
+  const initial = await response.json() as StudioState;
+  const key = (i: number) => `fixture-selection-${i}`;
+  let hideFirst = false;
+  const fixture = (): Asset[] =>
+    Array.from({ length: 201 }, (_, i) => ({
+      id: key(i), owner: initial.me.id, kind: i === 0 && hideFirst ? "ref_audio" : "ref", w: 32, h: 32,
+      name: `Selection fixture ${i}`, created: 301 - i,
+    }));
+  await page.route("**/api/state*", route => route.fulfill({
+    json: { ...initial, jobs: [], favorites: [], assets: fixture() },
+  }));
+  await page.reload();
+  await page.locator('nav [data-nav="library"]').click();
+  await page.getByRole("tab", { name: "图片", exact: true }).click();
+  await page.locator('[data-act="start-select"]').click();
+  const first = page.locator(`[data-act="select-asset"][data-key="asset:${key(0)}"]`);
+  await page.locator(`[data-act="image-detail"][data-key="${key(0)}"]`).click();
+  const toggle = page.getByRole("checkbox", { name: "全选当前分类" });
+  const count = page.locator(".bulk-toolbar .selection-count");
+  await expect(toggle).toHaveAttribute("aria-checked", "mixed");
+  await expect(count).toHaveText("已选择 1 项内容");
+
+  // Simulate a state refresh hiding a still-valid selection from this category.
+  hideFirst = true;
+  await expect(first).toHaveCount(0, { timeout: 20_000 });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(count).toHaveText("已选择 1 项内容");
+  await toggle.click();
+  await expect(count).toHaveText("已选择 200 项内容");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(count).toHaveText("已选择 1 项内容");
+  await page.locator('[data-act="cancel-select"]').click();
+  await expect(toggle).toHaveCount(0);
+  console.log("Studio bulk selection preserves hidden choices and reverses its capped visible selection");
+} finally {
+  await browser?.close();
+  harness.kill("SIGTERM");
+  await stopped;
+}

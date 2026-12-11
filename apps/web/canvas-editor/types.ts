@@ -311,58 +311,170 @@ export function linkedValue(node: CanvasNode, edge: CanvasEdge, runs: Job[]) {
       : resolveNode(node, runs).media;
   return { kind, value };
 }
+function reachableFrom(
+  target: string,
+  outgoing: (id: string) => Iterable<string>,
+  stop?: string,
+) {
+  const seen = new Set([target]);
+  const stack = [target];
+  while (stack.length) {
+    for (const next of outgoing(stack.pop()!)) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (next === stop) return seen;
+      stack.push(next);
+    }
+  }
+  return seen;
+}
+
+function indexOutgoing(edges: readonly CanvasEdge[]) {
+  const bySource = new Map<string, string[]>();
+  for (const { source, target } of edges) {
+    const adjacent = bySource.get(source);
+    if (adjacent) adjacent.push(target);
+    else bySource.set(source, [target]);
+  }
+  return (id: string) => bySource.get(id) ?? [];
+}
+
+function closesCycle(
+  edges: readonly CanvasEdge[],
+  source: string,
+  target: string,
+) {
+  // Keep the common no-neighbors/direct-edge cases allocation-free.
+  let hasSuccessor = false;
+  for (const edge of edges) {
+    if (edge.source !== target) continue;
+    if (edge.target === source) return true;
+    if (edge.target !== target) hasSuccessor = true;
+  }
+  return (
+    hasSuccessor &&
+    reachableFrom(target, indexOutgoing(edges), source).has(source)
+  );
+}
+
+type TargetFacts = {
+  portOccupied: boolean;
+  linked: ReadonlySet<string>;
+  imageCount: () => number;
+  cyclesWith: (source: string) => boolean;
+};
+
+function connectionReason(
+  doc: Doc,
+  a: CanvasNode | undefined,
+  b: CanvasNode | undefined,
+  from?: string | null,
+  to?: string | null,
+  facts?: TargetFacts,
+) {
+  if (doc.edges.length >= canvasEdgeLimit)
+    return `每张画布最多 ${canvasEdgeLimit} 条参考连线`;
+  if (!a || !b || a.id === b.id || !acceptsCanvasEdge(a, b, from, to))
+    return "这两个节点不能连接";
+  const incoming = facts ? null : doc.edges.filter((e) => e.target === b.id);
+  if (
+    b.type === "plugin" &&
+    (facts?.portOccupied ?? incoming!.some((e) => e.targetPort === to))
+  )
+    return "插件输入端口已连接";
+  if (
+    facts?.linked.has(a.id) ??
+    incoming!.some(
+      (e) =>
+        e.source === a.id &&
+        e.sourcePort === (from ?? undefined) &&
+        e.targetPort === (to ?? undefined),
+    )
+  )
+    return "已经连接";
+  if (canvasSourceKind(a, from) === "image") {
+    const limit =
+      b.workbench?.kind === "layers" || b.workbench?.kind === "timeline"
+        ? 64
+        : 9;
+    const count = facts
+      ? facts.imageCount()
+      : incoming!.filter(
+          (e) =>
+            canvasSourceKind(
+              doc.nodes.find((n) => n.id === e.source)!,
+              e.sourcePort,
+            ) === "image",
+        ).length;
+    if (count >= limit) return `最多连接 ${limit} 张参考图片`;
+  }
+  const cyclic = facts
+    ? facts.cyclesWith(a.id)
+    : closesCycle(doc.edges, a.id, b.id);
+  return cyclic ? "连线不能形成循环" : "";
+}
+
 export function connectionError(
   doc: Doc,
   source: string,
   target: string,
   from?: string | null,
   to?: string | null,
-): string {
-  if (doc.edges.length >= canvasEdgeLimit) return `每张画布最多 ${canvasEdgeLimit} 条参考连线`;
-  const a = doc.nodes.find((n) => n.id === source),
-    b = doc.nodes.find((n) => n.id === target);
-  if (!a || !b || source === target || !acceptsCanvasEdge(a, b, from, to))
-    return "这两个节点不能连接";
-  if (
-    b.type === "plugin" &&
-    doc.edges.some((e) => e.target === target && e.targetPort === to)
-  )
-    return "插件输入端口已连接";
-  if (
-    doc.edges.some(
-      (e) =>
-        e.source === source &&
-        e.target === target &&
-        e.sourcePort === (from ?? undefined) &&
-        e.targetPort === (to ?? undefined),
+) {
+  return connectionReason(
+    doc,
+    doc.nodes.find((n) => n.id === source),
+    doc.nodes.find((n) => n.id === target),
+    from,
+    to,
+  );
+}
+
+// All picker rows add an unported edge into the same target.
+export function referenceOptions(doc: Doc, target: CanvasNode) {
+  const incoming = doc.edges.filter((e) => e.target === target.id);
+  const linked = new Set(
+    incoming.filter((e) => !e.sourcePort && !e.targetPort).map((e) => e.source),
+  );
+  // A loaded document can contain duplicate IDs. Preserve find()'s first match.
+  const firstById = new Map<string, CanvasNode>();
+  for (const n of doc.nodes) if (!firstById.has(n.id)) firstById.set(n.id, n);
+  const canonicalTarget = firstById.get(target.id);
+  let count: number | undefined;
+  let reachable: Set<string> | undefined;
+  const facts: TargetFacts = {
+    // This internal fast path is only used for the unported picker, not drag/drop.
+    linked,
+    portOccupied: incoming.some((e) => e.targetPort === undefined),
+    imageCount() {
+      return (count ??= incoming.filter(
+        (e) =>
+          canvasSourceKind(firstById.get(e.source)!, e.sourcePort) === "image",
+      ).length);
+    },
+    cyclesWith(source) {
+      return (reachable ??= reachableFrom(
+        target.id,
+        indexOutgoing(doc.edges),
+      )).has(source);
+    },
+  };
+  return doc.nodes
+    .filter(
+      (n) =>
+        n.id !== target.id && acceptsCanvasEdge(n, target) && !linked.has(n.id),
     )
-  )
-    return "已经连接";
-  const imageLimit = b.workbench?.kind === "layers" || b.workbench?.kind === "timeline" ? 64 : 9;
-  if (
-    canvasSourceKind(a, from) === "image" &&
-    doc.edges.filter(
-      (e) =>
-        e.target === target &&
-        canvasSourceKind(
-          doc.nodes.find((n) => n.id === e.source)!,
-          e.sourcePort,
-        ) === "image",
-    ).length >= imageLimit
-  )
-    return `最多连接 ${imageLimit} 张参考图片`;
-  const seen = new Set<string>();
-  const stack = [target];
-  while (stack.length) {
-    const id = stack.pop()!;
-    if (id === source) return "连线不能形成循环";
-    if (seen.has(id)) continue;
-    seen.add(id);
-    stack.push(
-      ...doc.edges.filter((e) => e.source === id).map((e) => e.target),
-    );
-  }
-  return "";
+    .map((node) => ({
+      node,
+      reason: connectionReason(
+        doc,
+        firstById.get(node.id),
+        canonicalTarget,
+        undefined,
+        undefined,
+        facts,
+      ),
+    }));
 }
 
 export function videoSeconds(job?:Job){

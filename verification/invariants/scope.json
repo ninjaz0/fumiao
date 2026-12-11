@@ -1,0 +1,52 @@
+{
+  "basis": "ae8dda0",
+  "inventory": {
+    "command": "node verification/invariants/inventory.mjs > sites.ndjson",
+    "covers": "tracked application, package and plugin JS/TS throw/requireValue/assert sites, and selected SQL constraint lexemes in migrations; location index, not unique semantic claims",
+    "excludes": "external services, generated/vendored/public assets, tests, dynamic SQL semantics, component effects and rules with no matching site",
+    "countsAtBasis": {"filesScanned":695,"filesWithHits":347,"throw":1020,"requireValue":1328,"sql-check":196,"sql-unique":88,"sql-reference":250,"sql-trigger":34}
+  },
+  "formal": {
+    "command": "python3 verification/invariants/prove.py",
+    "method": "unbounded integer SMT, SAT check for every assumption set followed by negation of implication; sat is not proof, unknown/timeout fails",
+    "claims": [
+      {"family":"wallet", "proposition":"0 <= held <= balance is preserved by guarded hold, release, signed adjustment and settlement; settlement increases available balance by reserved minus charged","correspondence":"parses actual SET expressions and amount predicates for five SQL statements; assumes a single existing row, logical values are scaled integers, valid pre-state, nonnegative hold/release amount and 0 <= charged <= reserved <= held at settlement","notProved":"no proof of transaction isolation, whether all wallet writers satisfy preconditions, replay idempotence, absence of numeric overflow, or a per-job hold belonging to the correct job"},
+      {"family":"credit", "proposition":"signed magnitude quotient/remainder reconstruct integer units; token unit-price division on six-decimal rates is exact","correspondence":"scale read from SDK source, division/rate grammar checked against platform implementation; BigInt algebra plus actual runtime boundary checks","notProved":"SMT does not implement regex matching or string formatting; roundtrip for all strings was not proved"},
+      {"family":"media", "proposition":"for images and milliseconds, charged is nonnegative and at most held, waived is nonnegative and charged plus waived equals the integer-truncated total","correspondence":"source-guarded BigInt calculation, nonnegative unit rate/hold, valid safe nonnegative count; direct replay of actual function","notProved":"provider measurements, interpretation of fractional trillionths below precision, and job-level reservation consistency"},
+      {"family":"grid", "proposition":"for each allowed row/column count 1..7, every integer dimension at least as large as the count is partitioned into contiguous nonempty intervals covering the dimension exactly","correspondence":"symbolic integer dimension, enumeration over the complete allowed axis-count domain, source markers for normal and last-cell allocation; Cartesian product gives the 2D math result","notProved":"this is integer geometry, not a proof of JavaScript floating-point for arbitrary huge dimensions, Sharp decoding, pixel color fidelity, storage transactionality or ownership"}
+    ]
+  },
+  "counterexamples": {
+    "command":"node --import tsx verification/invariants/replay.mjs",
+    "strictMode":"append --require-universal to exit nonzero while any rejected conjecture still has a witness",
+    "bounds":"80 decimal roundtrip/canonical cases, 24 rate/token cases, 192 media delivery cases; 3 concrete stronger-conjecture counterexamples at basis",
+    "cases":[
+      {"id":"queue-id-order","source":"packages/platform/src/queue-math.ts#compareQueueIds","witness":"2 < 10 < \"11\" < 2 according to the comparator","limit":"mixed number/string IDs are admitted by SDK type; default queue snapshot normalizes public IDs with Number(...), so not a confirmed production incident"},
+      {"id":"queue-plan-keys","source":"packages/platform/src/queue-math.ts#scheduleSlots","witness":"waiting IDs 2 and \"2\", no slots, yield a single own key \"2\"","limit":"distinct typed IDs collide in Record<string,...>; production mixed-ID reachability not established"},
+      {"id":"db-decimal-domain","source":"migrations/056_credit_precision.sql","witness":"SDK accepts 10000000000000000000; casting it to the wallet type numeric(31,12) raises SQLSTATE 22003 in PGlite","limit":"layer range mismatch, not a demonstrated payment or persisted-state bug"}
+    ]
+  },
+  "unprovedPriorityCandidates":[
+    {"claim":"A replayed submission with the same payload creates at most one job and wallet hold","source":"packages/platform/src/platform.ts","needs":"real concurrent transaction histories across restarts, versioned body-equivalence policy"},
+    {"claim":"A job settles at most once after retries and concurrent callbacks","source":"packages/platform/src/platform.ts","needs":"all writers, terminal transitions, transaction/lock model and crash/rollback interleavings"},
+    {"claim":"Concurrent storage holds and materializations respect quota at commit","source":"migrations/011_storage_capacity.sql","needs":"deferred trigger execution and concurrent transaction isolation model"},
+    {"claim":"Concurrent canvas saves do not silently overwrite a newer document revision","source":"packages/original-api/src/canvases.ts","needs":"every save path, transaction locking, UI draft behavior and failure interleavings"},
+    {"claim":"A crop batch is all-or-nothing including physical object cleanup","source":"packages/platform/src/grid-crop.ts","needs":"object-store failures and process crashes across separate storage/DB boundaries"},
+    {"claim":"Queue forecast bounds contain every admissible next-claim outcome","source":"packages/platform/src/queue-math.ts","needs":"plugin eligibility/estimate assumptions, state merge relation, numerical rounding model"},
+    {"claim":"A stored accepted job retains its pricing and configuration snapshot across configuration edits","source":"packages/platform/src/accept.ts","needs":"enumeration of readers/writers, migration compatibility and replay scenarios"}
+  ],
+  "round2": {
+    "basis": "361df3f",
+    "walletSql": {
+      "command": "node --import tsx verification/invariants/wallet-sql.mjs",
+      "scope": "Runs 1,302 transitions directly in an in-memory PostgreSQL engine (PGlite), extracting 5 exact SQL mutations, the initial wallet DDL, and the precision ALTER from repository sources. Compares results and guard rejection against an independent arithmetic oracle using actual trillionth-credit units. This is single-row arithmetic, not a transaction/idempotence proof.",
+      "witness": "Direct settlement with zero held and one unit of supposed reservation fails wallet CHECK (SQLSTATE 23514), matching the solver's missing-precondition countermodel."
+    },
+    "canvasGraph": {
+      "command": "node --import tsx verification/invariants/canvas-graph.mjs",
+      "boundedCheck": "Actual parser and validator agree with an independent indegree-based topological sort on all 4,096 simple directed graphs over four image vertices (8,192 validation calls including a reverse node and edge ordering); 543 DAGs accepted and 3,553 cyclic edge sets rejected.",
+      "counterexample": "All 625 parent assignments over four group vertices (each may have any of the four parents or none); 125 acyclic assignments accepted, 369 self-parent assignments rejected, and 131 cyclic assignments without self-parents accepted. Minimal distinct groups a and b each name the other as parent. --require-parent-forest turns this counterexample into a failing check.",
+      "limits": "Graph shape only; finite sample bound not a formal proof; single portless image references, synthetic documents, no assets or provider calls. AssetManager explicitly recovers older cyclic group links, so first determine import and existing-board compatibility before tightening server validation. No product behavior changed."
+    }
+  }
+}
