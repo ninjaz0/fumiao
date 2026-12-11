@@ -145,6 +145,7 @@ export async function prepareFilmReshoot({
   const fileStart = isMp4 ? Math.max(0, demuxStart) : demuxStart;
   const fileDuration = Number(probe.format?.duration);
   const lastPackets = new Map<number, LastPacket>();
+  let audioStart = Number(audio?.start_time) || 0;
   await mediaCommand("ffprobe", [
     "-v", "error", ...sourceInput, "-max_pixels", String(maxSourcePixels),
     "-show_entries", "packet=stream_index,pts_time,duration_time,flags", "-of", "csv=p=0", source,
@@ -154,6 +155,7 @@ export async function prepareFilmReshoot({
       const index = Number(track);
       const pts = Number(timestamp);
       if ((index !== video.index && index !== audio?.index) || flags?.includes("D") || !Number.isFinite(pts)) return;
+      if (index === audio?.index) audioStart = Math.min(audioStart, pts);
       if (pts > (lastPackets.get(index)?.pts ?? -Infinity)) {
         lastPackets.set(index, { pts, duration: Number(span) });
       }
@@ -161,10 +163,10 @@ export async function prepareFilmReshoot({
   });
   const pictureEnd = trackEnd(video, lastPackets.get(video.index), fileStart, fileDuration);
   const packetAudioEnd = audio ? trackEnd(audio, lastPackets.get(audio.index), fileStart, fileDuration) : 0;
-  const audioStart = Number(audio?.start_time);
   const audioDuration = Number(audio?.duration);
-  // FFmpeg 5 can report a full 1024-sample last AAC packet even when an MP4
-  // edit ends partway through it. Keep the encoded packet and its playable span.
+  // Fragmented MP4 duration includes AAC priming. FFprobe 6 can report the
+  // stream start as zero while returning that negative priming packet. Regular
+  // MP4 edits mark the priming packet discarded and already exclude its time.
   const audioEnd = isMp4 && audio?.codec_name === "aac" && audioStart < 0 && audioDuration > 0
     ? Math.min(packetAudioEnd, audioStart + audioDuration - fileStart)
     : packetAudioEnd;

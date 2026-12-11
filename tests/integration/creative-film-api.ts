@@ -230,9 +230,9 @@ test("creative-film API preserves original frames and audio around a private res
     );
     assert.equal(picture.height, 480);
     assert.ok(Math.abs(picture.width / picture.height - 16 / 9) < 0.01);
-    for (const track of [picture, audio]) {
-      assert.ok(Math.abs(Number(track.start_time)) < 1 / 24);
-      assert.ok(Math.abs(Number(track.duration) - 2) <= 1 / 24);
+    for (const [track, tolerance] of [[picture, 1 / 24], [audio, 1 / 44100]] as const) {
+      assert.ok(Math.abs(Number(track.start_time)) < tolerance);
+      assert.ok(Math.abs(Number(track.duration) - 2) <= tolerance);
     }
     assert.ok(Math.abs(Number(probe.format.duration) - 2) <= 1 / 24);
     for (const [at, expected] of [
@@ -316,10 +316,14 @@ test("creative-film API preserves original frames and audio around a private res
     assert.ok(Math.abs(editedEnd - originalEnd) < 0.001, `picture ends at ${editedEnd}s, expected ${originalEnd}s`);
     assert.ok(Math.abs(Number(sound.start_time)) <= 1 / 44100);
     assert.ok(Math.abs(Number(sound.duration) - 2) <= 1 / 44100, `edited AAC duration: ${sound.duration}`);
-    const audioPayloads = (path: string) => moviePackets(path, "a:0")
+    const editedAudio = moviePackets(edited, "a:0");
+    const tail = editedAudio.at(-1)!;
+    assert.equal(Math.round(Number(tail.pts_time) * 44100) + Math.round(Number(tail.duration_time) * 44100),
+      2 * 44100, "the final AAC packet ends at the last source sample");
+    const audioPayloads = (packets: typeof editedAudio) => packets
       .filter((packet) => Number(packet.pts_time) >= 0)
       .map((packet) => [packet.pts_time, packet.data_hash]);
-    assert.deepEqual(audioPayloads(edited), audioPayloads(delayed));
+    assert.deepEqual(audioPayloads(editedAudio), audioPayloads(moviePackets(delayed, "a:0")));
   });
 
   await t.test("preserves uploaded VFR and retained timestamps through full and partial reshoots", async () => {
