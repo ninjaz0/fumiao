@@ -106,7 +106,7 @@ function setupObject(object: StageObject, setup: ObjectSetup): StageObject {
 export function applyDirectorPlan(stage: Stage, plan: DirectorPlan): Stage {
   const objects = new Map(stage.objects.map((object) => [object.id, object]));
   const affected = new Set<string>();
-  const routes = new Map<string, NonNullable<ObjectRoute["route"]>>();
+  const routes: { id: string; setup: ObjectSetup; keys: NonNullable<ObjectRoute["route"]> }[] = [];
   for (const setup of plan.objects ?? []) {
     const existing = setup.id ? objects.get(setup.id) : undefined;
     if (setup.id && !existing) throw new Error("方案引用的场景对象已移除");
@@ -118,16 +118,17 @@ export function applyDirectorPlan(stage: Stage, plan: DirectorPlan): Stage {
     if (affected.has(object.id)) throw new Error("一个对象只能设置一条路线");
     affected.add(object.id);
     objects.set(object.id, { ...setupObject(object, setup), name: setup.name ?? object.name });
-    if (setup.route) routes.set(object.id, setup.route);
+    if (setup.route) routes.push({ id: object.id, setup, keys: setup.route });
   }
   if (objects.size > stageLimits.objects) throw new Error("最多放置 64 个对象");
 
   const base = { ...stage, objects: [...objects.values()] };
   const tracks: { id: string | null; keys: StageFrame[] }[] = [];
-  for (const [id, route] of routes) {
-    tracks.push({ id, keys: route.map((key) => {
+  for (const { id, setup, keys } of routes) {
+    tracks.push({ id, keys: keys.map((key) => {
       const sampled = sampleStage(base, key.time);
-      const object = setupObject(sampled.objects.find((item) => item.id === id)!, key);
+      const actor = sampled.objects.find((item) => item.id === id)!;
+      const object = setupObject(setupObject(actor, setup), key);
       const frame = stageFrame({ ...sampled, objects: [object] }, key.time);
       return { ...frame, camera: false };
     }) });

@@ -135,9 +135,9 @@ test("director plans merge object and camera tracks with the saved scene", () =>
   const base = { ...scene, frames };
   const raw = {
     objects: [
-      { id: lead.id, route: [
-        { time: 0, position: [0, 0, 0], yaw: 90, pose: "walking" },
-        { time: 3, position: [3, 0, 0], yaw: 90, pose: "standing" },
+      { id: lead.id, yaw: 90, pose: "walking", route: [
+        { time: 0, position: [0, 0, 0] },
+        { time: 3, position: [3, 0, 0], pose: "standing" },
       ] },
       { name: "桌子", kind: "table", position: [2, 0, -1], scale: [1, 1.1, 1] },
     ],
@@ -155,6 +155,8 @@ test("director plans merge object and camera tracks with the saved scene", () =>
   const mid = sampleStage(next, 1.5);
   assert.deepEqual(mid.objects[0].position, [1.5, 0, 0]);
   assert.equal(mid.objects[0].rotation[1], Math.PI / 2);
+  assert.equal(sampleStage(next, 0).objects[0].pose, "walking");
+  assert.equal(sampleStage(next, 3).objects[0].pose, "standing");
   assert.equal(mid.lens, 45);
   assert.deepEqual(next.frames?.find(({ time }) => time === 2)?.actors.map(({ id }) => id), ["prop"]);
   assert.equal(next.frames?.find(({ time }) => time === 2)?.camera, false);

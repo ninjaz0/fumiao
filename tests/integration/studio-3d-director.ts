@@ -16,9 +16,9 @@ export function directorFixtureReply(body: { messages?: { role: string; content:
   if (!actor) return;
   const plan = {
     duration: actor.name === "演员" ? 15 : 4,
-    objects: [{ id: actor.id, route: [
-      { time: 0, position: [0, 0, 0], yaw: 90, pose: "walking" },
-      { time: 2, position: [2, 0, 0], yaw: 0, pose: "walking" },
+    objects: [{ id: actor.id, yaw: 90, pose: "walking", route: [
+      { time: 0, position: [0, 0, 0] },
+      { time: 2, position: [2, 0, 0], yaw: 0 },
       { time: 4, position: [2, 0, 2], yaw: 0, pose: "standing" },
     ] }],
     camera: [
@@ -118,6 +118,12 @@ export async function verifyStandaloneDirector(page: Page) {
   await agent.getByRole("textbox", { name: "发送消息" }).fill(prompt);
   await agent.getByRole("button", { name: "发送", exact: true }).click();
   await agent.getByRole("button", { name: "应用到动态预演" }).click({ timeout: 20_000 });
+  const properties = director.getByRole("button", { name: "展开对象与属性面板" });
+  if (await properties.isVisible()) await properties.click();
+  await director.getByRole("button", { name: "演员", exact: true }).click();
+  await director.getByRole("button", { name: "演员 0 秒关键帧" }).press("Enter");
+  await expect(director.getByLabel("旋转Y", { exact: true })).toHaveValue("90");
+  await expect(director.getByLabel("姿势", { exact: true })).toHaveValue("walking");
   await expect(director.getByRole("button", { name: "演员 2 秒关键帧" })).toBeVisible();
   await expect(ending).toBeVisible();
   await expect(agent).toBeHidden();
