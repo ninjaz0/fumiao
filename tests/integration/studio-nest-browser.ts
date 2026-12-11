@@ -24,6 +24,7 @@ import {
 } from "./studio-settings-browser.js";
 import { checkStorageScope } from "./studio-storage-browser.js";
 import { checkUploadedMediaPreview } from "./studio-uploaded-media-browser.js";
+import { verify3DDirector, verifyStandaloneDirector } from "./studio-3d-director.js";
 
 const imagePrompt = "隔离工作台生成图片";
 const directorPreviewPrompt = "取景器生成验收";
@@ -714,7 +715,7 @@ export async function studioBrowser(
       concurrency: 1,
     });
     await payment.configure(platform, admin);
-    browser = await chromium.launch();
+    browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
     const context = await browser.newContext({
       baseURL: web,
       ignoreHTTPSErrors: true,
@@ -1381,6 +1382,13 @@ export async function studioBrowser(
     await dragPastImage(page);
     await expect(page.locator(".save-state")).toHaveText("已保存");
     await verifyDirectorPreview(page, document);
+    await verify3DDirector(page, document);
+    const stagePage = await context.newPage();
+    try {
+      await verifyStandaloneDirector(stagePage);
+    } finally {
+      await stagePage.close();
+    }
     await page.getByRole("button", { name: "添加图片", exact: true }).click();
     const composer = page.getByRole("region", { name: "图片生成器" });
     await composer.getByRole("button", { name: "导演参数", exact: true }).click();

@@ -193,6 +193,21 @@ export type Workbench = {
   items?: TrackItem[];
   ratio?: (typeof stageRatios)[number];
 };
+export const stageLimits = { objects: 64, frames: 40, duration: 120 } as const;
+export function stageDuration(stage: Stage) {
+  return stage.duration ?? Math.max(20, stage.frames?.at(-1)?.time ?? 0);
+}
+export function directorRehearsal(workbench: Pick<Workbench, "scene" | "rehearsal">) {
+  return workbench.rehearsal ?? workbench.scene;
+}
+export function directorWorkbench(stage: Stage): Workbench {
+  const { frames, ...layout } = stage;
+  return {
+    kind: "director",
+    scene: layout,
+    ...(frames?.length && { mode: "dynamic", rehearsal: stage }),
+  };
+}
 export function emptyStage(): Stage {
   return {
     objects: [],
@@ -372,7 +387,7 @@ export function validWorkbench(
         (v) => v === undefined || typeof v === "boolean",
       ) &&
       (s.floorOpacity === undefined || bounded(s.floorOpacity, 0, 1)) &&
-      (s.duration === undefined || bounded(s.duration, 1, 120)) &&
+      (s.duration === undefined || bounded(s.duration, 1, stageLimits.duration)) &&
       (s.fps === undefined ||
         ([24, 25, 30, 60].includes(Number(s.fps)) &&
           typeof s.fps === "number")) &&
@@ -384,18 +399,18 @@ export function validWorkbench(
       ) &&
       (s.frames === undefined ||
         (Array.isArray(s.frames) &&
-          s.frames.length <= 40 &&
+          s.frames.length <= stageLimits.frames &&
           s.frames.every(
             (f, index, frames) =>
               isRecord(f) &&
-              bounded(f.time, 0, (s.duration as number | undefined) ?? 120) &&
+              bounded(f.time, 0, (s.duration as number | undefined) ?? stageLimits.duration) &&
               (f.camera === undefined || typeof f.camera === "boolean") &&
               (index === 0 || (f.time as number) > frames[index - 1].time) &&
               vector(f.eye) &&
               vector(f.target) &&
               bounded(f.lens, 12, 150) &&
               Array.isArray(f.actors) &&
-              f.actors.length <= 64 &&
+              f.actors.length <= stageLimits.objects &&
               new Set(f.actors.map((a) => (isRecord(a) ? a.id : null))).size ===
                 f.actors.length &&
               f.actors.every(

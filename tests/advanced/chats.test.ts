@@ -7,7 +7,44 @@ import { chatText } from "@fumiao/platform/chat-values.js";
 import { chatContext } from "@fumiao/platform/chat-context.js";
 import { canvasBatchRequestHash } from "@fumiao/original-api/batch-precheck.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
+import { emptyStage } from "@fumiao/web-compat/canvas-workbench.js";
 import type { OriginalActor } from "@fumiao/original-api/identity.js";
+
+test("director chat sends an authorized rehearsal without requiring optional camera or object flags", async (t) => {
+  const f = await chatsFixture();
+  t.after(f.cleanup);
+  const canvases = new OriginalCanvases(f.p);
+  const stage = { ...emptyStage(), cameras: undefined };
+  const rehearsal = {
+    ...stage, objects: [{
+      id: "lead", kind: "person", name: "领舞", pose: "standing", color: "#bea182",
+      position: [1, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    }],
+  };
+  const canvas = await canvases.create(f.admin, {
+    tool: "stage", uid: randomUUID(),
+    document: { nodes: [{
+      id: "director", type: "image", title: "舞台", x: 0, y: 0,
+      workbench: { kind: "director", scene: stage, rehearsal },
+    }] },
+  });
+  const context = { project: canvas.id, director_node: "director", expected_revision: canvas.revision };
+  const chat = await f.chats.create(f.admin, { model: "deepseek-flash", context });
+  const sent = await f.chats.send(f.admin, chat.conversation.id, await f.draft(chat, { context }));
+  const [message] = sent.messages;
+  const captured = JSON.parse(message.context);
+  assert.equal(captured.node, "director");
+  assert.equal(captured.director_stage.objects[0].id, "lead");
+  assert.deepEqual(captured.director_stage.cameras, []);
+  assert.equal(captured.canvas_assistant, undefined);
+  assert.equal(captured.official_openai, undefined);
+  const [system, user] = chatContext([message]);
+  assert.match(system.content, /director-plan/);
+  assert.match(user.content, /<director_stage>[\s\S]*领舞/);
+  assert.ok(!user.content.includes(captured.director_stage.basis));
+  const other = await f.request("POST", "/api/chats", { model: "deepseek-flash", context }, 1);
+  assert.ok([403, 404].includes(other.status));
+});
 
 test("canvas assistant video retry is registered, session-scoped and persists across chat reload", async (t) => {
   const f = await chatsFixture();
