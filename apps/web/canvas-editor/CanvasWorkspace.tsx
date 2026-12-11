@@ -7370,9 +7370,8 @@ export function CanvasWorkspace({
           onActiveScriptChange={setActiveScript}
           onChangeCanvasDoc={changeCanvasDocument}
           onSyncCanvas={doc.syncScript}
-          onEditCanvasNode={(nodeId, patch, history) =>
-            edit(nodeId, patch, history)
-          }
+          onEditCanvasNode={edit}
+          canvasEditSession={{ begin: doc.begin, end: doc.end }}
           onFocusCanvasNode={openCanvasNode}
           onSwitchToCanvas={(focusIds) => {
             setSurface("canvas");
