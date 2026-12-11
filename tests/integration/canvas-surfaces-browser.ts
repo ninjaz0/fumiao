@@ -657,6 +657,11 @@ test("旧画布直接进入画布，双标签可往返文档，保存保留历�
     const model = page.getByLabel("音频模型", { exact: true });
     const generate = page.getByRole("button", { name: "生成音频" });
     await expect(composer.getByText("0 积分", { exact: true })).toBeVisible();
+    await prompt.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(prompt).toBeFocused();
+    await expect(prompt).not.toHaveCSS("outline-style", "none");
     await prompt.fill("😀".repeat(296));
     await expect(composer.getByText("300 / 300 字")).toBeVisible();
     await expect(generate).toBeEnabled();

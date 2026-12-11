@@ -444,9 +444,6 @@
   resize: none;
   field-sizing: content;
 }
-.wb-audio textarea:focus-visible {
-  outline: none;
-}
 .wb-audio > p {
   margin: 2px 6px 0;
   color: var(--cv-muted);
