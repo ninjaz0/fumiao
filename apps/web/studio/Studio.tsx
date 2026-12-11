@@ -136,7 +136,7 @@ function sameSpace(before: StudioState, after: StudioState | null) {
 export default function Studio({ loadingLogo }: { loadingLogo: string }) {
   const [serverState, setState] = useState<StudioState | null>(null);
   const [favoriteChanges, setFavoriteChanges] = useState<FavoriteChange[]>([]);
-  const favoriteWrites = useRef<Promise<boolean> | null>(null);
+  const favoriteWrites = useRef<Promise<string | null> | null>(null);
   const userId = serverState?.me.id;
   const spaceId = serverState?.workspace_id;
   const pendingFavorites = useMemo(() => {
@@ -1022,11 +1022,17 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     if (!before) return;
     void mutate("session", async () => {
       if (favoriteWrites.current) notify("正在保存收藏…");
+      let failure: string | null = null;
       while (favoriteWrites.current) {
-        if (!(await favoriteWrites.current)) return;
+        const result = await favoriteWrites.current;
+        failure = result ?? failure;
       }
       const current = active.current;
       if (leaving.current || !current || !sameSpace(before, current)) return;
+      if (failure !== null) {
+        notify(failure);
+        return;
+      }
       leaving.current = true;
       try {
         await leave(current);
@@ -1395,27 +1401,28 @@ export default function Studio({ loadingLogo }: { loadingLogo: string }) {
     } else if (keys.length > 1 || favoriteUndo) {
       notify(favorite ? "已收藏" : "已取消收藏");
     }
-    // Each PUT returns the complete favorite list. Apply replies in click order
-    // and keep subsequent clicks visible while an earlier write is in flight.
-    const write: Promise<boolean> = (favoriteWrites.current ?? Promise.resolve()).then(async () => {
+    // Each PUT returns the complete list. Later clicks must still run after a
+    // failure, and navigation needs the outcome of the whole pending batch.
+    const write: Promise<string | null> = (favoriteWrites.current ?? Promise.resolve(null)).then(async (failure) => {
       try {
-        if (leaving.current || !sameSpace(before, active.current)) return false;
+        if (leaving.current || !sameSpace(before, active.current)) return failure;
         const result = await api<{ favorites: string[] }>(
           String(change.workspaceId), "/api/favorites", { keys, favorite }, "PUT",
         );
         const current = active.current;
-        if (leaving.current || !current || !sameSpace(before, current)) return false;
+        if (leaving.current || !current || !sameSpace(before, current)) return failure;
         ++stateRead.current;
         active.current = { ...current, favorites: result.favorites };
         setState(active.current);
         clearSelection?.();
-        return true;
+        return failure;
       } catch (error) {
+        const message = (error as Error).message;
         if (!leaving.current && sameSpace(before, active.current)) {
-          reportError((error as Error).message);
+          reportError(message);
           void refresh();
         }
-        return false;
+        return message;
       } finally {
         if (favoriteWrites.current === write) favoriteWrites.current = null;
         setFavoriteChanges((changes) => changes.filter((item) => item !== change));
