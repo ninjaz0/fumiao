@@ -59,6 +59,7 @@ const restoring = process.argv.includes("--restore");
 const https = process.argv.includes("--https");
 const remoteProvider = process.argv.includes("--remote-provider");
 const replicas = process.argv.includes("--replicas");
+const workspaceBenchmark = process.argv.includes("--benchmark-workspace");
 const useS3 = restoring || replicas || process.argv.includes("--s3");
 const nextDist = process.env.FUMIAO_NEXT_DIST || ".next";
 await access(resolve("apps/web", nextDist, "BUILD_ID")).catch(() => {
@@ -907,14 +908,17 @@ async function writeProfile(
 
 async function start() {
   // Bind fresh services to loopback and ignore shell application settings.
+  const comparisonBuild = workspaceBenchmark && process.env.STUDIO_COMPARE_DIST;
   const [dbPort, redisPort, apiPort, webPort, ...extraPorts] = await freePorts(
-    (useS3 ? 12 : 4) + (replicas ? 2 : 0),
+    (useS3 ? 12 : 4) + (replicas ? 2 : 0) + (comparisonBuild ? 1 : 0),
   );
+  const comparisonPort = comparisonBuild ? extraPorts.pop() : undefined;
   const s3Ports = extraPorts.slice(0, 8);
   for (const key of Object.keys(process.env))
     if (/^(AWS|S3)_/.test(key)) delete process.env[key];
   const apiOrigin = `http://${host}:${apiPort}`;
   const webOrigin = `http://${host}:${webPort}`;
+  const comparisonOrigin = comparisonPort ? `http://${host}:${comparisonPort}` : undefined;
   const data = await startData(
     [dbPort, redisPort, ...s3Ports],
     join(directory, "source"),
@@ -940,6 +944,7 @@ async function start() {
     !https &&
     !remoteProvider &&
     !replicas &&
+    !workspaceBenchmark &&
     !process.argv.includes("--serve")
   )
     payment = await studioPayment(directory, webOrigin);
@@ -957,6 +962,7 @@ async function start() {
     modelProvider = await modelProviderFixture();
   const nestEnv = {
     ...previewEnv,
+    ...(comparisonOrigin ? { STUDIO_ADDITIONAL_ORIGINS: comparisonOrigin } : {}),
     STUDIO_ENV_FILE: profile,
     ...(modelProvider ? {
       STUDIO_MODEL_FIXTURE: modelProvider.url,
@@ -997,20 +1003,24 @@ async function start() {
     ]);
     p = runtime();
   };
-  const missing = join(directory, "missing-config.env");
-  await writeFile(missing, "", { mode: 0o600 });
-  await refused(
-    production,
-    { ...previewEnv, STUDIO_ENV_FILE: missing },
-    /Studio configuration is missing DATABASE_URL, REDIS_URL, ENCRYPTION_KEY/,
-  );
-  await refused(
-    production,
-    nestEnv,
-    /Studio has no active administrator/,
-  );
-  assert.equal(await listenReady(webPort).catch(() => false), false);
-  await assert.rejects(access(join(previewRuntime, "original")));
+  if (workspaceBenchmark) {
+    await run(node, [...typescript, "scripts/migrate.ts"], env);
+  } else {
+    const missing = join(directory, "missing-config.env");
+    await writeFile(missing, "", { mode: 0o600 });
+    await refused(
+      production,
+      { ...previewEnv, STUDIO_ENV_FILE: missing },
+      /Studio configuration is missing DATABASE_URL, REDIS_URL, ENCRYPTION_KEY/,
+    );
+    await refused(
+      production,
+      nestEnv,
+      /Studio has no active administrator/,
+    );
+    assert.equal(await listenReady(webPort).catch(() => false), false);
+    await assert.rejects(access(join(previewRuntime, "original")));
+  }
   p = runtime();
   assert.equal(
     (await one(p.db, "SELECT count(*)::int AS count FROM users")).count,
@@ -1028,14 +1038,16 @@ async function start() {
     ADMIN_NICKNAME: user.nickname,
     ADMIN_PASSWORD: user.password,
   });
-  const [unusedRedis] = await freePorts(1);
-  await refused(
-    production,
-    { ...nestEnv, REDIS_URL: `redis://${host}:${unusedRedis}` },
-    /Studio could not reach BullMQ Redis/,
-  );
-  assert.equal(await listenReady(webPort).catch(() => false), false);
-  await assert.rejects(access(join(previewRuntime, "original")));
+  if (!workspaceBenchmark) {
+    const [unusedRedis] = await freePorts(1);
+    await refused(
+      production,
+      { ...nestEnv, REDIS_URL: `redis://${host}:${unusedRedis}` },
+      /Studio could not reach BullMQ Redis/,
+    );
+    assert.equal(await listenReady(webPort).catch(() => false), false);
+    await assert.rejects(access(join(previewRuntime, "original")));
+  }
   let preview = await startPreview();
   if (replicas) {
     assert.ok(s3);
@@ -1079,6 +1091,29 @@ async function start() {
     return;
   }
   await seed(p);
+  if (workspaceBenchmark) {
+    if (comparisonOrigin) {
+      const web = launch(
+        node,
+        ["node_modules/next/dist/bin/next", "start", "apps/web", "-H", host, "-p", String(comparisonPort)],
+        {
+          ...previewEnv,
+          FUMIAO_NEXT_DIST: process.env.STUDIO_COMPARE_DIST,
+          FUMIAO_REPOSITORY_ROOT: process.cwd(),
+          API_INTERNAL_URL: apiOrigin,
+        },
+      );
+      await eventually(
+        "comparison web",
+        async () => (await fetch(comparisonOrigin + "/health")).ok,
+        web,
+      );
+    }
+    const { benchmarkWorkspace } = await import("./benchmark-workspace-load.js");
+    assert.ok(modelProvider);
+    await benchmarkWorkspace(webOrigin, comparisonOrigin, user, modelProvider);
+    return;
+  }
   if (process.argv.includes("--canvas-batch-recovery")) {
     assert.ok(modelProvider);
     await verifyCanvasBatchRecovery(p, webOrigin, user, modelProvider);
