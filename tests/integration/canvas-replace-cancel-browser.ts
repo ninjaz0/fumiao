@@ -384,7 +384,28 @@ test("cancelling a batch upload keeps the completed file and accepts the next dr
   const bytes = [...await pngFile()];
   const files = ["已完成.png", "传输中.png", "尚未开始.png"].map(name => ({ name, type: "image/png", bytes }));
   await whileUploading(page, 2, files, async () => {
-    await page.getByRole("button", { name: "取消上传" }).click();
+    const cancel = page.getByRole("button", { name: "取消上传" });
+    await page.setViewportSize({ width: 375, height: 667 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      const contrast = await cancel.evaluate(button => {
+        function luminance(rgb: string) {
+          const [r, g, b] = rgb.match(/[\d.]+/g)!.map(value => {
+            const c = Number(value) / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        const style = getComputedStyle(button);
+        const fg = luminance(style.color);
+        const bg = luminance(style.backgroundColor);
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      });
+      assert.ok(contrast >= 4.5, `${colorScheme} upload cancellation contrast: ${contrast.toFixed(2)}`);
+    }
+    await cancel.click();
     await expect(page.locator(".canvas-toast")).toContainText("已取消上传，已导入 1/3 项");
   });
   await dropFiles(page, [{ ...files[2], name: "新上传.png" }]);

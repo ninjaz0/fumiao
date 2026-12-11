@@ -44,6 +44,18 @@
   color: var(--cv-danger);
 }
 
+.upload-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+}
+
+.upload-progress .secondary {
+  flex-shrink: 0;
+  color: var(--cv-text);
+}
+
 .run-list-state {
   display: flex;
   flex-direction: column;
