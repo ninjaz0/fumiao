@@ -335,7 +335,8 @@ test(
       const created = { id: "test-project", title: "新画布", revision: 1 };
       let creations = 0;
       const attempts: string[] = [];
-      const firstApply = Promise.withResolvers<void>();
+      let releaseFirstApply!: () => void;
+      const firstApply = new Promise<void>(resolve => { releaseFirstApply = resolve; });
       await page.route("**/api/canvases", route => {
         if (route.request().method() === "GET") return route.fulfill({ json: { projects: [] } });
         creations++;
@@ -345,7 +346,7 @@ test(
       await page.route("**/api/chats/c1/apply", async route => {
         attempts.push(route.request().postDataJSON().uid);
         if (attempts.length === 1) {
-          await firstApply.promise;
+          await firstApply;
           return route.fulfill({ status: 503, json: { detail: "暂时无法添加" } });
         }
         return route.fulfill({ json: created });
@@ -355,7 +356,7 @@ test(
       await expect(page.getByRole("button", { name: "正在添加…" })).toBeDisabled();
       await page.keyboard.press("Escape");
       await expect(page.getByRole("button", { name: "取消放入画布" })).toBeDisabled();
-      firstApply.resolve();
+      releaseFirstApply();
       await expect(page.locator(".fm-chat-error")).toHaveText("暂时无法添加");
       await expect(page.getByRole("combobox", { name: "选择画布" })).toHaveValue(created.id);
       await page.getByRole("button", { name: "添加文本节点" }).click();

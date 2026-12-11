@@ -121,6 +121,7 @@ try {
     await expect(manager).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(manager).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "资产管理", exact: true })).toBeFocused();
     console.log("Escape closes a header menu before the asset manager under it");
 
     // In the expanded composer's prompt: Escape folds the composer and keeps
