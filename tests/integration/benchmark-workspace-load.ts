@@ -413,12 +413,11 @@ export async function benchmarkWorkspace(
       await page.goto("about:blank");
       sides.push({ page, url });
     }
-    const runs = [];
-    const warmups = [];
+    const samples = [];
     for (let round = 0; round <= 9; round++) {
       for (const [i, side] of sides.entries()) {
         const sample = await measure(side.page, side.url, fixture);
-        (round ? runs : warmups).push({
+        samples.push({
           round,
           side: comparison && i === 0 ? "baseline" : "candidate",
           ...sample,
@@ -428,6 +427,7 @@ export async function benchmarkWorkspace(
     }
     const last = sides[sides.length - 1];
     await checkQuoteRetry(last.page, last.url);
+    const runs = samples.filter((sample) => sample.round > 0);
     const report = {
       chromium: browser.version(),
       node: process.version,
@@ -440,7 +440,7 @@ export async function benchmarkWorkspace(
       selectedTeam: teamName,
       cache:
         "Warm profile per build; primed full navigation; same member, persisted draft, database and API. Loopback without throttling.",
-      warmups,
+      warmups: samples.filter((sample) => sample.round === 0),
       runs,
     };
     if (process.env.STUDIO_BENCHMARK_OUTPUT)
