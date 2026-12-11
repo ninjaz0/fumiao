@@ -14,11 +14,11 @@ The initial candidate set comes from the same subject rule used for the earlier 
 
 | Selection | Audited | Quantified | Example | Retired | Unresolved | Multi-fix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fix title | 134 | 33 | 85 | 6 | 10 | 33 |
-| Additional | 86 | 20 | 47 | 3 | 16 | 37 |
-| Diff screen | 14 | 4 | 9 | 0 | 1 | 5 |
+| Fix title | 134 | 34 | 85 | 6 | 9 | 33 |
+| Additional | 86 | 25 | 49 | 3 | 9 | 37 |
+| Diff screen | 14 | 5 | 9 | 0 | 0 | 5 |
 | Merge resolution | 7 | 0 | 6 | 0 | 1 | 4 |
-| Total | 241 | 57 | 147 | 9 | 28 | 79 |
+| Total | 241 | 64 | 149 | 9 | 19 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
@@ -31,12 +31,23 @@ Three later direct checks cover 250 option-menu geometry inputs, 27 post-submit 
 
 The table reports the strongest mapped evidence for each row. A multi-fix row can also contain unresolved or retired behaviors. Counts represent commits and can share a test. Quantified describes the scope of the inspected assertions. It does not represent a fresh execution or full coverage of a commit. The first pass ran the credit deduction property. The second pass inspected the existing assertions and checked the new archive property's syntax. It left that property's execution pending and did not promote a row on its basis.
 
+The focused follow-up ran five new tests and promoted five rows to quantified. The tests render the canvas and director prompts, the draft-length notice, and the Studio queue. They also exercise the initial chat loader and Studio startup diagnostic with synthetic responses. Each test failed in a scratch copy that restored the historical behavior. Existing fixtures supply two more quantified rows for restored canvas draft conflicts and address classification, and two example rows for director copy and export boundaries and settled revenue. Those four fixtures were inspected. The [recent commit screen](recent-commit-screen.md) records the commits after the frozen baseline and the separate local #253 branch.
+
 ## Verification commands
 
 From the repository root, run the inventory and source-reference check.
 
 ```sh
 ~/.local/bin/fumiao-test python3 verification/regressions/check-commit-behaviors.py
+```
+
+Run the five follow-up tests in a checkout with workspace dependencies installed.
+
+```sh
+~/.local/bin/fumiao-test node --import tsx --test --test-isolation=none --test-concurrency=1 \
+  tests/advanced/chat-workspace-behavior.test.ts \
+  tests/advanced/studio-queue-actions.test.ts \
+  tests/advanced/studio-startup-guidance.test.ts
 ```
 
 The checker regenerates the frozen non-merge and merge history from Git. It checks unique full SHAs, coverage of every fix-title candidate, and resolution of the test references and retirement SHAs. Its counts reflect the table. Use the commands below to reproduce the original 120-commit set and the merge candidate counts. The merge summary prints combined, remerge, union, and source-path counts in that order.

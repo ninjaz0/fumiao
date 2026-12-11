@@ -1,8 +1,7 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { Queue } from "bullmq";
-import { one } from "./db.js";
-import type { Platform } from "./platform.js";
+import { one, type Sql } from "./db.js";
 import { generationQueueName, redisConnection } from "./redis.js";
 
 export function studioConfiguration(env: NodeJS.ProcessEnv) {
@@ -62,14 +61,14 @@ export async function checkStudioStorage(env: NodeJS.ProcessEnv) {
   }
 }
 
-export async function checkStudio(p: Platform, env: NodeJS.ProcessEnv) {
+export async function checkStudio({ db }: { db: Sql }, env: NodeJS.ProcessEnv) {
   const connection = studioConfiguration(env);
   await checkStudioStorage(env);
   const source = env.STUDIO_LEGACY_SOURCE;
   let state;
   try {
     state = await one(
-      p.db,
+      db,
       `SELECT
       EXISTS (SELECT 1 FROM users WHERE role='admin' AND active AND deleted_at IS NULL) AS initialized,
       EXISTS (SELECT 1 FROM legacy_imports WHERE source=$1) AS imported,
