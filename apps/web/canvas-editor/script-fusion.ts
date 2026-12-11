@@ -212,87 +212,41 @@ export function stampScriptShotIds(
   }
   const keptDuplicateIds = new Set<string>();
   const preferredIdByLine = new Map(Object.entries(preferredLineByShotId).map(([id, line]) => [line, id]));
+  const freshShotId = () => `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
   let pendingIdForNextBeat = false;
-  const out: string[] = [];
 
-  for (let i = 0; i < lines.length; i++) {
+  for (const [i, line] of lines.entries()) {
     const lineNum = i + 1;
-    const trimmed = lines[i].trim();
+    const trimmed = line.trim();
     const match = trimmed.match(SHOT_COMMENT_SINGLE_RE);
     const isShotStart = /^[△▲]/.test(trimmed);
 
-    if (match && !isShotStart) {
+    if (match) {
       const id = match[1];
       if ((idCounts.get(id) ?? 0) > 1) {
         const preferredLine = preferredLineByShotId[id];
-        const keepHere =
-          !keptDuplicateIds.has(id) &&
-          (preferredLine === lineNum || preferredLine === lineNum + 1);
-        if (keepHere) {
+        const atPreferredLine = preferredLine === lineNum || (!isShotStart && preferredLine === lineNum + 1);
+        if (atPreferredLine && !keptDuplicateIds.has(id)) {
           keptDuplicateIds.add(id);
-          out.push(lines[i]);
         } else {
-          const freshId = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-          out.push(
-            lines[i].replace(
-              SHOT_COMMENT_SINGLE_RE,
-              `<!-- fm-shot:${freshId} -->`,
-            ),
-          );
+          lines[i] = line.replace(SHOT_COMMENT_SINGLE_RE, `<!-- fm-shot:${freshShotId()} -->`);
           changed = true;
         }
-      } else {
-        out.push(lines[i]);
       }
-      pendingIdForNextBeat = true;
-      continue;
-    }
-
-    if (isShotStart) {
-      if (!match && !pendingIdForNextBeat) {
+      pendingIdForNextBeat = !isShotStart;
+    } else if (isShotStart) {
+      if (!pendingIdForNextBeat) {
         const preferred = preferredIdByLine.get(lineNum);
-        const shotUid = preferred && !idCounts.has(preferred)
-          ? preferred
-          : `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-        const marker = `<!-- fm-shot:${shotUid} -->`;
-        out.push(trimmed.startsWith("|") && trimmed.endsWith("|")
-          ? lines[i].replace(/\|(\s*)$/, ` ${marker} |$1`)
-          : `${lines[i]} ${marker}`);
+        const shotId = preferred && !idCounts.has(preferred) ? preferred : freshShotId();
+        lines[i] = `${line} <!-- fm-shot:${shotId} -->`;
         changed = true;
-      } else if (match) {
-        const id = match[1];
-        if ((idCounts.get(id) ?? 0) > 1) {
-          const preferredLine = preferredLineByShotId[id];
-          const keepHere =
-            !keptDuplicateIds.has(id) && preferredLine === lineNum;
-          if (keepHere) {
-            keptDuplicateIds.add(id);
-            out.push(lines[i]);
-          } else {
-            const freshId = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-            out.push(
-              lines[i].replace(
-                SHOT_COMMENT_SINGLE_RE,
-                `<!-- fm-shot:${freshId} -->`,
-              ),
-            );
-            changed = true;
-          }
-        } else {
-          out.push(lines[i]);
-        }
-      } else {
-        out.push(lines[i]);
       }
       pendingIdForNextBeat = false;
-      continue;
-    }
-    if (/^#{1,4}\s+/.test(trimmed)) {
+    } else if (/^#{1,4}\s+/.test(trimmed)) {
       pendingIdForNextBeat = false;
     }
-    out.push(lines[i]);
   }
-  return { markdown: out.join("\n"), changed };
+  return { markdown: lines.join("\n"), changed };
 }
 
 export function resolvePreferredShotIdLines(

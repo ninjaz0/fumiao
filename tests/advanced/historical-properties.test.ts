@@ -346,6 +346,47 @@ test("5f5209b: reordering or dropping unique script lines keeps previously recor
     }
 });
 
+test("198681c0: copied shot markers keep the bound shot's ID in either marker position", async (t) => {
+  const { parseScriptBreakdown, stampScriptShotIds } =
+    await import("../../apps/web/canvas-editor/script-fusion.js");
+  const marker = "<!--\tfm-shot:sh_train -->";
+  const copies = [`  △列车进站。  ${marker}\t`, `  ${marker}\t\n▲乘客下车。`];
+  const scene = "### S01 车站 夜 外";
+  const fresh1 = "<!-- fm-shot:sh_00000001ab -->";
+  const fresh2 = "<!-- fm-shot:sh_00000002ab -->";
+  let draws = 0;
+  t.mock.method(crypto, "randomUUID", () => `${String(++draws).padStart(8, "0")}-ab00-4000-8000-000000000000`);
+
+  for (const first of copies) for (const second of copies) {
+    const script = [scene, first, second].join("\n");
+    const shots = parseScriptBreakdown(script).shots;
+    assert.equal(shots.length, 2);
+    for (const [preferred, firstMarker, secondMarker] of [
+      [undefined, fresh1, fresh2],
+      [{ sh_train: shots[0].lineStart }, marker, fresh1],
+      [{ sh_train: shots[1].lineStart }, fresh1, marker],
+    ] as const) {
+      draws = 0;
+      const result = stampScriptShotIds(script.replaceAll("\n", "\r\n"), preferred);
+      const markdown = [scene, first.replace(marker, firstMarker), second.replace(marker, secondMarker)].join("\n");
+      assert.deepEqual(result, { markdown, changed: true });
+      assert.deepEqual(stampScriptShotIds(markdown.replaceAll("\n", "\r\n"), preferred), { markdown, changed: false });
+      assert.equal(draws, preferred ? 1 : 2);
+    }
+  }
+
+  draws = 0;
+  const lines = [
+    marker, "", "△等车。", "▲车门打开。", "<!-- fm-shot:sh_old -->",
+    "### S02 车厢 夜 内", "△入座。  ", `▲发车。 ${marker}`,
+  ];
+  const result = stampScriptShotIds(lines.join("\n"), { sh_train: 1, sh_door: 4, sh_old: 7 });
+  lines[3] = "▲车门打开。 <!-- fm-shot:sh_door -->";
+  lines[6] = `△入座。   ${fresh1}`;
+  lines[7] = `▲发车。 ${fresh2}`;
+  assert.deepEqual(result, { markdown: lines.join("\n"), changed: true });
+});
+
 test("b700337: script sync may keep, but never discard, a concurrently edited reviewed canvas node", async () => {
   const { preservesReviewedCanvasEdits } =
     await import("../../apps/web/canvas-editor/script-fusion.js");
