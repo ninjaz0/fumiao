@@ -120,8 +120,7 @@ export class OriginalState {
           const rawProfile = identity.profile(actor);
           const includeJobs = !isToken || tokenScopes.has("job:read");
           const includeAssets = !isToken || tokenScopes.has("asset:read");
-          const canvasSpeechBindings = await CanvasSubmissionModels.read(sql, {
-            strict: false,
+          const speech = await CanvasSubmissionModels.readSpeech(sql, {
             workspaceId: workspace.id,
             vault: this.p.vault,
             registry: this.p.registry,
@@ -175,9 +174,8 @@ export class OriginalState {
                 ? await records.nodes(sql, actor, stamp)
                 : [],
             canvas_nodes: await canvasNodeEntries(sql),
-            canvas_speech_models: canvasSpeechBindings.availableSpeechModels(),
-            canvas_speech_default_models:
-              canvasSpeechBindings.speechDefaultModelIds(),
+            canvas_speech_models: speech.available,
+            canvas_speech_default_models: speech.defaults,
             plugin_actions: isToken ? [] : await resourceMenus(sql, actor),
             plugin_importers: isToken ? [] : await importersFor(sql, actor),
             plugin_pages: pages.filter((page) => !page.placement),
