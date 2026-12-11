@@ -687,6 +687,7 @@ export function Composer({
             data-menu="creation"
             aria-label="创作类型"
             aria-expanded={menu === "creation"}
+            disabled={uploading}
             onClick={opener("creation")}
           >
             <Icon name={creationIcon} />
@@ -704,7 +705,7 @@ export function Composer({
             aria-label={"选择模型，当前" + modelName}
             aria-expanded={menu === "image-model"}
             hidden={unavailable && !hasAvailableModel && !model}
-            disabled={unavailable && !hasAvailableModel}
+            disabled={uploading || (unavailable && !hasAvailableModel)}
             onClick={opener("image-model")}
           >
             <Icon name="model" />

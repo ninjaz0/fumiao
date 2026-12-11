@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { after, before, test } from "node:test";
 import { join } from "node:path";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
+import { settings, setTab } from "./studio-settings-browser.js";
 
 let baseURL: string;
 let username: string;
@@ -163,6 +164,51 @@ for (const failure of ["503", "network"] as const) {
     });
   }
 }
+
+test("budget settings recover in place and keep edits with their policy", async () => {
+  await authenticated(async (page) => {
+    await page.route("**/api/budgets", route => route.fulfill({
+      status: 503, json: { detail: "预算策略暂不可用" },
+    }), { times: 1 });
+    await page.goto("/studio");
+    await settings(page);
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await setTab(page, "budgets");
+    const panel = page.locator(".settings-section");
+    await expect(panel.getByRole("alert")).toHaveText(/预算策略暂不可用/);
+    await expect(panel.getByText("正在加载预算策略…")).toBeHidden();
+    await panel.getByRole("button", { name: "重试" }).click();
+    const threshold = panel.getByLabel("告警阈值（积分）");
+    await expect(threshold).toBeVisible();
+    await expect(panel.getByRole("alert")).toBeHidden();
+    const period = panel.getByLabel("统计周期");
+    await period.selectOption("daily");
+    const initialDaily = await threshold.inputValue();
+    await period.selectOption("monthly");
+    await threshold.fill("731");
+    await period.selectOption("daily");
+    await expect(threshold).toHaveValue(initialDaily);
+    await period.selectOption("monthly");
+    await expect(threshold).toHaveValue("731");
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/budgets", async route => {
+      await pending;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await panel.getByRole("button", { name: /保存预算策略|更新预算策略/ }).click();
+      await expect(panel.getByRole("button", { name: "正在保存…" })).toBeDisabled();
+      await threshold.fill("732");
+    } finally {
+      release();
+    }
+    await expect(panel.getByRole("button", { name: "更新预算策略" })).toBeEnabled();
+    await expect(panel.getByText(/积分（告警 731）/)).toBeVisible();
+    await expect(threshold).toHaveValue("732");
+  });
+});
 
 test("initial 401 keeps login behavior without bootstrap retry", async () => {
   await authenticated(async (page) => {
