@@ -55,27 +55,76 @@
 (check-sat)
 (pop)
 
-(declare-const assigned IdSet)
+; Canvas IDs are opaque keys, including IDs outside the UUID prefix format.
+; An owner is 0 for an unowned ID, -1 for a shared ID, or a positive video key.
+; The current video key is 0 when the binding plan has no video for the row.
+(declare-sort ShotId 0)
+(define-sort ShotIdSet () (Array ShotId Bool))
+(declare-const owners (Array ShotId Int))
+(declare-const video Int)
+(declare-const assigned ShotIdSet)
+(declare-const canvas-reserved ShotIdSet)
 (declare-const has-requested Bool)
-(declare-const requested Id)
-(assert (= (union assigned reserved) reserved))
-(assert (=> has-requested (select reserved requested)))
+(declare-const requested ShotId)
+(declare-const has-previous Bool)
+(declare-const previous ShotId)
+(declare-const drawn ShotId)
+(assert (>= video 0))
+(assert (= ((_ map or) assigned canvas-reserved) canvas-reserved))
+(assert (=> has-requested (select canvas-reserved requested)))
+(assert (=> has-previous
+            (and (> video 0) (select canvas-reserved previous)
+                 (or (= (select owners previous) video) (= (select owners previous) -1)))))
+(assert (=> (distinct (select owners drawn) 0) (select canvas-reserved drawn)))
+
+(define-fun can-assign ((present Bool) (id ShotId)) Bool
+  (and present (not (select assigned id))
+       (or (= (select owners id) 0) (= (select owners id) video))))
 (define-fun keep-requested () Bool
-  (and has-requested (not (select assigned requested))))
-(assert (or keep-requested (emits reserved draw)))
-(define-fun chosen () Id (ite keep-requested requested draw))
-(define-fun next-assigned () IdSet (store assigned chosen true))
-(define-fun next-reserved () IdSet
-  (ite keep-requested reserved (after-draw reserved draw)))
+  (can-assign has-requested requested))
+(define-fun keep-previous () Bool
+  (can-assign has-previous previous))
+(define-fun use-draw () Bool
+  (not (or keep-requested keep-previous)))
+(assert (=> use-draw (not (select canvas-reserved drawn))))
+(define-fun chosen () ShotId
+  (ite keep-requested requested (ite keep-previous previous drawn)))
+(define-fun next-assigned () ShotIdSet (store assigned chosen true))
+(define-fun next-reserved () ShotIdSet
+  (ite use-draw (store canvas-reserved drawn true) canvas-reserved))
+
+; A matched video can accept a fresh explicit marker.
 (push)
-(assert keep-requested)
+(assert (and has-requested has-previous (distinct requested previous)
+             (= (select owners requested) 0) (not (select assigned requested))
+             (= chosen requested)))
 (check-sat)
 (pop)
+
+; The previous allocator could accept another video's unassigned ID.
+; For the same inputs, the new allocator keeps the current video's prior ID.
 (push)
-(assert (not keep-requested))
+(assert (and has-requested (not (select assigned requested))
+             (> (select owners requested) 0) (distinct (select owners requested) video)
+             has-previous (= (select owners previous) video)
+             (not (select assigned previous))))
+(check-sat)
+(assert (distinct chosen previous))
 (check-sat)
 (pop)
+
+; A selected legacy holder can draw a new ID when its old ID is shared.
+(push)
+(assert (and has-previous (= (select owners previous) -1)
+             (= requested previous) has-requested use-draw))
+(check-sat)
+(pop)
+
+; One step cannot use another video's ID, a shared ID, or an ID already
+; assigned in this pass. A draw also avoids every reservation.
 (assert (or (select assigned chosen)
-            (and (not keep-requested) (select reserved chosen))
-            (distinct (union next-assigned next-reserved) next-reserved)))
+            (and (distinct (select owners chosen) 0)
+                 (distinct (select owners chosen) video))
+            (and use-draw (select canvas-reserved chosen))
+            (distinct ((_ map or) next-assigned next-reserved) next-reserved)))
 (check-sat)
