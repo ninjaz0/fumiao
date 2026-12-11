@@ -50,7 +50,6 @@ import {
   type ComposerMenu,
 } from "./ComposerMenu";
 import { History, Queue, kindLabel } from "./History";
-import { Icon } from "./Icon";
 import { MobileTabBar, MobileTopBar } from "./MobileChrome";
 import { ComposerDock } from "./ComposerDock";
 import {

@@ -5,6 +5,7 @@
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "noUnusedLocals": true,
     "esModuleInterop": true,
     "module": "esnext",
     "moduleResolution": "bundler",
