@@ -25,7 +25,7 @@ import {
 } from "@fumiao/platform/h3-reference-video.js";
 import { saveSubmissionForecast } from "@fumiao/platform/submission-forecast.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
-import { validateH3References } from "./h3-references.js";
+import { referenceMediaTiming, validateH3References } from "./h3-references.js";
 import { OriginalLibrary } from "./library.js";
 import { parseDraft } from "./drafts.js";
 import {
@@ -237,33 +237,12 @@ export class OriginalGeneration {
         400,
         "参考素材不存在或格式不受支持",
       );
-      const rawDuration = Number(row.metadata?.duration);
-      const seconds =
-        row.seconds ??
-        row.drv_seconds ??
-        (Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null);
-      const fps =
-        row.fps ??
-        row.drv_fps ??
-        (row.original_kind === "video" ? 24 : null);
-      const hasAudio =
-        row.has_audio ??
-        row.drv_has_audio ??
-        (row.original_kind === "video"
-          ? row.metadata?.audio !== undefined
-            ? Boolean(row.metadata.audio)
-            : true
-          : row.original_kind === "audio"
-            ? true
-            : null);
       return {
         id,
         kind: roleKind[row.original_kind as keyof typeof roleKind],
         width: Number(row.metadata?.width || 0),
         height: Number(row.metadata?.height || 0),
-        seconds: seconds === null ? null : Number(seconds),
-        fps: fps === null ? null : Number(fps),
-        hasAudio: hasAudio === null ? null : Boolean(hasAudio),
+        ...referenceMediaTiming(row),
       };
     });
     validateH3References(

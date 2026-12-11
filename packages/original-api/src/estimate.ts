@@ -20,7 +20,7 @@ import {
   type OriginalReference,
 } from "@fumiao/plugin-sdk/index.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
-import { validateH3References } from "./h3-references.js";
+import { referenceMediaTiming, validateH3References } from "./h3-references.js";
 import { OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import { estimateFields } from "./estimate-draft.js";
@@ -214,27 +214,7 @@ export class OriginalEstimates {
                     workspace.id,
                   );
                 }
-                const rawDuration = Number(row.metadata?.duration);
-                const seconds =
-                  row.seconds ??
-                  row.drv_seconds ??
-                  (Number.isFinite(rawDuration) && rawDuration > 0
-                    ? rawDuration
-                    : null);
-                const fps =
-                  row.fps ??
-                  row.drv_fps ??
-                  (row.original_kind === "video" ? 24 : null);
-                const hasAudio =
-                  row.has_audio ??
-                  row.drv_has_audio ??
-                  (row.original_kind === "video"
-                    ? row.metadata?.audio !== undefined
-                      ? Boolean(row.metadata.audio)
-                      : true
-                    : row.original_kind === "audio"
-                      ? true
-                      : null);
+                const { seconds, fps, hasAudio } = referenceMediaTiming(row);
                 const normalizedRole =
                   row.original_kind === "video"
                     ? "ref_video"
@@ -254,9 +234,9 @@ export class OriginalEstimates {
                     ? {}
                     : {
                         reference: {
-                          seconds: Number(seconds),
-                          fps: Number(fps ?? 0),
-                          has_audio: Boolean(hasAudio),
+                          seconds,
+                          fps: fps ?? 0,
+                          has_audio: hasAudio ?? false,
                           name: String(row.name ?? ""),
                         },
                       }),
