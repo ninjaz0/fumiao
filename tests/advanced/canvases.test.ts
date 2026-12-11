@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { canvasesFixture } from "../helpers/canvases.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import { one } from "@fumiao/platform/db.js";
@@ -27,6 +28,52 @@ const node = (id: string, type = "text", other: any = {}) => ({
   y: 0,
   ...other,
 });
+test("replaying a deleted creative launch preserves its replacement and outstanding jobs", async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  const image = await f.asset("d".repeat(32));
+  for (const [layout, jobNumber, jobState] of [
+    ["legacy", 701, "queued"], ["current", 702, "running"],
+  ] as const) {
+    const uid = randomUUID();
+    const launch = () => f.canvases.create(f.admin, {
+      uid, tool: "describe",
+      document: { nodes: [node("source-1-1", "image", { media_id: image.public_id, use_media: true })] },
+    });
+    const original = await launch();
+    let originalKey = original.id;
+    if (layout === "legacy") {
+      originalKey = hash(JSON.stringify([f.admin.id, f.workspace.id, uid])).slice(0, 32);
+      await f.db.query("UPDATE documents SET public_id=$2, body=body-'launchKey' WHERE public_id=$1",
+        [original.id, originalKey]);
+    }
+    const save = (id: string, revision: number, title: string) => f.canvases.save(f.admin, id, {
+      expected_revision: String(revision), title, document: original.document,
+    });
+    const basis = await save(originalKey, original.revision, "Original edit");
+    const replay = await launch();
+    assert.equal(replay.id, originalKey);
+    assert.equal(replay.revision, basis.revision);
+    assert.equal(replay.title, basis.title);
+
+    const job = await f.job(jobNumber, "image", jobState);
+    await f.link(originalKey, "source-1-1", jobNumber);
+    await f.canvases.remove(f.admin, originalKey);
+    const [replacement, retry] = await Promise.all([launch(), launch()]);
+    assert.notEqual(replacement.id, originalKey);
+    assert.equal(replacement.id, retry.id);
+    const saved = await save(replacement.id, replacement.revision, "Replacement edit");
+    assert.equal(saved.revision, basis.revision);
+    await assert.rejects(save(originalKey, basis.revision, "Old tab draft"), { status: 404 });
+    const current = await f.canvases.get(f.admin, replacement.id);
+    assert.equal(current.title, saved.title);
+    assert.equal(current.revision, saved.revision);
+    assert.deepEqual(current.document, saved.document);
+    assert.deepEqual(await one(f.db, "SELECT * FROM jobs WHERE id=$1", [job.id]), job);
+    assert.deepEqual((await f.db.query("SELECT id FROM canvas_job_links WHERE job_id=$1", [job.id])).rows, []);
+  }
+});
+
 test("Shot pack export bounds SQL reads and preserves the ordered private archive", async () => {
   const f = await canvasesFixture();
   try {

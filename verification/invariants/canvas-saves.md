@@ -1,6 +1,6 @@
 # Concurrent canvas saves
 
-For one live canvas row, at most one transaction can commit a graph write based on any given revision. If two authorized full-document PUTs carry the same revision and the first commits, the second gets `409` while it can still access that row. If the first rolls back, the second can still commit. The public canvas key can outlive the row identity after deletion and a creative launch replay. In that history, an old PUT can overwrite the replacement canvas.
+For one live canvas row, at most one transaction can commit a graph write based on any given revision. If two authorized full-document PUTs carry the same revision and the first commits, the second gets `409` while it can still access that row. If the first rolls back, the second can still commit. A creative launch replay returns the existing canvas while it is live. After deletion the same launch can create a new canvas with a fresh public key. A save addressed to the old key cannot overwrite it.
 
 ## What the transaction serializes
 
@@ -32,13 +32,13 @@ Let the state after each transaction be the row UUID, revision, and committed ti
 
 Apply this step to any number of transactions. The revision never decreases within that row's lifetime. After a commit at basis `r`, every later lock holder sees at least `r + 1`, so a request that still carries `r` cannot commit. The argument assumes the configured PostgreSQL isolation is `READ COMMITTED` for writers, an existing authoritative graph row, and only the mapped graph writers. It treats PostgreSQL lock and rollback semantics as premises. It covers committed state even when a response is lost. It gives no guarantee of delivery, retries succeeding, or an HTTP status for unrelated failures.
 
-[The SMT model](canvas-saves.smt2) checks the inductive step and both possible lock orders through one symbolic same-revision pair. It treats the validated title and graph as opaque content. The last query checks the public-key reuse witness below. Run the model from the repository root.
+[The SMT model](canvas-saves.smt2) checks the inductive step and both possible lock orders through one symbolic same-revision pair. It treats the validated title and graph as opaque content. The final two queries replay the former key-reuse rule and check the fresh-key rule. Freshness of generated UUIDs is an explicit premise. Run the model from the repository root.
 
 ```sh
 ~/.local/bin/fumiao-test uv run --offline --no-project --isolated --with z3-solver==4.13.4.0 z3 verification/invariants/canvas-saves.smt2
 ```
 
-The first result is `sat` for feasible assumptions. The next two are `unsat` for a failed inductive step and a pair of commits on the same basis. The final `sat` ends with the concrete replacement at revision 3 containing `Old tab draft`. The solver checks the model. The existing product tests exercise two writers, rollback of document and references, and the joined read after a lock wait. [Concurrent saves](../../tests/advanced/canvases.test.ts#L884) · [Rollback](../../tests/advanced/canvases.test.ts#L657) · [Lock-wait read](../../tests/advanced/canvases.test.ts#L949)
+The expected sequence is `sat, unsat, unsat, sat, unsat`. The assumptions admit a live row. The induction step and double-commit search have no counterexample. Reusing a public key admits a stale write. A write addressed to the retired key leaves a differently addressed replacement unchanged.
 
 ## Browser draft behavior
 
@@ -50,7 +50,7 @@ The collaboration test holds one editor's PUT, commits a second editor's save, t
 
 ## Counterexample across deletion and recreation
 
-Creative launch derives the public key from the actor, workspace and launch UID. Repeating a launch while the canvas exists returns the existing row if the input matches. After hard deletion, repeating the same request uses the same public key and a fresh parent UUID with revision 1. The PUT identifies the canvas by public key and compares only its numeric revision. It carries no parent UUID or creation token. [Creative launch lookup and insert](../../packages/original-api/src/canvases.ts#L192) · [Revision default](../../migrations/001_platform.sql#L24) · [Hard delete](../../packages/original-api/src/canvases.ts#L1047) · [PUT guard](../../packages/original-api/src/canvases.ts#L723)
+At `c994519c`, creative launch derived the public key from the actor, workspace and launch UID. Repeating a launch while the canvas exists returns the existing row if the input matches. After hard deletion, repeating the same request reused that key for a fresh parent UUID at revision 1. The PUT identifies the canvas by public key and compares only its numeric revision. It carries no parent UUID or creation token. [Creative launch lookup and insert](../../packages/original-api/src/canvases.ts#L192) · [Revision default](../../migrations/001_platform.sql#L24) · [Hard delete](../../packages/original-api/src/canvases.ts#L1047) · [PUT guard](../../packages/original-api/src/canvases.ts#L723)
 
 ### Product replay
 
@@ -63,14 +63,14 @@ Run [the HTTP replay](canvas-save-replay.mjs) from the repository root with Node
 
 The replay uses two histories with distinct titles and stale bases of 2 and 3 on the current implementation. In each history, one save wins on the live canvas. The held edit at the same basis returns `409`, and replaying the live launch returns the same key, title, graph, and revision as the winner. The script then deletes the canvas, repeats the launch, and saves new work to the replacement. If the launch replay is denied, it launches with a fresh UID. Finally it sends the held edit to the original key and reads the replacement back.
 
-The source trace predicts `post-delete overwrite` in both histories. The diagnostic command reports the old draft's title and incremented revision if it observes the overwrite. Strict mode exits with status 1 for either overwrite. To pass strict mode, both held edits must receive `404`, `409`, or `410` and both replacements must retain their saved title, full graph, and revision. The live controls must also pass. This replay covers the HTTP outcome and persisted state. Browser backup and recovery have separate checks above.
+The source at `c994519c` predicts `post-delete overwrite` in both histories. The diagnostic command reports the old draft's title and incremented revision if it observes the overwrite. Strict mode exits with status 1 for either overwrite. To pass strict mode, both held edits must receive `404`, `409`, or `410` and both replacements must retain their saved title, full graph, and revision. The live controls must also pass. This replay covers the HTTP outcome and persisted state. Browser backup and recovery have separate checks above.
 
 When the replacement has the same key and revision 2, `GET /api/canvases/{key}/changes?since=2` returns only `{ "revision": 2 }`. A poll at that point cannot detect the replacement. A different local draft stored under the same key at revision 2 also reopens as dirty and eligible for autosave. The launcher retains its UID for an unchanged request while mounted, so delivery retries can repeat the launch. [Changes response](../../packages/original-api/src/canvases.ts#L164) · [Draft recovery](../../apps/web/canvas-editor/useDocument.ts#L75) · [Launcher UID](../../apps/web/studio/creative/ToolLauncher.tsx#L401)
 
-### Compatibility options
+### Record identity and retry compatibility
 
-Live launch idempotency and stale-save rejection are compatible with the existing save request if a public key and revision pair identifies at most one saved state across deletions. The incoming key and revision alone cannot distinguish two rows that have already shared the pair for the same owner.
+The launch lookup keeps the original hash of actor, workspace and request UID. New rows store this value in `body.launchKey`. Their public canvas IDs use the same fresh UUID allocation as ordinary canvases. The lookup recognizes older live launches through their existing public ID. The indexed key uses the old ID when the field is absent. The existing advisory lock still serializes launch retries, and the unique index enforces one live launch mapping under concurrent inserts. [Launch lookup](../../packages/original-api/src/canvases.ts#L238) · [Index](../../migrations/069_canvas_creative_launch_key.sql)
 
-- Keep live retries pointed at the current canvas and give any post-delete recreation a fresh public key. The launch lookup must still recognize existing live requests. A client with the old key gets the usual missing-canvas response, and a fresh UID can still create a canvas if post-delete launch replay is denied.
-- Keep the same public key and start the replacement above all revisions previously issued for that key. The revision bound must survive deletion. This changes the starting revision for recreated canvases and must account for the `int4` ceiling.
-- Require a creation token for edits against a reused key. Clients need that token on reads, saves, and any draft recovery that compares versions. Accepting revision-only edits on a reused key with overlapping revisions leaves those clients exposed to the same overwrite.
+Clients continue to send the public ID returned by the server and their last confirmed revision. Existing rows, links, graph versions and job snapshots retain their identities. Deleting a canvas still drops its links through the existing foreign keys. A replacement starts at revision 1 and has a new public ID. A stale save or poll at the former URL receives 404. The editor retains the unsaved draft in its tab and can export it before leaving. [Legacy row, retry and outstanding-job cases](../../tests/advanced/canvases.test.ts) · [Browser draft and downloaded copy](../../tests/integration/canvas-leave-browser.ts)
+
+The migration adds an index without rewriting canvas records. An older API instance cannot find a newer launch by its separate retry key. If it retries that create, the index can reject the duplicate insert. Use matching API versions across replicas when enabling the new writer or rolling it back.

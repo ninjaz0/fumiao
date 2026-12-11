@@ -147,15 +147,19 @@ for count in range(1, axis + 1):
     obligation(f"grid/{count} contiguous positive cells exhaust dimension",
                f"(>= b {count})", "(and "+" ".join(props)+")")
 
-def check(name, smt, expected):
+def check(name, smt, *expected):
     result = solver("(set-option :timeout 10000)\n" + smt)
-    if result.split() != ["sat",expected]:
-        raise RuntimeError(f"{name}: expected sat/{expected}, got {result!r}")
-    print(f"sat/{expected}  {name}")
+    verdict = "/".join(expected)
+    if result.split() != list(expected):
+        raise RuntimeError(f"{name}: expected {verdict}, got {result!r}")
+    print(f"{verdict}  {name}")
 
 preamble = "\n".join(f"(declare-const {v} Int)" for v in ["b","h","q","c"])
 for name, assumptions, claim, expected in cases:
-    check(name, preamble + f"\n(assert {assumptions})\n(check-sat)\n(assert (not {claim}))\n(check-sat)", expected)
+    check(name, preamble + f"\n(assert {assumptions})\n(check-sat)\n(assert (not {claim}))\n(check-sat)", "sat", expected)
 
-for path in json.loads(source("verification/invariants/scope.json"))["studioModels"]["files"]:
-    check(path, source(path), "unsat")
+scope = json.loads(source("verification/invariants/scope.json"))
+for path in scope["studioModels"]["files"]:
+    check(path, source(path), "sat", "unsat")
+canvas_saves = scope["canvasSaves"]
+check(canvas_saves["model"], source(canvas_saves["model"]), *canvas_saves["expected"])

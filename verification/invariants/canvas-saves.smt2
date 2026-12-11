@@ -18,6 +18,10 @@
 (declare-const expected Int)
 (declare-const draft String)
 (declare-const ready Bool)
+(declare-sort Key 0)
+(declare-const original-key Key)
+(declare-const replacement-key Key)
+(assert (distinct original-key replacement-key))
 (assert (valid initial))
 ; The assumptions for the live-row proof admit a state.
 (check-sat)
@@ -51,15 +55,18 @@
 (check-sat)
 (pop)
 
-; The creative-launch key can identify a different row after hard deletion.
-; Both rows independently reach revision 2. PUT carries the key and revision.
 (define-fun old-row () Canvas (save (canvas 1 1 "Old canvas") 1 "Old saved title" true))
 (define-fun replacement () Canvas (save (canvas 2 1 "Recreated canvas") 1 "New saved title" true))
 (define-fun stale-put () Canvas (save replacement (revision old-row) "Old tab draft" true))
+(push)
 (assert (and (distinct (row-id old-row) (row-id replacement))
              (= (revision old-row) (revision replacement))
              (distinct (content replacement) (content stale-put))
              (= (content stale-put) "Old tab draft")))
 (check-sat)
-(get-value ((row-id old-row) (revision old-row) (row-id replacement)
-            (revision replacement) (content replacement) (revision stale-put) (content stale-put)))
+(pop)
+
+(define-fun save-at ((target Key) (live Key) (state Canvas) (basis Int) (text String)) Canvas
+  (ite (= target live) (save state basis text true) state))
+(assert (distinct (save-at original-key replacement-key initial expected draft) initial))
+(check-sat)

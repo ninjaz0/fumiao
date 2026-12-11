@@ -195,17 +195,19 @@ export class OriginalCanvases {
     wid: string,
     title: string,
     document: CanvasDocument,
-    creative?: { session: CreativeSession; key?: string; fingerprint?: string },
+    creative?: { session: CreativeSession; launchKey?: string; fingerprint?: string },
   ) {
     const id = randomUUID(),
-      key = creative?.key ?? randomUUID().replaceAll("-", ""),
+      key = randomUUID().replaceAll("-", ""),
       created = Math.floor(this.clock()),
       updated = Math.floor(this.clock());
     // The prototype gets only a marker; it cannot read or overwrite the raw authority.
     await sql.query(
       `INSERT INTO documents(id,public_id,workspace_id,owner_id,kind,title,body,updated_at)
       VALUES($1,$2,$3,$4,'canvas','',$6,to_timestamp($5))`,
-      [id, key, wid, user.id, updated, JSON.stringify({ originalCanvas: 1, creativeTool: creative?.session, launchHash: creative?.fingerprint })],
+      [id, key, wid, user.id, updated, JSON.stringify({
+        originalCanvas: 1, creativeTool: creative?.session, launchKey: creative?.launchKey, launchHash: creative?.fingerprint,
+      })],
     );
     await sql.query(
       "INSERT INTO canvas_documents(project_id,title,document,created,updated,last_editor) VALUES($1,$2,$3,$4,$5,$6)",
@@ -233,17 +235,20 @@ export class OriginalCanvases {
       const { session, uid, document, title } = parseCreativeCanvas(value);
       return this.p.db.transaction(async sql => {
         const workspace = await this.workspace(sql, user, selected);
-        const key = hash(JSON.stringify([user.id,workspace.id,uid])).slice(0,32);
+        const launchKey = hash(JSON.stringify([user.id,workspace.id,uid])).slice(0,32);
         const fingerprint = hash(JSON.stringify([session,document]));
-        await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["tool-launch:" + key]);
-        const prior = await one(sql, selectProject + " WHERE d.public_id=$1 AND d.kind='canvas'", [key]);
+        await sql.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["tool-launch:" + launchKey]);
+        const prior = await one(sql, selectProject + `
+          WHERE d.workspace_id=$1 AND d.owner_id=$2 AND d.kind='canvas'
+            AND d.body ? 'launchHash' AND COALESCE(d.body->>'launchKey', d.public_id)=$3`,
+          [workspace.id, user.id, launchKey]);
         if (prior) {
           requireValue(!prior.deleted && prior.body?.launchHash === fingerprint,409,"工具草稿已变更，请重新创建");
           return this.publicProject(prior,user);
         }
         await this.limit(sql,workspace.id);
         await configureCreativeOutput(this.p, sql, workspace.id, document);
-        const row = await this.insert(sql,user,workspace.id,title,document,{session,key,fingerprint});
+        const row = await this.insert(sql,user,workspace.id,title,document,{session,launchKey,fingerprint});
         await this.references(sql,user,row,document,null);
         await this.nodes(sql,row.id,document);
         return this.publicProject(row,user);

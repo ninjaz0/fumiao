@@ -26,6 +26,13 @@
       "tests/proofs/token-cost.smt2"
     ]
   },
+  "canvasSaves": {
+    "model": "verification/invariants/canvas-saves.smt2",
+    "expected": ["sat", "unsat", "unsat", "sat", "unsat"],
+    "scope": "verification/invariants/canvas-saves.md",
+    "replay": "node --import tsx verification/invariants/canvas-save-replay.mjs --require-stale-rejection",
+    "claims": "Same-row revision exclusion under a serialized parent lock. Reusing a removed public key admits a stale update at an equal revision. With a fresh public key, the old address cannot change the replacement."
+  },
   "counterexamples": {
     "command":"node --import tsx verification/invariants/replay.mjs",
     "strictMode":"append --require-universal to exit nonzero while any rejected conjecture still has a witness",
@@ -40,7 +47,7 @@
     {"claim":"A replayed submission with the same payload creates at most one job and wallet hold","source":"packages/platform/src/platform.ts","needs":"real concurrent transaction histories across restarts, versioned body-equivalence policy"},
     {"claim":"A job settles at most once after retries and concurrent callbacks","source":"packages/platform/src/platform.ts","needs":"all writers, terminal transitions, transaction/lock model and crash/rollback interleavings"},
     {"claim":"Concurrent storage holds and materializations respect quota at commit","source":"migrations/011_storage_capacity.sql","needs":"deferred trigger execution and concurrent transaction isolation model"},
-    {"claim":"Concurrent canvas saves do not silently overwrite a newer document revision","source":"packages/original-api/src/canvases.ts","needs":"every save path, transaction locking, UI draft behavior and failure interleavings"},
+    {"claim":"Canvas drafts survive separate browser contexts that inherit the same editor ID","source":"apps/web/canvas-editor/editor-session.ts","needs":"storage-key ownership across duplicate tabs and browser restore; same-row SQL serialization is covered by canvasSaves"},
     {"claim":"A crop batch is all-or-nothing including physical object cleanup","source":"packages/platform/src/grid-crop.ts","needs":"object-store failures and process crashes across separate storage/DB boundaries"},
     {"claim":"Queue forecast bounds contain every admissible next-claim outcome","source":"packages/platform/src/queue-math.ts","needs":"plugin eligibility/estimate assumptions, state merge relation, numerical rounding model"},
     {"claim":"A stored accepted job retains its pricing and configuration snapshot across configuration edits","source":"packages/platform/src/accept.ts","needs":"enumeration of readers/writers, migration compatibility and replay scenarios"}
