@@ -5,6 +5,13 @@ import {
   keepCanvasInView,
 } from "../../apps/web/canvas-editor/selection.js";
 import { newNode, type Doc } from "../../apps/web/canvas-editor/types.js";
+import {
+  detectAmbiguousShotMatches,
+  parseScriptBreakdown,
+  syncScriptBreakdownToCanvas,
+  syncScriptDraftToCanvas,
+  type ScriptSyncOptions,
+} from "../../apps/web/canvas-editor/script-fusion.js";
 import { chatFreshness } from "../../apps/web/canvas-editor/chat/freshness.js";
 import { formatStorageBytes } from "../../apps/web/studio/storage-size.js";
 import {
@@ -723,6 +730,157 @@ test("script shot markers rekey selected legacy duplicates with their original g
     }
   }
 });
+
+const trainSource = { docId: "legacy-train" };
+const trainBeats = ["△列车进站。", "△乘客下车。"];
+const trainRows = ["| 01 | S01 |  | 5s | 列车进站。", "| 02 | S01 |  | 5s | 乘客下车。"];
+const trainAnchors = ["S01-01", "S01-02"];
+const sharedTrainMarker = "<!-- fm-shot:sh_shared -->";
+const trainMedia: Record<string, string> = {
+  v1: "a".repeat(32), v2: "b".repeat(32), g1: "c".repeat(32), g2: "d".repeat(32),
+};
+
+function legacyTrainCanvas(withGrids = false): Doc {
+  const saved = trainBeats.map((beat, index) => `${beat} <!-- fm-shot:sh_train_${index} -->`).join("\n");
+  const { document } = syncScriptBreakdownToCanvas(
+    { schemaVersion: 1, nodes: [], edges: [] },
+    parseScriptBreakdown(saved, trainSource),
+    { generationMode: withGrids ? "grid_preview" : "omni_ref" },
+  );
+  const ids = new Map(document.nodes.map((node) => {
+    const number = node.extra_params?.script_anchor === "S01-01" ? 1 : 2;
+    const prefix = node.type === "video" ? "v" : node.type === "image" ? "g" : "t";
+    return [node.id, `${prefix}${number}`];
+  }));
+  return {
+    ...document,
+    // Put g2 first so a lookup by the legacy ID alone would give v1 the wrong grid.
+    nodes: [...document.nodes].reverse().map((node) => ({
+      ...node,
+      id: ids.get(node.id)!,
+      media_id: trainMedia[ids.get(node.id)!] ?? null,
+      extra_params: {
+        ...node.extra_params,
+        script_shot_id: "sh_shared",
+        ...(typeof node.extra_params?.script_managed_edges === "string" ? {
+          script_managed_edges: node.extra_params.script_managed_edges.replace(
+            /[^>|]+/g, (id) => ids.get(id) ?? id,
+          ),
+        } : {}),
+      },
+    })),
+    edges: document.edges.map((edge) => ({
+      ...edge, source: ids.get(edge.source)!, target: ids.get(edge.target)!,
+    })),
+    shots: ["v1", "v2"],
+  };
+}
+
+function submitTrainSync(doc: Doc, markdown: string, overrides: ScriptSyncOptions = {}) {
+  const breakdown = parseScriptBreakdown(markdown, trainSource);
+  const options: ScriptSyncOptions = {
+    generationMode: "omni_ref",
+    ratio: "9:16",
+    selectedAnchors: breakdown.shots.map((shot) => shot.anchor),
+    explicitNodeBindings: {},
+    ...overrides,
+  };
+  return syncScriptDraftToCanvas(doc, markdown, breakdown, options);
+}
+
+function assertTrainMarkers(result: ReturnType<typeof submitTrainSync>) {
+  const reopened = parseScriptBreakdown(result.markdown, trainSource);
+  for (const shot of reopened.shots) {
+    const video = result.document.nodes.find((node) => node.id === result.anchorToNodeId[shot.anchor]);
+    if (!video) continue;
+    assert.match(shot.shotId, /^sh_[a-z0-9_]+$/);
+    assert.equal(shot.shotId, video.extra_params?.script_shot_id);
+  }
+}
+
+for (const [format, draft, selectedAnchors] of [
+  ["plain action beats", trainBeats.join("\n"), trainAnchors],
+  ["two marked action beats", trainBeats.map((beat) => `${beat} ${sharedTrainMarker}`).join("\n"), trainAnchors],
+  ["two marked table rows", trainRows.map((row) => `${row} ${sharedTrainMarker} |`).join("\n"), trainAnchors],
+  ["standalone markers with CRLF line endings", trainBeats.flatMap((beat) => [sharedTrainMarker, "", beat]).join("\r\n"), trainAnchors],
+  ["a mixed table with only row two selected", `${trainRows[0]} |\n${trainRows[1]} ${sharedTrainMarker} |`, ["S01-02"]],
+] as const) {
+  test(`script shot markers keep both legacy videos after reopening ${format}`, () => {
+    const legacy = legacyTrainCanvas();
+    const first = submitTrainSync(legacy, draft, { selectedAnchors: [...selectedAnchors] });
+    const reopened = submitTrainSync(first.document, first.markdown);
+    assert.deepEqual(
+      [first, reopened].map(({ shotNodeIds }) => shotNodeIds.map((id) => legacy.shots?.includes(id) ? id : "new")),
+      [selectedAnchors.map((anchor) => anchor === "S01-01" ? "v1" : "v2"), ["v1", "v2"]],
+    );
+    assertTrainMarkers(first);
+    assertTrainMarkers(reopened);
+    if (draft.includes("\r\n")) {
+      assert.equal(first.markdown.replaceAll(/<!--[^\n]*-->/g, ""), draft.replaceAll(sharedTrainMarker, ""));
+    }
+    const claims = canvasShotClaims(reopened.document)!;
+    assert.deepEqual(claims.map(([id, media]) => [id, media]), [["v1", trainMedia.v1], ["v2", trainMedia.v2]]);
+    assert.equal(new Set(claims.map((claim) => claim[2])).size, 2);
+    assert.deepEqual(reopened.createdNodeIds, []);
+    const restamped = submitTrainSync(reopened.document, reopened.markdown);
+    assert.equal(restamped.markdown, reopened.markdown);
+    assert.deepEqual(restamped.document, reopened.document);
+  });
+}
+
+test("script shot markers remember a one-time explicit legacy binding when the other video stays separate", () => {
+  const legacy = legacyTrainCanvas();
+  const draft = "△广播响起。";
+  const first = submitTrainSync(legacy, draft, { explicitNodeBindings: { "S01-01": "v1" } });
+  const reopened = submitTrainSync(first.document, first.markdown);
+  assert.deepEqual([first.shotNodeIds, reopened.shotNodeIds], [["v1"], ["v1"]]);
+  assertTrainMarkers(first);
+  assert.equal(reopened.markdown, first.markdown);
+  assert.deepEqual(reopened.document, first.document);
+  assert.deepEqual(reopened.document.nodes.find((node) => node.id === "v2"), legacy.nodes.find((node) => node.id === "v2"));
+  const decisions = detectAmbiguousShotMatches(first.document, parseScriptBreakdown(first.markdown, trainSource), ["S01-01"]);
+  assert.deepEqual(decisions.map(({ existingVideoNodeId, candidateAnchors }) => [existingVideoNodeId, candidateAnchors]), [["v2", []]]);
+});
+
+test("script shot markers keep a partially synced video addressable when the unselected beat is an identical copy", () => {
+  const draft = Array(2).fill(`${trainBeats[0]} ${sharedTrainMarker}`).join("\n");
+  const first = submitTrainSync({ schemaVersion: 1, nodes: [], edges: [] }, draft, { selectedAnchors: ["S01-01"] });
+  const [videoId] = first.shotNodeIds;
+  const video = first.document.nodes.find((node) => node.id === videoId)!;
+  video.media_id = trainMedia.v1;
+  const reopened = submitTrainSync(first.document, first.markdown);
+  assert.equal(reopened.anchorToNodeId["S01-01"], videoId);
+  assert.equal(reopened.document.nodes.find((node) => node.id === videoId)?.media_id, trainMedia.v1);
+  assert.equal(reopened.document.nodes.find((node) => node.id === reopened.anchorToNodeId["S01-02"])?.media_id, null);
+  assertTrainMarkers(reopened);
+});
+
+for (const selectedAnchors of [trainAnchors, ["S01-02"]]) {
+  test(`script shot markers keep retained grids with their videos after ${selectedAnchors.length === 1 ? "partial" : "full"} omni_ref sync`, () => {
+    const legacy = legacyTrainCanvas(true);
+    const draft = trainRows.map((row) => `${row} |`).join("\n");
+    const omni = submitTrainSync(legacy, draft, { selectedAnchors });
+    if (selectedAnchors.length === 1) {
+      for (const id of ["v1", "g1", "t1"]) {
+        assert.deepEqual(omni.document.nodes.find((node) => node.id === id), legacy.nodes.find((node) => node.id === id));
+      }
+    }
+    const reopened = submitTrainSync(omni.document, omni.markdown, { generationMode: "grid_preview" });
+    assert.deepEqual(reopened.shotNodeIds, ["v1", "v2"]);
+    assert.deepEqual(reopened.document.edges.filter(({ source }) => source.startsWith("g"))
+      .map(({ source, target }) => `${source}>${target}`).sort(), ["g1>v1", "g2>v2"]);
+    assert.deepEqual(reopened.createdNodeIds, []);
+    for (const number of [1, 2]) {
+      const grid = reopened.document.nodes.find((node) => node.id === `g${number}`)!;
+      const video = reopened.document.nodes.find((node) => node.id === `v${number}`)!;
+      assert.equal(grid.media_id, trainMedia[grid.id]);
+      assert.equal(grid.extra_params?.script_shot_id, video.extra_params?.script_shot_id);
+      const input = legacy.edges.find(({ source, target }) => source === `t${number}` && target === grid.id);
+      assert.ok(input);
+      assert.deepEqual(reopened.document.edges.find(({ id }) => id === input.id), input);
+    }
+  });
+}
 
 test("b700337: script sync may keep, but never discard, a concurrently edited reviewed canvas node", async () => {
   const { preservesReviewedCanvasEdits } =
