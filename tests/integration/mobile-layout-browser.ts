@@ -383,7 +383,7 @@ async function checkMenuSheet(page: Page) {
     triggers.push("#home-composer .model-name");
   for (const selector of triggers) {
     const trigger = page.locator(selector);
-    const motion = await observeMenuEntry(page, "#popover.open");
+    const motion = await observeMenuEntry(page, "#popover.open", "transitionrun");
     await trigger.tap();
     await expect(sheet).toHaveAttribute("data-sheet", "");
     await expect(sheet).toHaveCSS("translate", "none");

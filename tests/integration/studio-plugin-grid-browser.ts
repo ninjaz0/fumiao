@@ -205,7 +205,7 @@ test("service-list failures preserve plugin cards and can recover inside a plugi
     if (route.request().method() !== "GET" || ++reads > 2) return route.continue();
     return route.fulfill({ status: 503, json: { detail: "服务列表暂不可用" } });
   });
-  const drawer = page.getByRole("dialog", { name: /Flow2API/ });
+  const drawer = page.getByRole("dialog", { name: /Flow2API/ }).and(page.locator("dialog[open]"));
   try {
     await setTab(page, "plugins");
     const error = page.getByRole("alert").filter({ hasText: "服务列表暂不可用" });
@@ -224,6 +224,7 @@ test("service-list failures preserve plugin cards and can recover inside a plugi
     await expect(drawer.getByText(serviceName, { exact: true })).toBeVisible();
     await expect(localError).toHaveCount(0);
     await drawer.getByRole("button", { name: "关闭插件设置" }).click();
+    await expect(drawer).toHaveCount(0);
     await expect(grid).toHaveCount(3);
     assert.equal(reads, 3);
   } finally {

@@ -108,7 +108,7 @@ export async function verifyCanvasGridSplit(page: Page, read: () => Promise<Proj
   }
 
   await selectSource();
-  const motion = await observeMenuEntry(page, ".wb-grid-split-menu");
+  const motion = await observeMenuEntry(page, ".wb-grid-split-menu", "animationstart");
   await entry.click();
   await expect(grid).toBeVisible();
   const caption = grid.getByText("自定义宫格", { exact: true });

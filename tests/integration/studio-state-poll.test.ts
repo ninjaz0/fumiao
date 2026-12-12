@@ -86,6 +86,31 @@ async function openStudio(prepare?: (page: Page) => Promise<void>) {
   }
 }
 
+test("settings fill the workspace across the old desktop width limit and phone layout", async () => {
+  const { context, page } = await openStudio();
+  try {
+    await settings(page);
+    await setTab(page, "profile");
+    const panel = page.locator(".settings-page.ledger-settings");
+    const view = page.locator("#view");
+    for (const width of [1280, 1920, 2560, 375, 1440]) {
+      const height = width === 375 ? 667 : 1000;
+      await page.setViewportSize({ width, height });
+      await expect(page.locator("#nickname")).toBeVisible();
+      await expect.poll(async () => {
+        const [outer, inner] = await Promise.all([box(view), box(panel)]);
+        return Math.max(
+          Math.abs(inner.x - outer.x),
+          Math.abs(inner.width - outer.width),
+          width > 760 ? height - inner.height : 0,
+        );
+      }, { message: `settings bounds at ${width}×${height}` }).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 async function saveNickname(page: Page, nickname: string) {
   await page.locator(".account").click();
   await page.locator('.menu-item[data-nav="settings"]').click();
