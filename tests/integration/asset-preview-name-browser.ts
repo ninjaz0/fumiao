@@ -169,7 +169,10 @@ try {
     .locator("#popover")
     .getByRole("button", { name: "预览图片1", exact: true })
     .click();
-  await expect(dialog.locator("img")).toBeVisible();
+  const preview = dialog.locator("img");
+  await expect(preview).toHaveJSProperty("naturalWidth", 240);
+  const imageId = await preview.evaluate((img: HTMLImageElement) => new URL(img.src).pathname.split("/")[2]);
+  assert.match(imageId, /^[a-f0-9]{32}$/);
   names.push(await accessibleName("image"));
 
   assert.deepEqual(names, ["音频预览", "视频预览", "图片预览"]);
@@ -178,7 +181,7 @@ try {
 
   await library.click();
   await page.getByRole("tab", { name: "图片", exact: true }).click();
-  const imageCard = page.locator('#library-grid [data-act="image-detail"]');
+  const imageCard = page.locator(`#library-grid [data-act="image-detail"][data-key="${imageId}"]`);
   await expect(imageCard).toHaveCount(1);
   await imageCard.click();
   const detail = page.locator(".image-detail");
@@ -223,7 +226,7 @@ try {
     await expect(page.locator("#home-composer .reference-deck-count")).toBeHidden();
     await library.click();
     await page.getByRole("tab", { name: "图片", exact: true }).click();
-    await page.locator('#library-grid [data-act="use"]').click();
+    await page.locator(`#library-grid [data-act="use"][data-key="${imageId}"]`).click();
     await expect(page.locator("#toast")).toHaveText("当前语音生成不支持参考图片，请先切换为视频生成或图片生成");
     await expect(imageCard).toBeVisible();
     await home.click();

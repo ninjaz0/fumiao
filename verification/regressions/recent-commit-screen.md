@@ -39,3 +39,18 @@ The focused run passed 48 Node tests, including the five new frozen-ledger tests
 git log --reverse --oneline ae8dda02..36f97663
 git log --reverse --oneline 36f97663..cb723b62
 ```
+
+## Merged CLI and interaction changes through 00b2f677
+
+The next interval `36f97663..00b2f677` contains 30 commits (seven merges).
+It includes the six CLI commits above. The other 24 are grouped here by behavior.
+This supplement does not increase the frozen ledger's denominator or promote a
+multi-fix commit to complete coverage.
+
+| Revisions | Behavior and executable checks | Boundaries |
+| --- | --- | --- |
+| 755635d2, 0e98a4ff, 1217a0ff, 57e48e23, 7ff2f628, 20c6996a, 05f39a5e, e701bf50 | CLI installation, shared camera and panorama, browser compatibility, timeline export, SDK imports and combined release checks. See [installation](../../tests/repository/installed-cli.test.ts), [CLI](../../tests/advanced/studio-cli.test.ts) and [director capture](../../tests/integration/director-photo-api.ts). | Local execution does not exercise all installer platforms or every FFmpeg version. The overlapping output case for 6d3d1a13 remains separate. |
+| ee58ca68, 0aa2bf47, b0a44933, f39fdbcc, 36bd7639, e4c1e226, 9d2b7317, a03005a4, db79ed62, 0de1d6ce, 28c79bd0 | [Film API cases](../../tests/integration/creative-film-api.ts) cover truncated video, variable frame timing, fractional cuts, color, AAC priming and final packets, and 120 frames of a five-second local storyboard. | Muse delivery is covered separately by [the provider fixture](../../tests/integration/studio-muse-runtime.ts). These finite encodings cannot establish correctness for arbitrary input containers. |
+| e4cc0a12, 9cbb717b, fe8d2dca, ef026eaf, 00b2f677 | Reversible interactions, drafts, selection edits and leaving while writes are pending. See [motion](../../tests/integration/chat-motion-browser.ts), [navigation](../../tests/helpers/studio-favorite-navigation.ts) and [failure schedules](../invariants/favorites.md). The integrated e8fe30f9 passed 14 hook cases and 208 finite selection histories under the batch-failure contract. | The synchronous selection proof alone excludes pending network writes. The finite histories do not prove every asynchronous schedule or every animation. |
+
+Reproduce the delta with `git log --reverse --oneline 36f97663..00b2f677 --not cb723b62`.
