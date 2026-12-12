@@ -13,7 +13,7 @@ The raw observations are in `direct-ae8dda02-34069209-20261211T044757Z-90607/bro
 Run this command in a dependency-installed checkout with the pinned Chromium available. The direct run used Node v24.22.3, Playwright 1.65.1 and Chromium 159.0.8154.6.
 
 ```sh
-~/.local/bin/fumiao-test node tests/benchmarks/workspace-load-calibration.mjs
+~/.local/bin/fumiao-test node --import tsx tests/benchmarks/workspace-load-calibration.ts
 ```
 
 The script prints JSON for nine rounds per control, after one warmup per control. Each round reverses the order. Each sample starts after the synthetic DOM and eight inline images are ready. It uses the frozen editor and readiness conditions, the same viewport, and a real `locator.fill` in an offline browser context.

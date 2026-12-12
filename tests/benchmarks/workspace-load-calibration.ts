@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 import playwright from "@playwright/test/package.json" with { type: "json" };
 
 const savedPrompt = "保留上一版的布光，重新拍摄产品侧面。";
@@ -18,15 +18,28 @@ const html = `<!doctype html><meta charset="utf-8">
     <span class="composer-credit">最高 0.25</span><button data-act="submit">提交</button>
   </div></main><section id="recent-grid">${cards.join("")}</section>`;
 
-async function sample(page, delayMs) {
+interface Trace {
+  editablePolls: number;
+  readyPolls: number;
+  armed: number;
+  beforeInput: number;
+  input: number;
+  enabled?: number;
+}
+
+declare global {
+  interface Window { calibration: Trace }
+}
+
+async function sample(page: Page, delayMs: number) {
   await page.goto("about:blank");
   await page.setContent(html);
   await page.evaluate(async (delayMs) => {
     await Promise.all(Array.from(document.images, (image) => image.decode()));
-    const editor = document.querySelector("#prompt");
-    const submit = document.querySelector('[data-act="submit"]');
+    const editor = document.querySelector<HTMLElement>("#prompt")!;
+    const submit = document.querySelector<HTMLButtonElement>('[data-act="submit"]')!;
     submit.disabled = delayMs > 0;
-    const trace = { editablePolls: 0, readyPolls: 0 };
+    const trace: Trace = { editablePolls: 0, readyPolls: 0, armed: NaN, beforeInput: NaN, input: NaN };
     window.calibration = trace;
     editor.addEventListener(
       "beforeinput",
@@ -56,7 +69,7 @@ async function sample(page, delayMs) {
   const editable = await page.waitForFunction(
     ({ savedPrompt, teamName }) => {
       window.calibration.editablePolls++;
-      const prompt = document.querySelector("#home-composer #prompt");
+      const prompt = document.querySelector<HTMLElement>("#home-composer #prompt");
       return (
         prompt?.isContentEditable &&
         prompt.getClientRects().length > 0 &&
@@ -71,9 +84,9 @@ async function sample(page, delayMs) {
   const ready = await page.waitForFunction(
     ({ editedPrompt, ids, results }) => {
       window.calibration.readyPolls++;
-      const prompt = document.querySelector("#prompt");
-      const submit = document.querySelector('.composer [data-act="submit"]');
-      const cards = Array.from(document.querySelectorAll("#recent-grid [data-job]"));
+      const prompt = document.querySelector<HTMLElement>("#prompt");
+      const submit = document.querySelector<HTMLButtonElement>('.composer [data-act="submit"]');
+      const cards = Array.from(document.querySelectorAll<HTMLElement>("#recent-grid [data-job]"));
       if (
         document.activeElement !== prompt ||
         prompt?.innerText !== editedPrompt ||
@@ -102,6 +115,8 @@ async function sample(page, delayMs) {
   const editableObserved = await editable.jsonValue();
   const readyObserved = await ready.jsonValue();
   const prerequisite = delayMs ? trace.enabled : trace.input;
+  assert.ok(typeof editableObserved === "number" && typeof readyObserved === "number");
+  assert.ok(prerequisite !== undefined);
   assert.equal(trace.editablePolls, 1);
   assert.ok(trace.armed <= editableObserved && editableObserved <= trace.beforeInput);
   assert.ok(
@@ -109,7 +124,7 @@ async function sample(page, delayMs) {
       trace.input <= prerequisite &&
       prerequisite <= readyObserved,
   );
-  if (delayMs) assert.ok(trace.enabled - trace.input >= delayMs - 1, "submit enabled early");
+  if (delayMs) assert.ok(prerequisite - trace.input >= delayMs - 1, "submit enabled early");
   else assert.equal(trace.readyPolls, 1);
   return {
     delayMs,

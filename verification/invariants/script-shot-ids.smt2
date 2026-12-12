@@ -122,9 +122,44 @@
 
 ; One step cannot use another video's ID, a shared ID, or an ID already
 ; assigned in this pass. A draw also avoids every reservation.
+(push)
 (assert (or (select assigned chosen)
             (and (distinct (select owners chosen) 0)
                  (distinct (select owners chosen) video))
             (and use-draw (select canvas-reserved chosen))
             (distinct ((_ map or) next-assigned next-reserved) next-reserved)))
+(check-sat)
+(pop)
+
+; At writeback, chosen is one arbitrary selected row. Another row is
+; either unselected or has a distinct ID from the same allocation pass.
+(declare-datatype Marker ((absent) (marked (marker-id ShotId))))
+(declare-const synced ShotIdSet)
+(declare-const other-old Marker)
+(declare-const other-new Marker)
+(assert (select synced chosen))
+(assert (distinct other-new (marked chosen)))
+(assert (=> ((_ is marked) other-new) (select synced (marker-id other-new))))
+(define-fun write-back ((old Marker) (new Marker)) Marker
+  (ite (= old new) old
+    (ite (and (= new absent) (or (= old absent) (not (select synced (marker-id old)))))
+      old new)))
+
+; The old pre-stamped marker can still identify a different, untouched video.
+(push)
+(assert (and has-requested has-previous (= requested previous)
+             (= (select owners previous) -1) use-draw (distinct previous chosen)
+             (= other-old (marked previous)) (= other-new absent)))
+(check-sat)
+(pop)
+
+; A second write with the same assignment is stable. Unrelated markers survive.
+(declare-const prior Marker)
+(define-fun saved () Marker (write-back prior (marked chosen)))
+(define-fun sibling () Marker (write-back other-old other-new))
+(assert (or (distinct saved (marked chosen))
+            (= sibling saved)
+            (distinct (write-back sibling other-new) sibling)
+            (and (= other-new absent) ((_ is marked) other-old)
+                 (not (select synced (marker-id other-old))) (distinct sibling other-old))))
 (check-sat)
