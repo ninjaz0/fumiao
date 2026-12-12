@@ -67,6 +67,8 @@ async function generateMp4(t: test.TestContext, faststart: boolean) {
     "1.5",
     "-c:v",
     "libx264",
+    "-g",
+    "12",
     "-pix_fmt",
     "yuv420p",
     "-c:a",
@@ -75,6 +77,20 @@ async function generateMp4(t: test.TestContext, faststart: boolean) {
     out,
   ]);
   return readFile(out);
+}
+
+function probeMp4(path: string, interval?: string) {
+  return JSON.parse(execFileSync("ffprobe", [
+    "-v", "error",
+    ...(interval ? ["-read_intervals", interval] : []),
+    "-show_entries", [
+      "format=start_time,duration",
+      "stream=index,codec_name,codec_type,width,height,time_base,start_pts,duration_ts,duration",
+      "stream_disposition",
+      "packet=stream_index,pts,pts_time,dts,duration,duration_time,flags,data_hash",
+    ].join(":"),
+    "-show_data_hash", "sha256", "-of", "json", path,
+  ], { encoding: "utf8" }));
 }
 
 test("ensureFastStartMp4 losslessly moves trailing moov ahead of mdat while leaving faststart MP4 and non-MP4 untouched", async (t) => {
@@ -86,27 +102,25 @@ test("ensureFastStartMp4 losslessly moves trailing moov ahead of mdat while leav
     `expected mdat before moov, got ${tailBoxes.join(",")}`,
   );
   assert.equal(needsMp4FastStart(tailMoov, "video/mp4"), true);
+  const mdatType = tailMoov.indexOf("mdat");
+  assert.equal(needsMp4FastStart(tailMoov.subarray(0, mdatType + 4), "video/mp4"), true);
 
-  const remuxed = await ensureFastStartMp4(tailMoov, "video/mp4");
-  const fastBoxes = topLevelMp4Boxes(remuxed);
+  const relocated = await ensureFastStartMp4(tailMoov, "video/mp4");
+  const fastBoxes = topLevelMp4Boxes(relocated);
   assert.ok(
     fastBoxes.indexOf("moov") > 0 &&
       fastBoxes.indexOf("moov") < fastBoxes.indexOf("mdat"),
-    `expected moov before mdat after remux, got ${fastBoxes.join(",")}`,
+    `expected moov before mdat after relocation, got ${fastBoxes.join(",")}`,
   );
-  assert.equal(needsMp4FastStart(remuxed, "video/mp4"), false);
+  assert.equal(needsMp4FastStart(relocated, "video/mp4"), false);
 
   const dir = await mkdtemp(join(tmpdir(), "cos-faststart-probe-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const probePath = join(dir, "remuxed.mp4");
-  await writeFile(probePath, remuxed);
-  const info = JSON.parse(
-    execFileSync(
-      "ffprobe",
-      ["-v", "error", "-show_streams", "-show_format", "-of", "json", probePath],
-      { encoding: "utf8" },
-    ),
-  );
+  const sourcePath = join(dir, "source.mp4");
+  const probePath = join(dir, "relocated.mp4");
+  await Promise.all([writeFile(sourcePath, tailMoov), writeFile(probePath, relocated)]);
+  const info = probeMp4(probePath);
+  assert.deepEqual(info, probeMp4(sourcePath));
   const videoStream = info.streams.find(
     (s: { codec_type: string }) => s.codec_type === "video",
   );
@@ -116,6 +130,11 @@ test("ensureFastStartMp4 losslessly moves trailing moov ahead of mdat while leav
   assert.equal(videoStream.width, 160);
   assert.equal(videoStream.height, 96);
   assert.ok(audioStream, "audio stream preserved");
+  assert.equal(audioStream.disposition.default, 1);
+  const seek = probeMp4(probePath, "1.1%+#12").packets;
+  assert.deepEqual(seek, probeMp4(sourcePath, "1.1%+#12").packets);
+  assert.ok(seek.some((packet: { stream_index: number; pts_time: string }) =>
+    packet.stream_index === videoStream.index && Number(packet.pts_time) >= 1));
 
   const alreadyFast = await generateMp4(t, true);
   assert.equal(needsMp4FastStart(alreadyFast, "video/mp4"), false);
@@ -125,6 +144,57 @@ test("ensureFastStartMp4 losslessly moves trailing moov ahead of mdat while leav
   const fakeWebm = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]);
   assert.equal(needsMp4FastStart(fakeWebm, "video/webm"), false);
   assert.equal(await ensureFastStartMp4(fakeWebm, "video/webm"), fakeWebm);
+});
+
+test("ensureFastStartMp4 preserves a two-second VFR timeline with reordered H.264 frames", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cos-faststart-vfr-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const sourcePath = join(dir, "vfr.mp4");
+  const outputPath = join(dir, "vfr-fast.mp4");
+  execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "color=c=navy:s=160x90:r=24:d=2",
+    "-vf", "select='eq(n,0)+eq(n,1)+eq(n,17)+between(n,36,47)'",
+    "-fps_mode", "vfr", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p",
+    sourcePath,
+  ]);
+  const original = await readFile(sourcePath);
+  const source = probeMp4(sourcePath);
+  assert.equal(source.format.duration, "2.000000");
+  assert.equal(source.streams[0].duration, "2.000000");
+  assert.equal(source.packets.length, 15);
+  assert.ok(source.packets.some((packet: { pts: number; dts: number }) => packet.pts !== packet.dts));
+  const presentationOrder = [...source.packets].sort((a, b) => a.pts - b.pts);
+  assert.ok(Number(presentationOrder[2].pts_time) - Number(presentationOrder[1].pts_time) > 0.5);
+  const lastPacket = presentationOrder.at(-1);
+  assert.equal(Number(lastPacket.pts_time) + Number(lastPacket.duration_time), 2);
+  assert.ok(source.packets.every((packet: { data_hash: string }) => /^SHA256:[a-f0-9]{64}$/i.test(packet.data_hash)));
+
+  assert.equal(needsMp4FastStart(original, "video/mp4"), true);
+  const output = await ensureFastStartMp4(original, "video/mp4");
+  const boxes = topLevelMp4Boxes(output);
+  assert.ok(boxes.indexOf("moov") > 0 && boxes.indexOf("moov") < boxes.indexOf("mdat"));
+  assert.equal(await ensureFastStartMp4(output, "video/mp4"), output);
+  await writeFile(outputPath, output);
+  assert.deepEqual(probeMp4(outputPath), source);
+
+  const externalReference = Buffer.from(original);
+  const urlType = externalReference.indexOf("url ");
+  assert.ok(urlType > 0);
+  externalReference.writeUInt32BE(0, urlType + 4);
+  const unknownOffsets = Buffer.from(original);
+  const chunkOffsetType = unknownOffsets.indexOf("stco");
+  assert.ok(chunkOffsetType > 0);
+  unknownOffsets.write("saio", chunkOffsetType);
+  const fragmented = Buffer.concat([original, Buffer.from([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x66])]);
+  for (const unsupported of [externalReference, unknownOffsets, fragmented, original.subarray(0, -1)]) {
+    assert.equal(await ensureFastStartMp4(unsupported, "video/mp4"), unsupported);
+  }
+
+  const controller = new AbortController();
+  const pending = ensureFastStartMp4(original, "video/mp4", controller.signal);
+  const reason = new Error("fast start canceled");
+  controller.abort(reason);
+  await assert.rejects(pending, (error) => error === reason);
 });
 
 test("S3Storage aligns inline video and audio signed URLs to 2-hour windows with 4-hour immutable private Range caching", async (t) => {

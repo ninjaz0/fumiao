@@ -3,6 +3,7 @@ import {
   type CSSProperties, type KeyboardEvent, type ReactNode,
 } from "react";
 import dynamic from "next/dynamic";
+import { useDialogExit } from "../../app/dialog-motion";
 import {
   ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Brush, Check, ChevronDown,
   Copy, Crop, Download, Ellipsis, Eraser, Eye, EyeOff, FlipHorizontal2,
@@ -69,10 +70,12 @@ function Action({ label, icon: Icon, caption, onClick, disabled, pressed, expand
   </button>;
 }
 
-function FusionDialog({ title, className, close, children }: {
-  title: string; className: string; close: () => void; children: ReactNode;
+function FusionDialog({ title, className, close, locked, onDismiss, children }: {
+  title: string; className: string; close(): void; locked?: boolean; onDismiss?(): void;
+  children(dismiss: () => void): ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { dismiss } = useDialogExit(ref, close, { locked, onDismiss });
   useEffect(() => {
     const dialog = ref.current;
     // The canvas dialog must enter the top layer before its nested editor.
@@ -81,12 +84,12 @@ function FusionDialog({ title, className, close, children }: {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  return <dialog ref={ref} className={className} aria-label={title} onCancel={e => {
+  return <dialog ref={ref} data-motion-exit="" className={className} aria-label={title} onCancel={e => {
     if (e.target !== e.currentTarget) return;
     e.preventDefault();
     e.stopPropagation();
-    close();
-  }}>{children}</dialog>;
+    dismiss();
+  }}>{children(dismiss)}</dialog>;
 }
 
 function download(file: File) {
@@ -221,14 +224,14 @@ export default function FusionEditor({
   function ensureSpace(count: number) {
     if ((live.current.items?.length ?? 0) + count > maxLayers) throw new Error("最多可添加 64 个图层");
   }
-  async function addAssets(added: WorkAsset[]) {
+  async function addAssets(added: WorkAsset[], picker?: HTMLDialogElement) {
     if (!added.length) return;
     if (added.some(a => a.kind !== "image")) throw new Error("融合画板仅支持图片");
     ensureSpace(added.length);
     let size;
     if (!live.current.items?.length && !live.current.fusion?.marks?.length) {
       const image = await loadRaster(added[0].id);
-      if (!isOpen()) return;
+      if (!isOpen() || (picker && !picker.open)) return;
       size = fusionDimensions(image.naturalWidth, image.naturalHeight);
     }
     ensureSpace(added.length);
@@ -245,7 +248,6 @@ export default function FusionEditor({
     });
     choose(first && layers.length === 1 ? null : layers[layers.length - 1].id);
     setTool("select");
-    setPicking(false);
   }
   function importFiles(files: File[]) {
     if (!files.length) return;
@@ -329,23 +331,23 @@ export default function FusionEditor({
       if (isOpen()) download(file);
     });
   }
-  async function replaceLayer(target: LayerEdit, file: File) {
+  async function replaceLayer(target: LayerEdit, file: File, dismiss: () => void) {
     const asset = await upload(file, "canvas-png");
     if (!isOpen() || activeEdit.current !== target) return;
     if (asset.kind !== "image") throw new Error("融合画板仅支持图片");
     if (!live.current.items?.some(i => i.id === target.item.id && i.media === target.item.media))
       throw new Error("图层已更改，请重新编辑");
     patchLayer(target.item.id, { media: asset.id });
-    setLayerEdit(null);
+    dismiss();
   }
-  async function smartEdit(target: LayerEdit, prepared: PreparedImage) {
+  async function smartEdit(target: LayerEdit, prepared: PreparedImage, dismiss: () => void) {
     const isCurrent = () => isOpen() && activeEdit.current === target;
     if (!isCurrent()) return;
     if (!live.current.items?.some(i => i.id === target.item.id && i.media === target.item.media))
       throw new Error("图层已更改，请重新编辑");
     if (!prepared.file) throw new Error("未能生成图层参考图");
     await onGenerate({ ...prepared, label: "智能改图" }, isCurrent);
-    if (isCurrent()) setLayerEdit(null);
+    if (isCurrent()) dismiss();
   }
   function keyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.defaultPrevented || e.nativeEvent.isComposing || editing || picking) return;
@@ -556,27 +558,30 @@ export default function FusionEditor({
           e.currentTarget.value = "";
           importFiles(files);
         }} />
-      {picking && <FusionDialog title="从资产库添加" className="wb-fusion-subdialog wb-fusion-picker" close={() => setPicking(false)}>
-        <header><h2>从资产库添加</h2><Action icon={X} label="关闭资产库" onClick={() => setPicking(false)} /></header>
+      {picking && <FusionDialog title="从资产库添加" className="wb-fusion-subdialog wb-fusion-picker" close={() => setPicking(false)}>{dismiss => <>
+        <header><h2>从资产库添加</h2><Action icon={X} label="关闭资产库" onClick={dismiss} /></header>
         <label className="wb-fusion-search"><Search size={16} /><input aria-label="搜索图片" placeholder="搜索图片" value={search} onChange={e => setSearch(e.currentTarget.value)} /></label>
         <div className="wb-fusion-assets">{Array.from(matches.values(), asset => <button type="button" key={asset.id} className="wb-fusion-asset" data-asset-id={asset.id}
-          disabled={busy} onClick={() => void run(() => addAssets([asset]))}>
+          disabled={busy} onClick={e => {
+            const picker = e.currentTarget.closest("dialog")!;
+            void run(async () => { await addAssets([asset], picker); dismiss(); });
+          }}>
           <img src={"/media/" + encodeURIComponent(asset.id) + "?variant=thumb"} loading="lazy" alt="" /><span>{asset.title}</span></button>)}</div>
         {!matches.size && <p>{search ? "没有匹配的图片" : "暂无图片"}</p>}
         {error && <p role="alert">{error}</p>}
-      </FusionDialog>}
-      {editing && <FusionDialog title={editing.tool} className="wb-fusion-subdialog wb-fusion-layer-editor" close={() => setLayerEdit(null)}>
-        <header><h2>{editing.tool}</h2><Action icon={X} label="关闭图层编辑工具" onClick={() => setLayerEdit(null)} /></header>
-        {editing.tool === "裁剪" ? <ImageEditor media={editing.item.media} title={editTitle} initial="crop" publish={file => replaceLayer(editing, file)} /> :
-          editing.tool === "抠图" ? <CutoutEditor media={editing.item.media} title={editTitle} layers={false} save={file => replaceLayer(editing, file)} /> :
-          <GuidedImageEdit tool="智能改图" media={editing.item.media} title={editTitle} prepareReference studio={studio} models={models} save={prepared => smartEdit(editing, prepared)} />}
-      </FusionDialog>}
+      </>}</FusionDialog>}
+      {editing && <FusionDialog title={editing.tool} className="wb-fusion-subdialog wb-fusion-layer-editor" close={() => setLayerEdit(null)} onDismiss={() => { activeEdit.current = null; }}>{dismiss => <>
+        <header><h2>{editing.tool}</h2><Action icon={X} label="关闭图层编辑工具" onClick={dismiss} /></header>
+        {editing.tool === "裁剪" ? <ImageEditor media={editing.item.media} title={editTitle} initial="crop" publish={file => replaceLayer(editing, file, dismiss)} /> :
+          editing.tool === "抠图" ? <CutoutEditor media={editing.item.media} title={editTitle} layers={false} save={file => replaceLayer(editing, file, dismiss)} /> :
+          <GuidedImageEdit tool="智能改图" media={editing.item.media} title={editTitle} prepareReference studio={studio} models={models} save={prepared => smartEdit(editing, prepared, dismiss)} />}
+      </>}</FusionDialog>}
     </>;
   }
   const status = busy ? <span className="wb-fusion-status" role="status">处理中…</span> :
     error && !picking ? <p className="wb-fusion-status" role="alert">{error}</p> : null;
   return <section ref={editor} className="wb-fusion-editor" aria-label="多图融合编辑器" onKeyDownCapture={keyDown}>
-    {full ? <FusionDialog title="图层编辑" className="wb-fusion-fullscreen" close={switchView}>
+    {full ? <FusionDialog title="图层编辑" className="wb-fusion-fullscreen" close={switchView} locked={busy}>{dismiss => <>
       <div className="wb-fusion-full-body" data-fusion-full inert={busy} style={{ "--fusion-aspect": width / height, "--fusion-zoom": zoom } as CSSProperties}>
         <header className="wb-fusion-full-header">
           <div><Action icon={Layers} label="图层列表" pressed={sidebar} onClick={() => setSidebar(!sidebar)} /><h2>图层编辑</h2></div>
@@ -590,7 +595,7 @@ export default function FusionEditor({
                 <Action icon={Layers} label="合并图层" caption disabled={!canExport} onClick={() => exportBoard("merge")} />
               </div>}
             </div>
-            <i className="wb-fusion-separator" /></>}<Action icon={X} label="关闭全屏编辑" onClick={switchView} />
+            <i className="wb-fusion-separator" /></>}<Action icon={X} label="关闭全屏编辑" onClick={dismiss} />
           </div>
         </header>
         <div className="wb-fusion-workarea">
@@ -604,7 +609,7 @@ export default function FusionEditor({
         {auxiliary()}
       </div>
       {status}
-    </FusionDialog> : <>
+    </>}</FusionDialog> : <>
       <div className="wb-fusion-inline" inert={busy}>{boardPreview()}{annotationBar()}{promptPanel()}{auxiliary()}</div>
       {status}
     </>}

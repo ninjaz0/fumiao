@@ -19,6 +19,7 @@ import {
   timing,
 } from "./History";
 import { Icon } from "./Icon";
+import { useJobElapsed } from "./JobClock";
 import { isOwner } from "./Library";
 import { ResultPlayer } from "./ResultPlayer";
 import {
@@ -183,7 +184,8 @@ function TimingDetails({ job, delta }: { job: Job; delta: number }) {
 export function JobDetail({
   state,
   job,
-  delta,
+  draftBusy,
+  retryLabel,
   close,
   favorite,
   cancel,
@@ -203,7 +205,8 @@ export function JobDetail({
 }: {
   state: StudioState;
   job: Job;
-  delta: number;
+  draftBusy: boolean;
+  retryLabel?: string;
   close: () => void;
   favorite: (id: string, saved: boolean) => void;
   cancel: (id: number) => void;
@@ -222,6 +225,7 @@ export function JobDetail({
   menuUsed: boolean;
   notify: (message: string) => void;
 }) {
+  const delta = useJobElapsed(job);
   const audio = job.kind === "audio";
   const image = job.kind === "image";
   const muse = isMuse(job);
@@ -462,6 +466,7 @@ export function JobDetail({
             <button
               className="full-button"
               data-act="image-to-video"
+              disabled={draftBusy}
               data-key={job.result}
               onClick={() => imageToVideo(job.id)}
             >
@@ -485,7 +490,7 @@ export function JobDetail({
               <button
                 data-act="edit"
                 data-id={job.id}
-                disabled={!canEdit(state, job)}
+                disabled={draftBusy || !canEdit(state, job)}
                 className={audio ? undefined : composer ? "selected" : ""}
                 onClick={() => edit(job.id)}
               >
@@ -495,8 +500,9 @@ export function JobDetail({
               <button
                 data-act="again"
                 data-id={job.id}
+                aria-busy={!!retryLabel}
                 disabled={
-                  !modelAvailable(
+                  draftBusy || !modelAvailable(
                     state,
                     job.model || (image ? state.images.default_model : H3),
                   )
@@ -504,7 +510,7 @@ export function JobDetail({
                 onClick={() => again(job.id)}
               >
                 <Icon name="repeat" />
-                再次生成
+                {retryLabel ?? "再次生成"}
               </button>
             </div>
           )}

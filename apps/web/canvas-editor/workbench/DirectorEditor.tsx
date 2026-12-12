@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useDialogExit } from "../../app/dialog-motion";
 import { DirectVideo } from "../../app/media-playback";
 import {
   Box,
@@ -76,7 +77,7 @@ type Shared = {
   recall(take: StageTake): Promise<void>;
   assets: WorkAsset[];
   upload(file: File): Promise<WorkAsset>;
-  assistant(): void;
+  assistant(opener?: HTMLButtonElement): void;
   assistantOpen: boolean;
   agentHost(element: HTMLDivElement | null): void;
   /** Both stop before writing once `signal` aborts, and call `commit` right
@@ -294,6 +295,10 @@ function DirectorScene({
     [playing, setPlaying] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const { dismiss } = useDialogExit(dialog, onClose, {
+    locked: busy,
+    onDismiss: () => setPlaying(false),
+  });
   const [recordingTime, setRecordingTime] = useState(0);
   const [cameraDraft, setCameraDraft] = useState<Partial<CameraPose> | null>(null);
   // Recording and uploading can still be stopped without touching the canvas;
@@ -750,8 +755,10 @@ function DirectorScene({
     <dialog
       ref={dialog}
       className="wb-dialog wb-director"
+      data-motion-exit=""
       aria-label="3D 导演台"
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         if (busy) return;
         if (help) dismissHelp();
@@ -761,7 +768,7 @@ function DirectorScene({
         else if (showTakes) setShowTakes(false);
         else if (captureMode) setCaptureMode(null);
         else if (tracing) { setTracing(false); setPath([]); }
-        else onClose();
+        else dismiss();
       }}
       onKeyDown={(e) => {
         if (
@@ -939,7 +946,7 @@ function DirectorScene({
           >
             <ImageIcon />
           </button>
-          <button aria-label="返回画布" disabled={busy} onClick={onClose}>
+          <button aria-label="返回画布" disabled={busy} onClick={dismiss}>
             <X />
           </button>
         </div>
@@ -1347,7 +1354,7 @@ function DirectorScene({
               )}
             </div>
           )}
-          <button className="wb-stage-chat" aria-expanded={assistantOpen} onClick={assistant}>
+          <button className="wb-stage-chat" aria-expanded={assistantOpen} onClick={e => assistant(e.currentTarget)}>
             <MessageSquare />
             描述场景、角色走位和运镜
           </button>

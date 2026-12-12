@@ -12,12 +12,13 @@ test(
   { timeout: 60_000 },
   async () => {
     const root = process.cwd();
-    const [baseCss, overridesCss, choiceMenuCss, bundle] = await Promise.all([
+    const [baseCss, overridesCss, motionCss, choiceMenuCss, bundle] = await Promise.all([
       readFile(join(root, "baseline/production/static/canvas.css"), "utf8"),
       readFile(
         join(root, "apps/web/canvas-editor/canvas-overrides.css"),
         "utf8",
       ),
+      readFile(join(root, "apps/web/app/motion.css"), "utf8"),
       readFile(join(root, "apps/web/app/choice-menu.css"), "utf8"),
       esbuild.build({
         stdin: {
@@ -71,7 +72,7 @@ test(
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <style>${baseCss}\n${overridesCss}\n${choiceMenuCss}</style>
+  <style>${baseCss}\n${overridesCss}\n${motionCss}\n${choiceMenuCss}</style>
 </head>
 <body>
   <div id="app"></div>
@@ -134,6 +135,7 @@ test(
       await expect(gridOption).toHaveAttribute("aria-selected", "true");
       await expect(gridOption).not.toBeFocused();
       await page.mouse.move(0, 0);
+      await gridOption.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
       const selectedBackground = await gridOption.evaluate((el) => getComputedStyle(el).backgroundColor);
       await gridOption.hover();
       await expect(gridOption).toHaveCSS("background-color", selectedBackground);
@@ -203,6 +205,80 @@ test(
       await page.keyboard.press("Escape");
       await expect(shotSizeSelected).toHaveAttribute("aria-expanded", "false");
       await expect(shotSizeSelected).toBeFocused();
+
+      const cineDialog = page.getByRole("dialog", { name: "导演镜头参数" });
+      const cineBox = await cineDialog.boundingBox();
+      assert.ok(cineBox && cineBox.x > 2);
+      await page.mouse.move(cineBox.x + 8, cineBox.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+      await expect(cineDialog).toHaveJSProperty("open", true);
+      await page.mouse.click(1, 1);
+      await expect(cineDialog).toHaveCount(0);
+
+      const slow = await page.addStyleTag({ content:
+        ":root { --motion-enter: 4s; --motion-exit: 2s; } .node-composer {position:fixed!important; left:48px!important; translate:12px 0;}"
+      });
+      for (const up of [false, true]) {
+        await modeGridBtn.evaluate((button, up) => {
+          button.closest<HTMLElement>(".node-composer")!.style.top = up ? "680px" : "80px";
+        }, up);
+        await modeGridBtn.press("ArrowDown");
+        await expect(gridOption).toBeFocused();
+        await expect(modeGridBtn).toHaveAttribute("data-choice-direction", up ? "up" : "down");
+        const menu = await modeMenu.elementHandle();
+        assert.ok(menu);
+        const entry = await menu.evaluate(async (el, up) => {
+          const animations = el.getAnimations();
+          for (const a of animations) {
+            a.pause();
+            a.currentTime = Number(a.effect!.getComputedTiming().duration) / 4;
+          }
+          const button = el.previousElementSibling!;
+          button.closest<HTMLElement>(".node-composer")!.style.translate = "21px 8px";
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+          const trigger = button.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          const dy = parseFloat(getComputedStyle(el).translate.split(" ")[1]);
+          return {
+            opacity: Number(getComputedStyle(el).opacity),
+            dy,
+            left: box.left - trigger.left,
+            gap: up ? trigger.top - (box.bottom - dy) : box.top - dy - trigger.bottom,
+          };
+        }, up);
+        assert.ok(entry.opacity > 0 && entry.opacity < 1, "the menu enters progressively");
+        assert.ok(up ? entry.dy > 0 : entry.dy < 0, `the menu moves from the trigger: ${JSON.stringify({ up, ...entry })}`);
+        assert.ok(Math.abs(entry.left) <= 1 && Math.abs(entry.gap - 5) <= 1, JSON.stringify(entry));
+        await menu.evaluate(el => el.getAnimations().forEach(a => a.finish()));
+        await page.keyboard.press("Escape");
+        await expect(modeGridBtn).toBeFocused();
+        await expect(modeMenu).toHaveCount(0);
+        assert.equal(await menu.evaluate(el => el.isConnected && (el as HTMLElement).inert), true);
+        const exiting = await menu.evaluate(el => {
+          for (const animation of el.getAnimations()) {
+            animation.pause();
+            animation.currentTime = Number(animation.effect!.getComputedTiming().duration) / 2;
+          }
+          return Number(getComputedStyle(el).opacity);
+        });
+        assert.ok(exiting > 0 && exiting < 1, "the menu is fading while already dismissed");
+        await page.keyboard.press("ArrowDown");
+        await expect(gridOption).toBeFocused();
+        assert.equal(await menu.evaluate(el => el.isConnected && !(el as HTMLElement).inert), true);
+        assert.ok(await menu.evaluate(el => Number(getComputedStyle(el).opacity) >= 0.01));
+        await menu.evaluate(el => el.getAnimations().forEach(a => a.finish()));
+        await page.keyboard.press("Escape");
+        await menu.waitForElementState("hidden");
+        await menu.dispose();
+      }
+      await slow.evaluate(el => el.parentNode?.removeChild(el));
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await modeGridBtn.press("ArrowDown");
+      assert.equal(await modeMenu.evaluate(el => el.getAnimations().length), 0);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".fm-option-menu")).toHaveCount(0);
 
       const remainingExpanded = await page
         .locator('[aria-haspopup="listbox"][aria-expanded="true"]')

@@ -7,7 +7,7 @@ import {
   type PointerEvent,
 } from "react";
 import { directMediaURL, useMediaPlayback } from "../app/media-playback";
-import { reducedMotion } from "../app/motion";
+import { reducedMotion, reducedMotionQuery } from "../app/motion";
 import { Icon } from "./Icon";
 import { mediaURL, type Asset } from "./state";
 
@@ -259,13 +259,32 @@ export function useHoverVideo(enabled: boolean) {
     null,
   );
   if (!controllerRef.current) {
-    controllerRef.current = createHoverDelayController(() => setHovering(true));
+    controllerRef.current = createHoverDelayController(() => {
+      if (!document.hidden && !reducedMotion()) setHovering(true);
+    });
   }
   useEffect(() => {
     const controller = controllerRef.current!;
-    if (!enabled) controller.cancel();
+    if (!enabled) {
+      controller.cancel();
+      setHovering(false);
+    }
     return () => controller.cancel();
   }, [enabled]);
+  useEffect(() => {
+    if (!hovering) return;
+    const preference = matchMedia(reducedMotionQuery);
+    const stop = () => {
+      if (document.hidden || preference.matches) setHovering(false);
+    };
+    stop();
+    preference.addEventListener("change", stop);
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      preference.removeEventListener("change", stop);
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, [hovering]);
   return {
     active: enabled && hovering,
     onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {

@@ -171,7 +171,7 @@
 }
 .wb-grade-panel p[role="alert"] {
   margin: 3px 0;
-  color: var(--cv-error, #bd4848);
+  color: var(--cv-danger);
   font-size: 12px;
 }
 .wb-grade-picking {

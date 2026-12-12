@@ -95,6 +95,24 @@
 
 <a id="capabilities"></a>
 
+<a id="studio-cli"></a>
+
+### 安装和使用 CLI
+
+准备好 Node.js 24 或更高版本及 npm 后，在 Windows、Linux 或 macOS 的任意目录运行同一条命令。
+
+```sh
+npm install --global https://github.com/ninjaz0/fumiao/archive/9c3ea1940df08f548bf20a8fce6f853b101987b5.tar.gz
+```
+
+运行 `fumiao --help` 检查安装结果。要查看画布列表，请在 Studio 创建具备 `canvas:read` 权限的工作区 API Token，并设置环境变量 `FUMIAO_TOKEN`。将下面的示例地址替换为你的 Studio 地址。
+
+```sh
+fumiao --url https://studio.example.com canvases list
+```
+
+设置 `FUMIAO_STUDIO_URL` 后可省略 `--url`。账号登录、媒体导出和其他命令见 [CLI 使用指南](apps/cli/README.md)。
+
 ### 2.1 多模态创作、资产库与任务队列
 
 | 模块 | 核心特性 |

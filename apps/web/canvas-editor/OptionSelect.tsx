@@ -6,9 +6,11 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { usePresence } from "../app/presence";
+import { stepChoiceMenuFocus } from "./choice-menu-position";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
 import type { SelectChoice } from "./composer-options";
-import { resolveOptionMenuFloatingRect } from "./types";
+import { resolveOptionMenuFloatingRect, type OptionMenuFloatingRect } from "./types";
 
 export function OptionSelect<T extends string = string>({
   ariaLabel,
@@ -33,8 +35,11 @@ export function OptionSelect<T extends string = string>({
   direction?: "down" | "up";
   variant?: "chip" | "field";
 }) {
-  const [open, setOpen] = useState(false);
-  const [resolvedDir, setResolvedDir] = useState<"down" | "up">(direction);
+  const [position, setPosition] = useState<OptionMenuFloatingRect | null>(null);
+  const { shown } = usePresence(position);
+  const menuPosition = position ?? shown;
+  const open = position !== null;
+  const resolvedDir = menuPosition?.direction ?? direction;
   const listboxId = useId();
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -42,71 +47,66 @@ export function OptionSelect<T extends string = string>({
   const keyboardOpen = useRef(false);
 
   useEffect(() => {
-    if (disabled) setOpen(false);
+    if (disabled) setPosition(null);
   }, [disabled]);
 
-  const updateFloatingPosition = useCallback(() => {
-    const trigger = buttonRef.current;
-    const menuEl = menuRef.current;
-    if (!trigger || !menuEl) return;
-    const { top, bottom, left, width } = trigger.getBoundingClientRect();
-    const floating = resolveOptionMenuFloatingRect({
+  const measurePosition = useCallback(() => {
+    const { top, bottom, left, width } = buttonRef.current!.getBoundingClientRect();
+    return resolveOptionMenuFloatingRect({
       triggerRect: { top, bottom, left, width: variant === "chip" ? Math.max(width, 136) : width },
       windowWidth: window.innerWidth,
       windowHeight: window.innerHeight,
       preferredDirection: direction,
     });
-    setResolvedDir(floating.direction);
-    Object.assign(menuEl.style, {
-      position: "fixed",
-      left: `${floating.left}px`,
-      right: "auto",
-      top: floating.top === undefined ? "auto" : `${floating.top}px`,
-      bottom: floating.bottom === undefined ? "auto" : `${floating.bottom}px`,
-      width: `${floating.width}px`,
-      maxHeight: `${floating.maxHeight}px`,
-    });
-
-    // An ancestor can establish a containing block for the fixed menu.
-    const actual = menuEl.getBoundingClientRect();
-    const dx = actual.left - floating.left;
-    if (Math.abs(dx) > 1) {
-      menuEl.style.left = `${floating.left - dx}px`;
-    }
-    if (floating.top !== undefined) {
-      const dy = actual.top - floating.top;
-      if (Math.abs(dy) > 1) {
-        menuEl.style.top = `${Math.round(floating.top - dy)}px`;
-      }
-    } else if (floating.bottom !== undefined) {
-      const dy = actual.bottom - (window.innerHeight - floating.bottom);
-      if (Math.abs(dy) > 1) {
-        menuEl.style.bottom = `${Math.round(floating.bottom + dy)}px`;
-      }
-    }
   }, [direction, variant]);
 
   useLayoutEffect(() => {
-    if (open) updateFloatingPosition();
-  }, [open, options.length, updateFloatingPosition]);
+    if (!open) return;
+    // The top layer keeps composer and dialog transforms out of viewport coordinates.
+    menuRef.current?.showPopover?.();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
+    const updateFloatingPosition = () => {
+      const next = measurePosition();
+      setPosition(current => {
+        if (!current || (current.top === next.top && current.bottom === next.bottom &&
+          current.left === next.left && current.width === next.width && current.maxHeight === next.maxHeight)) return current;
+        return next;
+      });
+    };
     const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (
-        target &&
-        (wrapRef.current?.contains(target) || menuRef.current?.contains(target))
-      ) {
-        return;
-      }
-      setOpen(false);
+      if (wrapRef.current?.contains(event.target as Node)) return;
+      setPosition(null);
     };
     const handleScroll = (event: Event) => {
       const target = event.target as Node | null;
       if (target && menuRef.current?.contains(target)) return;
       updateFloatingPosition();
     };
+    const trigger = buttonRef.current!;
+    const ancestors: HTMLElement[] = [];
+    for (let node: HTMLElement | null = trigger; node; node = node.parentElement) ancestors.push(node);
+    let frame = 0;
+    const followMovement = () => {
+      cancelAnimationFrame(frame);
+      updateFloatingPosition();
+      if (ancestors.some(node => node.getAnimations().some(animation =>
+        animation.playState === "running" && animation.effect?.getTiming().iterations !== Infinity,
+      ))) frame = requestAnimationFrame(followMovement);
+    };
+    const onMotionStart = (event: Event) => {
+      if (event.target instanceof Element && event.target.contains(trigger)) followMovement();
+    };
+    const observer = new ResizeObserver(updateFloatingPosition);
+    const movement = new MutationObserver(followMovement);
+    for (const node of ancestors) {
+      observer.observe(node);
+      movement.observe(node, { attributes: true, attributeFilter: ["style", "class"] });
+    }
+    document.addEventListener("transitionrun", onMotionStart, true);
+    document.addEventListener("animationstart", onMotionStart, true);
     document.addEventListener("pointerdown", handlePointerDown, true);
     window.addEventListener("resize", updateFloatingPosition);
     window.addEventListener("scroll", handleScroll, true);
@@ -123,18 +123,23 @@ export function OptionSelect<T extends string = string>({
       menu?.focus({ preventScroll: true });
     }
     return () => {
+      cancelAnimationFrame(frame);
+      movement.disconnect();
+      observer.disconnect();
+      document.removeEventListener("transitionrun", onMotionStart, true);
+      document.removeEventListener("animationstart", onMotionStart, true);
       document.removeEventListener("pointerdown", handlePointerDown, true);
       window.removeEventListener("resize", updateFloatingPosition);
       window.removeEventListener("scroll", handleScroll, true);
     };
-  }, [open, updateFloatingPosition]);
+  }, [open, measurePosition]);
 
   const handleBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     const nextFocused = event.relatedTarget as Node | null;
     if (nextFocused && event.currentTarget.contains(nextFocused)) {
       return;
     }
-    setOpen(false);
+    setPosition(null);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -146,14 +151,14 @@ export function OptionSelect<T extends string = string>({
         event.preventDefault();
         event.stopPropagation();
         keyboardOpen.current = true;
-        setOpen(true);
+        setPosition(measurePosition());
       }
       return;
     }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      setOpen(false);
+      setPosition(null);
       buttonRef.current?.focus();
       return;
     }
@@ -167,22 +172,15 @@ export function OptionSelect<T extends string = string>({
       ];
       if (!items.length) return;
       const current = items.indexOf(document.activeElement as HTMLButtonElement);
-      const down = event.key === "ArrowDown";
-      const next =
-        event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? items.length - 1
-            : current < 0
-              ? down ? 0 : items.length - 1
-              : (current + (down ? 1 : -1) + items.length) % items.length;
+      const next = stepChoiceMenuFocus(items, current, event.key);
       items[next]?.focus();
     }
   };
 
   const toggleMenu = (event: React.MouseEvent<HTMLButtonElement>) => {
     keyboardOpen.current = event.detail === 0;
-    setOpen((previous) => !previous);
+    if (open) setPosition(null);
+    else setPosition(measurePosition());
   };
 
   const selected = options.find((opt) => opt.value === value);
@@ -193,6 +191,7 @@ export function OptionSelect<T extends string = string>({
     "cv-menu",
     "fm-option-menu",
     "fm-option-fixed",
+    "fm-canvas-menu-motion",
     "fm-choice-menu",
     resolvedDir === "up" ? "fm-option-up" : "",
   ]
@@ -246,10 +245,21 @@ export function OptionSelect<T extends string = string>({
           <ChevronDown size={13} className="fm-ui-chevron fm-choice-chevron" />
         </button>
       )}
-      {open && (
+      {menuPosition && (
         <div
           id={listboxId}
           ref={menuRef}
+          popover="manual"
+          style={{
+            "--option-left": `${menuPosition.left}px`,
+            "--option-edge": `${menuPosition.top ?? menuPosition.bottom}px`,
+            "--option-width": `${menuPosition.width}px`,
+            maxHeight: menuPosition.maxHeight,
+          } as React.CSSProperties}
+          inert={!open}
+          aria-hidden={!open || undefined}
+          data-leaving={!open || undefined}
+          data-choice-direction={resolvedDir}
           className={menuClass}
           role="listbox"
           aria-label={ariaLabel}
@@ -268,7 +278,7 @@ export function OptionSelect<T extends string = string>({
                 tabIndex={-1}
                 onClick={() => {
                   onChange(opt.value);
-                  setOpen(false);
+                  setPosition(null);
                   buttonRef.current?.focus();
                 }}
               >

@@ -1,0 +1,33 @@
+name: Studio CLI installation
+on:
+  pull_request:
+    paths: ['apps/cli/**', 'README*.md', 'tests/repository/installed-cli.test.ts', '.github/workflows/cli-install.yml']
+  push:
+    branches: [main]
+    paths: ['apps/cli/**', 'README*.md', 'tests/repository/installed-cli.test.ts', '.github/workflows/cli-install.yml']
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check the documented package URL
+        id: package
+        shell: bash
+        run: |
+          url="https://github.com/ninjaz0/fumiao/archive/$(git rev-parse HEAD:apps/cli).tar.gz"
+          for guide in README.md README.zh-CN.md; do
+            git show "HEAD:$guide" | grep -Fx "npm install --global $url" > /dev/null
+          done
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - run: npm install --global ${{ steps.package.outputs.url }}
+      - run: fumiao --version
+      - run: node --test tests/repository/installed-cli.test.ts

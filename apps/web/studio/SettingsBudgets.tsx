@@ -45,6 +45,13 @@ type BudgetsPayload = {
   alerts: BudgetAlert[];
 };
 
+type BudgetFields = {
+  warnLimit: string;
+  capLimit: string;
+  mode: BudgetPolicy["mode"];
+  enabled: boolean;
+};
+
 const periodNames: Record<string, string> = {
   daily: "每日预算",
   monthly: "月度预算",
@@ -142,23 +149,28 @@ export function SettingsBudgets({
   const [scopeType, setScopeType] = useState<"workspace" | "project">("workspace");
   const [scopeProjectId, setScopeProjectId] = useState("");
   const [period, setPeriod] = useState<"daily" | "monthly" | "total">("monthly");
-  const [warnLimit, setWarnLimit] = useState("500");
-  const [capLimit, setCapLimit] = useState("1000");
-  const [mode, setMode] = useState<"observe" | "warn" | "cap">("cap");
-  const [enabled, setEnabled] = useState(true);
+  const [drafts, setDrafts] = useState<Record<string, BudgetFields>>({});
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
     try {
       const res = await api<BudgetsPayload>(String(workspace), "/api/budgets");
       setData(res);
-      if (!scopeProjectId && res.projects?.length) {
-        setScopeProjectId(res.projects[0].public_id);
-      }
+      setScopeProjectId(current => current || res.projects?.[0]?.public_id || "");
+      return true;
     } catch (err) {
-      notify((err as Error).message || "加载预算策略失败");
+      setLoadError(
+        err instanceof TypeError ? "无法连接服务器" : (err as Error).message || "加载预算策略失败",
+      );
+      return false;
+    } finally {
+      setLoading(false);
     }
-  }, [workspace, notify, scopeProjectId]);
+  }, [workspace]);
 
   useEffect(() => {
     void load();
@@ -167,8 +179,6 @@ export function SettingsBudgets({
   const canManage = data ? Boolean(data.can_manage) : false;
   const projects = data?.projects ?? [];
 
-  // Choosing a scope and period that already has a policy loads its values, so
-  // saving edits that policy instead of silently overwriting it with defaults.
   const existing = data?.policies.find(
     (policy) =>
       policy.scope_type === scopeType &&
@@ -176,18 +186,24 @@ export function SettingsBudgets({
       (scopeType === "workspace" ||
         policy.project_public_id === scopeProjectId),
   );
-  const existingId = existing?.id;
-  useEffect(() => {
-    if (!existing) return;
-    setWarnLimit(existing.exact?.warn_limit ?? String(existing.warn_limit));
-    setCapLimit(existing.exact?.cap_limit ?? String(existing.cap_limit));
-    setMode(existing.mode);
-    setEnabled(existing.enabled);
-    // Only when the selection lands on a different saved policy.
-  }, [existingId]);
+  const key = `${scopeType}/${scopeType === "project" ? scopeProjectId : workspace}/${period}`;
+  const draft = drafts[key];
+  const fields: BudgetFields = draft ?? {
+    warnLimit: existing?.exact?.warn_limit ?? String(existing?.warn_limit ?? 500),
+    capLimit: existing?.exact?.cap_limit ?? String(existing?.cap_limit ?? 1000),
+    mode: existing?.mode ?? "cap",
+    enabled: existing?.enabled ?? true,
+  };
+  function edit(patch: Partial<BudgetFields>) {
+    setDrafts(current => ({
+      ...current,
+      [key]: { ...(current[key] ?? fields), ...patch },
+    }));
+  }
 
   async function savePolicy(e: FormEvent) {
     e.preventDefault();
+    if (saving || loading) return;
     if (scopeType === "project" && !scopeProjectId) {
       notify("请先选择一个画布项目");
       return;
@@ -201,15 +217,22 @@ export function SettingsBudgets({
           scope_type: scopeType,
           ...(scopeType === "project" ? { scope_id: scopeProjectId } : {}),
           period,
-          warn_limit: warnLimit || "0",
-          cap_limit: capLimit || "0",
-          mode,
-          enabled,
+          warn_limit: fields.warnLimit || "0",
+          cap_limit: fields.capLimit || "0",
+          mode: fields.mode,
+          enabled: fields.enabled,
         },
         "PUT",
       );
       notify(scopeType === "project" ? "项目预算策略已保存" : "工作区预算策略已保存");
-      await load();
+      if (await load()) {
+        setDrafts(current => {
+          if (!draft || current[key] !== draft) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
     } catch (err) {
       notify((err as Error).message || "保存预算策略失败");
     } finally {
@@ -297,8 +320,8 @@ export function SettingsBudgets({
                 min={0}
                 max={100_000_000}
                 step="any"
-                value={warnLimit}
-                onChange={(e) => setWarnLimit(e.target.value)}
+                value={fields.warnLimit}
+                onChange={(e) => edit({ warnLimit: e.target.value })}
               />
             </label>
             <label>
@@ -308,17 +331,15 @@ export function SettingsBudgets({
                 min={0}
                 max={100_000_000}
                 step="any"
-                value={capLimit}
-                onChange={(e) => setCapLimit(e.target.value)}
+                value={fields.capLimit}
+                onChange={(e) => edit({ capLimit: e.target.value })}
               />
             </label>
             <label>
               执行模式
               <select
-                value={mode}
-                onChange={(e) =>
-                  setMode(e.target.value as "observe" | "warn" | "cap")
-                }
+                value={fields.mode}
+                onChange={(e) => edit({ mode: e.target.value as BudgetPolicy["mode"] })}
               >
                 <option value="observe">{modeNames.observe}</option>
                 <option value="warn">{modeNames.warn}</option>
@@ -328,15 +349,15 @@ export function SettingsBudgets({
             <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <input
                 type="checkbox"
-                checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
+                checked={fields.enabled}
+                onChange={(e) => edit({ enabled: e.target.checked })}
               />
               启用此策略
             </label>
             <button
               type="submit"
               className="primary"
-              disabled={saving || (scopeType === "project" && !scopeProjectId)}
+              disabled={saving || loading || (scopeType === "project" && !scopeProjectId)}
               aria-busy={saving}
             >
               {saving ? "正在保存…" : existing ? "更新预算策略" : "保存预算策略"}
@@ -344,8 +365,16 @@ export function SettingsBudgets({
           </form>
         )}
 
-        {!data && (
-          <p className="console-description" style={{ marginBottom: 0 }}>
+        {loadError && (
+          <div className="plugin-alert" role="alert">
+            <span>{loadError}</span>
+            <button type="button" className="ledger-button" disabled={saving} onClick={() => void load()}>
+              重试
+            </button>
+          </div>
+        )}
+        {!data && loading && (
+          <p className="console-description" role="status" style={{ marginBottom: 0 }}>
             正在加载预算策略…
           </p>
         )}

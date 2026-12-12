@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { useModalFocus } from "../app/dialog-motion";
+import { useMemo, useState } from "react";
+import { useScriptDialog } from "./use-script-dialog";
 import {
   Check,
   Clapperboard,
@@ -55,10 +55,10 @@ export function ScriptSyncModal({
   const [ambiguousDecisions, setAmbiguousDecisions] = useState<
     Record<string, string>
   >({});
-  const [busy, setBusy] = useState(false);
+  const [syncTarget, setSyncTarget] = useState<"document" | "canvas" | null>(null);
+  const busy = syncTarget !== null;
   const [error, setError] = useState("");
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useModalFocus(dialogRef);
+  const dialog = useScriptDialog(onClose, busy);
 
   const ambiguousMediaNodes = useMemo(
     () =>
@@ -104,7 +104,7 @@ export function ScriptSyncModal({
         explicitBindings[decision] = videoNodeId;
       }
     }
-    setBusy(true);
+    setSyncTarget(switchAfterSync ? "canvas" : "document");
     setError("");
     try {
       await onSync(
@@ -125,27 +125,12 @@ export function ScriptSyncModal({
     } catch (e) {
       setError(e instanceof Error ? e.message : "同步画布失败");
     } finally {
-      setBusy(false);
+      setSyncTarget(null);
     }
   };
 
   return (
-    <div
-      className="fm-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="从剧本拆解并同步至画布"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !busy) {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <div className="fm-script-sync-dialog" ref={dialogRef} tabIndex={-1}>
+    <dialog {...dialog.props} className="fm-script-sync-dialog" aria-label="从剧本拆解并同步至画布">
         <header className="fm-script-sync-head">
           <div>
             <h2>
@@ -161,7 +146,7 @@ export function ScriptSyncModal({
             className="icon-button"
             aria-label="关闭同步窗口"
             disabled={busy}
-            onClick={onClose}
+            onClick={dialog.dismiss}
           >
             <X size={18} />
           </button>
@@ -345,6 +330,7 @@ export function ScriptSyncModal({
                 <button
                   type="button"
                   className="secondary"
+                  disabled={busy}
                   onClick={() =>
                     setSelectedAnchors(
                       selectedAnchors.size === breakdown.shots.length
@@ -440,7 +426,7 @@ export function ScriptSyncModal({
               type="button"
               className="secondary"
               disabled={busy}
-              onClick={onClose}
+              onClick={dialog.dismiss}
             >
               取消
             </button>
@@ -452,10 +438,11 @@ export function ScriptSyncModal({
                 (selectedAnchors.size === 0 &&
                   (!includeAssets || breakdown.assets.length === 0))
               }
+              aria-busy={syncTarget === "document"}
               onClick={() => void submit(false)}
             >
               <Check size={15} />
-              同步，留在文档
+              {syncTarget === "document" ? "正在同步…" : "同步，留在文档"}
             </button>
             <button
               type="button"
@@ -465,14 +452,14 @@ export function ScriptSyncModal({
                 (selectedAnchors.size === 0 &&
                   (!includeAssets || breakdown.assets.length === 0))
               }
+              aria-busy={syncTarget === "canvas"}
               onClick={() => void submit(true)}
             >
               <Sparkles size={15} />
-              {busy ? "正在同步…" : "同步并查看画布"}
+              {syncTarget === "canvas" ? "正在同步…" : "同步并查看画布"}
             </button>
           </div>
         </footer>
-      </div>
-    </div>
+    </dialog>
   );
 }

@@ -400,7 +400,7 @@
 .wb-dialog [role="alert"] {
   margin: 0;
   padding: 8px 16px;
-  color: var(--cv-error, #bd4740);
+  color: var(--cv-danger);
   font-size: 13px;
 }
 .wb-settings {
@@ -662,6 +662,7 @@
   --wb-line: #333;
   --wb-fg: #ededed;
   --cv-muted: #aaa;
+  --cv-danger: #efaaa3;
   color-scheme: dark;
   position: fixed;
   inset: 0;

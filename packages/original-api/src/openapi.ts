@@ -77,7 +77,7 @@ export const SESSION_ONLY_OPENAPI_ROUTES: readonly SessionOnlyRouteDoc[] = [
     method: "POST",
     template: "/api/assets/:key/clip",
     tag: "Assets",
-    summary: "执行工作区私有音视频裁剪、变速、分离音轨或动态海报导出（仅浏览器会话）",
+    summary: "裁剪或变速私有音视频，分离音轨，导出动态海报或按时间取帧（仅账号会话）",
   },
   {
     method: "GET",

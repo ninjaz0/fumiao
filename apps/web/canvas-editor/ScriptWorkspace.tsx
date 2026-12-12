@@ -12,7 +12,7 @@ import React, {
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { DirectVideo } from "../app/media-playback";
-import { useModalFocus } from "../app/dialog-motion";
+import { useScriptDialog } from "./use-script-dialog";
 import { scrollMotion } from "../app/motion";
 import {
   Bold,
@@ -81,8 +81,10 @@ import {
   storeScriptDraft,
   type ScriptDraftSession,
 } from "./script-drafts";
+import { PanelWidthHandle } from "./workbench/PanelWidthHandle";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
+import { useEditorPopover } from "./use-editor-popover";
 import type { ScriptSyncSource, useDocument } from "./useDocument";
 import {
   resolveNode,
@@ -1577,39 +1579,6 @@ export const ScriptWorkspace = forwardRef<
     );
   }, [canvasDoc.nodes, filterLower]);
 
-  // Resize left sidebar: follow the pointer at most once per frame and always
-  // let go, even when the pointer is cancelled or capture is lost.
-  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = sidebarWidth;
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    let frame = 0;
-    let next = startW;
-    const onMove = (ev: PointerEvent) => {
-      next = Math.max(200, Math.min(420, startW + (ev.clientX - startX)));
-      if (!frame)
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          setSidebarWidth(next);
-        });
-    };
-    const onUp = () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      setSidebarWidth(next);
-      el.removeEventListener("pointermove", onMove);
-      el.removeEventListener("pointerup", onUp);
-      el.removeEventListener("pointercancel", onUp);
-      el.removeEventListener("lostpointercapture", onUp);
-    };
-    el.addEventListener("pointermove", onMove);
-    el.addEventListener("pointerup", onUp);
-    el.addEventListener("pointercancel", onUp);
-    el.addEventListener("lostpointercapture", onUp);
-  };
-
   useEffect(() => {
     if (!syncModalDocId || runsKnown || !ensureFreshRuns) return;
     void ensureFreshRuns();
@@ -2205,12 +2174,13 @@ export const ScriptWorkspace = forwardRef<
         </div>
       </aside>
 
-      <div
+      <PanelWidthHandle
         className="fm-doc-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整工作区文件栏宽度"
-        onPointerDown={startSidebarResize}
+        label="调整工作区文件栏宽度"
+        value={sidebarWidth}
+        change={setSidebarWidth}
+        min={200}
+        max={420}
       />
 
       {/* Main Multi-Tab + Split-Screen Document Surface */}
@@ -2674,6 +2644,7 @@ function MarkdownScriptEditor({
     null,
   );
   const [assetMenuOpen, setAssetMenuOpen] = useState(false);
+  const imagePicker = useEditorPopover(assetMenuOpen, () => setAssetMenuOpen(false));
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -3215,24 +3186,26 @@ function MarkdownScriptEditor({
         </div>
 
         <div className="fm-md-tool-group fm-md-tool-right">
-          <div className="fm-asset-insert-wrap">
+          <div className="fm-asset-insert-wrap" onKeyDown={e => imagePicker.escape(e)}>
             <button
               type="button"
               className="fm-pill-btn"
               aria-label="插入资产图片"
+              ref={imagePicker.trigger}
+              aria-expanded={assetMenuOpen}
               onClick={() => setAssetMenuOpen((v) => !v)}
             >
               <ImageIcon size={14} />
               插入图片
             </button>
             {assetMenuOpen && (
-              <div className="fm-asset-insert-popover">
+              <div className="fm-asset-insert-popover" ref={imagePicker.panel}>
                 <header>
                   <strong>插入工作区图片资产</strong>
                   <button
                     type="button"
                     aria-label="关闭图片选择"
-                    onClick={() => setAssetMenuOpen(false)}
+                    onClick={imagePicker.close}
                   >
                     <X size={13} />
                   </button>
@@ -3665,7 +3638,7 @@ function CanvasNodeDocumentEditor({
         )}
 
         <section className="fm-node-doc-section">
-          <h4>{isTextKind ? "节点文本内容（与画布实时双向同步）" : "生成提示词 Prompt"}</h4>
+          <h4>{isTextKind ? "节点文本内容（与画布实时双向同步）" : "生成提示词"}</h4>
           <textarea
             rows={7}
             maxLength={canvasNodeTextLimit}
@@ -3834,29 +3807,9 @@ function ScriptDeleteConfirm({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const card = useRef<HTMLDivElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useModalFocus(card);
-  useEffect(() => {
-    cancel.current?.focus({ preventScroll: true });
-  }, []);
+  const dialog = useScriptDialog(onCancel, busy);
   return (
-    <div
-      className="fm-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="确认删除文档"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onCancel();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onCancel();
-        }
-      }}
-    >
-      <div className="fm-confirm-card" ref={card} tabIndex={-1}>
+    <dialog {...dialog.props} className="fm-confirm-card" aria-label="确认删除文档">
         <h3>删除「{name}」？</h3>
         <p>
           {directory
@@ -3866,11 +3819,11 @@ function ScriptDeleteConfirm({
         {error && <p className="error" role="alert">{error}</p>}
         <div className="fm-script-sync-actions">
           <button
-            ref={cancel}
+            data-initial-focus=""
             type="button"
             className="secondary"
             disabled={busy}
-            onClick={onCancel}
+            onClick={dialog.dismiss}
           >
             取消
           </button>
@@ -3878,7 +3831,6 @@ function ScriptDeleteConfirm({
             {busy ? "正在删除…" : "删除"}
           </button>
         </div>
-      </div>
-    </div>
+    </dialog>
   );
 }

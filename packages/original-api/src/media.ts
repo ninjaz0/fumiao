@@ -3,6 +3,10 @@ import { stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { renderCanvasMedia } from "@fumiao/platform/canvas-media-edit.js";
+import {
+  parseCanvasImageEdit,
+  renderCanvasImage,
+} from "@fumiao/platform/canvas-image-edit.js";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { Request, Response } from "express";
@@ -25,6 +29,17 @@ import {
 import { canvasDialogueTakes, canvasDocumentJson } from "./canvas-values.js";
 import { parseCanvasDocument, type CanvasNode } from "./canvas-draft.js";
 import { sendFile } from "./files.js";
+const editMedia = {
+  clip: {
+    accepts: /^(audio|video)\//,
+    message: "请选择音频或视频素材",
+  },
+  image: {
+    accepts: /^image\//,
+    message: "请选择图片素材",
+  },
+};
+
 function safeDownloadFilename(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const cleaned = raw.replace(/[\r\n\0"/\\]/g, "").trim();
@@ -100,7 +115,22 @@ export class OriginalMedia {
     requireValue(false, 404, "内容不存在或无权访问");
     return asset;
   }
-  async editClip(user: Actor, key: string, selected: string | undefined, body: unknown, req: Request, res: Response) {
+  editClip(
+    user: Actor, key: string, selected: string | undefined,
+    body: unknown, req: Request, res: Response,
+  ) {
+    return this.edit("clip", user, key, selected, body, req, res);
+  }
+  editImage(
+    user: Actor, key: string, selected: string | undefined,
+    body: unknown, req: Request, res: Response,
+  ) {
+    return this.edit("image", user, key, selected, body, req, res);
+  }
+  private async edit(
+    kind: keyof typeof editMedia, user: Actor, key: string,
+    selected: string | undefined, body: unknown, req: Request, res: Response,
+  ) {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
     const cancel = () => { if (!res.writableEnded) controller.abort(); };
@@ -113,23 +143,72 @@ export class OriginalMedia {
       signal.throwIfAborted();
       const asset = await this.resource(this.p.db, user, key, workspace.id);
       signal.throwIfAborted();
-      requireValue(/^(audio|video)\//.test(asset.mime), 400, "请选择音频或视频素材");
-      await renderCanvasMedia(
-        this.p.storage, { object_key: asset.object_key, size: Number(asset.size) }, body, signal,
-        async (path, mime, size) => {
-          signal.throwIfAborted();
-          await this.identity.activeWorkspace(this.p.db, user, selected);
-          signal.throwIfAborted();
-          await this.resource(this.p.db, user, key, workspace.id);
-          signal.throwIfAborted();
-          res.status(200).set({
-            "Content-Type": mime,
-            "Content-Length": String(size),
-            "Cache-Control": "private, no-store",
-          });
-          await pipeline(createReadStream(path), res, { signal });
-        },
-      );
+      if (kind === "image")
+        requireValue(asset.workspace_id === workspace.id, 404, "内容不存在或无权访问");
+      const { accepts, message } = editMedia[kind];
+      requireValue(accepts.test(asset.mime), 400, message);
+      const imageEdit = kind === "image" ? parseCanvasImageEdit(body) : undefined;
+      const referenceKey = imageEdit?.grade?.reference?.asset;
+      const reference = referenceKey
+        ? await this.resource(this.p.db, user, referenceKey, workspace.id)
+        : undefined;
+      if (reference) {
+        requireValue(
+          reference.workspace_id === workspace.id,
+          404,
+          "参考图不存在或无权访问",
+        );
+        requireValue(accepts.test(reference.mime), 400, "请选择图片作为调色参考");
+      }
+      const deliver = async (path: string, mime: string, size: number) => {
+        signal.throwIfAborted();
+        await this.identity.activeWorkspace(
+          this.p.db,
+          user,
+          String(workspace.public_id),
+        );
+        signal.throwIfAborted();
+        const current = await this.resource(this.p.db, user, key, workspace.id);
+        if (imageEdit)
+          requireValue(
+            current.workspace_id === workspace.id &&
+              current.id === asset.id && current.object_key === asset.object_key,
+            404,
+            "内容不存在或无权访问",
+          );
+        if (referenceKey && reference) {
+          const verified = await this.resource(
+            this.p.db,
+            user,
+            referenceKey,
+            workspace.id,
+          );
+          requireValue(
+            verified.workspace_id === workspace.id &&
+              verified.id === reference.id && verified.object_key === reference.object_key,
+            404,
+            "参考图不存在或无权访问",
+          );
+        }
+        signal.throwIfAborted();
+        res.status(200).set({
+          "Content-Type": mime,
+          "Content-Length": String(size),
+          "Cache-Control": "private, no-store",
+        });
+        await pipeline(createReadStream(path), res, { signal });
+      };
+      const source = { object_key: asset.object_key, size: Number(asset.size) };
+      if (imageEdit) {
+        await renderCanvasImage(this.p.storage, source, imageEdit, signal, deliver, {
+          presetChart: imageEdit.grade?.preset
+            ? join(originalUI().root, "apps/web/public/canvas-grade/presets-v1.png")
+            : undefined,
+          reference: reference
+            ? { object_key: reference.object_key, size: Number(reference.size) }
+            : undefined,
+        });
+      } else await renderCanvasMedia(this.p.storage, source, body, signal, deliver);
     } finally {
       req.off("aborted", cancel);
       res.off("close", cancel);
@@ -142,8 +221,12 @@ export class OriginalMedia {
     req: Request,
     res: Response,
     variant?: DerivativeVariant,
+    selected?: string,
   ) {
-    const asset = await this.resource(this.p.db, user, key);
+    const workspace = selected
+      ? await this.identity.activeWorkspace(this.p.db, user, selected)
+      : undefined;
+    const asset = await this.resource(this.p.db, user, key, workspace?.id);
     let objectKey: string = asset.object_key;
     let mime: string = asset.mime;
     let usingDerivative = false;

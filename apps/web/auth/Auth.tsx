@@ -9,11 +9,11 @@ import {
 import { useAppearance } from "../home/controls";
 import { AuthPasswordField } from "./AuthPasswordField";
 import { studioLoginDestination } from "./return-path";
+import { usernamePattern } from "./username";
 import "./auth.css";
 import styles from "./Auth.module.css";
 
 type Mode = "login" | "register";
-const registrationUsernamePattern = String.raw`\s*[\p{L}\p{N}_.\-]{2,32}\s*`;
 const moon = "M20 14.4A8.4 8.4 0 019.6 4a8.5 8.5 0 1010.4 10.4z";
 const sun =
   "M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19";
@@ -74,10 +74,12 @@ async function request(
   path: string,
   body?: Record<string, string>,
   workspace?: string | null,
+  signal?: AbortSignal,
 ) {
   const response = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     credentials: "same-origin",
+    signal,
     headers: {
       ...(body ? { "Content-Type": "application/json" } : {}),
       ...(workspace ? { "X-Workspace-Id": workspace } : {}),
@@ -103,11 +105,13 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [username, setUsername] = useState("");
+  const [nickname, setNickname] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [usernameError, setUsernameError] = useState(false);
   const [note, setNote] = useState("");
   const revision = useRef(0);
   const lastHash = useRef<string | null>(null);
-  const busyRevision = useRef<number | null>(null);
+  const pending = useRef<AbortController | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const focusNext = useRef(false);
   const registering = locationState.mode === "register";
@@ -126,7 +130,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
       setLocationState({ mode, retired, revision: ++revision.current });
       setUsernameError(false);
       setNote(retired ? "邀请链接已停用，请向管理员获取邀请码后注册。" : "");
-      busyRevision.current = null;
+      pending.current?.abort();
+      pending.current = null;
       setBusy(false);
       setReady(true);
     };
@@ -134,6 +139,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
     window.addEventListener("hashchange", read);
     window.addEventListener("popstate", read);
     return () => {
+      pending.current?.abort();
+      pending.current = null;
       window.removeEventListener("hashchange", read);
       window.removeEventListener("popstate", read);
     };
@@ -153,7 +160,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
     focusNext.current = true;
     setLocationState({ mode, retired: false, revision: ++revision.current });
     setUsernameError(false);
-    busyRevision.current = null;
+    pending.current?.abort();
+    pending.current = null;
     setBusy(false);
     setNote("");
   };
@@ -161,9 +169,9 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
     setUsernameError(event.currentTarget.validity.patternMismatch);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const version = revision.current;
-    if (busyRevision.current === version) return;
-    busyRevision.current = version;
+    if (pending.current) return;
+    const attempt = new AbortController();
+    pending.current = attempt;
     setBusy(true);
     setNote("");
     const fields = new FormData(event.currentTarget);
@@ -182,14 +190,16 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
             : {}),
         },
         search.get("workspace"),
+        attempt.signal,
       );
+      if (attempt.signal.aborted) return;
       location.replace(studioLoginDestination(search));
       redirecting = true;
     } catch (error) {
-      if (revision.current === version) setNote((error as Error).message);
+      if (!attempt.signal.aborted) setNote((error as Error).message);
     } finally {
-      if (!redirecting && busyRevision.current === version) {
-        busyRevision.current = null;
+      if (!redirecting && pending.current === attempt) {
+        pending.current = null;
         setBusy(false);
       }
     }
@@ -291,7 +301,7 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
                       minLength={registering ? undefined : 1}
                       maxLength={32}
                       pattern={
-                        registering ? registrationUsernamePattern : undefined
+                        registering ? usernamePattern : undefined
                       }
                       aria-invalid={
                         registering && usernameError ? true : undefined
@@ -330,6 +340,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
                       <input
                         name="nickname"
                         autoComplete="nickname"
+                        value={nickname}
+                        onChange={(event) => setNickname(event.currentTarget.value)}
                         maxLength={40}
                         placeholder="选填，默认与用户名相同"
                       />
@@ -345,6 +357,8 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
                         required
                         name="code"
                         autoComplete="off"
+                        value={inviteCode}
+                        onChange={(event) => setInviteCode(event.currentTarget.value)}
                         autoCapitalize="characters"
                         spellCheck={false}
                         maxLength={64}

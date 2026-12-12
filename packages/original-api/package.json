@@ -9,15 +9,23 @@
   },
   "dependencies": {
     "@fumiao/image-import": "workspace:*",
+    "@fumiao/media-runtime": "workspace:*",
     "@fumiao/platform": "workspace:*",
     "@fumiao/plugin-sdk": "workspace:*",
     "@fumiao/web-compat": "workspace:*",
+    "@mediapipe/tasks-vision": "catalog:",
     "@nestjs/common": "catalog:",
     "@nestjs/platform-express": "catalog:",
+    "@playwright/test": "catalog:",
+    "@tesseract.js-data/chi_sim": "catalog:",
+    "@tesseract.js-data/eng": "catalog:",
     "bullmq": "catalog:",
+    "esbuild": "catalog:",
     "express": "catalog:",
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",
+    "sharp": "catalog:",
+    "tesseract.js": "catalog:",
     "zod": "catalog:"
   }
 }

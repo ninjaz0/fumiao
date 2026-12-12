@@ -101,20 +101,19 @@ export function canSelect(job: Job) {
 export function useLibrary(
   state: StudioState | null,
   notify: (message: string) => void,
+  pendingFavorites: ReadonlyMap<string, boolean>,
 ) {
   const [filter, setFilter] = useState<LibraryFilter>({
     tab: "videos",
     scope: "history",
   });
   const [selecting, setSelecting] = useState(false);
-  const [redraw, setRedraw] = useState(0);
   const preferenceKey = state && `${state.me.id}/${state.workspace_id}`;
   const preference = useRef<Partial<LibraryFilter> & { key: string | null }>({ key: null });
   const [selected, setSelected] = useState<string[]>([]);
+  const selectionSession = useRef(0);
   const [highlight, setHighlight] = useState<number | null>(null);
-  const [activity, setActivity] = useState<"favorite" | "download" | null>(
-    null,
-  );
+  const [downloading, setDownloading] = useState(false);
   const { records, visibleJobs, visibleAssets, visible } = useMemo(() => {
     const jobs = state?.jobs ?? [];
     const assets = state?.assets ?? [];
@@ -157,8 +156,17 @@ export function useLibrary(
     return { records, visibleJobs, visibleAssets, visible };
   }, [state, filter]);
   const favorites = state?.favorites ?? [];
-  const keys = selected.filter((key) => records.has(key));
-  const { count, capacity, all } = assetSelectionScope(keys, visible);
+  const visibleKeys = useMemo(() => new Set(visible), [visible]);
+  const existingKeys = (ids: string[]) => ids.filter((id) => records.has(id));
+  const retained = existingKeys(selected);
+  const keys = filter.scope === "favorites" && pendingFavorites.size
+    ? retained.filter((key) => pendingFavorites.get(key) !== false)
+    : retained;
+  const { count, capacity, all } = assetSelectionScope(retained, visible);
+  const selectionNote = keys.length > count ? `其中 ${keys.length - count} 项不在当前视图` : "";
+  const pendingCount = retained.length - keys.length;
+  const limitMessage = `一次最多选择 ${MAX_ASSET_SELECTION} 项`;
+  const pendingLimit = `${limitMessage}，其中 ${pendingCount} 项正在更新收藏`;
 
   useEffect(() => {
     setSelected((current) => {
@@ -168,6 +176,7 @@ export function useLibrary(
   }, [records]);
 
   function reset() {
+    selectionSession.current++;
     setSelecting(false);
     setSelected([]);
   }
@@ -175,33 +184,33 @@ export function useLibrary(
     if (options.remember) {
       const previous = preference.current.key === preferenceKey ? preference.current : {};
       preference.current = { ...previous, key: preferenceKey, [options.remember]: next[options.remember] };
+      if (filter.scope === next.scope && filter.tab === next.tab) return;
     }
     reset();
-    setRedraw((value) => value + 1);
     setFilter(next);
     setHighlight(options.highlight ?? null);
   }
   function toggle(key: string) {
-    if (!records.has(key) || activity) return;
-    const checked = keys.includes(key);
-    if (!checked && keys.length >= MAX_ASSET_SELECTION) {
-      notify(`一次最多选择 ${MAX_ASSET_SELECTION} 项`);
+    if (!visibleKeys.has(key) || downloading) return;
+    if (!retained.includes(key) && retained.length >= MAX_ASSET_SELECTION) {
+      notify(pendingCount ? pendingLimit : limitMessage);
       return;
     }
     setSelecting(true);
-    setSelected(checked ? keys.filter((id) => id !== key) : [...keys, key]);
+    setSelected((current) => {
+      const ids = existingKeys(current);
+      return ids.includes(key) ? ids.filter((id) => id !== key) : [...ids, key].slice(0, MAX_ASSET_SELECTION);
+    });
   }
   function selectAll() {
-    if (!all && new Set([...keys, ...visible]).size > MAX_ASSET_SELECTION)
-      notify(`一次最多选择 ${MAX_ASSET_SELECTION} 项，已选中 ${MAX_ASSET_SELECTION} 项`);
-    setSelected(selectAllAssets(keys, visible));
+    if (!all && new Set([...retained, ...visible]).size > MAX_ASSET_SELECTION)
+      notify(pendingCount ? pendingLimit : `${limitMessage}，已选中 ${MAX_ASSET_SELECTION} 项`);
+    setSelected((current) => selectAllAssets(existingKeys(current), visible));
   }
 
   return {
     filter,
     choose,
-    redraw,
-    redrawLibrary: () => setRedraw((value) => value + 1),
     arrive: () => {
       if (!state) return;
       const saved = preference.current.key === preferenceKey ? preference.current : null;
@@ -217,6 +226,7 @@ export function useLibrary(
     highlight,
     clearHighlight: () => setHighlight(null),
     count,
+    selectionNote,
     all,
     selectAll,
     hasVisible: !!visible.length,
@@ -228,10 +238,16 @@ export function useLibrary(
       !!state &&
       keys.length > 0 &&
       keys.every((key) => isOwner(state, records.get(key)!)),
-    activity,
-    setActivity,
-    removeSelected: (removed: string[]) =>
-      setSelected((current) => current.filter((key) => !removed.includes(key))),
+    downloading,
+    setDownloading,
+    deselectOnSuccess(removed: string[]) {
+      const session = selectionSession.current;
+      const targets = new Set(removed.filter((key) => selected.includes(key)));
+      return () => {
+        if (session === selectionSession.current && targets.size)
+          setSelected((current) => current.filter((key) => !targets.has(key)));
+      };
+    },
   };
 }
 
@@ -255,7 +271,6 @@ export function Library({
   importButton,
   library,
   state,
-  delta,
   composer,
   referencePicking,
   actions,
@@ -264,15 +279,24 @@ export function Library({
   importButton?: ReactNode;
   library: ReturnType<typeof useLibrary>;
   state: StudioState;
-  delta: number;
   composer: ReactNode;
   referencePicking: ReferencePicking | null;
   actions: LibraryActions;
 }) {
-  const { filter, keys, selecting, visibleJobs, visibleAssets, activity } =
+  const { filter, keys, selecting, visibleJobs, visibleAssets, downloading } =
     library;
   const surface = useRef<HTMLDivElement>(null);
   const floating = useRef<HTMLDivElement>(null);
+  const wasSelecting = useRef(selecting);
+  useLayoutEffect(() => {
+    if (wasSelecting.current === selecting) return;
+    wasSelecting.current = selecting;
+    if (document.activeElement !== document.body) return;
+    const target = surface.current?.querySelector<HTMLElement>(
+      selecting ? '[data-act="select-all"]' : '[data-act="start-select"]',
+    ) ?? surface.current?.querySelector<HTMLElement>('.asset-filter [aria-selected="true"]');
+    target?.focus({ preventScroll: true });
+  }, [selecting]);
   useLayoutEffect(() => {
     const node = surface.current!;
     const holder = floating.current!;
@@ -287,7 +311,7 @@ export function Library({
         ?.style.setProperty("--composer-height", height + "px");
       holder.hidden = true;
     }
-  }, [filter, library.redraw]);
+  }, [filter]);
   const images = filter.tab === "images";
   const groups = groupHistoryJobs(
     referencePicking
@@ -361,7 +385,7 @@ export function Library({
               </button>
             ))}
           </div>
-          <div id="selection-toolbar" key={library.redraw}>
+          <div id="selection-toolbar">
             {referencePicking ? (
               <div className="reference-pick-toolbar">
                 <span className="fm-number" role="status">{`已添加 ${referencePicking.ids.size} 张图片`}</span>
@@ -383,20 +407,20 @@ export function Library({
                     library.all ? true : library.count ? "mixed" : false
                   }
                   data-act="select-all"
-                  disabled={!library.canToggleVisible}
+                  disabled={!library.canToggleVisible || downloading}
                   onClick={library.selectAll}
                 >
                   <span>{library.count > 0 && <Icon name="check" />}</span>全选
                 </button>
-                <span
-                  className="selection-count fm-number"
-                  aria-live="polite"
-                >{`已选择 ${keys.length} 项内容`}</span>
+                <span aria-live="polite">
+                  <span className="selection-count fm-number">已选择 {keys.length} 项内容</span>
+                  {library.selectionNote && <>，<span className="selection-scope-note">{library.selectionNote}</span></>}
+                </span>
                 <div className="bulk-actions">
                   {pluginButtons}
                   <button
                     data-act="batch-delete"
-                    disabled={!library.removable || !!activity}
+                    disabled={!library.removable || downloading}
                     title={
                       keys.length && !library.removable
                         ? "只能删除自己的已结束任务和素材"
@@ -409,15 +433,16 @@ export function Library({
                   </button>
                   <button
                     data-act="batch-download"
-                    disabled={!library.downloadable || !!activity}
+                    aria-busy={downloading}
+                    disabled={!library.downloadable || downloading}
                     onClick={actions.batchDownload}
                   >
                     <Icon name="download" />
-                    {activity === "download" ? "准备下载" : "下载"}
+                    {downloading ? "正在准备下载…" : "下载"}
                   </button>
                   <button
                     data-act="batch-favorite"
-                    disabled={!library.downloadable || !!activity}
+                    disabled={!library.downloadable || downloading}
                     onClick={actions.batchFavorite}
                   >
                     <Icon name="star" />
@@ -427,7 +452,7 @@ export function Library({
                 <button
                   className="cancel-select"
                   data-act="cancel-select"
-                  disabled={!!activity}
+                  disabled={downloading}
                   onClick={library.reset}
                 >
                   <Icon name="close" />
@@ -475,7 +500,7 @@ export function Library({
         </div>
         <div
           id="library-grid"
-          key={`${library.redraw}:${filter.scope}:${filter.tab}`}
+          key={`${filter.scope}:${filter.tab}`}
         >
           {!groups.length && !visibleAssets.length && (
               <div className="empty-state fm-empty">
@@ -491,7 +516,6 @@ export function Library({
               date={label}
               jobs={jobs}
               state={state}
-              delta={delta}
               checkbox={checkbox}
               library={library}
               referencePicking={referencePicking}
@@ -588,7 +612,7 @@ function UploadCard({
                 ? "预览图片"
                 : "预览参考素材"
         }
-        aria-pressed={referenceAdded}
+        aria-pressed={referencePicking ? referenceAdded : selecting ? library.keys.includes(key) : undefined}
         onClick={(event) => {
           if (referencePicking) actions.use(asset.id);
           else if (selecting) library.toggle(key);
@@ -675,7 +699,6 @@ function JobGroup({
   date,
   jobs,
   state,
-  delta,
   checkbox,
   library,
   referencePicking,
@@ -684,7 +707,6 @@ function JobGroup({
   date: string;
   jobs: Job[];
   state: StudioState;
-  delta: number;
   checkbox: (key: string, label: string) => ReactNode;
   library: ReturnType<typeof useLibrary>;
   referencePicking: ReferencePicking | null;
@@ -706,7 +728,6 @@ function JobGroup({
               key={job.id}
               job={job}
               state={state}
-              delta={delta}
               selecting={library.selecting}
               selected={library.keys.includes(key)}
               selection={

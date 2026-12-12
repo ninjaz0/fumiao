@@ -1,5 +1,4 @@
 import {
-  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -8,6 +7,7 @@ import {
 import type { AdminRequest } from "./settings-admin";
 import { api } from "./api";
 import { openDialogFor } from "./AssetDialog";
+import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 
 import { Icon } from "./Icon";
 import { Avatar } from "./Navigation";
@@ -34,18 +34,16 @@ export function Profile({
   saved: ProfileWrite;
   notify: Notify;
 }) {
-  const initialName = useRef(draft.current ?? displayName(state.me));
-  const [name, setName] = useState(initialName.current);
+  const [name, setName] = useState(() => draft.current ?? displayName(state.me));
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  useLayoutEffect(() => {
-    draft.current ??= initialName.current;
-  }, [draft]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    const form = event.currentTarget;
     setBusy(true);
+    setMessage("");
     try {
       const member = await api<Member>(
         String(state.workspace_id),
@@ -53,11 +51,15 @@ export function Profile({
         { nickname: name.trim() },
         "PATCH",
       );
-      draft.current = member.nickname ?? displayName(member);
-      setMessage("已保存");
+      if (draft.current === name) {
+        draft.current = null;
+        setName(displayName(member));
+        setMessage("已保存");
+      }
       await saved(member);
     } catch (error) {
-      notify((error as Error).message);
+      const report = form.isConnected && draft.current === name ? setMessage : notify;
+      report((error as Error).message);
     } finally {
       setBusy(false);
     }
@@ -93,11 +95,11 @@ export function Profile({
               <input
                 id="nickname"
                 name="nickname"
-                defaultValue={initialName.current}
+                value={name}
                 maxLength={40}
                 required
                 autoComplete="nickname"
-                onInput={(event) => {
+                onChange={(event) => {
                   draft.current = event.currentTarget.value;
                   setName(draft.current);
                   setMessage("");
@@ -106,11 +108,12 @@ export function Profile({
               <button
                 className="profile-save"
                 type="submit"
+                aria-busy={busy}
                 disabled={
                   busy || !name.trim() || name.trim() === displayName(state.me)
                 }
               >
-                保存更改
+                <SavingLabel saving={busy} label="保存更改" />
               </button>
             </div>
           </div>
@@ -158,14 +161,13 @@ export function AvatarPicker({
   notify: Notify;
 }) {
   const file = useRef<HTMLInputElement>(null);
-  const busy = useRef(false);
-  const [uploading, setUploading] = useState(false);
+  const { saving, begin, finish } = useSettingsDialogSave();
+  const [error, setError] = useState("");
 
   async function change(element: HTMLElement, avatar: string | File) {
-    if (busy.current) return;
-    busy.current = true;
+    if (!begin()) return;
     const raw = avatar instanceof File;
-    if (raw) setUploading(true);
+    setError("");
     try {
       const member = await api<Member>(
         String(state.workspace_id),
@@ -177,10 +179,9 @@ export function AvatarPicker({
       notify("头像已更新");
       await saved(member);
     } catch (error) {
-      notify((error as Error).message);
+      setError((error as Error).message);
     } finally {
-      busy.current = false;
-      setUploading(false);
+      finish();
     }
   }
 
@@ -196,6 +197,7 @@ export function AvatarPicker({
             data-key={avatar.id}
             aria-label={avatar.label}
             aria-pressed={state.me.avatar === avatar.id}
+            disabled={saving}
             onClick={(event) => void change(event.currentTarget, avatar.id)}
           >
             <img src={avatar.url} alt="" />
@@ -206,17 +208,11 @@ export function AvatarPicker({
         <button
           className="quiet-button"
           id="avatar-upload"
-          disabled={uploading}
+          disabled={saving}
           onClick={() => file.current?.click()}
         >
-          {uploading ? (
-            "上传中"
-          ) : (
-            <>
-              <Icon name="picture" />
-              上传头像
-            </>
-          )}
+          <Icon name="picture" />
+          <SavingLabel saving={saving} label="上传头像" />
         </button>
         <span className="muted">支持 HEIC 等常见图片，最大 5 MB</span>
         <input
@@ -225,12 +221,15 @@ export function AvatarPicker({
           id="avatar-file"
           type="file"
           accept={imageAccept}
+          disabled={saving}
           onChange={(event) => {
             const input = event.currentTarget;
             if (input.files?.[0]) void change(input, input.files[0]);
+            input.value = "";
           }}
         />
       </div>
+      {error && <p className="form-message" role="alert">{error}</p>}
     </>
   );
 }
@@ -244,19 +243,20 @@ export function PasswordDialog({
   request: AdminRequest;
   notify: Notify;
 }) {
-  const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  const { saving, begin, finish } = useSettingsDialogSave();
+  const [error, setError] = useState("");
+  const mismatch = error === "两次输入的密码不一致";
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     if (fields.get("password") !== fields.get("confirm")) {
-      notify("两次输入的密码不一致");
+      setError("两次输入的密码不一致");
+      form.querySelector<HTMLInputElement>('[name="confirm"]')?.focus();
       return;
     }
-    pending.current = true;
-    setBusy(true);
+    if (!begin()) return;
+    setError("");
     try {
       await request(
         member ? `/api/users/${member.id}/password` : "/api/me/password",
@@ -268,23 +268,23 @@ export function PasswordDialog({
       openDialogFor(form)?.close();
       notify(member ? "密码已修改，原登录会话已退出" : "密码已更新");
     } catch (error) {
-      notify((error as Error).message);
+      setError((error as Error).message);
     } finally {
-      pending.current = false;
-      setBusy(false);
+      finish();
     }
   }
   return (
     <>
       <h2 id="modal-heading">{member ? "修改密码" : "更改密码"}</h2>
       {member && <p>{displayName(member)}</p>}
-      <form id="password-form" onSubmit={submit}>
+      <form id="password-form" onSubmit={submit} onChange={() => setError("")}>
         {!member && (
           <label className="formlabel">
             当前密码
             <input
               type="password"
               name="current"
+              disabled={saving}
               autoComplete="current-password"
               required
               maxLength={200}
@@ -296,6 +296,7 @@ export function PasswordDialog({
           <input
             type="password"
             name="password"
+            disabled={saving}
             minLength={10}
             maxLength={200}
             placeholder="至少 10 位"
@@ -308,14 +309,18 @@ export function PasswordDialog({
           <input
             type="password"
             name="confirm"
+            disabled={saving}
+            aria-invalid={mismatch || undefined}
+            aria-describedby={mismatch ? "password-error" : undefined}
             minLength={10}
             maxLength={200}
             autoComplete="new-password"
             required
           />
         </label>
-        <button className="primary" type="submit" disabled={busy}>
-          保存
+        {error && <p id="password-error" className="form-message" role="alert">{error}</p>}
+        <button className="primary" type="submit" disabled={saving} aria-busy={saving}>
+          <SavingLabel saving={saving} label="保存" />
         </button>
       </form>
     </>

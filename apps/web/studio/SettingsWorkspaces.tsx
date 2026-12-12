@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { AdminSave } from "./settings-admin";
 import { openDialogFor } from "./AssetDialog";
+import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 import { Icon } from "./Icon";
 import { Avatar, WorkspaceBadge } from "./Navigation";
 import { displayName, type Space, type StudioState } from "./state";
@@ -108,8 +109,7 @@ export function WorkspaceDialog({
   const [count, setCount] = useState(
     () => members.filter(({ id }) => space?.members?.includes(id)).length,
   );
-  const [saving, setSaving] = useState(false);
-  const pending = useRef(false);
+  const { saving, begin, finish } = useSettingsDialogSave();
   const nameField = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState("");
   const searchText = (member: (typeof members)[number]) =>
@@ -119,7 +119,6 @@ export function WorkspaceDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending.current) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     const name = String(fields.get("name") ?? "").trim();
@@ -133,8 +132,7 @@ export function WorkspaceDialog({
       members: fields.getAll("member").map(Number),
       ...(space ? { expected_revision: space.revision } : {}),
     };
-    pending.current = true;
-    setSaving(true);
+    if (!begin()) return;
     setMessage("");
     try {
       await request(
@@ -148,8 +146,7 @@ export function WorkspaceDialog({
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
-      pending.current = false;
-      setSaving(false);
+      finish();
     }
   }
 
@@ -161,6 +158,9 @@ export function WorkspaceDialog({
         <input
           ref={nameField}
           name="name"
+          disabled={saving}
+          aria-invalid={message === "请输入团队名称" || undefined}
+          aria-describedby={message === "请输入团队名称" ? "workspace-error" : undefined}
           required
           maxLength={40}
           defaultValue={space?.name || ""}
@@ -181,6 +181,7 @@ export function WorkspaceDialog({
       </div>
       <input
         className="workspace-member-search"
+        disabled={saving}
         type="search"
         placeholder="搜索成员"
         aria-label="搜索团队成员"
@@ -200,6 +201,7 @@ export function WorkspaceDialog({
               <input
                 type="checkbox"
                 name="member"
+                disabled={saving}
                 value={member.id}
                 defaultChecked={space?.members?.includes(member.id)}
                 onChange={(event) =>
@@ -229,7 +231,7 @@ export function WorkspaceDialog({
         </p>
       </div>
       <p className="workspace-access-note">管理员无需加入即可访问</p>
-      <p className="form-message" role="alert">
+      <p className="form-message" id="workspace-error" role="alert">
         {message}
       </p>
       <div className="workspace-dialog-actions">
@@ -237,12 +239,13 @@ export function WorkspaceDialog({
           type="button"
           className="quiet-button"
           data-act="close"
+          disabled={saving}
           onClick={(event) => openDialogFor(event.currentTarget)?.close()}
         >
           取消
         </button>
-        <button className="primary" type="submit" disabled={saving}>
-          {space ? "保存" : "创建"}
+        <button className="primary" type="submit" disabled={saving} aria-busy={saving}>
+          <SavingLabel saving={saving} label={space ? "保存" : "创建"} />
         </button>
       </div>
     </form>

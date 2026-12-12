@@ -8,6 +8,7 @@ import {
   useHoverVideo,
 } from "./AssetMedia";
 import { Icon } from "./Icon";
+import { useJobElapsed } from "./JobClock";
 import {
   jobDownloadFilename,
   modelAvailable,
@@ -167,7 +168,6 @@ type CardActions = {
 type CardProps = {
   job: Job;
   state: StudioState;
-  delta: number;
   selection?: ReactNode;
   selecting?: boolean;
   selected?: boolean;
@@ -178,7 +178,6 @@ type CardProps = {
 export function JobCard({
   job,
   state,
-  delta,
   selection,
   selecting,
   selected,
@@ -188,6 +187,7 @@ export function JobCard({
   detail,
   edit,
 }: CardProps) {
+  const delta = useJobElapsed(job);
   const key = "job:" + job.id;
   const saved = state.favorites.includes(key);
   const durationId = useId();
@@ -217,13 +217,14 @@ export function JobCard({
         data-id={job.id}
         aria-label={
           referenceAdded === undefined
-            ? `预览${kindLabel(job)} #${job.id}`
+            ? `${selecting ? "选择" : "预览"}${kindLabel(job)} #${job.id}`
             : referenceAdded
               ? "已添加为参考图片"
               : "添加为参考图片"
         }
         aria-describedby={durationMismatch ? durationId : undefined}
-        aria-pressed={referenceAdded}
+        aria-pressed={referenceAdded ?? (selecting ? selected : undefined)}
+        disabled={selecting && (job.status === "running" || job.status === "queued")}
         onClick={() => detail(job.id)}
         {...hoverVideo}
       >
@@ -282,9 +283,8 @@ export const shortcutKey = () =>
 
 export function History({
   state,
-  delta,
   ...actions
-}: { state: StudioState; delta: number } & CardActions) {
+}: { state: StudioState } & CardActions) {
   if (!state.jobs.length)
     return (
       <div className="empty-state fm-empty">
@@ -306,7 +306,6 @@ export function History({
           key={job.id}
           job={job}
           state={state}
-          delta={delta}
           {...actions}
         />
       ))}
@@ -328,16 +327,15 @@ export const statusTone = (job: Job) =>
 function JobRow({
   job,
   state,
-  delta,
   detail,
   children,
 }: {
   job: Job;
   state: StudioState;
-  delta: number;
   detail: (id: number) => void;
   children?: ReactNode;
 }) {
+  const delta = useJobElapsed(job);
   const note =
     job.status === "failed" || job.status === "cancelled"
       ? job.note || (job.status === "failed" ? "生成未完成，可重新生成" : "")
@@ -389,7 +387,6 @@ function JobRow({
 
 export function Queue({
   state,
-  delta,
   detail,
   cancel,
   cancelling,
@@ -398,7 +395,6 @@ export function Queue({
   library,
 }: {
   state: StudioState;
-  delta: number;
   detail: (id: number) => void;
   cancel: (id: number) => void;
   cancelling: ReadonlySet<number>;
@@ -441,7 +437,7 @@ export function Queue({
       <div className="list-surface">
         {jobs.length ? (
           jobs.map((job) => (
-            <JobRow key={job.id} job={job} state={state} delta={delta} detail={detail}>
+            <JobRow key={job.id} job={job} state={state} detail={detail}>
               {job.status === "queued" &&
                 (job.owner === state.me.id || state.me.role === "admin") && (
                   <CancelGeneration job={job} pending={cancelling.has(job.id)} cancel={cancel} />
@@ -469,7 +465,7 @@ export function Queue({
           <h2 id="queue-ended-title">最近未完成</h2>
           <div className="list-surface">
             {ended.map((job) => (
-              <JobRow key={job.id} job={job} state={state} delta={delta} detail={detail}>
+              <JobRow key={job.id} job={job} state={state} detail={detail}>
                 {edit && job.model !== "storyboard" && (
                   <button
                     className="quiet-button"

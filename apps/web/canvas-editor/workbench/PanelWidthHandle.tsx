@@ -16,41 +16,30 @@ export function PanelWidthHandle({
   reverse?: boolean;
   className: string;
 }) {
-  const start = useRef({ x: 0, value });
-  // The panel follows the pointer at most once per frame, however fast the
-  // mouse reports, so a large canvas behind it never falls behind.
-  const pending = useRef<{ frame: number; value: number } | null>(null);
+  const drag = useRef<{
+    pointerId: number;
+    x: number;
+    width: number;
+    next: number;
+    frame: number;
+  } | null>(null);
+  const direction = reverse ? -1 : 1;
   function move(next: number) {
     change(Math.max(min, Math.min(max, next)));
   }
-  function follow(next: number) {
-    if (pending.current) {
-      pending.current.value = next;
-      return;
-    }
-    pending.current = {
-      value: next,
-      frame: requestAnimationFrame(() => {
-        const latest = pending.current;
-        pending.current = null;
-        if (latest) move(latest.value);
-      }),
-    };
+  function settle(event: React.PointerEvent<HTMLDivElement>) {
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    cancelAnimationFrame(current.frame);
+    drag.current = null;
+    // Cancellation has no usable coordinates. Keep the last pointer sample.
+    move(event.type === "pointerup"
+      ? current.width + (event.clientX - current.x) * direction
+      : current.next);
   }
-  function settle() {
-    const latest = pending.current;
-    if (!latest) return;
-    cancelAnimationFrame(latest.frame);
-    pending.current = null;
-    move(latest.value);
-  }
-  useEffect(
-    () => () => {
-      if (pending.current) cancelAnimationFrame(pending.current.frame);
-    },
-    [],
-  );
-  const direction = reverse ? -1 : 1;
+  useEffect(() => () => {
+    if (drag.current) cancelAnimationFrame(drag.current.frame);
+  }, []);
   return (
     <div
       className={className}
@@ -68,13 +57,19 @@ export function PanelWidthHandle({
         move(value + (e.key === "ArrowRight" ? 12 : -12) * direction);
       }}
       onPointerDown={(e) => {
+        if (e.button !== 0 || drag.current) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        start.current = { x: e.clientX, value };
+        drag.current = { pointerId: e.pointerId, x: e.clientX, width: value, next: value, frame: 0 };
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          follow(start.current.value + (e.clientX - start.current.x) * direction);
+        const current = drag.current;
+        if (!current || current.pointerId !== e.pointerId) return;
+        current.next = current.width + (e.clientX - current.x) * direction;
+        if (!current.frame) current.frame = requestAnimationFrame(() => {
+          current.frame = 0;
+          move(current.next);
+        });
       }}
       onPointerUp={settle}
       onPointerCancel={settle}
