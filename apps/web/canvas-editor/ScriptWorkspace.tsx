@@ -63,11 +63,9 @@ import { computeScriptDescendantsSignature, type ScriptDocKind, type ScriptDocum
 import {
   extractScriptAnchorsMap,
   parseScriptBreakdown,
-  resolvePreferredShotIdLines,
   scriptSourceJump,
-  stampScriptShotIds,
   stripShotCommentMarkers,
-  syncScriptBreakdownToCanvas,
+  syncScriptDraftToCanvas,
   preservesReviewedCanvasEdits,
   type ExportedUnsavedScript,
   type ScriptSyncOptions,
@@ -1611,19 +1609,11 @@ export const ScriptWorkspace = forwardRef<
     if (sessionsRef.current[syncModalDocId]?.draftBody !== curSession.draftBody)
       throw changedDuringSync();
 
-    const preferredLines = resolvePreferredShotIdLines(
-      canvasDoc,
-      syncModalState.breakdown,
-      options.explicitNodeBindings ?? {},
-      runsSnapshot.runs,
-      runsSnapshot.runsKnown,
-    );
-    const stamped = stampScriptShotIds(curSession.draftBody, preferredLines);
-    const reviewedBody = stamped.changed ? stamped.markdown : curSession.draftBody;
-    const freshBreakdown = parseScriptBreakdown(reviewedBody, {
+    const breakdown = parseScriptBreakdown(curSession.draftBody, {
       docId: syncModalDocId,
       docPath: curSession.detail.path,
     });
+    let reviewedBody = curSession.draftBody;
     const getSource = (): ScriptSyncSource => {
       const current = sessionsRef.current[syncModalDocId];
       if (!current || current.draftBody !== curSession.draftBody || current.detail.path !== curSession.detail.path)
@@ -1641,13 +1631,14 @@ export const ScriptWorkspace = forwardRef<
     let updatedCount = 0;
 
     const updateCanvas = (current: Doc) => {
-      const synced = syncScriptBreakdownToCanvas(current, freshBreakdown, {
+      const synced = syncScriptDraftToCanvas(current, curSession.draftBody, breakdown, {
         ...options,
         runs: runsSnapshot.runs,
         runsKnown: runsSnapshot.runsKnown,
       });
       if (!preservesReviewedCanvasEdits(canvasDoc, current, synced.document))
         throw new Error("画布中的分镜或连线已修改，请重新检查同步预览");
+      reviewedBody = synced.markdown;
       focusTargets =
         synced.shotNodeIds.length > 0
           ? synced.shotNodeIds
