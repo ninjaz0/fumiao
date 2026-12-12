@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium, expect, type Browser, type Page } from "@playwright/test";
+import { openStudioChat } from "./studio-chat-navigation.js";
 
 const evidence = process.env.GUEST_AUTH_EVIDENCE;
 const viewport = { width: 1280, height: 800 };
@@ -219,6 +220,93 @@ test("JavaScript guest login, registration history, and retired invites still wo
     await expect(
       page.getByRole("alert").filter({ hasText: "邀请链接已停用" }),
     ).toHaveText("邀请链接已停用，请向管理员获取邀请码后注册。");
+  } finally {
+    await context.close();
+  }
+});
+
+
+test("the public footer returns to the top of the document at phone and desktop widths (#73)", async () => {
+  const context = await browser!.newContext({ baseURL, reducedMotion: "reduce" });
+  try {
+    const page = await context.newPage();
+    for (const size of [{ width: 375, height: 667 }, viewport]) {
+      await page.setViewportSize(size);
+      await page.goto("/");
+      const backToTop = page.getByRole("link", { name: "回到顶部", exact: true });
+      await backToTop.scrollIntoViewIfNeeded();
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(size.height);
+      await backToTop.click();
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("the desktop sidebar restores both preferences after a phone resize (#71)", async () => {
+  const context = await browser!.newContext({ baseURL, viewport, reducedMotion: "reduce" });
+  try {
+    assert.equal((await context.request.post("/api/login", { data: credentials })).status(), 200);
+    const page = await context.newPage();
+    await page.goto("/studio");
+    const collapse = page.getByRole("button", { name: "收起侧边栏" });
+    const expand = page.getByRole("button", { name: "展开侧边栏" });
+    const brand = page.getByRole("button", { name: "去首页", exact: true });
+    await collapse.click();
+    for (const expanded of [true, false]) {
+      await (expanded ? expand : collapse).click();
+      const selected = expanded ? collapse : expand;
+      await expect(selected).toBeEnabled();
+      for (const size of [{ width: 375, height: 667 }, { width: 760, height: 844 }]) {
+        await page.setViewportSize(size);
+        await expect(page.getByRole("button", { name: "打开导航" })).toHaveAttribute("aria-expanded", "false");
+        await page.setViewportSize(viewport);
+        await expect(selected).toBeVisible();
+        await expect(selected).toBeEnabled();
+        await expect(brand).toHaveCount(expanded ? 1 : 0);
+      }
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("chat starters preserve, replace and restore drafts according to the user's choice (#29)", async () => {
+  const context = await browser!.newContext({ baseURL, viewport });
+  try {
+    assert.equal((await context.request.post("/api/login", { data: credentials })).status(), 200);
+    const page = await context.newPage();
+    await page.goto("/studio");
+    await openStudioChat(page);
+    await page.locator(".fm-chat-new").click();
+    const composer = page.getByRole("textbox", { name: "发送消息" });
+    const confirm = page.getByRole("button", { name: "替换当前草稿" });
+    const starters = ["帮我构思一段视频脚本", "把灵感整理成拍摄提纲"];
+    for (const [index, text] of starters.entries()) {
+      const starter = page.getByRole("button", { name: text, exact: true });
+      const draft = ["原有草稿", "第一行\n第二行 📝"][index];
+      await composer.fill("");
+      await starter.click();
+      await expect(composer).toHaveValue(text);
+      await expect(confirm).toHaveCount(0);
+      await composer.fill(draft);
+      await starter.click();
+      await expect(confirm).toBeVisible();
+      await expect(composer).toHaveValue(draft);
+      await page.getByRole("button", { name: "取消", exact: true }).click();
+      await expect(confirm).toHaveCount(0);
+      await expect(composer).toHaveValue(draft);
+      await page.getByRole("button", { name: "去首页", exact: true }).click();
+      await openStudioChat(page);
+      await expect(composer).toHaveValue(draft);
+      await starter.click();
+      await confirm.click();
+      await expect(composer).toHaveValue(text);
+      await page.getByRole("button", { name: "去首页", exact: true }).click();
+      await openStudioChat(page);
+      await expect(composer).toHaveValue(text);
+    }
   } finally {
     await context.close();
   }

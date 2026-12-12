@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -62,11 +63,9 @@ import { computeScriptDescendantsSignature, type ScriptDocKind, type ScriptDocum
 import {
   extractScriptAnchorsMap,
   parseScriptBreakdown,
-  resolvePreferredShotIdLines,
   scriptSourceJump,
-  stampScriptShotIds,
   stripShotCommentMarkers,
-  syncScriptBreakdownToCanvas,
+  syncScriptDraftToCanvas,
   preservesReviewedCanvasEdits,
   type ExportedUnsavedScript,
   type ScriptSyncOptions,
@@ -84,7 +83,7 @@ import { PanelWidthHandle } from "./workbench/PanelWidthHandle";
 import { ScriptSyncModal } from "./ScriptSyncModal";
 import { WorkspaceSearchModal } from "./WorkspaceSearchModal";
 import { useEditorPopover } from "./use-editor-popover";
-import type { ScriptSyncSource } from "./useDocument";
+import type { ScriptSyncSource, useDocument } from "./useDocument";
 import {
   resolveNode,
   type Asset,
@@ -370,6 +369,8 @@ function splitRichScriptBlocks(
   return blocks;
 }
 
+type CanvasEditSession = Pick<ReturnType<typeof useDocument>, "begin" | "end">;
+
 type ScriptWorkspaceProps = {
   active: boolean;
   workspace: number;
@@ -400,6 +401,7 @@ type ScriptWorkspaceProps = {
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
+  canvasEditSession: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onSwitchToCanvas: (focusNodeIds?: string[]) => void;
   onSwitchCanvasProject: (targetCanvasId: string) => void;
@@ -429,6 +431,7 @@ export const ScriptWorkspace = forwardRef<
     onChangeCanvasDoc,
     onSyncCanvas,
     onEditCanvasNode,
+    canvasEditSession,
     onFocusCanvasNode,
     onSwitchToCanvas,
     onSwitchCanvasProject,
@@ -1606,19 +1609,11 @@ export const ScriptWorkspace = forwardRef<
     if (sessionsRef.current[syncModalDocId]?.draftBody !== curSession.draftBody)
       throw changedDuringSync();
 
-    const preferredLines = resolvePreferredShotIdLines(
-      canvasDoc,
-      syncModalState.breakdown,
-      options.explicitNodeBindings ?? {},
-      runsSnapshot.runs,
-      runsSnapshot.runsKnown,
-    );
-    const stamped = stampScriptShotIds(curSession.draftBody, preferredLines);
-    const reviewedBody = stamped.changed ? stamped.markdown : curSession.draftBody;
-    const freshBreakdown = parseScriptBreakdown(reviewedBody, {
+    const breakdown = parseScriptBreakdown(curSession.draftBody, {
       docId: syncModalDocId,
       docPath: curSession.detail.path,
     });
+    let reviewedBody = curSession.draftBody;
     const getSource = (): ScriptSyncSource => {
       const current = sessionsRef.current[syncModalDocId];
       if (!current || current.draftBody !== curSession.draftBody || current.detail.path !== curSession.detail.path)
@@ -1636,13 +1631,14 @@ export const ScriptWorkspace = forwardRef<
     let updatedCount = 0;
 
     const updateCanvas = (current: Doc) => {
-      const synced = syncScriptBreakdownToCanvas(current, freshBreakdown, {
+      const synced = syncScriptDraftToCanvas(current, curSession.draftBody, breakdown, {
         ...options,
         runs: runsSnapshot.runs,
         runsKnown: runsSnapshot.runsKnown,
       });
       if (!preservesReviewedCanvasEdits(canvasDoc, current, synced.document))
         throw new Error("画布中的分镜或连线已修改，请重新检查同步预览");
+      reviewedBody = synced.markdown;
       focusTargets =
         synced.shotNodeIds.length > 0
           ? synced.shotNodeIds
@@ -1663,6 +1659,11 @@ export const ScriptWorkspace = forwardRef<
     }
   };
 
+  const pinTab = (key: string) => {
+    setTabs((prev) =>
+      prev.map((tab) => (tab.key === key ? { ...tab, preview: false } : tab)),
+    );
+  };
   const renderEditorPane = (key: string | null) => (
     <EditorPaneBody
       tab={tabs.find((t) => t.key === key) ?? null}
@@ -1695,6 +1696,7 @@ export const ScriptWorkspace = forwardRef<
       onOverwriteScriptConflict={overwriteScriptConflict}
       onOpenSyncModal={(docId) => setSyncModalDocId(docId)}
       onEditCanvasNode={onEditCanvasNode}
+      canvasEditSession={active ? canvasEditSession : undefined}
       onFocusCanvasNode={onFocusCanvasNode}
       onOpenNodeInSplit={(nodeId) => {
         const found = canvasDoc.nodes.find((n) => n.id === nodeId);
@@ -2228,13 +2230,7 @@ export const ScriptWorkspace = forwardRef<
                   setLeftTabKey(k);
                   setFocusedPane("left");
                 }}
-                onPin={(k) =>
-                  setTabs((prev) =>
-                    prev.map((t) =>
-                      t.key === k ? { ...t, preview: false } : t,
-                    ),
-                  )
-                }
+                onPin={pinTab}
                 onSplitRight={(k) => {
                   setRightTabKey(k);
                   setFocusedPane("right");
@@ -2259,13 +2255,7 @@ export const ScriptWorkspace = forwardRef<
                     tabs={tabs.filter((t) => t.key === rightTabKey)}
                     activeKey={rightTabKey}
                     onSelect={(k) => setRightTabKey(k)}
-                    onPin={(k) =>
-                      setTabs((prev) =>
-                        prev.map((t) =>
-                          t.key === k ? { ...t, preview: false } : t,
-                        ),
-                      )
-                    }
+                    onPin={pinTab}
                     onClose={() => setRightTabKey(null)}
                     sessions={sessions}
                   />
@@ -2499,6 +2489,7 @@ function EditorPaneBody({
   onOverwriteScriptConflict,
   onOpenSyncModal,
   onEditCanvasNode,
+  canvasEditSession,
   onFocusCanvasNode,
   onOpenNodeInSplit,
   onOpenLinkedScript,
@@ -2529,6 +2520,7 @@ function EditorPaneBody({
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
+  canvasEditSession?: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onOpenNodeInSplit: (nodeId: string) => void;
   onOpenLinkedScript: (
@@ -2550,10 +2542,12 @@ function EditorPaneBody({
     }
     return (
       <CanvasNodeDocumentEditor
+        key={node.id}
         node={node}
         canvasDoc={canvasDoc}
         runs={runs}
         onEditNode={onEditCanvasNode}
+        editSession={canvasEditSession}
         onFocusCanvasNode={onFocusCanvasNode}
         onOpenLinkedScript={onOpenLinkedScript}
       />
@@ -3499,6 +3493,7 @@ function CanvasNodeDocumentEditor({
   canvasDoc,
   runs,
   onEditNode,
+  editSession,
   onFocusCanvasNode,
   onOpenLinkedScript,
 }: {
@@ -3510,12 +3505,20 @@ function CanvasNodeDocumentEditor({
     patch: Partial<CanvasNode>,
     history?: boolean,
   ) => void;
+  editSession?: CanvasEditSession;
   onFocusCanvasNode: (nodeId: string) => void;
   onOpenLinkedScript: (
     docId: string,
     target?: { line?: number; anchor?: string; shotId?: string },
   ) => void;
 }) {
+  const finishEdit = useRef<(() => void) | null>(null);
+  const finishNarration = useCallback(() => {
+    const end = finishEdit.current;
+    finishEdit.current = null;
+    end?.();
+  }, []);
+  useLayoutEffect(() => finishNarration, [editSession?.end, finishNarration, node.type]);
   const resolved = resolveNode(node, runs);
   const incomingNodes = canvasDoc.edges
     .filter((e) => e.target === node.id)
@@ -3758,6 +3761,11 @@ function CanvasNodeDocumentEditor({
                 maxLength={300}
                 value={node.narration_text ?? ""}
                 placeholder="输入该镜头的旁白配音或字幕文本…"
+                onFocus={() => {
+                  editSession?.begin();
+                  finishEdit.current = editSession?.end ?? null;
+                }}
+                onBlur={finishNarration}
                 onChange={(e) =>
                   onEditNode(
                     node.id,

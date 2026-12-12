@@ -97,6 +97,30 @@ async function fixture(musePlugin: ProviderPlugin = museState) {
   };
 }
 
+test("state groups use the stored catalog even when a provider changes its input", async () => {
+  const f = await fixture();
+  try {
+    const adapter = f.plugins.find(
+      (p) => p.manifest.id === "compatible-images",
+    )!.originalState;
+    const configure = adapter.configuration;
+    adapter.configuration = (context) => {
+      context.catalog["muse-image"].family = "provider-only-family";
+      return configure(context);
+    };
+    const expected = await f.catalog.groups();
+    assert.ok(expected["muse-image"].models.includes("muse-image"));
+    const state = await f.read();
+    assert.equal(
+      state.model_catalog["muse-image"].family,
+      "provider-only-family",
+    );
+    assert.equal(JSON.stringify(state.model_groups), JSON.stringify(expected));
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("completed provider text with NUL remains readable through full state and canvas runs", async () => {
   const png = await sharp({
     create: { width: 16, height: 20, channels: 3, background: "blue" },
@@ -445,6 +469,18 @@ test("state capability rejects remote manifests, ambiguous connections and malfo
     });
     await assert.rejects(f.read(), { status: 503 });
     image.originalState!.configuration = original;
+    const { id, version, originalState } = image.manifest;
+    const setFields = (fields: readonly string[]) =>
+      f.db.query(
+        "UPDATE plugin_versions SET manifest=jsonb_set(manifest,'{originalState,fields}',$3::jsonb) WHERE id=$1 AND version=$2",
+        [id, version, JSON.stringify(fields)],
+      );
+    for (const fields of [[], ["unknown"], [...originalState!.fields, "extra"]]) {
+      await setFields(fields);
+      await assert.rejects(f.read(), { status: 503, message: "原状态字段缺失或重复" });
+    }
+    await setFields(originalState!.fields);
+    assert.equal((await f.read()).images.configured, true);
     await f.p.createConnection(f.admin, {
       name: "ambiguous",
       pluginId: image.manifest.id,

@@ -3,14 +3,17 @@ import test from "node:test";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRequire } from "node:module";
-import { evaluateCreditAdjustment } from "../../apps/web/studio/settings-credits-helpers.js";
+import {
+  evaluateCreditAdjustment,
+  evaluateRechargeYuan,
+} from "../../apps/web/studio/settings-credits-helpers.js";
 import type { StudioState } from "../../apps/web/studio/state.js";
 
 Object.assign(globalThis, { React });
 // The settings dialog imports styles that the web bundler normally handles.
 createRequire(import.meta.url).extensions[".css"] = () => {};
 const creditsModule = "../../apps/web/studio/SettingsCredits.tsx";
-const { Credits } = await import(creditsModule);
+const { Credits, RechargeForm } = await import(creditsModule);
 const adminModule = "../../apps/web/studio/SettingsCreditAdmin.tsx";
 const { CreditAdmin } = await import(adminModule);
 const noop = () => {};
@@ -23,6 +26,90 @@ const wallet = {
     balance: "12000",
   },
 };
+
+const rechargeCases = [
+  { min_yuan: 1, max_yuan: 1, initial: 1 },
+  { min_yuan: 2, max_yuan: 9, initial: 9 },
+  { min_yuan: 1, max_yuan: 10_000, initial: 10 },
+  { min_yuan: 8, max_yuan: 13, initial: 10 },
+  { min_yuan: 16, max_yuan: 32, initial: 16 },
+  { min_yuan: 1_234, max_yuan: 2_345, initial: 1_234 },
+];
+
+test("Studio recharge accepts whole yuan at and within each configured interval", () => {
+  const formattedYuan = new Intl.NumberFormat("en-US");
+  for (const { min_yuan: min, max_yuan: max, initial } of rechargeCases) {
+    const bounds = { min_yuan: min, max_yuan: max };
+    for (const amount of new Set([min, initial, Math.floor((min + max) / 2), max])) {
+      const witness = `${amount} yuan within ${min}–${max}`;
+      assert.deepEqual(
+        evaluateRechargeYuan(String(amount), bounds),
+        { valid: true, amount, credits: 10 * amount, error: "" },
+        witness,
+      );
+      for (const suffix of [".0", ".5"]) {
+        assert.deepEqual(
+          evaluateRechargeYuan(`${amount}${suffix}`, bounds),
+          { valid: false, amount: null, credits: null, error: "充值金额仅支持整数元" },
+          `${amount}${suffix}, ${witness}`,
+        );
+      }
+    }
+    for (const [amount, error] of [
+      [min - 1, `单笔最低充值 ¥${formattedYuan.format(min)}`],
+      [max + 1, `单笔最高充值 ¥${formattedYuan.format(max)}`],
+    ]) {
+      assert.deepEqual(
+        evaluateRechargeYuan(String(amount), bounds),
+        { valid: false, amount: null, credits: null, error },
+        `${amount} yuan outside ${min}–${max}`,
+      );
+    }
+  }
+});
+
+test("Studio recharge renders the configured range and the credits for its initial amount", () => {
+  const state = {
+    workspace_id: 23,
+    workspaces: [
+      { id: 23, name: "测试空间", kind: "personal", member_count: 1, revision: 1 },
+    ],
+  } satisfies Pick<StudioState, "workspace_id" | "workspaces">;
+  const formattedYuan = new Intl.NumberFormat("en-US");
+  const formattedCredits = new Intl.NumberFormat();
+  for (const { min_yuan: min, max_yuan: max, initial } of rechargeCases) {
+    const output = renderToStaticMarkup(
+      createElement(RechargeForm, {
+        config: {
+          min_yuan: min,
+          max_yuan: max,
+          methods: [{ id: "synthetic", label: "测试付款" }],
+          orders: [],
+        },
+        state,
+        detail: noop,
+      }),
+    );
+    const witness = `${min}–${max} yuan, initial ${initial}`;
+    const input = output.match(/<input\b[^>]*\bname="yuan"[^>]*>/)?.[0];
+    assert.ok(input, witness);
+    for (const attribute of [
+      'type="number"', `min="${min}"`, `max="${max}"`, 'step="1"', `value="${initial}"`,
+    ]) {
+      assert.ok(input.includes(` ${attribute}`), `${witness}, expected ${attribute}`);
+    }
+    assert.equal(
+      output.match(/<p\b[^>]*id="recharge-yuan-hint"[^>]*>([^<]*)<\/p>/)?.[1],
+      `单笔充值 ¥${formattedYuan.format(min)}–¥${formattedYuan.format(max)}，仅支持整数元`,
+      witness,
+    );
+    assert.equal(
+      output.match(/<strong\b[^>]*id="recharge-total"[^>]*>([^<]*)<\/strong>/)?.[1],
+      formattedCredits.format(10 * initial),
+      witness,
+    );
+  }
+});
 
 test("member credit settings preserve every decimal in the wallet and the ledger balance after a spend", () => {
   const state = {

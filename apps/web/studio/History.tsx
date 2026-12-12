@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import {
   Download,
   Favorite,
@@ -45,6 +45,15 @@ export const status = (job: Job) =>
     : labels[job.status];
 export const duration = (seconds: number) =>
   `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+
+export function museDurationMismatch(job: Job) {
+  const actual = job.actual?.duration;
+  return (
+    job.status === "done" && job.kind === "video" && isMuse(job) &&
+    typeof actual === "number" && Number.isFinite(actual) && actual > 0 &&
+    job.seconds > 0 && Math.round(actual) !== job.seconds
+  );
+}
 
 function timeParts(seconds: number) {
   return [
@@ -181,6 +190,8 @@ export function JobCard({
   const delta = useJobElapsed(job);
   const key = "job:" + job.id;
   const saved = state.favorites.includes(key);
+  const durationId = useId();
+  const durationMismatch = museDurationMismatch(job);
   const { active, ...hoverVideo } = useHoverVideo(
     job.kind === "video" && !!job.result && !selecting,
   );
@@ -211,18 +222,20 @@ export function JobCard({
               ? "已添加为参考图片"
               : "添加为参考图片"
         }
+        aria-describedby={durationMismatch ? durationId : undefined}
         aria-pressed={referenceAdded ?? (selecting ? selected : undefined)}
         disabled={selecting && (job.status === "running" || job.status === "queued")}
         onClick={() => detail(job.id)}
         {...hoverVideo}
       >
         <Preview job={job} active={active} />
-        <span className="asset-duration">
+        <span className="asset-duration" id={durationMismatch ? durationId : undefined}>
           {job.status === "done"
             ? job.kind === "image"
               ? ""
               : duration(Math.round(job.actual?.duration ?? job.seconds))
             : status(job)}
+          {durationMismatch && `（期望 ${job.seconds}s）`}
         </span>
         {job.kind !== "image" && job.result && (
           <span className="asset-play">

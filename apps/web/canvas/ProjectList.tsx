@@ -1,7 +1,5 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useRef,
   useState,
@@ -21,7 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { canvasRequest as api, ApiError, workspaceURL } from "../workspace-api";
-import { useDialogExit } from "../app/dialog-motion";
+import { CanvasModal as Modal, DismissButton } from "../canvas-editor/CanvasModal";
 import { VideoThumb } from "../canvas-editor/VideoThumb";
 import { usePresence } from "../app/presence";
 
@@ -241,69 +239,6 @@ function ProjectActions({
         </div>
       )}
     </div>
-  );
-}
-/** Lets a Cancel button inside a Modal leave the way X and Escape do. */
-const DismissModal = createContext<(() => void) | null>(null);
-function DismissButton({
-  onClick,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  const dismiss = useContext(DismissModal);
-  return (
-    <button
-      type="button"
-      {...props}
-      onClick={(event) => (dismiss ? dismiss() : onClick?.(event))}
-    />
-  );
-}
-function Modal({
-  title,
-  children,
-  onClose,
-  locked = false,
-}: {
-  title: string;
-  children: React.ReactNode;
-  onClose: () => void;
-  /** Work in flight: X, Escape and the backdrop leave it open. */
-  locked?: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const { dismiss, kept } = useDialogExit(ref, onClose, { locked });
-  useEffect(() => {
-    if (!ref.current?.open) ref.current?.showModal();
-  }, [kept]);
-  return (
-    <dialog
-      ref={ref}
-      data-motion-exit=""
-      className="cv-dialog "
-      onCancel={(e) => {
-        e.preventDefault();
-        dismiss();
-      }}
-      onClick={(e) => {
-        if (e.target === ref.current && !locked) {
-          const r = ref.current!.getBoundingClientRect();
-          if (
-            e.clientX < r.left ||
-            e.clientX > r.right ||
-            e.clientY < r.top ||
-            e.clientY > r.bottom
-          )
-            dismiss();
-        }
-      }}
-      aria-label={title}
-    >
-      <div className="dialog-head">
-        <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" disabled={locked} onClick={dismiss} />
-      </div>
-      <DismissModal.Provider value={dismiss}>{children}</DismissModal.Provider>
-    </dialog>
   );
 }
 function ListLoading() {

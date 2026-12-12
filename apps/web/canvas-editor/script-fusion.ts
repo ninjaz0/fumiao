@@ -45,6 +45,7 @@ export type ScriptExtractedScene = {
 export type ScriptExtractedShot = {
   anchor: string;
   shotId: string;
+  shotIdLine?: number;
   fingerprint: string;
   actionSig: string;
   sceneCode: string;
@@ -181,6 +182,12 @@ export type CanvasNodeSearchMatch = {
 
 const SHOT_COMMENT_RE = /<!--\s*fm-shot:([a-zA-Z0-9_-]{3,64})\s*-->/g;
 const SHOT_COMMENT_SINGLE_RE = /<!--\s*fm-shot:([a-zA-Z0-9_-]{3,64})\s*-->/;
+const STANDALONE_SHOT_COMMENT_RE = new RegExp(`^${SHOT_COMMENT_SINGLE_RE.source}$`);
+
+function readShotMarker(text: string, line: number) {
+  const match = text.match(SHOT_COMMENT_SINGLE_RE);
+  return match ? { id: match[1], line } : undefined;
+}
 
 export function stripShotCommentMarkers(text: string): string {
   return text.replace(SHOT_COMMENT_RE, "").replace(/\s{2,}/g, " ").trim();
@@ -191,6 +198,15 @@ function normalizeSig(text: string): string {
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, "")
     .slice(0, 160);
+}
+
+function allocateFreshShotId(reservedIds: Set<string>): string {
+  let id: string;
+  do {
+    id = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
+  } while (reservedIds.has(id));
+  reservedIds.add(id);
+  return id;
 }
 
 export function stampScriptShotIds(
@@ -212,87 +228,42 @@ export function stampScriptShotIds(
   }
   const keptDuplicateIds = new Set<string>();
   const preferredIdByLine = new Map(Object.entries(preferredLineByShotId).map(([id, line]) => [line, id]));
+  const reservedIds = new Set([...idCounts.keys(), ...Object.keys(preferredLineByShotId)]);
   let pendingIdForNextBeat = false;
-  const out: string[] = [];
 
-  for (let i = 0; i < lines.length; i++) {
+  for (const [i, line] of lines.entries()) {
     const lineNum = i + 1;
-    const trimmed = lines[i].trim();
+    const trimmed = line.trim();
     const match = trimmed.match(SHOT_COMMENT_SINGLE_RE);
     const isShotStart = /^[△▲]/.test(trimmed);
 
-    if (match && !isShotStart) {
+    if (match) {
       const id = match[1];
+      const isStandalone = STANDALONE_SHOT_COMMENT_RE.test(trimmed);
       if ((idCounts.get(id) ?? 0) > 1) {
         const preferredLine = preferredLineByShotId[id];
-        const keepHere =
-          !keptDuplicateIds.has(id) &&
-          (preferredLine === lineNum || preferredLine === lineNum + 1);
-        if (keepHere) {
+        const atPreferredLine = preferredLine === lineNum || (isStandalone && preferredLine === lineNum + 1);
+        if (atPreferredLine && !keptDuplicateIds.has(id)) {
           keptDuplicateIds.add(id);
-          out.push(lines[i]);
         } else {
-          const freshId = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-          out.push(
-            lines[i].replace(
-              SHOT_COMMENT_SINGLE_RE,
-              `<!-- fm-shot:${freshId} -->`,
-            ),
-          );
+          lines[i] = line.replace(SHOT_COMMENT_SINGLE_RE, `<!-- fm-shot:${allocateFreshShotId(reservedIds)} -->`);
           changed = true;
         }
-      } else {
-        out.push(lines[i]);
       }
-      pendingIdForNextBeat = true;
-      continue;
-    }
-
-    if (isShotStart) {
-      if (!match && !pendingIdForNextBeat) {
+      pendingIdForNextBeat = isStandalone;
+    } else if (isShotStart) {
+      if (!pendingIdForNextBeat) {
         const preferred = preferredIdByLine.get(lineNum);
-        const shotUid = preferred && !idCounts.has(preferred)
-          ? preferred
-          : `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-        const marker = `<!-- fm-shot:${shotUid} -->`;
-        out.push(trimmed.startsWith("|") && trimmed.endsWith("|")
-          ? lines[i].replace(/\|(\s*)$/, ` ${marker} |$1`)
-          : `${lines[i]} ${marker}`);
+        const shotId = preferred && !idCounts.has(preferred) ? preferred : allocateFreshShotId(reservedIds);
+        lines[i] = `${line} <!-- fm-shot:${shotId} -->`;
         changed = true;
-      } else if (match) {
-        const id = match[1];
-        if ((idCounts.get(id) ?? 0) > 1) {
-          const preferredLine = preferredLineByShotId[id];
-          const keepHere =
-            !keptDuplicateIds.has(id) && preferredLine === lineNum;
-          if (keepHere) {
-            keptDuplicateIds.add(id);
-            out.push(lines[i]);
-          } else {
-            const freshId = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-            out.push(
-              lines[i].replace(
-                SHOT_COMMENT_SINGLE_RE,
-                `<!-- fm-shot:${freshId} -->`,
-              ),
-            );
-            changed = true;
-          }
-        } else {
-          out.push(lines[i]);
-        }
-      } else {
-        out.push(lines[i]);
       }
       pendingIdForNextBeat = false;
-      continue;
-    }
-    if (/^#{1,4}\s+/.test(trimmed)) {
+    } else if (/^#{1,4}\s+/.test(trimmed)) {
       pendingIdForNextBeat = false;
     }
-    out.push(lines[i]);
   }
-  return { markdown: out.join("\n"), changed };
+  return { markdown: lines.join("\n"), changed };
 }
 
 export function resolvePreferredShotIdLines(
@@ -392,7 +363,7 @@ export function parseScriptBreakdown(
   let currentScene: ScriptExtractedScene | null = null;
 
   type PendingBeat = {
-    shotId?: string;
+    marker?: ReturnType<typeof readShotMarker>;
     actions: string[];
     dialogues: { speaker: string; text: string }[];
     lineStart: number;
@@ -400,7 +371,7 @@ export function parseScriptBreakdown(
     explicitSeconds?: number;
   };
   let currentBeat: PendingBeat | null = null;
-  let pendingCommentShotId: string | undefined = undefined;
+  let pendingMarker: PendingBeat["marker"];
   const sceneShotCounters = new Map<string, number>();
 
   const registerAsset = (
@@ -492,8 +463,6 @@ export function parseScriptBreakdown(
       .map((d) => `${normalizeSig(d.speaker)}:${normalizeSig(d.text)}`)
       .join("|");
     const fingerprint = `${scene.code}|${actionSig}|${dlgSig}`.slice(0, 240);
-    const explicitShotId = currentBeat.shotId || "";
-
     const referenced: string[] = [];
     if (scene.location) {
       const sceneKey = `scene:${scene.location}`;
@@ -549,7 +518,8 @@ export function parseScriptBreakdown(
 
     shots.push({
       anchor,
-      shotId: explicitShotId,
+      shotId: currentBeat.marker?.id ?? "",
+      shotIdLine: currentBeat.marker?.line,
       fingerprint,
       actionSig,
       sceneCode: scene.code,
@@ -576,11 +546,9 @@ export function parseScriptBreakdown(
     }
 
     // Standalone persistent shot marker comment line: <!-- fm-shot:sh_xxx -->
-    const standaloneShotComment = raw.match(
-      /^<!--\s*fm-shot:([a-zA-Z0-9_-]{3,64})\s*-->$/,
-    );
+    const standaloneShotComment = raw.match(STANDALONE_SHOT_COMMENT_RE);
     if (standaloneShotComment) {
-      pendingCommentShotId = standaloneShotComment[1];
+      pendingMarker = { id: standaloneShotComment[1], line: lineNo };
       continue;
     }
 
@@ -683,7 +651,7 @@ export function parseScriptBreakdown(
         const dlgCell = cells[5] || "";
         const dlgMatch = dlgCell.match(/^([^：:()（）]{1,20})[：:]\s*(.+)$/);
         currentBeat = {
-          shotId: raw.match(SHOT_COMMENT_SINGLE_RE)?.[1] || pendingCommentShotId,
+          marker: readShotMarker(raw, lineNo) ?? pendingMarker,
           actions: [visual],
           dialogues: dlgMatch
             ? [{ speaker: dlgMatch[1].trim(), text: dlgMatch[2].trim() }]
@@ -692,7 +660,7 @@ export function parseScriptBreakdown(
           lineEnd: lineNo,
           explicitSeconds: secMatch ? Number(secMatch[1]) : undefined,
         };
-        pendingCommentShotId = undefined;
+        pendingMarker = undefined;
         flushBeat();
         continue;
       }
@@ -774,7 +742,7 @@ export function parseScriptBreakdown(
 
     // Action line starting with △ or ▲: starts a new visual beat if previous beat already has dialogue or action!
     if (/^[△▲]/.test(raw)) {
-      const inlineComment = raw.match(SHOT_COMMENT_SINGLE_RE);
+      const marker = readShotMarker(raw, lineNo) ?? pendingMarker;
       const cleanRaw = raw.replace(SHOT_COMMENT_RE, "").trim();
       const segments = cleanRaw
         .split(/(?=[△▲])/)
@@ -785,16 +753,16 @@ export function parseScriptBreakdown(
       }
       if (!currentBeat) {
         currentBeat = {
-          shotId: inlineComment?.[1] || pendingCommentShotId,
+          marker,
           actions: [],
           dialogues: [],
           lineStart: lineNo,
           lineEnd: lineNo,
         };
-        pendingCommentShotId = undefined;
-      } else if (!currentBeat.shotId && (inlineComment?.[1] || pendingCommentShotId)) {
-        currentBeat.shotId = inlineComment?.[1] || pendingCommentShotId;
-        pendingCommentShotId = undefined;
+        pendingMarker = undefined;
+      } else if (!currentBeat.marker && marker) {
+        currentBeat.marker = marker;
+        pendingMarker = undefined;
       }
       currentBeat.actions.push(...segments);
       currentBeat.lineEnd = lineNo;
@@ -819,13 +787,13 @@ export function parseScriptBreakdown(
         registerAsset("character", "", speaker, "", lineNo);
         if (!currentBeat) {
           currentBeat = {
-            shotId: raw.match(SHOT_COMMENT_SINGLE_RE)?.[1] || pendingCommentShotId,
+            marker: readShotMarker(raw, lineNo) ?? pendingMarker,
             actions: [],
             dialogues: [],
             lineStart: lineNo,
             lineEnd: lineNo,
           };
-          pendingCommentShotId = undefined;
+          pendingMarker = undefined;
         }
         currentBeat.dialogues.push({
           speaker: speaker.slice(0, 40),
@@ -908,6 +876,34 @@ export function preservesReviewedCanvasEdits(reviewed: Doc, current: Doc, candid
   }
   // Re-running the breakdown could recreate a deleted node under a new ID.
   return previous.size === 0;
+}
+
+export function syncScriptDraftToCanvas(
+  doc: Doc,
+  markdown: string,
+  breakdown: ScriptBreakdown,
+  options: ScriptSyncOptions,
+): ScriptSyncResult & { markdown: string } {
+  const synced = syncScriptBreakdownToCanvas(doc, breakdown, options);
+  const shotIdsByNode = new Map(synced.document.nodes.map((node) => [node.id, node.extra_params?.script_shot_id]));
+  const syncedShotIds = new Set(synced.shotNodeIds.map((id) => shotIdsByNode.get(id)));
+  const lines = markdown.split(/(\r\n?|\n)/);
+  for (const shot of breakdown.shots) {
+    const shotId = shotIdsByNode.get(synced.anchorToNodeId[shot.anchor]);
+    if (shotId === shot.shotId) continue;
+    if (typeof shotId !== "string" && !syncedShotIds.has(shot.shotId)) continue;
+    const marker = typeof shotId === "string" ? `<!-- fm-shot:${shotId} -->` : "";
+    const index = ((shot.shotIdLine ?? shot.lineStart) - 1) * 2;
+    const line = lines[index];
+    if (shot.shotIdLine !== undefined) {
+      lines[index] = line.replace(SHOT_COMMENT_SINGLE_RE, marker);
+    } else if (line.trim().startsWith("|")) {
+      lines[index] = line.replace(/\|\s*$/, ` ${marker} $&`);
+    } else {
+      lines[index] = `${line} ${marker}`;
+    }
+  }
+  return { ...synced, markdown: lines.join("") };
 }
 
 export function syncScriptBreakdownToCanvas(
@@ -1129,30 +1125,24 @@ export function syncScriptBreakdownToCanvas(
       .map(([id]) => id),
   );
 
-  // Track assigned shotIds across all canvas video nodes so duplicate script lines never share a shotId on canvas
   const assignedShotIds = new Set<string>();
-  const matchedExistingIds = new Set(bindingPlan.anchorToVideoId.values());
-  for (const n of nextNodes) {
-    if (
-      n.type === "video" &&
-      !matchedExistingIds.has(n.id) &&
-      typeof n.extra_params?.script_shot_id === "string" &&
-      n.extra_params.script_shot_id
-    ) {
-      assignedShotIds.add(n.extra_params.script_shot_id);
-    }
+  const reservedShotIds = new Set(scriptShotIdTotals.keys());
+  // Keep ownership fixed during this pass. A null owner marks a shared legacy ID.
+  const storedShotIdOwners = new Map<string, string | null>();
+  for (const node of nextNodes) {
+    const id = node.extra_params?.script_shot_id;
+    if (node.type !== "video" || typeof id !== "string" || !id) continue;
+    reservedShotIds.add(id);
+    storedShotIdOwners.set(id, storedShotIdOwners.has(id) ? null : node.id);
   }
-  const allocateUniqueShotId = (preferred?: string): string => {
-    if (preferred && !assignedShotIds.has(preferred)) {
-      assignedShotIds.add(preferred);
-      return preferred;
-    }
-    let fresh = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    while (assignedShotIds.has(fresh)) {
-      fresh = `sh_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    }
-    assignedShotIds.add(fresh);
-    return fresh;
+  const allocateUniqueShotId = (requested: string, videoId?: string, previous = ""): string => {
+    const id = [requested, previous].find((candidate) => {
+      if (!candidate || assignedShotIds.has(candidate)) return false;
+      const owner = storedShotIdOwners.get(candidate);
+      return owner === undefined || owner === videoId;
+    }) ?? allocateFreshShotId(reservedShotIds);
+    assignedShotIds.add(id);
+    return id;
   };
 
   // 2. Sync Shot Chains (Text Prompt Node + Optional Grid Image + Video Shot Node)
@@ -1183,14 +1173,18 @@ export function syncScriptBreakdownToCanvas(
         shot.shotId && !duplicateScriptShotIds.has(shot.shotId)
           ? shot.shotId
           : prevShotId || shot.shotId;
-      const effectiveShotId = allocateUniqueShotId(preferredShotId);
+      const effectiveShotId = allocateUniqueShotId(preferredShotId, existingVideo.id, prevShotId);
+      const previousIdWasShared = storedShotIdOwners.get(prevShotId) === null;
+      const matchesPreviousShot = (node: CanvasNode) => {
+        const extra = node.extra_params;
+        if (extra?.script_doc_id !== breakdown.docId) return false;
+        const sameAnchor = Boolean(prevAnchor) && extra.script_anchor === prevAnchor;
+        if (!prevShotId) return sameAnchor;
+        return extra.script_shot_id === prevShotId && (!previousIdWasShared || sameAnchor);
+      };
 
       let existingText = nextNodes.find(
-        (n) =>
-          n.type === "text" &&
-          n.extra_params?.script_doc_id === breakdown.docId &&
-          ((prevShotId && n.extra_params?.script_shot_id === prevShotId) ||
-            (!prevShotId && prevAnchor && n.extra_params?.script_anchor === prevAnchor)),
+        (n) => n.type === "text" && matchesPreviousShot(n),
       );
       if (!existingText) {
         const createdText = newNode(
@@ -1232,11 +1226,9 @@ export function syncScriptBreakdownToCanvas(
       let existingGrid = nextNodes.find(
         (n) =>
           n.type === "image" &&
-          n.extra_params?.script_doc_id === breakdown.docId &&
           (n.extra_params?.script_role === "grid_preview" ||
             n.generation_mode === "grid_preview") &&
-          ((prevShotId && n.extra_params?.script_shot_id === prevShotId) ||
-            (!prevShotId && prevAnchor && n.extra_params?.script_anchor === prevAnchor)),
+          matchesPreviousShot(n),
       );
 
       if (isGridPreview) {
@@ -1257,14 +1249,6 @@ export function syncScriptBreakdownToCanvas(
             ratio,
             ...(imageModel ? { model: imageModel } : {}),
           };
-          existingGrid.extra_params = {
-            script_doc_id: breakdown.docId,
-            script_doc_path: breakdown.docPath,
-            script_shot_id: effectiveShotId,
-            script_role: "grid_preview",
-            script_anchor: shot.anchor,
-            script_line: shot.lineStart,
-          };
           appendNode(existingGrid);
         } else {
           const nextGridTitle = storyboardChildTitle(shot.title, "宫格预览");
@@ -1276,15 +1260,6 @@ export function syncScriptBreakdownToCanvas(
           existingGrid.prompt = shot.prompt;
           existingGrid.generation_mode = "grid_preview";
           existingGrid.grid_layout = gridLayout;
-          existingGrid.extra_params = {
-            ...(existingGrid.extra_params ?? {}),
-            script_doc_id: breakdown.docId,
-            script_doc_path: breakdown.docPath,
-            script_shot_id: effectiveShotId,
-            script_role: "grid_preview",
-            script_anchor: shot.anchor,
-            script_line: shot.lineStart,
-          };
           if (gridChanged) updatedNodeIds.push(existingGrid.id);
         }
       } else if (
@@ -1311,6 +1286,17 @@ export function syncScriptBreakdownToCanvas(
           }
           existingGrid = undefined;
         }
+      }
+      if (existingGrid) {
+        existingGrid.extra_params = {
+          ...existingGrid.extra_params,
+          script_doc_id: breakdown.docId,
+          script_doc_path: breakdown.docPath,
+          script_shot_id: effectiveShotId,
+          script_role: "grid_preview",
+          script_anchor: shot.anchor,
+          script_line: shot.lineStart,
+        };
       }
 
       const desiredManagedPairs = new Set<string>();

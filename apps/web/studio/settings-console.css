@@ -194,24 +194,6 @@ body:has(.ledger-settings) #modal,
   min-height: 0;
   margin: 0;
 }
-.ledger-settings .ledger-appearance .theme-choices button {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  text-align: start;
-  padding: 10px;
-}
-.ledger-settings .ledger-theme-swatch {
-  grid-column: 1/-1;
-  height: 80px;
-}
-.ledger-appearance .theme-choices button.selected {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 1px var(--blue);
-}
-.ledger-appearance .theme-choices small {
-  color: var(--blue);
-}
 .console-description {
   margin: 5px 0 18px;
   color: var(--secondary);

@@ -18,6 +18,7 @@ const harness = spawn(
 );
 const exited = once(harness, "exit");
 const pairPath = "/api/plugins/gpu/pages/nodes/actions/pair";
+const suggestionPath = "**/api/plugins/gpu/pages/nodes/actions/suggest-name";
 let browser: Browser | undefined;
 
 async function restoreGpu() {
@@ -103,7 +104,24 @@ try {
   await page.getByRole("button", { name: "账户", exact: true }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "GPU 节点", exact: true }).click();
-  await page.getByRole("button", { name: "接入GPU实例", exact: true }).click();
+  const openPairing = page.getByRole("button", { name: "接入GPU实例", exact: true });
+  const suggestions = ["建议的测试实例", null];
+  await page.route(suggestionPath, (route) => {
+    const name = suggestions.shift();
+    assert.notEqual(name, undefined, "Unexpected fallback retry");
+    return name === null
+      ? route.fulfill({ status: 503, json: { detail: "名称建议暂不可用" } })
+      : route.fulfill({ json: { value: name, refresh: false } });
+  });
+  await openPairing.click();
+  const pairing = page.getByRole("dialog", { name: "接入GPU实例" });
+  await expect(pairing.getByLabel("实例名称")).toHaveValue("建议的测试实例");
+  await page.keyboard.press("Escape");
+  await expect(pairing).toBeHidden();
+  await openPairing.click();
+  await expect(pairing.getByRole("status")).toHaveText(/名称建议暂不可用.*可手动填写实例名称/);
+  await expect(pairing.getByLabel("实例名称")).toHaveValue("");
+  assert.deepEqual(suggestions, []);
   const form = page.locator("dialog[open] form#pair");
   const name = "Issue 63 repro";
   await form.getByLabel("实例名称").fill(name);

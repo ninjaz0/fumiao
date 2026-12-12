@@ -1,0 +1,37 @@
+(set-logic QF_LRA)
+(define-fun min2 ((a Real) (b Real)) Real (ite (< a b) a b))
+(define-fun max2 ((a Real) (b Real)) Real (ite (> a b) a b))
+(define-fun phone ((width Real)) Bool (<= width 760))
+(define-fun left ((width Real)) Real (ite (phone width) 64.0 96.0))
+(define-fun right ((width Real)) Real (- width (ite (phone width) 12.0 32.0)))
+(define-fun top ((width Real)) Real (ite (phone width) 112.0 88.0))
+(define-fun bottom ((width Real) (height Real)) Real (- height (ite (phone width) 96.0 88.0)))
+(define-fun x ((width Real)) Real (ite (phone width) (left width) (min2 200 (- (right width) 40))))
+(define-fun y ((width Real) (height Real)) Real
+  (ite (phone width) (top width) (min2 140 (- (bottom width height) 32))))
+(define-fun near-corner ((width Real) (height Real) (dx Real) (dy Real)) Bool
+  (and (<= (+ (x width) dx) (- (right width) 40))
+       (<= (+ (y width height) dy) (- (bottom width height) 32))))
+(define-fun overlap ((start Real) (size Real) (lo Real) (hi Real)) Real
+  (- (min2 (+ start size) hi) (max2 start lo)))
+(define-fun readable ((width Real) (height Real) (nx Real) (ny Real) (w Real) (h Real)) Bool
+  (and (>= (overlap nx w (left width) (right width)) 40)
+       (>= (overlap ny h (top width) (bottom width height)) 32)))
+
+; Symbolic obligations
+(declare-const width Real)
+(declare-const height Real)
+(assert (and (>= (- (right width) (left width)) 80) (>= (- (bottom width height) (top width)) 80)))
+(declare-const shows-node Bool)
+(declare-const dx Real)
+(declare-const dy Real)
+(assert (and (>= dx 0) (>= dy 0)))
+(assert (=> shows-node (near-corner width height dx dy)))
+(define-fun nx () Real (+ (x width) (ite shows-node dx 0.0)))
+(define-fun ny () Real (+ (y width height) (ite shows-node dy 0.0)))
+(declare-const w Real)
+(declare-const h Real)
+(assert (and (>= w (* 160.0 0.45)) (>= h (* 100.0 0.45))))
+(check-sat)
+(assert (not (readable width height nx ny w h)))
+(check-sat)

@@ -50,12 +50,7 @@ export type FixtureMedia = {
   mime: string;
 };
 
-export async function mediaProviderFixture(flowPrompt?: string) {
-  const png = await sharp({
-    create: { width: 32, height: 32, channels: 3, background: "#6945be" },
-  })
-    .png()
-    .toBuffer();
+async function renderVideo(seconds: number) {
   const { stdout: mp4 } = await promisify(execFile)(
     "ffmpeg",
     [
@@ -66,9 +61,11 @@ export async function mediaProviderFixture(flowPrompt?: string) {
       "-i",
       "color=c=blue:s=64x36:r=12",
       "-t",
-      "4",
+      String(seconds),
       "-c:v",
       "libx264",
+      "-bf",
+      "0",
       "-pix_fmt",
       "yuv420p",
       "-movflags",
@@ -79,6 +76,34 @@ export async function mediaProviderFixture(flowPrompt?: string) {
     ],
     { encoding: "buffer", timeout: 10_000 },
   );
+  return mp4;
+}
+
+export async function mediaProviderFixture({
+  flowPrompt,
+  museVideos = [],
+}: {
+  flowPrompt?: string;
+  museVideos?: readonly { prompt: string; seconds: number }[];
+} = {}) {
+  const png = await sharp({
+    create: { width: 32, height: 32, channels: 3, background: "#6945be" },
+  })
+    .png()
+    .toBuffer();
+  const mp4 = await renderVideo(4);
+  const videos = await Promise.all(
+    museVideos.map(async ({ prompt, seconds }) => {
+      const id = "task_" + randomBytes(16).toString("hex");
+      return {
+        prompt,
+        id,
+        path: `/v1/media/${id}.mp4`,
+        bytes: await renderVideo(seconds),
+      };
+    }),
+  );
+  const museVideoRequests: { prompt: string; duration: unknown }[] = [];
   const requests: { target: boolean; call: string }[] = [];
   let target = false;
   const server = createServer(async (req, res) => {
@@ -91,6 +116,37 @@ export async function mediaProviderFixture(flowPrompt?: string) {
         res
           .writeHead(200, { "content-type": "application/json" })
           .end(JSON.stringify(body));
+      if (provider === "muse-runtime" && videos.length) {
+        assert.equal(req.headers.authorization, "Bearer muse-runtime");
+        if (req.method === "GET") {
+          if (path === "/readyz") return json({ status: "ready", accounts: 1 });
+          if (path === "/v1/models")
+            return json({ data: [{ id: "muse-video" }] });
+          if (path === "/v1/queue") return json({ capacity: 1, tasks: [] });
+          const task = videos.find(({ id }) => path === "/v1/videos/" + id);
+          if (task)
+            return json({
+              id: task.id,
+              status: "completed",
+              url: "/muse-runtime" + task.path,
+            });
+          const asset = videos.find((video) => path === video.path);
+          if (asset)
+            return res.writeHead(200, { "content-type": "video/mp4" }).end(asset.bytes);
+        }
+        if (req.method === "DELETE" && videos.some((video) => path === video.path))
+          return json({ status: "ok", deleted: true });
+        assert.equal(req.method, "POST");
+        assert.equal(path, "/v1/videos");
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        assert.equal(body.model, "muse-video");
+        const task = videos.find((video) => video.prompt === body.prompt);
+        assert.ok(task, "Unknown Muse video prompt");
+        museVideoRequests.push({ prompt: task.prompt, duration: body.duration });
+        return json({ id: task.id, status: "queued" });
+      }
       if (req.method === "GET") {
         if (["/readyz", "/v1/models", "/v1/queue", "/health"].includes(path)) {
           assert.ok(
@@ -177,6 +233,9 @@ export async function mediaProviderFixture(flowPrompt?: string) {
   return {
     png,
     mp4,
+    url: origin,
+    videos,
+    museVideoRequests,
     config(provider: string) {
       const baseUrl = origin + "/" + provider;
       return { baseUrl, publicUrl: baseUrl, apiKey: provider };

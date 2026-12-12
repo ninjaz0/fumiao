@@ -60,10 +60,14 @@ export function boundsOf(nodes: Pick<CanvasNode, "x" | "y" | "width" | "height">
 
 type CanvasViewport = Point & { zoom: number };
 
-export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, width: number, height: number): CanvasViewport {
+function displayedNodeRects(nodes: CanvasNode[]) {
   const hidden = collapsedStackOwners(nodes);
-  const visible = nodes.filter(node => !hidden.has(node.id))
+  return nodes.filter(node => !hidden.has(node.id))
     .map(node => ({ x: node.x, y: node.y, ...displayedNodeSize(node) }));
+}
+
+export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, width: number, height: number): CanvasViewport {
+  const visible = displayedNodeRects(nodes);
   if (!visible.length) return view;
   const left = Math.min(64, width * 0.2), right = width - 16;
   const top = Math.min(108, height * 0.25), bottom = height - Math.min(80, height * 0.2);
@@ -92,9 +96,7 @@ export function keepCanvasInView(nodes: CanvasNode[], view: CanvasViewport, widt
  * never zooming past 100%. A board too large for that starts at its top-left.
  */
 export function firstCanvasView(nodes: CanvasNode[], width: number, height: number): CanvasViewport | null {
-  const hidden = collapsedStackOwners(nodes);
-  const visible = nodes.filter(node => !hidden.has(node.id))
-    .map(node => ({ x: node.x, y: node.y, ...displayedNodeSize(node) }));
+  const visible = displayedNodeRects(nodes);
   if (!visible.length) return null;
   const phone = width <= 760;
   // Phones keep the node rail on the left edge, so content starts beside it.
@@ -109,9 +111,14 @@ export function firstCanvasView(nodes: CanvasNode[], width: number, height: numb
   // part with the board's first nodes out of reach.
   if (fit < (phone ? 0.45 : 0.2)) {
     const zoom = Math.min(1, Math.max(0.45, (right - left) / Math.max(...visible.map(n => n.width))));
-    // Desktop starts where the default camera put the board's corner.
-    const [x, y] = phone ? [left, top] : [200, 140];
-    return { zoom, x: x - bounds.x * zoom, y: y - bounds.y * zoom };
+    const x = phone ? left : Math.min(200, right - 40);
+    const y = phone ? top : Math.min(140, bottom - 32);
+    // The leftmost and topmost nodes can be far apart, leaving the corner empty.
+    const showsNode = visible.some(node =>
+      x + (node.x - bounds.x) * zoom <= right - 40 &&
+      y + (node.y - bounds.y) * zoom <= bottom - 32);
+    const anchor = showsNode ? bounds : visible[0];
+    return { zoom, x: x - anchor.x * zoom, y: y - anchor.y * zoom };
   }
   // A desktop board that fits at 100% also starts at (200, 140), moved in only
   // as far as needed to stay inside the free area. Adding a node drops it near

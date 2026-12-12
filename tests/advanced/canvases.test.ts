@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { canvasesFixture } from "../helpers/canvases.js";
 import { OriginalCanvases } from "@fumiao/original-api/canvases.js";
 import { one } from "@fumiao/platform/db.js";
+import { OriginalLibrary } from "@fumiao/original-api/library.js";
 import { OriginalMedia } from "@fumiao/original-api/media.js";
 import { ReferencePacks } from "@fumiao/platform/packs.js";
 import { chatCanvasContext } from "@fumiao/original-api/chat-canvas.js";
@@ -27,6 +29,101 @@ const node = (id: string, type = "text", other: any = {}) => ({
   y: 0,
   ...other,
 });
+test("replaying a deleted creative launch preserves its replacement and outstanding jobs", async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  await f.db.query("INSERT INTO studio_plugin_profile(mode) VALUES ('compatible') ON CONFLICT DO NOTHING");
+  const image = await f.asset("d".repeat(32));
+  for (const [layout, jobNumber, jobState] of [
+    ["legacy", 701, "queued"], ["current", 702, "running"],
+  ] as const) {
+    const uid = randomUUID();
+    const launch = () => f.canvases.create(f.admin, {
+      uid, tool: "describe",
+      document: { nodes: [node("source-1-1", "image", { media_id: image.public_id, use_media: true })] },
+    });
+    const original = await launch();
+    let originalKey = original.id;
+    if (layout === "legacy") {
+      originalKey = hash(JSON.stringify([f.admin.id, f.workspace.id, uid])).slice(0, 32);
+      await f.db.query("UPDATE documents SET public_id=$2, body=body-'launchKey' WHERE public_id=$1",
+        [original.id, originalKey]);
+    }
+    const save = (id: string, revision: number, title: string) => f.canvases.save(f.admin, id, {
+      expected_revision: String(revision), title, document: original.document,
+    });
+    const basis = await save(originalKey, original.revision, "Original edit");
+    const replay = await launch();
+    assert.equal(replay.id, originalKey);
+    assert.equal(replay.revision, basis.revision);
+    assert.equal(replay.title, basis.title);
+
+    const job = await f.job(jobNumber, "image", jobState);
+    await f.link(originalKey, "source-1-1", jobNumber);
+    await f.canvases.remove(f.admin, originalKey);
+    const [replacement, retry] = await Promise.all([launch(), launch()]);
+    assert.notEqual(replacement.id, originalKey);
+    assert.equal(replacement.id, retry.id);
+    const saved = await save(replacement.id, replacement.revision, "Replacement edit");
+    assert.equal(saved.revision, basis.revision);
+    await assert.rejects(save(originalKey, basis.revision, "Old tab draft"), { status: 404 });
+    const current = await f.canvases.get(f.admin, replacement.id);
+    assert.equal(current.title, saved.title);
+    assert.equal(current.revision, saved.revision);
+    assert.deepEqual(current.document, saved.document);
+    assert.deepEqual(await one(f.db, "SELECT * FROM jobs WHERE id=$1", [job.id]), job);
+    assert.deepEqual((await f.db.query("SELECT id FROM canvas_job_links WHERE job_id=$1", [job.id])).rows, []);
+  }
+});
+
+test("a creative launch during a committed deletion returns the current canvas", {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async (t) => {
+  const f = await canvasesFixture();
+  t.after(f.cleanup);
+  await f.db.query("INSERT INTO studio_plugin_profile(mode) VALUES ('compatible') ON CONFLICT DO NOTHING");
+  const image = await f.asset("e".repeat(32));
+  const request = {
+    uid: randomUUID(), tool: "describe",
+    document: { nodes: [node("source-1-1", "image", { media_id: image.public_id, use_media: true })] },
+  };
+  const launch = () => f.canvases.create(f.admin, request);
+  const original = await launch();
+  const transaction = f.db.transaction.bind(f.db);
+  let hold!: (pid: number) => void, release!: () => void;
+  const deletingPid = new Promise<number>(resolve => { hold = resolve; });
+  const commit = new Promise<void>(resolve => { release = resolve; });
+  f.db.transaction = fn => transaction(async sql => {
+    f.db.transaction = transaction;
+    const result = await fn(sql);
+    hold(Number((await one(sql, "SELECT pg_backend_pid() AS pid")).pid));
+    await commit;
+    return result;
+  });
+  const deleting = f.canvases.remove(f.admin, original.id);
+  let retry: ReturnType<typeof launch> | undefined;
+  try {
+    const pid = await Promise.race([deletingPid, deleting.then(() => { throw new Error("Deletion committed before the test released it"); })]);
+    retry = launch();
+    let blocked;
+    for (let i = 0; i < 100 && !blocked; i++) {
+      blocked = await one(f.db, "SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))", [pid]);
+      if (!blocked) await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(blocked, "The launch waited for the deleting transaction");
+    release();
+    await deleting;
+    const current = await retry;
+    assert.notEqual(current.id, original.id);
+    assert.deepEqual((await f.canvases.get(f.admin, current.id)).document, current.document);
+    assert.equal((await launch()).id, current.id);
+  } finally {
+    release();
+    await Promise.allSettled([deleting, retry]);
+    f.db.transaction = transaction;
+  }
+});
+
 test("Shot pack export bounds SQL reads and preserves the ordered private archive", async () => {
   const f = await canvasesFixture();
   try {
@@ -136,6 +233,79 @@ test("Shot pack export bounds SQL reads and preserves the ordered private archiv
       successfulStatements <= 10,
       `Expected at most 10 SQL statements, got ${successfulStatements}`,
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+test("archive tickets preserve requested order, repeat shots, and keep video extensions", async () => {
+  const f = await canvasesFixture();
+  try {
+    const library = new OriginalLibrary(f.p);
+    const mp4 = await f.asset("a".repeat(32), "video");
+    const webm = await f.asset("b".repeat(32), "video");
+    await f.db.query(
+      "UPDATE assets SET mime=$2, size=$3 WHERE id=$1",
+      [mp4.id, "ViDeO/MP4; codecs=avc1", 19],
+    );
+    await f.db.query(
+      "UPDATE assets SET mime=$2, size=$3 WHERE id=$1",
+      [webm.id, "video/webm", 41],
+    );
+    await f.job(1001, "video", "completed", mp4.id);
+    await f.job(1002, "video", "completed", webm.id);
+    const assets = [
+      { key: mp4.public_id, job: 1001, size: 19, extension: "mp4" },
+      { key: webm.public_id, job: 1002, size: 41, extension: "webm" },
+    ];
+    const manifest = async (url: string) =>
+      (await one(
+        f.db,
+        "SELECT manifest FROM download_tickets WHERE key_hash=$1 AND owner_id=$2",
+        [hash(url.split("/").at(-1)!), f.admin.id],
+      )).manifest;
+    const canvas = await f.canvases.create(f.admin, { title: "Archive property" });
+    let revision = canvas.revision;
+    for (const [first, second] of [assets, [...assets].reverse()]) {
+      for (const order of [
+        [first, first, second],
+        [first, second, first],
+        [second, first, first],
+      ]) {
+        const nodes = order.map((asset, index) =>
+          node(`shot-${index}`, "video", { media_id: asset.key, use_media: true }),
+        );
+        const saved = await f.canvases.save(f.admin, canvas.id, {
+          expected_revision: revision,
+          title: canvas.title,
+          document: { nodes, shots: nodes.map(({ id }) => id) },
+        });
+        revision = saved.revision;
+        const shotPack = await f.canvases.downloadShots(f.admin, canvas.id, {
+          expected_revision: revision,
+        });
+        assert.deepEqual(
+          await manifest(shotPack.url),
+          order.map(({ key, size, extension }, index) => ({
+            key,
+            size,
+            name: `镜头-00${index + 1}.${extension}`,
+          })),
+        );
+
+        const keys = order.map((asset, index) =>
+          index === order.indexOf(asset) ? `asset:${asset.key}` : `job:${asset.job}`,
+        );
+        const download = await library.prepareDownload(f.admin, { keys });
+        assert.deepEqual(
+          await manifest(download.url),
+          [...new Set(order)].map(({ key, job, size, extension }, index) => ({
+            key,
+            size,
+            name: `00${index + 1}-视频-${job}.${extension}`,
+          })),
+        );
+      }
+    }
   } finally {
     await f.cleanup();
   }

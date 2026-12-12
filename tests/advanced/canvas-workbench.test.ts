@@ -291,29 +291,62 @@ test("native reference order keeps linked and uploaded items together through de
   );
 });
 
-test("splitting a trimmed, accelerated video preserves its source span and leaves the audio track intact", () => {
-  const picture = {
-    ...assetClip({ id: "f", kind: "video", title: "片段", seconds: 4 }),
-    speed: 2,
-    start: 1,
-  };
+test("timeline splits preserve source and playback across clip positions, trims and speeds", () => {
+  const picture = assetClip({ id: "f", kind: "video", title: "片段", seconds: 4 });
+  const leadIn = assetClip({ id: "lead", kind: "image", title: "片头", seconds: 2 });
   const audio = assetClip({
     id: "a",
     kind: "audio",
     title: "配音",
-    seconds: 4,
+    seconds: 5,
   });
-  const clips = splitClip([picture, audio], picture.id, 1.5);
-  assert.deepEqual(
-    clips.map((c) => [c.media, c.start, c.duration]),
-    [
-      ["f", 1, 1.5],
-      ["f", 4, 2.5],
-      ["a", 0, 4],
-    ],
+
+  for (const at of [undefined, 4]) {
+    const begins = at ?? 2;
+    for (const start of [0, 1.25, 11]) {
+      for (const speed of [0.5, 1, 2]) {
+        for (const cut of [0.125, 1.5, 3.875]) {
+          const label = JSON.stringify({ at, start, speed, cut });
+          const original = { ...picture, at, start, speed };
+          const items = [leadIn, original, audio];
+          const playhead = begins + cut;
+          const clips = splitClip(items, original.id, playhead);
+          assert.deepEqual(
+            clips.map((clip) => [clip.media, clip.start, clip.duration]),
+            [
+              ["lead", 0, 2],
+              ["f", start, cut],
+              ["f", start + cut * speed, 4 - cut],
+              ["a", 0, 5],
+            ],
+            label,
+          );
+          assert.deepEqual(clips.at(-1), audio, label);
+          assert.equal(new Set(clips.map(({ id }) => id)).size, 4, label);
+          assert.deepEqual(items[1], { ...picture, at, start, speed }, label);
+          assert.equal(sequenceLayout(clips).duration, begins + 4, label);
+          for (const when of [playhead - 0.0625, playhead, playhead + 0.0625, begins + 4]) {
+            const playing = (sequence: typeof items | typeof clips) => activeClips(sequence, when)
+              .map(({ item, at: clipAt }) => [item.media, item.start + (when - clipAt) * (item.speed ?? 1)]);
+            assert.deepEqual(playing(clips), playing(items), `${label} at ${when}s`);
+          }
+        }
+      }
+    }
+  }
+
+  for (const cut of [-0.125, 0, 0.099, 3.901, 4, 4.125]) {
+    assert.deepEqual(splitClip([picture], picture.id, cut), [picture], `cut at ${cut}s`);
+  }
+  const hidden = { ...picture, hidden: true };
+  const lateSource = { ...picture, start: 3599, speed: 2 };
+  assert.deepEqual(splitClip([hidden], hidden.id, 1.5), [hidden]);
+  assert.deepEqual(splitClip([picture], "missing", 1.5), [picture]);
+  assert.deepEqual(splitClip([lateSource], lateSource.id, 1.5), [lateSource]);
+  const full = Array.from({ length: 64 }, (_, index) =>
+    index ? { ...audio, id: `audio-${index}` } : picture,
   );
-  assert.equal(sequenceLayout(clips).duration, 4);
-  assert.deepEqual(splitClip(clips, clips[0].id, 0), clips);
+  assert.deepEqual(splitClip(full, picture.id, 1.5), full);
 });
 
 test("retiming an actor key leaves the camera and other tracks at their authored times", async () => {

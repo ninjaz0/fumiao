@@ -103,6 +103,7 @@ try {
         const created = await context.request.post("/api/canvases", { headers, data: { title: initialTitle } });
         assert.equal(created.status(), 200, await created.text());
         const project: Project = await created.json();
+        let deletedCanvasDraft: Pick<Project, "title" | "document"> | undefined;
         const apiPath = `/api/canvases/${project.id}`;
         const editPath = `/canvas/${project.id}?workspace=${workspace}`;
         let failSave = status === 503;
@@ -169,6 +170,13 @@ try {
         await failedSave;
         await expect(page.locator(".save-state")).toHaveText(status === 409 ? "保存冲突" : "保存失败，重试");
         if (status === 404) {
+          const backup = await page.evaluate(prefix => {
+            const key = Object.keys(localStorage).find(name => name.startsWith(prefix));
+            return key && JSON.parse(localStorage.getItem(key)!);
+          }, `fm-canvas-${project.owner}-${project.id}-`);
+          assert.equal(backup?.revision, project.revision);
+          assert.equal(backup.draft.title, draftTitle);
+          deletedCanvasDraft = backup.draft;
           const missingRuns = page.waitForResponse((response) =>
             new URL(response.url()).pathname === `${apiPath}/runs` && response.status() === 404,
           );
@@ -217,6 +225,7 @@ try {
           assert.match(download.suggestedFilename(), /\.json$/);
           const exported = JSON.parse(await readFile(await download.path(), "utf8"));
           assert.equal(exported.title, draftTitle);
+          if (deletedCanvasDraft) assert.deepEqual(exported.document, deletedCanvasDraft.document);
         }
         if (status === 409) {
           await expect(retry).toBeDisabled();

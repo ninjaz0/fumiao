@@ -14,7 +14,7 @@ import {
 } from "node:fs/promises";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   CreateBucketCommand,
@@ -51,6 +51,7 @@ import {
   prepareStudioRestore,
 } from "./studio-nest-restore.js";
 import { mediaProviderFixture } from "./studio-nest-restore-media.js";
+import { museRuntimeCases, verifyMuseRuntime } from "./studio-muse-runtime.js";
 import { auditRoutes } from "./studio-nest-routes.js";
 import { verifyRemoteProvider } from "./studio-remote-provider.js";
 import { verifyStudioReplicas } from "./studio-nest-replicas.js";
@@ -60,6 +61,8 @@ const restoring = process.argv.includes("--restore");
 const https = process.argv.includes("--https");
 const remoteProvider = process.argv.includes("--remote-provider");
 const replicas = process.argv.includes("--replicas");
+const museRuntime = process.argv.includes("--muse-runtime");
+const workspaceBenchmark = process.argv.includes("--benchmark-workspace");
 const useS3 = restoring || replicas || process.argv.includes("--s3");
 const nextDist = process.env.FUMIAO_NEXT_DIST || ".next";
 await access(resolve("apps/web", nextDist, "BUILD_ID")).catch(() => {
@@ -457,7 +460,7 @@ async function seed(platform: Platform) {
   });
   const verifyingAssistant = process.argv.includes("--canvas-assistant");
   if (verifyingAssistant) {
-    mediaProvider = await mediaProviderFixture(lighthousePrompt);
+    mediaProvider = await mediaProviderFixture({ flowPrompt: lighthousePrompt });
     mediaProvider.recover();
     const video = await platform.createConnection(admin, {
       name: "Loopback canvas video",
@@ -908,14 +911,36 @@ async function writeProfile(
 
 async function start() {
   // Bind fresh services to loopback and ignore shell application settings.
+  const comparisonBuild = workspaceBenchmark && process.env.STUDIO_COMPARE_DIST;
+  const comparisonRoot = workspaceBenchmark ? process.env.STUDIO_COMPARE_ROOT : undefined;
+  assert.ok(!comparisonRoot || comparisonBuild, "A comparison checkout requires STUDIO_COMPARE_DIST");
+  const benchmark = workspaceBenchmark ? await import("./benchmark-workspace-load.js") : undefined;
+  const builds = benchmark && comparisonRoot && comparisonBuild ? {
+    baseline: await benchmark.workspaceBenchmarkBuild(comparisonRoot, comparisonBuild),
+    candidate: await benchmark.workspaceBenchmarkBuild(process.cwd(), nextDist),
+  } : undefined;
+  if (builds) {
+    const { baseline, candidate } = builds;
+    assert.ok(
+      baseline.checkout !== candidate.checkout &&
+        !baseline.checkout.startsWith(candidate.checkout + sep) &&
+        !candidate.checkout.startsWith(baseline.checkout + sep),
+      "Use independent, non-nested checkouts",
+    );
+  } else if (comparisonBuild) {
+    await access(resolve("apps/web", comparisonBuild, "BUILD_ID"));
+  }
   const [dbPort, redisPort, apiPort, webPort, ...extraPorts] = await freePorts(
-    (useS3 ? 12 : 4) + (replicas ? 2 : 0),
+    (useS3 ? 12 : 4) + (replicas ? 2 : 0) + (comparisonBuild ? 1 : 0) + (comparisonRoot ? 1 : 0),
   );
+  const comparisonPort = comparisonBuild ? extraPorts.pop() : undefined;
+  const comparisonApiPort = comparisonRoot ? extraPorts.pop() : undefined;
   const s3Ports = extraPorts.slice(0, 8);
   for (const key of Object.keys(process.env))
     if (/^(AWS|S3)_/.test(key)) delete process.env[key];
   const apiOrigin = `http://${host}:${apiPort}`;
   const webOrigin = `http://${host}:${webPort}`;
+  const comparisonOrigin = comparisonPort ? `http://${host}:${comparisonPort}` : undefined;
   const data = await startData(
     [dbPort, redisPort, ...s3Ports],
     join(directory, "source"),
@@ -941,6 +966,8 @@ async function start() {
     !https &&
     !remoteProvider &&
     !replicas &&
+    !museRuntime &&
+    !workspaceBenchmark &&
     !process.argv.includes("--serve")
   )
     payment = await studioPayment(directory, webOrigin);
@@ -954,13 +981,17 @@ async function start() {
     FUMIAO_NEXT_DIST: nextDist,
   };
   const production = ["scripts/dev-studio.ts", "--production"];
-  if (!https && !remoteProvider && !replicas && !process.argv.includes("--serve"))
+  if (museRuntime)
+    mediaProvider = await mediaProviderFixture({ museVideos: museRuntimeCases });
+  else if (!https && !remoteProvider && !replicas && !process.argv.includes("--serve"))
     modelProvider = await modelProviderFixture();
+  const providerFixtureUrl = mediaProvider?.url ?? modelProvider?.url;
   const nestEnv = {
     ...previewEnv,
+    ...(comparisonOrigin && !comparisonRoot ? { STUDIO_ADDITIONAL_ORIGINS: comparisonOrigin } : {}),
     STUDIO_ENV_FILE: profile,
-    ...(modelProvider ? {
-      STUDIO_MODEL_FIXTURE: modelProvider.url,
+    ...(providerFixtureUrl ? {
+      STUDIO_MODEL_FIXTURE: providerFixtureUrl,
       NODE_OPTIONS: "--import=" + new URL("./studio-model-access-transport.ts", import.meta.url).href,
     } : {}),
     ...(payment ? { NODE_EXTRA_CA_CERTS: payment.certificate } : {}),
@@ -998,20 +1029,24 @@ async function start() {
     ]);
     p = runtime();
   };
-  const missing = join(directory, "missing-config.env");
-  await writeFile(missing, "", { mode: 0o600 });
-  await refused(
-    production,
-    { ...previewEnv, STUDIO_ENV_FILE: missing },
-    /Studio configuration is missing DATABASE_URL, REDIS_URL, ENCRYPTION_KEY/,
-  );
-  await refused(
-    production,
-    nestEnv,
-    /Studio has no active administrator/,
-  );
-  assert.equal(await listenReady(webPort).catch(() => false), false);
-  await assert.rejects(access(join(previewRuntime, "original")));
+  if (workspaceBenchmark) {
+    await run(node, [...typescript, "scripts/migrate.ts"], env);
+  } else {
+    const missing = join(directory, "missing-config.env");
+    await writeFile(missing, "", { mode: 0o600 });
+    await refused(
+      production,
+      { ...previewEnv, STUDIO_ENV_FILE: missing },
+      /Studio configuration is missing DATABASE_URL, REDIS_URL, ENCRYPTION_KEY/,
+    );
+    await refused(
+      production,
+      nestEnv,
+      /Studio has no active administrator/,
+    );
+    assert.equal(await listenReady(webPort).catch(() => false), false);
+    await assert.rejects(access(join(previewRuntime, "original")));
+  }
   p = runtime();
   assert.equal(
     (await one(p.db, "SELECT count(*)::int AS count FROM users")).count,
@@ -1029,14 +1064,16 @@ async function start() {
     ADMIN_NICKNAME: user.nickname,
     ADMIN_PASSWORD: user.password,
   });
-  const [unusedRedis] = await freePorts(1);
-  await refused(
-    production,
-    { ...nestEnv, REDIS_URL: `redis://${host}:${unusedRedis}` },
-    /Studio could not reach BullMQ Redis/,
-  );
-  assert.equal(await listenReady(webPort).catch(() => false), false);
-  await assert.rejects(access(join(previewRuntime, "original")));
+  if (!workspaceBenchmark) {
+    const [unusedRedis] = await freePorts(1);
+    await refused(
+      production,
+      { ...nestEnv, REDIS_URL: `redis://${host}:${unusedRedis}` },
+      /Studio could not reach BullMQ Redis/,
+    );
+    assert.equal(await listenReady(webPort).catch(() => false), false);
+    await assert.rejects(access(join(previewRuntime, "original")));
+  }
   let preview = await startPreview();
   if (replicas) {
     assert.ok(s3);
@@ -1079,7 +1116,74 @@ async function start() {
     );
     return;
   }
+  if (museRuntime) {
+    assert.ok(mediaProvider);
+    await verifyMuseRuntime(p, webOrigin, user, directory, mediaProvider);
+    return;
+  }
   await seed(p);
+  if (benchmark) {
+    let comparisonApiOrigin = apiOrigin;
+    let comparisonApi: ChildProcess | undefined;
+    if (comparisonOrigin && comparisonBuild) {
+      const comparisonEnv = {
+        ...nestEnv,
+        ...profileEnv,
+        STUDIO_PUBLIC_URL: comparisonOrigin,
+        STUDIO_PORT: String(comparisonPort),
+        LEGACY_API_PORT: String(comparisonApiPort ?? apiPort),
+        STUDIO_RUNTIME_DIRECTORY: join(directory, "comparison-preview"),
+        FUMIAO_NEXT_DIST: comparisonBuild,
+      };
+      if (comparisonRoot && comparisonApiPort) {
+        comparisonApiOrigin = `http://${host}:${comparisonApiPort}`;
+        comparisonApi = launch(node, [...typescript, "apps/api/src/main.ts"], {
+          ...comparisonEnv, API_HOST: host, PORT: String(comparisonApiPort), PUBLIC_URL: comparisonOrigin,
+        }, comparisonRoot);
+        await eventually("comparison API", async () => (await fetch(comparisonApiOrigin + "/health")).ok, comparisonApi);
+      }
+      const web = launch(
+        node,
+        ["node_modules/next/dist/bin/next", "start", "apps/web", "-H", host, "-p", String(comparisonPort)],
+        {
+          ...comparisonEnv,
+          FUMIAO_REPOSITORY_ROOT: comparisonRoot ?? process.cwd(),
+          API_INTERNAL_URL: comparisonApiOrigin,
+          NEXT_TELEMETRY_DISABLED: "1",
+        },
+        comparisonRoot,
+      );
+      await eventually(
+        "comparison web",
+        async () => (await fetch(comparisonOrigin + "/health")).ok,
+        web,
+      );
+    }
+    assert.ok(modelProvider);
+    if (builds) {
+      assert.ok(comparisonApi && comparisonOrigin);
+      await benchmark.benchmarkWorkspace(
+        { baseline: comparisonOrigin, candidate: webOrigin }, user, modelProvider, builds,
+      );
+      const guestWorkspaces = async (origin: string) => {
+        const response = await fetch(origin + "/api/workspaces");
+        await response.body?.cancel();
+        return response.status;
+      };
+      assert.equal(await guestWorkspaces(comparisonOrigin), 401);
+      assert.equal(await guestWorkspaces(webOrigin), 401);
+      await stop(comparisonApi);
+      assert.ok((await guestWorkspaces(comparisonOrigin)) >= 500);
+      assert.equal(await guestWorkspaces(webOrigin), 401);
+      console.log("Verified independent API routing after timed samples");
+    } else {
+      const sites = comparisonOrigin
+        ? { baseline: webOrigin, candidate: comparisonOrigin }
+        : { candidate: webOrigin };
+      await benchmark.benchmarkWorkspace(sites, user, modelProvider);
+    }
+    return;
+  }
   if (process.argv.includes("--canvas-batch-recovery")) {
     assert.ok(modelProvider);
     await verifyCanvasBatchRecovery(p, webOrigin, user, modelProvider);

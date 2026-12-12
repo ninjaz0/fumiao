@@ -216,3 +216,34 @@ test("a canvas opened without a saved camera frames every node clear of the head
   const first = nodes[0];
   assert.ok(phone.x + first.x * phone.zoom >= 64 - 0.5, "first node starts beside the phone rail");
 });
+
+test("a first visit to a populated board always exposes a readable node", () => {
+  const note = newNode("text", 0, 0, 1);
+  const origins = [-200, 0, 400, 10_000];
+  const positions = origins.flatMap(x => origins.map(y => ({ x, y })));
+  for (const [width, height, left, top, right, bottom] of [
+    [1440, 900, 96, 88, 1408, 812],
+    [800, 360, 96, 88, 768, 272],
+    [390, 844, 64, 112, 378, 748],
+  ]) {
+    for (const first of positions) {
+      for (const second of positions) {
+        const nodes = [{ ...note, ...first, id: "a" }, { ...note, ...second, id: "b" }];
+        const view = firstCanvasView(nodes, width, height);
+        assert.ok(view);
+        const { zoom } = view;
+        assert.ok(zoom > 0 && zoom <= 1);
+        const readable = nodes.some(node => {
+          const x = view.x + node.x * zoom, y = view.y + node.y * zoom;
+          return Math.min(right, x + node.width * zoom) - Math.max(left, x) >= 40 - 1e-6 &&
+            Math.min(bottom, y + node.height * zoom) - Math.max(top, y) >= 32 - 1e-6;
+        });
+        assert.ok(readable, JSON.stringify({ width, height, first, second, view }));
+        if (width > 760 && 200 + Math.abs(first.x - second.x) + note.width <= right &&
+            140 + Math.abs(first.y - second.y) + note.height <= bottom) {
+          assert.deepEqual(view, { x: 200 - Math.min(first.x, second.x), y: 140 - Math.min(first.y, second.y), zoom: 1 });
+        }
+      }
+    }
+  }
+});

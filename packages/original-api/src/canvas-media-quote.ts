@@ -20,6 +20,7 @@ import {
   resolveCanvasVisualBase,
 } from "./director-inputs.js";
 import {
+  referenceMediaTiming,
   validateH3References,
   type H3ReferenceValidationItem,
 } from "./h3-references.js";
@@ -245,34 +246,12 @@ export async function canvasMediaQuotes(
               if (pendingKind) return { id, kind: pendingKind, pending: true };
               const row = byId.get(id);
               requireValue(row, 400, "参考素材不存在或格式不受支持");
-              const rawDuration = Number(row.metadata?.duration);
-              const resolvedSeconds =
-                row.seconds ??
-                row.drv_seconds ??
-                (Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null);
-              const resolvedFps =
-                row.fps ??
-                row.drv_fps ??
-                (row.original_kind === "video" ? 24 : null);
-              const resolvedHasAudio =
-                row.has_audio ??
-                row.drv_has_audio ??
-                (row.original_kind === "video"
-                  ? row.metadata?.audio !== undefined
-                    ? Boolean(row.metadata.audio)
-                    : true
-                  : row.original_kind === "audio"
-                    ? true
-                    : null);
               return {
                 id,
                 kind: referenceKind[row.original_kind],
                 width: Number(row.metadata?.width || 0),
                 height: Number(row.metadata?.height || 0),
-                seconds: resolvedSeconds === null ? null : Number(resolvedSeconds),
-                fps: resolvedFps === null ? null : Number(resolvedFps),
-                hasAudio:
-                  resolvedHasAudio === null ? null : Boolean(resolvedHasAudio),
+                ...referenceMediaTiming(row),
               };
             });
             validateH3References(

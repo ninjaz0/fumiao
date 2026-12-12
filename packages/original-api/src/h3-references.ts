@@ -14,6 +14,32 @@ export interface H3ReferenceValidationItem {
   hasAudio?: boolean | null;
 }
 
+interface ReferenceTimingRow {
+  original_kind?: string;
+  metadata?: { duration?: unknown; audio?: unknown } | null;
+  seconds?: number | null;
+  fps?: number | null;
+  has_audio?: boolean | null;
+  drv_seconds?: number | null;
+  drv_fps?: number | null;
+  drv_has_audio?: boolean | null;
+}
+
+export function referenceMediaTiming(row: ReferenceTimingRow) {
+  const duration = Number(row.metadata?.duration);
+  const video = row.original_kind === "video";
+  const seconds = row.seconds ?? row.drv_seconds ?? (Number.isFinite(duration) && duration > 0 ? duration : null);
+  const fps = row.fps ?? row.drv_fps ?? (video ? 24 : null);
+  const hasAudio = row.has_audio ?? row.drv_has_audio ?? (video
+    ? row.metadata?.audio === undefined || Boolean(row.metadata.audio)
+    : row.original_kind === "audio" ? true : null);
+  return {
+    seconds: seconds === null ? null : Number(seconds),
+    fps: fps === null ? null : Number(fps),
+    hasAudio: hasAudio === null ? null : Boolean(hasAudio),
+  };
+}
+
 const defaultCounts = { image: 9, video: 3, audio: 3 } as const;
 const kindLabels: Record<H3ReferenceMediaKind, string> = {
   image: "图片",

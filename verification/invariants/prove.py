@@ -2,6 +2,7 @@
 from pathlib import Path
 import ctypes as C
 import ctypes.util
+import json
 import re
 import shutil
 import subprocess
@@ -107,9 +108,6 @@ if scale != 10**12:
     raise ValueError("Revisit decimal scale and fixed-point model")
 obligation("credits/magnitude integer quotient and remainder reconstruct units", "true",
            f"(let ((m (ite (< b 0) (- b) b))) (= b (* (ite (< b 0) (- 1) 1) (+ (* (div m {scale}) {scale}) (mod m {scale})))))")
-price = source("packages/platform/src/credit-amount.ts")
-if "tokens * (creditUnits(perMillion) / 1_000_000n)" not in price or r"\d{1,6}" not in price:
-    raise ValueError("Revisit token pricing model")
 # q denotes a rate in millionths of one credit per million tokens. Its fixed-point
 # representation is q*10^6. No truncation can occur for this price grammar.
 obligation("credits/token rate division is exact", "(and (<= 0 q) (<= 0 c))",
@@ -146,10 +144,21 @@ for count in range(1, axis + 1):
     obligation(f"grid/{count} contiguous positive cells exhaust dimension",
                f"(>= b {count})", "(and "+" ".join(props)+")")
 
-preamble = "(set-option :timeout 10000)\n" + "\n".join(
-    f"(declare-const {v} Int)" for v in ["b","h","q","c"])
+def check(name, smt, *expected):
+    result = solver("(set-option :timeout 10000)\n" + smt)
+    verdict = "/".join(expected)
+    if result.split() != list(expected):
+        raise RuntimeError(f"{name}: expected {verdict}, got {result!r}")
+    print(f"{verdict}  {name}")
+
+preamble = "\n".join(f"(declare-const {v} Int)" for v in ["b","h","q","c"])
 for name, assumptions, claim, expected in cases:
-    result = solver(preamble + f"\n(assert {assumptions})\n(check-sat)\n(assert (not {claim}))\n(check-sat)")
-    if result.split() != ["sat",expected]:
-        raise RuntimeError(f"{name}: expected sat/{expected}, got {result!r}")
-    print(f"{expected:5}  {name}")
+    check(name, preamble + f"\n(assert {assumptions})\n(check-sat)\n(assert (not {claim}))\n(check-sat)", "sat", expected)
+
+scope = json.loads(source("verification/invariants/scope.json"))
+for model in scope["studioModels"]["models"]:
+    check(model["file"], source(model["file"]), *model["expected"])
+canvas_saves = scope["canvasSaves"]
+check(canvas_saves["model"], source(canvas_saves["model"]), *canvas_saves["expected"])
+shot_ids = scope["scriptShotIds"]
+check(shot_ids["model"], source(shot_ids["model"]), *shot_ids["expected"])

@@ -13,6 +13,7 @@ import {
   estimateTime,
   glyph,
   isMuse,
+  museDurationMismatch,
   status,
   timeTaken,
   timing,
@@ -405,6 +406,7 @@ export function JobDetail({
               </div>
             </>
           )}
+          {museDurationMismatch(job) && <p>实际时长与所选时长不同</p>}
           <details
             key={job.id}
             className={audio ? undefined : muse ? "muse-details" : ""}

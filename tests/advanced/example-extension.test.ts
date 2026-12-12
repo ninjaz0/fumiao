@@ -8,6 +8,7 @@ import {
   packageContributions,
   programActionOutputSchema,
   viewSchema,
+  type View,
 } from "@fumiao/plugin-sdk/contributions.js";
 import { manifestSchema } from "@fumiao/plugin-sdk/index.js";
 import {
@@ -16,6 +17,7 @@ import {
   runProgram,
 } from "@fumiao/platform/plugin-program.js";
 import { hostLimits } from "@fumiao/platform/plugin-host.js";
+import { DomainError } from "@fumiao/platform/security.js";
 import { validator } from "@fumiao/plugin-sdk/json-schema.js";
 import { validOriginalRemoteModels } from "@fumiao/platform/remote-provider/original.js";
 
@@ -64,345 +66,404 @@ test("the release digest, remote model and packaged contributions match their co
   );
 });
 
-test("the notes page keeps its own data through the host", async () => {
-  const notes = page("notes");
-  const store = new Map<string, unknown>();
-  const host = async (name: string, args: unknown[]) => {
-    const key = String(args[0] ?? "");
-    if (name === "data.list")
-      return {
-        keys: [...store.keys()].filter((k) => k.startsWith(key)).sort(),
-        more: false,
-      };
-    if (name === "data.get") return store.get(key) ?? null;
-    if (name === "data.put") return (store.set(key, args[1]), true);
-    return store.delete(key);
+type Note = { id: string; text: string; savedAt: string };
+
+const collectionKey = "notes-v2";
+const visibleLegacyLimit = programLimits.hostCalls - 2;
+const migrationBatch = 14;
+const noteSaved = { notice: "备注已保存" };
+const noteRemoved = { notice: "备注已删除" };
+const migrationNotice = "部分旧备注将在下次保存或删除备注时显示。";
+const fullNotice = {
+  notice: "备注存储空间已满（最多 256 KB），请先删除部分备注后再保存。",
+};
+
+function newNote(number: number, text: string): Note {
+  return { id: `note/${String(number).padStart(6, "0")}`, text, savedAt: "" };
+}
+
+function legacyNotes(count: number): Note[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `notes/${String(i + 1).padStart(6, "0")}`,
+    text: `old ${i + 1}`,
+    savedAt: "2026-11-22",
+  }));
+}
+
+function legacyEntries(notes: Note[]): [string, Omit<Note, "id">][] {
+  return notes.map(({ id, ...value }) => [id, value]);
+}
+
+function valueBytes(value: unknown) {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+function notesHost(entries: [string, unknown][] = []) {
+  const program = page("notes").program;
+  const store = new Map(entries);
+  const read = ["data.get", "data.list"];
+  const write = [...read, "data.put", "data.delete"];
+  let calls = 0;
+  let writes = 0;
+  const host = async (name: string, [key, value]: unknown[]) => {
+    calls++;
+    assert.ok(typeof key === "string");
+    switch (name) {
+      case "data.get":
+        return store.get(key) ?? null;
+      case "data.list": {
+        const keys = [...store.keys()]
+          .filter((id) => id.startsWith(key))
+          .sort();
+        return {
+          keys: keys.slice(0, hostLimits.dataListKeys),
+          more: keys.length > hostLimits.dataListKeys,
+        };
+      }
+      case "data.put":
+        writes++;
+        if (valueBytes(value) > hostLimits.dataValueBytes)
+          throw new DomainError(413, "保存的值超过 256 KB");
+        if (!store.has(key) && store.size >= hostLimits.dataPluginKeys)
+          throw new DomainError(413, "插件数据超过容量上限");
+        store.set(key, value);
+        return true;
+      case "data.delete":
+        writes++;
+        return store.delete(key);
+      default:
+        assert.fail(`Unexpected host call ${name}`);
+    }
   };
-  const all = ["data.get", "data.list", "data.put", "data.delete"];
-  const view = async () =>
-    viewSchema.parse(
-      await runProgram(notes.program, "view", [{}], all.slice(0, 2), host),
-    );
-  const act = (id: string, payload: object) =>
-    runProgram(notes.program, "action", [id, payload, {}], all, host);
-  const rows = async () => {
-    const list = (await view()).blocks.find((b) => b.type === "list");
-    return list?.type === "list" ? list.rows.map((r) => [r.id, r.title]) : [];
+  return {
+    store,
+    get calls() {
+      return calls;
+    },
+    get writes() {
+      return writes;
+    },
+    async view() {
+      calls = 0;
+      return viewSchema.parse(
+        await runProgram(program, "view", [{}], read, host),
+      );
+    },
+    async act(action: string, payload: object = {}) {
+      calls = 0;
+      return programActionOutputSchema.parse(
+        await runProgram(program, "action", [action, payload, {}], write, host),
+      );
+    },
   };
-  assert.deepEqual(await rows(), []);
-  assert.deepEqual(await act("add-note", { text: " 第一条 " }), {
-    notice: "备注已保存",
-  });
-  await act("add-note", { text: "第二条" });
-  assert.deepEqual(await rows(), [
-    ["note/000001", "第一条"],
-    ["note/000002", "第二条"],
-  ]);
-  await act("remove-note", { key: "note/000001" });
-  await act("add-note", { text: "第三条" });
-  assert.deepEqual(await rows(), [
-    ["note/000002", "第二条"],
-    ["note/000003", "第三条"],
-  ]);
-  await assert.rejects(act("add-note", { text: "  " }));
+}
+
+function noteLists(view: View) {
+  return view.blocks.flatMap((block) => block.type === "list" ? [block] : []);
+}
+
+function assertVisibleNotes(view: View, expected: Note[]) {
+  const rows = noteLists(view).flatMap((block) => block.rows);
   assert.deepEqual(
-    notes.actions.map((a) => a.kind),
+    rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      detail: row.detail,
+      savedAt: row.status,
+      remove: row.actions[0]?.action,
+      payload: row.actions[0]?.payload,
+      confirmation: row.actions[0]?.confirm?.summary,
+    })),
+    expected.map(({ id, text, savedAt }) => ({
+      id,
+      title: text.slice(0, 120),
+      detail: text.length > 120 ? text : undefined,
+      savedAt,
+      remove: "remove-note",
+      payload: { key: id },
+      confirmation: text,
+    })),
+  );
+  return rows;
+}
+
+test("the notes page keeps its own data through the host", async () => {
+  const host = notesHost();
+  assertVisibleNotes(await host.view(), []);
+  assert.deepEqual(await host.act("add-note", { text: " 第一条 " }), noteSaved);
+  await host.act("add-note", { text: "第二条" });
+  const [first] = assertVisibleNotes(await host.view(), [
+    newNote(1, "第一条"),
+    newNote(2, "第二条"),
+  ]);
+  await host.act(first.actions[0].action, first.actions[0].payload);
+  await host.act("add-note", { text: "第三条" });
+  assertVisibleNotes(await host.view(), [
+    newNote(2, "第二条"),
+    newNote(3, "第三条"),
+  ]);
+  const before = structuredClone(host.store);
+  await assert.rejects(host.act("add-note", { text: "  " }));
+  assert.deepEqual(host.store, before);
+  assert.deepEqual(
+    page("notes").actions.map((action) => action.kind),
     ["program", "program"],
   );
 });
 
 for (const legacyCount of [0, 40, 60, 220]) {
   test(`notes remain usable with ${legacyCount} legacy notes and 60 new notes`, async () => {
-    const notes = page("notes");
-    const store = new Map<string, unknown>();
-    for (let i = 1; i <= legacyCount; i++)
-      store.set(`notes/${String(i).padStart(6, "0")}`, {
-        text: `old ${i}`,
-        savedAt: "",
-      });
-    let calls = 0;
-    const host = async (name: string, args: unknown[]) => {
-      calls++;
-      const key = String(args[0] ?? "");
-      if (name === "data.list") {
-        const keys = [...store.keys()].filter((k) => k.startsWith(key)).sort();
-        return { keys: keys.slice(0, 200), more: keys.length > 200 };
-      }
-      if (name === "data.get") return store.get(key) ?? null;
-      if (name === "data.put") {
-        store.set(key, structuredClone(args[1]));
-        return true;
-      }
-      assert.equal(name, "data.delete");
-      return store.delete(key);
-    };
-    const view = async () => {
-      calls = 0;
-      const result = viewSchema.parse(
-        await runProgram(
-          notes.program,
-          "view",
-          [{}],
-          ["data.get", "data.list"],
-          host,
-        ),
-      );
-      assert.ok(calls <= programLimits.hostCalls);
-      return result;
-    };
-    const act = async (id: string, payload = {}) => {
-      calls = 0;
-      const result = await runProgram(
-        notes.program,
-        "action",
-        [id, payload, {}],
-        ["data.get", "data.list", "data.put", "data.delete"],
-        host,
-      );
-      assert.ok(calls <= programLimits.hostCalls);
-      return result;
-    };
-    const rows = (result: Awaited<ReturnType<typeof view>>) =>
-      result.blocks.flatMap((block) =>
-        block.type === "list" ? block.rows : [],
-      );
-    let result = await view();
-    assert.equal(result.primary, undefined);
+    const legacy = legacyNotes(legacyCount);
+    const host = notesHost(legacyEntries(legacy));
+    const initial = await host.view();
+    assert.equal(initial.primary, undefined);
     assert.equal(
-      !!result.description,
-      legacyCount > programLimits.hostCalls - 2,
+      initial.description,
+      legacyCount > visibleLegacyLimit ? migrationNotice : undefined,
     );
-    const initialIds = rows(result).map((row) => row.id);
+    assertVisibleNotes(initial, legacy.slice(0, visibleLegacyLimit));
+
     if (legacyCount) {
-      await act("add-note", { text: "during migration" });
-      const added = rows(await view()).find(
-        (row) => row.title === "during migration",
-      );
-      assert.ok(added);
-      await act("remove-note", { key: added.id });
-      result = await view();
+      const temporary = newNote(1, "during migration");
       assert.deepEqual(
-        rows(result)
-          .slice(0, initialIds.length)
-          .map((row) => row.id),
-        initialIds,
+        await host.act("add-note", { text: temporary.text }),
+        noteSaved,
+      );
+      const rows = assertVisibleNotes(await host.view(), [
+        ...legacy.slice(0, visibleLegacyLimit + migrationBatch),
+        temporary,
+      ]);
+      const remove = rows.at(-1)?.actions[0];
+      assert.ok(remove);
+      assert.deepEqual(
+        await host.act(remove.action, remove.payload),
+        noteRemoved,
+      );
+      assertVisibleNotes(
+        await host.view(),
+        legacy.slice(0, visibleLegacyLimit + 2 * migrationBatch),
       );
     }
+
+    const added = [];
     for (let i = 1; i <= 60; i++) {
-      await act("add-note", { text: `new ${i}` });
-      if (legacyCount === 60 && i === 3) {
-        assert.equal(
-          [...store.keys()].filter((key) => key.startsWith("notes/")).length,
-          0,
-        );
-        assert.equal(rows(await view()).length, 63);
-      }
-      if ([32, 40, 60].includes(i)) {
-        const rendered = rows(await view());
-        assert.equal(rendered.length, legacyCount + i);
-        assert.equal(
-          new Set(rendered.map((row) => row.id)).size,
-          rendered.length,
-        );
+      const note = newNote(i + Number(legacyCount > 0), `new ${i}`);
+      added.push(note);
+      assert.deepEqual(
+        await host.act("add-note", { text: note.text }),
+        noteSaved,
+      );
+      if ((legacyCount === 60 && i === 3) || [32, 40, 60].includes(i)) {
+        const complete = await host.view();
+        assert.equal(complete.description, undefined);
+        assertVisibleNotes(complete, [...legacy, ...added]);
+        assert.deepEqual([...host.store.keys()], [collectionKey]);
       }
     }
-    assert.equal(
-      [...store.keys()].filter((key) => key.startsWith("notes/")).length,
-      0,
-    );
-    const complete = await view();
-    assert.equal(complete.description, undefined);
-    assert.deepEqual(
-      rows(complete)
-        .slice(0, legacyCount)
-        .map((row) => row.title),
-      Array.from({ length: legacyCount }, (_, i) => `old ${i + 1}`),
-    );
-    const before = rows(await view());
-    for (const row of [before[0], before.at(-1)!])
-      await act("remove-note", { key: row.id });
-    const after = rows(await view());
-    assert.equal(after.length, before.length - 2);
-    assert.ok(
-      after.every((row) => ![before[0].id, before.at(-1)!.id].includes(row.id)),
-    );
-    await assert.rejects(act("add-note", { text: " " }));
-    await assert.rejects(act("unknown"));
-    assert.deepEqual(rows(await view()), after);
+
+    const expected = [...legacy, ...added];
+    const rows = assertVisibleNotes(await host.view(), expected);
+    for (const row of [rows[0], rows[rows.length - 1]]) {
+      const remove = row.actions[0];
+      assert.deepEqual(
+        await host.act(remove.action, remove.payload),
+        noteRemoved,
+      );
+    }
+    const before = structuredClone(host.store);
+    await assert.rejects(host.act("add-note", { text: " " }));
+    await assert.rejects(host.act("unknown"));
+    assert.deepEqual(host.store, before);
+    assertVisibleNotes(await host.view(), expected.slice(1, -1));
   });
 }
 
-test("deleting an unmigrated legacy note drains a full batch within the call cap", async () => {
-  const store = new Map<string, unknown>();
-  for (let i = 1; i <= 60; i++)
-    store.set(`notes/${String(i).padStart(6, "0")}`, {
-      text: `old ${i}`,
-      savedAt: "",
-    });
-  let calls = 0;
-  const host = async (name: string, args: unknown[]) => {
-    calls++;
-    const key = String(args[0]);
-    if (name === "data.get") return store.get(key) ?? null;
-    if (name === "data.list")
-      return {
-        keys: [...store.keys()]
-          .filter((key) => key.startsWith("notes/"))
-          .sort(),
-        more: false,
-      };
-    if (name === "data.put") return (store.set(key, args[1]), true);
-    assert.equal(name, "data.delete");
-    return store.delete(key);
-  };
-  assert.deepEqual(
-    await runProgram(
-      page("notes").program,
-      "action",
-      ["remove-note", { key: "notes/000060" }, {}],
-      ["data.get", "data.list", "data.put", "data.delete"],
-      host,
-    ),
-    { notice: "备注已删除" },
-  );
-  assert.equal(calls, programLimits.hostCalls);
-  const migrated = store.get("notes-v2") as { notes: { id: string }[] };
-  assert.equal(migrated.notes.length, 14);
-  assert.equal(store.has("notes/000060"), false);
-  assert.equal(store.size - 1 + migrated.notes.length, 59);
-  assert.deepEqual(
-    migrated.notes.map((note) => note.id),
-    Array.from(
-      { length: 14 },
-      (_, i) => `notes/${String(i + 1).padStart(6, "0")}`,
-    ),
-  );
-});
-
-for (const action of ["add-note", "remove-note"]) {
-  test(`${action} migrates legacy notes when the installation is at the key quota`, async () => {
-    const store = new Map<string, unknown>();
-    for (let i = 1; i <= hostLimits.dataPluginKeys; i++)
-      store.set(`notes/${String(i).padStart(6, "0")}`, {
-        text: `old ${i}`,
-        savedAt: "",
-      });
-    const host = async (name: string, args: unknown[]) => {
-      const key = String(args[0]);
-      if (name === "data.get") return store.get(key) ?? null;
-      if (name === "data.list")
-        return {
-          keys: [...store.keys()]
-            .filter((key) => key.startsWith("notes/"))
-            .sort()
-            .slice(0, hostLimits.dataListKeys),
-          more: true,
-        };
-      if (name === "data.put") {
-        if (!store.has(key) && store.size >= hostLimits.dataPluginKeys)
-          throw Error("插件数据超过容量上限");
-        store.set(key, args[1]);
-        return true;
-      }
-      assert.equal(name, "data.delete");
-      return store.delete(key);
-    };
+for (const [legacyCount, savedCount, listSizes] of [
+  [29, 170, [199]],
+  [30, 170, [200]],
+  [31, 171, [200, 1]],
+] as const) {
+  test(`the notes view handles ${legacyCount} legacy keys and list sizes ${listSizes.join("+")}`, async () => {
+    const legacy = legacyNotes(legacyCount);
+    const visibleLegacy = legacy.slice(0, visibleLegacyLimit);
+    const notes = Array.from({ length: savedCount }, (_, i) =>
+      newNote(i + 1, `saved ${i + 1}`),
+    );
+    const host = notesHost([
+      ...legacyEntries(legacy),
+      [collectionKey, { next: savedCount + 1, notes }],
+    ]);
+    const view = await host.view();
+    assert.equal(
+      view.description,
+      legacyCount === 31 ? migrationNotice : undefined,
+    );
     assert.deepEqual(
-      await runProgram(
-        page("notes").program,
-        "action",
-        [action, { text: "new", key: "notes/002000" }, {}],
-        ["data.get", "data.list", "data.put", "data.delete"],
-        host,
-      ),
-      { notice: action === "add-note" ? "备注已保存" : "备注已删除" },
+      noteLists(view).map((block) => block.rows.length),
+      listSizes,
     );
-    const saved = store.get("notes-v2") as {
-      notes: { id: string; text: string }[];
-    };
-    const migrated = saved.notes.filter((note) => note.id.startsWith("notes/"));
-    assert.equal(migrated.length, 14);
-    assert.ok(migrated.every((note) => !store.has(note.id)));
-    assert.equal(
-      store.size - 1 + saved.notes.length,
-      hostLimits.dataPluginKeys + (action === "add-note" ? 1 : -1),
-    );
-    assert.equal(
-      new Set([...store.keys(), ...saved.notes.map((note) => note.id)]).size,
-      store.size + saved.notes.length,
-    );
-    assert.equal(store.has("notes/002000"), action !== "remove-note");
+    assertVisibleNotes(view, [...visibleLegacy, ...notes]);
+    assert.equal(host.writes, 0);
   });
 }
 
-test("a full notes collection returns a Chinese notice without writing and remains deletable", async () => {
-  const notes = page("notes");
-  const saved = {
-    next: 1,
-    notes: [] as { id: string; text: string; savedAt: string }[],
-  };
-  const text = "中😀".repeat(67).slice(0, 200);
-  for (;;) {
-    saved.notes.push({
-      id: `note/${String(saved.next).padStart(6, "0")}`,
-      text,
-      savedAt: "",
-    });
-    saved.next++;
-    if (Buffer.byteLength(JSON.stringify(saved)) > hostLimits.dataValueBytes) {
-      saved.notes.pop();
-      saved.next--;
-      break;
+for (const [keyCount, legacyCount, removeNumber, migratedCount] of [
+  [hostLimits.dataPluginKeys - 1, 13, null, 13],
+  [hostLimits.dataPluginKeys, 14, null, 14],
+  [hostLimits.dataPluginKeys, 1, 1, 0],
+  [hostLimits.dataPluginKeys, 15, 14, 14],
+  [hostLimits.dataPluginKeys, hostLimits.dataPluginKeys, null, 14],
+  [
+    hostLimits.dataPluginKeys,
+    hostLimits.dataPluginKeys,
+    hostLimits.dataPluginKeys,
+    14,
+  ],
+] as const) {
+  const action = removeNumber === null ? "add-note" : "remove-note";
+  test(`${action} creates the collection with ${keyCount} keys and ${legacyCount} legacy notes`, async () => {
+    const legacy = legacyNotes(legacyCount);
+    const unrelated: [string, unknown][] = Array.from(
+      { length: keyCount - legacyCount },
+      (_, i) => [`other/${i}`, { text: `unrelated ${i}` }],
+    );
+    const host = notesHost([...unrelated, ...legacyEntries(legacy)]);
+    const target = removeNumber === null ? undefined : legacy[removeNumber - 1];
+    const added = target ? [] : [newNote(1, "new")];
+    const eligible = legacy.filter((note) => note.id !== target?.id);
+    const migrated = eligible.slice(0, migratedCount);
+    const remaining = eligible.slice(migratedCount);
+
+    if (target) {
+      assert.deepEqual(await host.act(action, { key: target.id }), noteRemoved);
+      if (migratedCount === migrationBatch)
+        assert.equal(host.calls, programLimits.hostCalls);
+    } else {
+      assert.deepEqual(
+        await host.act(action, { text: added[0].text }),
+        noteSaved,
+      );
     }
+    assert.deepEqual(
+      host.store,
+      new Map<string, unknown>([
+        ...unrelated,
+        ...legacyEntries(remaining),
+        [
+          collectionKey,
+          { next: added.length + 1, notes: [...added, ...migrated] },
+        ],
+      ]),
+    );
+    assertVisibleNotes(await host.view(), [
+      ...migrated,
+      ...remaining.slice(0, visibleLegacyLimit),
+      ...added,
+    ]);
+  });
+}
+
+function collectionBeforeSaving(
+  text: string,
+  migrated: Note[] = [],
+  headroomOffset = 0,
+) {
+  const notes = Array.from({ length: 600 }, (_, i) =>
+    newNote(i + 1, "中😀".repeat(50)),
+  );
+  const saved = { next: notes.length + 1, notes };
+  const added = newNote(saved.next, text);
+  const afterSave = {
+    next: saved.next + 1,
+    notes: [...notes, added, ...migrated],
+  };
+  const target = hostLimits.dataValueBytes - headroomOffset;
+  let padding = target - valueBytes(afterSave);
+  for (const note of notes) {
+    const count = Math.min(200 - note.text.length, padding);
+    note.text += "a".repeat(count);
+    padding -= count;
+    if (padding === 0) break;
   }
-  const store = new Map<string, unknown>([["notes-v2", saved]]);
-  let puts = 0;
-  const host = async (name: string, args: unknown[]) => {
-    const key = String(args[0]);
-    if (name === "data.get") return store.get(key) ?? null;
-    if (name === "data.list") return { keys: [], more: false };
-    assert.equal(name, "data.put");
-    assert.ok(
-      Buffer.byteLength(JSON.stringify(args[1])) <= hostLimits.dataValueBytes,
-    );
-    puts++;
-    store.set(key, structuredClone(args[1]));
-    return true;
-  };
-  const act = async (id: string, payload: object) =>
-    programActionOutputSchema.parse(
-      await runProgram(
-        notes.program,
-        "action",
-        [id, payload, {}],
-        ["data.get", "data.list", "data.put", "data.delete"],
-        host,
-      ),
-    );
-  const before = JSON.stringify(saved);
-  assert.deepEqual(await act("add-note", { text }), {
-    notice: "备注存储空间已满（最多 256 KB），请先删除部分备注后再保存。",
+  assert.equal(valueBytes(afterSave), target);
+  return { saved, added };
+}
+
+for (const headroomOffset of [-1, 0, 1]) {
+  test(`adding a note with byte headroom offset ${headroomOffset}`, async () => {
+    const text = '中😀é\\"'.repeat(24);
+    const { saved, added } = collectionBeforeSaving(text, [], headroomOffset);
+    const host = notesHost([[collectionKey, saved]]);
+    let remaining = saved.notes;
+    if (headroomOffset < 0) {
+      const before = structuredClone(host.store);
+      assert.deepEqual(await host.act("add-note", { text }), fullNotice);
+      assert.equal(host.writes, 0);
+      assert.deepEqual(host.store, before);
+      const [first] = assertVisibleNotes(await host.view(), saved.notes);
+      const remove = first.actions[0];
+      assert.deepEqual(
+        await host.act(remove.action, remove.payload),
+        noteRemoved,
+      );
+      remaining = saved.notes.slice(1);
+    }
+    assert.deepEqual(await host.act("add-note", { text }), noteSaved);
+    const expected = { next: saved.next + 1, notes: [...remaining, added] };
+    assert.deepEqual(host.store, new Map([[collectionKey, expected]]));
+    if (headroomOffset >= 0)
+      assert.equal(
+        valueBytes(host.store.get(collectionKey)),
+        hostLimits.dataValueBytes - headroomOffset,
+      );
+    assertVisibleNotes(await host.view(), expected.notes);
   });
-  assert.equal(puts, 0);
-  assert.equal(JSON.stringify(store.get("notes-v2")), before);
-  const view = viewSchema.parse(
-    await runProgram(
-      notes.program,
-      "view",
-      [{}],
-      ["data.get", "data.list"],
-      host,
-    ),
+}
+
+test("migration fills the last available collection bytes and keeps the next legacy note", async () => {
+  const legacy = legacyNotes(2);
+  const [first, second] = legacy;
+  const { saved, added } = collectionBeforeSaving("保存😀", [first]);
+  const host = notesHost([...legacyEntries(legacy), [collectionKey, saved]]);
+  assert.deepEqual(await host.act("add-note", { text: added.text }), noteSaved);
+  assert.deepEqual(
+    host.store,
+    new Map<string, unknown>([
+      ...legacyEntries([second]),
+      [
+        collectionKey,
+        { next: saved.next + 1, notes: [...saved.notes, added, first] },
+      ],
+    ]),
   );
-  assert.ok(view.blocks.length <= 40);
   assert.equal(
-    view.blocks.flatMap((block) => (block.type === "list" ? block.rows : []))
-      .length,
-    saved.notes.length,
+    valueBytes(host.store.get(collectionKey)),
+    hostLimits.dataValueBytes,
   );
-  await act("remove-note", { key: saved.notes[0].id });
-  assert.deepEqual(await act("add-note", { text }), { notice: "备注已保存" });
-  assert.equal(puts, 2);
+  const rows = assertVisibleNotes(await host.view(), [
+    ...legacy,
+    ...saved.notes,
+    added,
+  ]);
+  const remove = rows[legacy.length].actions[0];
+  assert.deepEqual(await host.act(remove.action, remove.payload), noteRemoved);
+  assert.deepEqual(
+    host.store,
+    new Map([
+      [
+        collectionKey,
+        {
+          next: saved.next + 1,
+          notes: [...saved.notes.slice(1), added, first, second],
+        },
+      ],
+    ]),
+  );
+  assertVisibleNotes(await host.view(), [
+    ...legacy,
+    ...saved.notes.slice(1),
+    added,
+  ]);
 });
 
 test("the global form shows schema defaults and saves the displayed revision", async () => {

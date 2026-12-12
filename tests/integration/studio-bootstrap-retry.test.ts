@@ -111,13 +111,16 @@ async function screenshot(page: Page, name: string) {
     });
 }
 
-for (const failure of ["503", "network"] as const) {
+const failures = ["503", "network"] as const;
+const sequences = failures.flatMap(first => [[first], ...failures.map(second => [first, second])]);
+for (const sequence of sequences) {
   for (const recovery of ["automatic", "explicit"] as const) {
-    test(`bootstrap ${failure}: ${recovery} retry recovers Studio`, async () => {
+    test(`bootstrap ${sequence.join(" then ")}: ${recovery} retry recovers Studio`, async () => {
       await authenticated(async (page) => {
         let requests = 0;
         await page.route("**/api/state", async (route) => {
-          if (++requests > 1) return route.continue();
+          const failure = sequence[requests++];
+          if (!failure) return route.continue();
           if (failure === "network") return route.abort("failed");
           return route.fulfill({
             status: 503,
@@ -125,11 +128,8 @@ for (const failure of ["503", "network"] as const) {
           });
         });
         await page.goto("/studio");
-        if (
-          process.env.STUDIO_BEFORE &&
-          failure === "503" &&
-          recovery === "automatic"
-        ) {
+        const capture = sequence.length === 1 && sequence[0] === "503" && recovery === "automatic";
+        if (process.env.STUDIO_BEFORE && capture) {
           await screenshot(page, "before-initial");
           await page.waitForTimeout(7100);
           await screenshot(page, "before-after-7s");
@@ -146,19 +146,22 @@ for (const failure of ["503", "network"] as const) {
           exact: true,
         });
         await expect(retry).toBeVisible();
-        if (failure === "503" && recovery === "automatic")
-          await screenshot(page, "after-error");
-        if (recovery === "explicit") await retry.click();
-        await expect(page.locator(".account")).toBeVisible({ timeout: 12000 });
+        if (capture) await screenshot(page, "after-error");
+        if (recovery === "explicit") {
+          for (let i = 0; i < sequence.length; i++) {
+            await retry.click();
+            await expect.poll(() => requests).toBeGreaterThan(i + 1);
+          }
+        }
+        await expect(page.locator(".account")).toBeVisible({ timeout: 6000 * sequence.length + 6000 });
         assert.ok(
-          requests >= 2,
+          requests > sequence.length,
           `Expected retry, got ${requests} state requests`,
         );
         await expect(alert).toBeHidden();
-        if (failure === "503" && recovery === "automatic")
-          await screenshot(page, "after-recovered");
+        if (capture) await screenshot(page, "after-recovered");
         console.log(
-          `${failure} ${recovery}: visible Studio, state requests=${requests}`,
+          `${sequence.join(", ")} ${recovery}: visible Studio, state requests=${requests}`,
         );
       });
     });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { createCanvasRunsTracker } from "../../apps/web/canvas-editor/canvas-runs.js";
 import {
   applyMatchSpansReplacement,
@@ -817,55 +818,49 @@ test("partial sync updates selected existing shots in-place without reordering 0
   assert.match(updatedText01.text, /微距特写怀表齿轮停转/);
 });
 
-test("conflict draft recovery preserves baseRevision and conflict status across repeated close/reopen cycles", () => {
-  // User edited from v1 ("原始版本 v1") to "本地未同步草稿"
-  const initialPersisted = {
-    draftBody: "本地未同步草稿",
-    savedBody: "原始版本 v1",
-    baseRevision: 1,
-    updatedAt: 1000,
-  };
-  const collaboratorServer = {
-    body_md: "协作者已保存正文 v2",
-    revision: 2,
-  };
-
-  // 1st reopen: detects v1 vs v2 conflict and persists conflict flag while keeping baseRevision = 1
-  const load1 = reconcileLoadedScriptDraft(
-    collaboratorServer,
-    initialPersisted,
-  );
-  assert.equal(load1.status, "conflict");
-  assert.equal(load1.baseRevision, 1);
-  assert.equal(load1.revision, 2);
-  assert.equal(load1.draftBody, "本地未同步草稿");
-  assert.equal(load1.nextPersisted?.conflicted, true);
-  assert.equal(load1.nextPersisted?.baseRevision, 1);
-
-  // User closes workspace (or types further while conflicted and closes)
-  const persistedOnClose1 = buildPersistedScriptDraftForSession(
-    {
-      draftBody: load1.draftBody + "\n补充一句",
-      savedBody: load1.savedBody,
-      baseRevision: load1.baseRevision,
-      revision: load1.revision,
-      status: load1.status,
-    },
-    2000,
-  );
-  assert.ok(persistedOnClose1);
-  assert.equal(persistedOnClose1.conflicted, true);
-  assert.equal(persistedOnClose1.baseRevision, 1);
-
-  // 2nd reopen against the same server v2: MUST remain "conflict" (never turning "dirty" to auto-save over v2!)
-  const load2 = reconcileLoadedScriptDraft(
-    collaboratorServer,
-    persistedOnClose1,
-  );
-  assert.equal(load2.status, "conflict");
-  assert.equal(load2.baseRevision, 1);
-  assert.equal(load2.revision, 2);
-  assert.equal(load2.draftBody, "本地未同步草稿\n补充一句");
+test("reopening a script keeps both versions of an unresolved draft until the editor resolves it", () => {
+  const texts = ["", "本地第一幕", "协作修改\n🎬"];
+  for (const baseRevision of [1, 47, 2_147_483_645]) {
+    for (const draftBody of texts) for (const serverBody of texts) {
+      for (const revision of [baseRevision, baseRevision + 1]) for (const conflicted of [false, true]) {
+        const savedBody = revision === baseRevision ? serverBody : "上次保存";
+        const record = { draftBody, savedBody, baseRevision, updatedAt: 1000, conflicted };
+        const loaded = reconcileLoadedScriptDraft({ body_md: serverBody, revision }, record);
+        assert.equal(loaded.draftBody, draftBody);
+        assert.equal(loaded.revision, revision);
+        if (!conflicted && draftBody === serverBody) {
+          assert.equal(loaded.status, "saved");
+          assert.equal(loaded.storageAction, "clear");
+          assert.equal(loaded.baseRevision, revision);
+          assert.equal(buildPersistedScriptDraftForSession(loaded), null);
+          continue;
+        }
+        assert.equal(loaded.baseRevision, baseRevision);
+        if (!conflicted && revision === baseRevision) {
+          assert.equal(loaded.status, "dirty");
+          assert.equal(loaded.storageAction, "keep");
+          assert.equal(loaded.nextPersisted, record);
+          continue;
+        }
+        assert.equal(loaded.status, "conflict");
+        assert.equal(loaded.storageAction, "persist_conflict");
+        assert.deepEqual(loaded.nextPersisted, { ...record, conflicted: true });
+        for (const edited of texts) {
+          const closed = buildPersistedScriptDraftForSession({ ...loaded, draftBody: edited }, 2000);
+          assert.deepEqual(closed, { ...record, draftBody: edited, conflicted: true, updatedAt: 2000 });
+          const later = texts.map((body_md) => ({ body_md, revision: revision + 1 }));
+          for (const server of [{ body_md: serverBody, revision }, ...later]) {
+            const reopened = reconcileLoadedScriptDraft(server, closed);
+            assert.equal(reopened.status, "conflict");
+            assert.equal(reopened.baseRevision, baseRevision);
+            assert.equal(reopened.revision, server.revision);
+            assert.equal(reopened.savedBody, savedBody);
+            assert.equal(reopened.draftBody, edited);
+          }
+        }
+      }
+    }
+  }
 });
 
 test("resolveChatReplaceTarget enforces question-time node and expectedText baseline instead of click-time selection", () => {
@@ -1481,7 +1476,7 @@ test("createCanvasRunsTracker resolves pre-existing in-flight /runs directly bef
   assert.equal(reactCommittedRuns.length, 1);
 });
 
-test("createCanvasRunsTracker never regresses when superseded request A resolves after newer request B, failure, or reset", async () => {
+test("createCanvasRunsTracker preserves the queued grid node when a refresh supersedes an empty poll", async () => {
   const script = [
     "# EP10 乱序请求保护",
     "### S01 天台 夜 外",
@@ -1496,34 +1491,6 @@ test("createCanvasRunsTracker never regresses when superseded request A resolves
   const gridNode = gridInit.document.nodes.find(
     (n) => n.extra_params?.script_role === "grid_preview",
   )!;
-
-  // 1. Exact out-of-order reproducer:
-  // A (seq=1) is an older empty /runs poll; ensureFresh starts waiting on A;
-  // B (seq=2) from candidate submission fetchRuns() finishes FIRST with a queued/done job on gridNode;
-  // A finishes LAST with []. ensureFresh MUST return B's job list and preserve gridNode on omni_ref switch!
-  const tracker = createCanvasRunsTracker<Job>({
-    reconcile: (_prev, next) => [...next],
-  });
-  let releaseA!: () => void;
-  const gateA = new Promise<void>((resolve) => {
-    releaseA = resolve;
-  });
-  let releaseB!: () => void;
-  const gateB = new Promise<void>((resolve) => {
-    releaseB = resolve;
-  });
-
-  const reqA = tracker.runFetch(
-    async () => {
-      await gateA;
-      return { runs: [], extra: null };
-    },
-    { silent: true },
-  );
-
-  const ensure1 = tracker.ensureFresh(async () => {
-    throw new Error("should consume committed B snapshot without extra fetch");
-  });
 
   const queuedGridJob: Job = {
     id: 5001,
@@ -1544,286 +1511,212 @@ test("createCanvasRunsTracker never regresses when superseded request A resolves
     image_quality: "medium",
     model: "gpt-image-2.6-sunburst",
   };
-  const reqB = tracker.runFetch(async () => {
-    await gateB;
-    return { runs: [queuedGridJob], extra: null };
-  });
+  for (const entry of ["join poll", "start poll", "after refresh"] as const) {
+    const tracker = createCanvasRunsTracker<Job>({ reconcile: (_prev, next) => [...next] });
+    const old = runsGate<Job>();
+    const poll = () => tracker.runFetch(async () => ({ runs: await old.promise, extra: null }));
+    const refresh = (runs: Job[]) => tracker.runFetch(async () => ({ runs, extra: null }));
+    const obsolete = entry === "start poll" ? undefined : poll();
+    if (entry === "after refresh") await refresh([]);
+    assert.equal(tracker.hasInFlight(), entry === "join poll", entry);
 
-  // B finishes FIRST, then old empty A finishes LAST
-  releaseB();
-  await reqB;
-  releaseA();
-  const [snap1] = await Promise.all([ensure1, reqA]);
-
-  assert.equal(snap1.runsKnown, true);
-  assert.equal(snap1.runs.length, 1);
-  assert.equal(snap1.runs[0].id, 5001);
-
-  const syncedOmni = syncScriptBreakdownToCanvas(gridInit.document, bd, {
-    generationMode: "omni_ref",
-    runs: snap1.runs,
-    runsKnown: snap1.runsKnown,
-  });
-  assert.equal(
-    syncedOmni.document.nodes.some((n) => n.id === gridNode.id),
-    true,
-    "grid_preview node with queued job from B must NOT be deleted when stale A resolves last",
-  );
-
-  // 2. Latest request B2 fails (503), then superseded A2 resolves ok:true -> must NOT mark runsKnown:true if retry also fails!
-  let releaseA2!: () => void;
-  const gateA2 = new Promise<void>((resolve) => {
-    releaseA2 = resolve;
-  });
-  const reqA2 = tracker.runFetch(
-    async () => {
-      await gateA2;
-      return { runs: [], extra: null };
-    },
-    { silent: true },
-  );
-  const ensure2 = tracker.ensureFresh(() =>
-    tracker.runFetch(async () => {
-      throw new Error("503 retry failed");
-    }),
-  );
-  const reqB2 = tracker.runFetch(
-    async () => {
-      throw new Error("503 B2 failed");
-    },
-    { silent: true },
-  );
-  await reqB2;
-  releaseA2();
-  const [snap2] = await Promise.all([ensure2, reqA2]);
-  assert.equal(
-    snap2.runsKnown,
-    false,
-    "superseded A2 must NOT re-mark runsKnown=true after newer B2 failed",
-  );
-  assert.equal(snap2.runs.length, 1); // retains last valid currentRuns ([queuedGridJob])
-
-  // 3. tracker.reset() while A3 is in flight -> A3 resolving must NOT mark runsKnown:true!
-  let releaseA3!: () => void;
-  const gateA3 = new Promise<void>((resolve) => {
-    releaseA3 = resolve;
-  });
-  const reqA3 = tracker.runFetch(
-    async () => {
-      await gateA3;
-      return { runs: [], extra: null };
-    },
-    { silent: true },
-  );
-  const ensure3 = tracker.ensureFresh(async () => {
-    throw new Error("unmounted/reset fetch rejected");
-  });
-  tracker.reset([]);
-  releaseA3();
-  const [snap3] = await Promise.all([ensure3, reqA3]);
-  assert.equal(
-    snap3.runsKnown,
-    false,
-    "pre-reset in-flight request must NOT mark runsKnown=true after reset()",
-  );
-
-  // 4. B finishes BEFORE sync starts while superseded old A is STILL hanging:
-  //    - hasInFlight() must be false (obsolete A must NOT block polling!)
-  //    - ensureFresh MUST NOT reuse B's older empty snapshot just because obsolete A is still hanging;
-  //      it must call freshFetch() (picking up collaborator's newly submitted grid job) without waiting on A!
-  const tracker4 = createCanvasRunsTracker<Job>({
-    reconcile: (_prev, next) => [...next],
-  });
-  let releaseObsoleteA!: () => void;
-  const gateObsoleteA = new Promise<void>((resolve) => {
-    releaseObsoleteA = resolve;
-  });
-  const reqObsoleteA = tracker4.runFetch(
-    async () => {
-      await gateObsoleteA;
-      return { runs: [], extra: null };
-    },
-    { silent: true },
-  );
-  // Newer manual refresh B finishes BEFORE sync starts (still empty at that moment)
-  await tracker4.runFetch(async () => ({ runs: [], extra: null }));
-  assert.equal(
-    tracker4.hasInFlight(),
-    false,
-    "superseded hanging poll A must NOT block subsequent polling once newer B finished",
-  );
-
-  // Collaborator / another tab submits grid generation; user clicks sync while obsolete A is still hanging!
-  let freshCalls = 0;
-  const settled4 = await tracker4.ensureFresh(() => {
-    freshCalls++;
-    return tracker4.runFetch(async () => ({
-      runs: [queuedGridJob],
-      extra: null,
-    }));
-  });
-  assert.equal(freshCalls, 1);
-  assert.equal(settled4.runsKnown, true);
-  assert.equal(settled4.runs.length, 1);
-  assert.equal(settled4.runs[0].id, 5001);
-
-  const syncedAfterBBeforeSync = syncScriptBreakdownToCanvas(
-    gridInit.document,
-    bd,
-    {
-      generationMode: "omni_ref",
-      runs: settled4.runs,
-      runsKnown: settled4.runsKnown,
-    },
-  );
-  assert.equal(
-    syncedAfterBBeforeSync.document.nodes.some((n) => n.id === gridNode.id),
-    true,
-    "grid_preview node must be preserved via freshFetch even when superseded A was still pending",
-  );
-
-  // Finally release obsolete A and verify currentRuns still retains [queuedGridJob]
-  releaseObsoleteA();
-  await reqObsoleteA;
-  assert.equal(tracker4.getCurrentRuns().length, 1);
-
-  // 5. ensureFresh enters with NO in-flight request, triggers A itself (which stays permanently unreleased),
-  //    then candidate submission triggers B and B succeeds -> ensureFresh MUST resolve immediately WITHOUT releasing A!
-  const withShortTimeout = <T>(p: Promise<T>, label: string): Promise<T> =>
-    new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error(`${label} hung waiting on superseded request`)),
-        300,
-      );
-      p.then(
-        (val) => {
-          clearTimeout(timer);
-          resolve(val);
-        },
-        (err) => {
-          clearTimeout(timer);
-          reject(err instanceof Error ? err : new Error(String(err)));
-        },
-      );
+    let fetches = 0;
+    const pending = tracker.ensureFresh(() => {
+      fetches++;
+      return entry === "start poll" ? poll() : refresh([queuedGridJob]);
     });
+    const joined = tracker.ensureFresh(() => assert.fail("second sync retried a successful poll"));
+    if (entry !== "after refresh") await refresh([queuedGridJob]);
+    const snapshots = await Promise.race([Promise.all([pending, joined]), nextTurn()]);
+    assert.ok(snapshots, `${entry} waited on the obsolete poll`);
+    const [snap, second] = snapshots;
+    assert.equal(fetches, entry === "join poll" ? 0 : 1, entry);
+    assert.equal(tracker.hasInFlight(), false, entry);
+    assert.deepEqual(snap, { runs: [queuedGridJob], runsKnown: true }, entry);
+    assert.deepEqual(second, snap, entry);
+    if (entry === "join poll") {
+      old.finish([]);
+      await obsolete;
+    }
 
-  const tracker5 = createCanvasRunsTracker<Job>({
-    reconcile: (_prev, next) => [...next],
-  });
-  assert.equal(tracker5.hasInFlight(), false);
-  let rejectSelfA5!: (err: Error) => void;
-  const gateSelfA5 = new Promise<void>((_resolve, reject) => {
-    rejectSelfA5 = reject;
-  });
-  let selfA5Released = false;
-  const ensure5 = tracker5.ensureFresh(() =>
-    tracker5.runFetch(async () => {
-      await gateSelfA5;
-      selfA5Released = true;
-      return { runs: [], extra: null };
-    }),
-  );
-
-  // Candidate submission finishes while A5 is still hanging and calls fetchRuns() -> B5
-  await tracker5.runFetch(async () => ({
-    runs: [queuedGridJob],
-    extra: null,
-  }));
-  assert.equal(tracker5.hasInFlight(), false);
-  assert.equal(selfA5Released, false);
-
-  // Must resolve WITHOUT releasing A5!
-  const settled5 = await withShortTimeout(
-    ensure5,
-    "ensureFresh(self-triggered A5 superseded by B5)",
-  );
-  assert.equal(selfA5Released, false);
-  assert.equal(settled5.runsKnown, true);
-  assert.equal(settled5.runs.length, 1);
-  assert.equal(settled5.runs[0].id, 5001);
-
-  const syncedSelfASuperseded = syncScriptBreakdownToCanvas(
-    gridInit.document,
-    bd,
-    {
+    const syncedOmni = syncScriptBreakdownToCanvas(gridInit.document, bd, {
       generationMode: "omni_ref",
-      runs: settled5.runs,
-      runsKnown: settled5.runsKnown,
+      runs: snap.runs,
+      runsKnown: snap.runsKnown,
+    });
+    assert.ok(syncedOmni.document.nodes.some((n) => n.id === gridNode.id), entry);
+
+    if (obsolete) {
+      if (entry === "after refresh") old.finish([]);
+      assert.deepEqual(await obsolete, [queuedGridJob], entry);
+    } else {
+      old.fail(new Error("superseded poll lost its connection"));
+      await nextTurn();
+    }
+    assert.deepEqual(tracker.getCurrentRuns(), [queuedGridJob], entry);
+  }
+});
+
+function runsGate<J = string>() {
+  let finish!: (runs: J[]) => void;
+  let fail!: (error: Error) => void;
+  const promise = new Promise<J[]>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  return { promise, finish, fail };
+}
+
+test("createCanvasRunsTracker follows the latest request until settlement or reset", async () => {
+  for (const entry of ["join poll", "start poll", "standalone"] as const) {
+    for (const [outcome, runs, latestReturn] of [
+      ["success", ["seed", "new"], ["seed", "new"]],
+      ["failure", ["seed"], []],
+      ["reset", ["reset"], ["new"]],
+    ] as const) {
+      for (const order of ["old first", "latest first", "same turn"] as const) {
+        const schedule = `${entry}, ${outcome}, ${order}`;
+        const tracker = createCanvasRunsTracker<string>({
+          reconcile: (prev, next) => [...prev, ...next],
+        });
+        tracker.reset(["seed"]);
+        const old = runsGate(), latest = runsGate();
+        let oldRequest = old.promise;
+        const poll = () => {
+          oldRequest = tracker.runFetch(async () => ({ runs: await old.promise, extra: null }));
+          return oldRequest;
+        };
+        if (entry === "join poll") void poll();
+        let fetches = 0;
+        let snapshot: { runs: string[]; runsKnown: boolean } | undefined;
+        void tracker.ensureFresh(() => {
+          fetches++;
+          if (entry === "join poll") {
+            return tracker.runFetch(async () => { throw new Error("retry failed"); });
+          }
+          return entry === "start poll" ? poll() : old.promise;
+        }).then((result) => { snapshot = result; });
+
+        const newest = tracker.runFetch(async () => {
+          const runs = await latest.promise;
+          if (outcome === "failure") throw new Error("latest poll failed");
+          return { runs, extra: null };
+        }, { silent: true });
+        if (order !== "latest first") old.finish(["old"]);
+        if (order === "old first") {
+          await nextTurn();
+          assert.equal(snapshot, undefined, schedule);
+          assert.equal(tracker.hasInFlight(), true, schedule);
+          assert.deepEqual(tracker.getCurrentRuns(), ["seed"], schedule);
+        }
+        if (outcome === "reset") tracker.reset(["reset"]);
+        else latest.finish(["new"]);
+
+        await nextTurn();
+        assert.deepEqual(snapshot, { runs, runsKnown: outcome === "success" }, schedule);
+        assert.equal(tracker.hasInFlight(), false, schedule);
+        const reused = entry === "join poll" && outcome !== "failure";
+        assert.equal(fetches, reused ? 0 : 1, schedule);
+
+        // The first request on the next canvas reuses sequence number one.
+        if (outcome === "reset") {
+          await tracker.runFetch(async () => ({ runs: ["next canvas"], extra: null }));
+        }
+        if (order === "latest first") old.finish(["old"]);
+        if (outcome === "reset") latest.finish(["new"]);
+        if (entry !== "standalone") {
+          const expectedOld = order !== "old first" && outcome === "success" ? runs : ["old"];
+          assert.deepEqual(await oldRequest, expectedOld, schedule);
+        }
+        assert.deepEqual(await newest, latestReturn, schedule);
+        const finalRuns = outcome === "reset" ? ["reset", "next canvas"] : runs;
+        assert.deepEqual(tracker.getCurrentRuns(), finalRuns, schedule);
+      }
+    }
+  }
+});
+
+test("createCanvasRunsTracker reconciles standalone loads and releases them on reset", async () => {
+  const tracker = createCanvasRunsTracker<string>({ reconcile: (prev, next) => [...prev, ...next] });
+  tracker.reset(["seed"]);
+  const runs = ["seed", "loaded"];
+  assert.deepEqual(await tracker.ensureFresh(async () => ["loaded"]), { runs, runsKnown: true });
+  assert.deepEqual(await tracker.ensureFresh(async () => []), { runs, runsKnown: true });
+  const error = new Error("standalone load failed");
+  for (const fail of [() => { throw error; }, () => Promise.reject(error)]) {
+    assert.deepEqual(await tracker.ensureFresh(fail), { runs, runsKnown: false });
+  }
+  const earlier = runsGate();
+  const waiting = tracker.ensureFresh(() => earlier.promise);
+  const latest = await tracker.ensureFresh(async () => ["new result"]);
+  assert.deepEqual(latest, { runs: [...runs, "new result"], runsKnown: true });
+  assert.deepEqual(await waiting, latest);
+  earlier.finish(["old result"]);
+  await nextTurn();
+  assert.deepEqual(tracker.getCurrentRuns(), latest.runs);
+  const gate = runsGate();
+  const pending = tracker.ensureFresh(() => gate.promise);
+  assert.equal(tracker.hasInFlight(), false);
+  tracker.reset(["other canvas"]);
+  assert.deepEqual(await pending, { runs: ["other canvas"], runsKnown: false });
+  gate.fail(error);
+  await nextTurn();
+  assert.deepEqual(tracker.getCurrentRuns(), ["other canvas"]);
+});
+
+test("createCanvasRunsTracker gates commit and error hooks on liveness and finalizes the latest load", async () => {
+  let alive = true;
+  const tracker = createCanvasRunsTracker<string>({ reconcile: (_prev, runs) => runs, isAlive: () => alive });
+  const events: string[] = [];
+  const failure = new Error("fetch failed");
+  const load = (name: string, promise: Promise<string[]>, allowed = true) => tracker.runFetch(
+    async () => ({ runs: await promise, extra: name }),
+    {
+      isAlive: () => allowed,
+      onStart: () => events.push(`start ${name}`),
+      onCommit: (runs, extra) => events.push(`commit ${extra} ${runs.join(",")}`),
+      onError: (error) => {
+        assert.equal(error, failure);
+        events.push(`error ${name}`);
+      },
+      onFinally: () => events.push(`finish ${name}`),
     },
   );
-  assert.equal(
-    syncedSelfASuperseded.document.nodes.some((n) => n.id === gridNode.id),
-    true,
-    "grid_preview node must be preserved when self-triggered A hangs and concurrent B succeeds",
-  );
-
-  // Even if superseded A5 later rejects, rejection is handled and currentRuns keeps [queuedGridJob]
-  rejectSelfA5(new Error("network socket closed much later"));
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(tracker5.getCurrentRuns().length, 1);
-  assert.equal(tracker5.getCurrentRuns()[0].id, 5001);
-
-  // 6. ensureFresh enters with NO in-flight request, triggers A6 itself (which stays unreleased),
-  //    then tracker.reset([]) runs -> ensureFresh MUST wake & resolve immediately WITHOUT releasing A6!
-  const tracker6 = createCanvasRunsTracker<Job>({
-    reconcile: (_prev, next) => [...next],
-  });
-  let rejectSelfA6!: (err: Error) => void;
-  const gateSelfA6 = new Promise<void>((_resolve, reject) => {
-    rejectSelfA6 = reject;
-  });
-  let selfA6Released = false;
-  const ensure6 = tracker6.ensureFresh(() =>
-    tracker6.runFetch(async () => {
-      await gateSelfA6;
-      selfA6Released = true;
-      return { runs: [queuedGridJob], extra: null };
-    }),
-  );
-  tracker6.reset([]);
-  const settled6 = await withShortTimeout(
-    ensure6,
-    "ensureFresh(self-triggered A6 woken by reset)",
-  );
-  assert.equal(selfA6Released, false);
-  assert.equal(settled6.runsKnown, false);
-  assert.equal(settled6.runs.length, 0);
-
-  rejectSelfA6(new Error("aborted after reset"));
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(tracker6.getCurrentRuns().length, 0);
-
-  // 7. ensureFresh triggers A7 itself (stays unreleased), newer B7 fails (503) ->
-  //    ensureFresh wakes WITHOUT releasing A7 and marks runsKnown=false!
-  const tracker7 = createCanvasRunsTracker<Job>({
-    reconcile: (_prev, next) => [...next],
-  });
-  let releaseSelfA7!: () => void;
-  const gateSelfA7 = new Promise<void>((resolve) => {
-    releaseSelfA7 = resolve;
-  });
-  let selfA7Released = false;
-  const ensure7 = tracker7.ensureFresh(() =>
-    tracker7.runFetch(async () => {
-      await gateSelfA7;
-      selfA7Released = true;
-      return { runs: [], extra: null };
-    }),
-  );
-  await tracker7.runFetch(
-    async () => {
-      throw new Error("503 B7 failed");
+  const old = runsGate();
+  const obsolete = load("old", old.promise);
+  await load("new", Promise.resolve(["job"]));
+  await assert.rejects(load("failed", Promise.reject(failure)), failure);
+  old.finish(["old"]);
+  assert.deepEqual(await obsolete, ["job"]);
+  await assert.rejects(load("detached", Promise.reject(failure), false), failure);
+  await assert.rejects(tracker.runFetch(() => assert.fail("fetched after onStart threw"), {
+    onStart: () => { throw failure; },
+    onError: (error) => {
+      assert.equal(error, failure);
+      events.push("error before fetch");
     },
-    { silent: true },
-  );
-  const settled7 = await withShortTimeout(
-    ensure7,
-    "ensureFresh(self-triggered A7 superseded by failing B7)",
-  );
-  assert.equal(selfA7Released, false);
-  assert.equal(settled7.runsKnown, false);
-  releaseSelfA7();
-  await new Promise((r) => setTimeout(r, 10));
+    onFinally: () => events.push("finish before fetch"),
+  }), failure);
+  assert.equal(tracker.hasInFlight(), false);
+
+  const last = runsGate();
+  const request = load("unmount", last.promise);
+  let retries = 0;
+  const fresh = tracker.ensureFresh(async () => {
+    retries++;
+    return [];
+  });
+  alive = false;
+  last.finish(["unmounted"]);
+  assert.deepEqual(await fresh, { runs: ["job"], runsKnown: false });
+  assert.deepEqual(await request, ["unmounted"]);
+  assert.equal(retries, 0);
+  assert.deepEqual(events, [
+    "start old", "start new", "commit new job", "finish new",
+    "start failed", "error failed", "finish failed",
+    "start detached", "finish detached", "error before fetch", "finish before fetch",
+    "start unmount", "finish unmount",
+  ]);
 });
 
 test("runsKnown=false preserves existing grid->video edge when shot references >=9 props/scenes with includeAssets=false or true", () => {

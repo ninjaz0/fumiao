@@ -148,13 +148,15 @@ export class OriginalState {
               { imageEnabled: settings.image_enabled },
             ),
             stamp = forecast.serverTime;
-          const models = await catalog.catalog(sql),
-            plugins = await this.providers(
-              sql,
-              models,
-              stamp,
-              settings.image_enabled,
-            );
+          const models = await catalog.catalog(sql);
+          // State adapters receive a mutable catalog. Group the database snapshot first.
+          const groups = StudioCatalog.groupModels(models);
+          const plugins = await this.providers(
+            sql,
+            models,
+            stamp,
+            settings.image_enabled,
+          );
           const listedPolicy = (policy: { revision: number; enabled: Record<string, boolean> }) => ({
             revision: policy.revision,
             enabled: Object.fromEntries(Object.entries(policy.enabled).filter(([id]) => Object.hasOwn(models, id))),
@@ -170,8 +172,7 @@ export class OriginalState {
           const rawProfile = identity.profile(actor);
           const includeJobs = !isToken || tokenScopes.has("job:read");
           const includeAssets = !isToken || tokenScopes.has("asset:read");
-          const canvasSpeechBindings = await CanvasSubmissionModels.read(sql, {
-            strict: false,
+          const speech = await CanvasSubmissionModels.readSpeech(sql, {
             workspaceId: workspace.id,
             vault: this.p.vault,
             registry: this.p.registry,
@@ -225,9 +226,8 @@ export class OriginalState {
                 ? await records.nodes(sql, actor, stamp)
                 : [],
             canvas_nodes: await canvasNodeEntries(sql),
-            canvas_speech_models: canvasSpeechBindings.availableSpeechModels(),
-            canvas_speech_default_models:
-              canvasSpeechBindings.speechDefaultModelIds(),
+            canvas_speech_models: speech.available,
+            canvas_speech_default_models: speech.defaults,
             plugin_actions: isToken ? [] : await resourceMenus(sql, actor),
             plugin_importers: isToken ? [] : await importersFor(sql, actor),
             plugin_pages: pages.filter((page) => !page.placement),
@@ -257,7 +257,7 @@ export class OriginalState {
               ).rows.map((r) => [r.id, r.form]),
               ...nativeForms,
             ]),
-            model_groups: await catalog.groups(sql),
+            model_groups: groups,
             model_policy: listedPolicy(await catalog.policy(sql)),
             model_access: await catalog.effective(sql, workspace.id),
             ...(!isToken
@@ -339,7 +339,11 @@ export class OriginalState {
   ) {
     const rows = (
       await sql.query(
-        `SELECT DISTINCT v.id,v.version,v.manifest FROM ${await listedStudioCatalog(sql)} c JOIN plugin_versions v ON v.id=c.plugin_id AND v.version=c.plugin_version WHERE v.manifest->'originalState' IS NOT NULL`,
+        `SELECT v.id, v.version, v.manifest->'originalState'->'fields' AS fields
+         FROM (SELECT DISTINCT plugin_id, plugin_version FROM ${await listedStudioCatalog(sql)} AS catalog) AS listed
+         JOIN plugin_versions v ON (v.id, v.version) = (listed.plugin_id, listed.plugin_version)
+         WHERE v.manifest->'originalState' IS NOT NULL
+         ORDER BY v.id, v.version`,
       )
     ).rows;
     const hasPackages = await hasStudioPackages(sql);
@@ -347,8 +351,7 @@ export class OriginalState {
       byModel = new Map<string, ProviderPlugin>();
     for (const v of rows) {
       const plugin = await this.p.registry.resolve(sql, v.id, v.version),
-        adapter = plugin.originalState!,
-        policy = v.manifest.originalState;
+        adapter = plugin.originalState!;
       requireValue(adapter, 503, "原状态插件尚未安装");
       const accepts =
         !hasPackages ||
@@ -384,8 +387,8 @@ export class OriginalState {
       });
       requireValue(
         result &&
-          Object.keys(result).length === policy.fields.length &&
-          policy.fields.every(
+          Object.keys(result).length === v.fields.length &&
+          v.fields.every(
             (key: string) =>
               Object.hasOwn(result, key) && !Object.hasOwn(fields, key),
           ),

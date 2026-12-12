@@ -40,13 +40,6 @@
   font-weight: 600;
   margin: 0;
 }
-.settings-space {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--secondary);
-  font-size: 13px;
-}
 .ledger-settings .settings-layout {
   flex: 1;
   grid-template-columns: clamp(172px, 20cqi, 224px) minmax(0, 1fr);
@@ -673,41 +666,6 @@
 .ledger-profile-identity small {
   display: block;
   color: var(--secondary);
-}
-.ledger-appearance .setting-label {
-  margin-bottom: 12px;
-  font-weight: 550;
-}
-.ledger-appearance .theme-choices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  padding: 0;
-  background: transparent;
-}
-.ledger-appearance .theme-choices button {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  padding: 7px;
-  text-align: center;
-  background: var(--surface);
-  border: 1px solid var(--ledger-rule);
-  border-radius: 10px;
-}
-.ledger-appearance .theme-choices button.selected {
-  color: var(--text);
-  border-color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--text);
-}
-.ledger-theme-swatch {
-  height: 52px;
-  border-radius: 5px;
-  border: 1px solid var(--line);
-  background: linear-gradient(to right, #fff 38%, #f8f9fa 38%);
-}
-[data-value="dark"] .ledger-theme-swatch {
-  background: linear-gradient(to right, #1e1e1e 38%, #111 38%);
 }
 .ledger-settings .credit-summary {
   display: grid;

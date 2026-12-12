@@ -67,3 +67,49 @@ test("scoped bulk toggle preserves hidden choices across the selection cap", () 
     }
   }
 });
+
+test("select all after a refresh keeps hidden selections and can clear every visible selection it filled", () => {
+  for (const hiddenCount of [1, 2, MAX_ASSET_SELECTION - 1, MAX_ASSET_SELECTION]) {
+    const hidden = Array.from({ length: hiddenCount }, (_, i) => `asset:${1000 + i}`);
+    const room = MAX_ASSET_SELECTION - hiddenCount;
+    for (const size of new Set([0, 1, Math.max(0, room - 1), room, room + 1, visible.length])) {
+      const category = visible.slice(0, size);
+      const reachable = Math.min(room, size);
+      for (const count of new Set([0, Math.floor(reachable / 2), reachable])) {
+        const selected = category.slice(size - count);
+        const initial = [...selected, ...hidden];
+        const full = reachable > 0 && count === reachable;
+        const message = JSON.stringify({ hiddenCount, size, count });
+        assert.equal(allAssetsSelected(initial, category), full, message);
+        const next = selectAllAssets(initial, category);
+        if (full || reachable === 0) {
+          assert.deepEqual(next, hidden, message);
+        } else {
+          assert.deepEqual(next, [...initial, ...category.slice(0, reachable - count)], message);
+          assert.deepEqual(selectAllAssets(next, category), hidden, message);
+        }
+      }
+    }
+  }
+});
+
+test("bulk selection in a category preserves selected items, fills spare slots in order and toggles off", () => {
+  for (const size of [1, 2, MAX_ASSET_SELECTION - 1, MAX_ASSET_SELECTION, MAX_ASSET_SELECTION + 1, visible.length]) {
+    const category = visible.slice(0, size);
+    for (const order of [category, [...category].reverse()]) {
+      for (const count of [0, 1, Math.floor(size / 2), Math.min(MAX_ASSET_SELECTION, size)]) {
+        const initial = order.slice(size - count);
+        const selected = selectAllAssets(initial, order);
+        if (count === Math.min(size, MAX_ASSET_SELECTION)) {
+          assert.deepEqual(selected, []);
+          continue;
+        }
+        assert.deepEqual(selected.slice(0, count), initial);
+        assert.deepEqual(selected.slice(count), order.slice(0, Math.min(size, MAX_ASSET_SELECTION) - count));
+        assert.deepEqual(parseBody({ keys: selected }, identityBodies.assetKeys), { keys: selected });
+        assert.ok(allAssetsSelected(selected, order));
+        assert.deepEqual(selectAllAssets(selected, order), []);
+      }
+    }
+  }
+});

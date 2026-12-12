@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { observeMenuEntry } from "./menu-motion.js";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdir } from "node:fs/promises";
@@ -382,9 +383,15 @@ async function checkMenuSheet(page: Page) {
     triggers.push("#home-composer .model-name");
   for (const selector of triggers) {
     const trigger = page.locator(selector);
+    const motion = await observeMenuEntry(page, "#popover.open", "transitionrun");
     await trigger.tap();
     await expect(sheet).toHaveAttribute("data-sheet", "");
     await expect(sheet).toHaveCSS("translate", "none");
+    const frames = await motion.jsonValue();
+    await motion.dispose();
+    assert.equal(frames.length, 5, selector);
+    assert.ok(frames.every(f => Math.abs(f.width - 375) < 1), JSON.stringify(frames));
+    assert.ok(frames[0].y > frames[4].y && frames[0].opacity < frames[4].opacity, JSON.stringify(frames));
     const box = (await sheet.boundingBox())!;
     assert.ok(
       Math.abs(box.x) <= 1 && Math.abs(box.width - 375) <= 1 && Math.abs(box.y + box.height - 667) <= 1,

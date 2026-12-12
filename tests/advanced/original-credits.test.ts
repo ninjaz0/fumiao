@@ -311,7 +311,24 @@ test("minimum token price survives a recharge, a refund and statement export", a
 });
 
 test("token price is exact to one trillionth of a credit and rejects excess scale", () => {
-  assert.equal(tokenCost(1n, "0.000001"), 1n);
+  const tokenCounts = [0n, 1n, 17n, 1_000_000n, 9_007_199_254_740_993n];
+  for (let places = 0; places <= 6; places++) {
+    for (const whole of ["0", "001", "99999999999"]) {
+      for (const fraction of ["0".repeat(places), "1".padStart(places, "0").slice(0, places), "9".repeat(places)]) {
+        const price = places ? whole + "." + fraction : whole;
+        const unitsPerToken = BigInt(whole + fraction) * 10n ** BigInt(6 - places);
+        for (const tokens of tokenCounts) {
+          const charge = tokenCost(tokens, price);
+          assert.equal(charge, tokens * unitsPerToken, `${tokens} tokens at ${price}/million`);
+          for (const amount of [charge, -charge]) {
+            const decimal = formatCredits(amount);
+            assert.match(decimal, /^-?(?:0|[1-9]\d*)(?:\.\d{0,11}[1-9])?$/);
+            assert.equal(creditUnits(decimal), amount);
+          }
+        }
+      }
+    }
+  }
   assert.equal(
     formatCredits(creditUnits("100000000000") - 1n),
     "99999999999.999999999999",
@@ -321,7 +338,9 @@ test("token price is exact to one trillionth of a credit and rejects excess scal
     "-0.000000000001",
   );
   assert.throws(() => tokenCost(1n, "-1"));
-  assert.throws(() => tokenCost(1n, "0.0000001"));
+  assert.throws(() => tokenCost(-1n, "0"));
+  for (let places = 7; places <= 13; places++)
+    assert.throws(() => tokenCost(1n, "0." + "1".padStart(places, "0")));
   assert.throws(() => creditUnits("0.0000000000001"));
 });
 

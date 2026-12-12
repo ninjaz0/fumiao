@@ -8,6 +8,7 @@ import {
 } from "@fumiao/original-api/identity.js";
 import { OriginalEstimates } from "@fumiao/original-api/estimate.js";
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";
+import { referenceMediaTiming } from "@fumiao/original-api/h3-references.js";
 import { PluginRegistry } from "@fumiao/platform/plugins.js";
 import { GpuGateway } from "@fumiao/platform/gpu.js";
 import { StudioCatalog } from "@fumiao/platform/catalog.js";
@@ -17,6 +18,35 @@ import { imagesEstimate } from "@fumiao/plugin-images/estimate.js";
 import { museEstimate } from "@fumiao/plugin-muse/estimate.js";
 import { flowEstimate } from "@fumiao/plugin-flow/estimate.js";
 import { timingFeaturesSchema } from "@fumiao/plugin-sdk/index.js";
+
+test("reference timing chooses each field independently across measured, derived and legacy media", () => {
+  const kinds = [
+    ["video", 24, true, false],
+    ["audio", null, true, true],
+    ["ref", null, null, null],
+    ["ref_video", null, null, null],
+    ["ref_audio", null, null, null],
+  ] as const;
+  const durations = [["4.5", 4.5], [0, null], [-1, null], ["unknown", null], [Infinity, null]] as const;
+  for (const [original_kind, defaultFps, defaultAudio, silentAudio] of kinds) {
+    for (const [duration, legacySeconds] of durations) {
+      for (const [audio, legacyAudio] of [[undefined, defaultAudio], [false, silentAudio]] as const) {
+        const metadata = { duration, audio };
+        const secondsCases = [[0, 6, 0], [null, 6, 6], [null, null, legacySeconds]] as const;
+        const fpsCases = [[0, 30, 0], [null, 30, 30], [null, null, defaultFps]] as const;
+        const audioCases = [[false, true, false], [null, true, true], [null, null, legacyAudio]] as const;
+        for (const [seconds, drv_seconds, expectedSeconds] of secondsCases)
+          for (const [fps, drv_fps, expectedFps] of fpsCases)
+            for (const [has_audio, drv_has_audio, expectedAudio] of audioCases) {
+              const row = { original_kind, metadata, seconds, drv_seconds, fps, drv_fps, has_audio, drv_has_audio };
+              assert.deepEqual(referenceMediaTiming(row), {
+                seconds: expectedSeconds, fps: expectedFps, hasAudio: expectedAudio,
+              });
+            }
+      }
+    }
+  }
+});
 
 async function fixture() {
   const f = await databaseFixture();

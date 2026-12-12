@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { observeMenuEntry } from "./menu-motion.js";
 import { expect, type Page } from "@playwright/test";
 import { holdJsonResponse } from "./canvas-dismiss-upload.js";
 import { newNode, type CanvasNode, type Project } from "../../apps/web/canvas-editor/types.js";
@@ -107,6 +108,7 @@ export async function verifyCanvasGridSplit(page: Page, read: () => Promise<Proj
   }
 
   await selectSource();
+  const motion = await observeMenuEntry(page, ".wb-grid-split-menu", "animationstart");
   await entry.click();
   await expect(grid).toBeVisible();
   const caption = grid.getByText("自定义宫格", { exact: true });
@@ -123,6 +125,11 @@ export async function verifyCanvasGridSplit(page: Page, read: () => Promise<Proj
   await grid.evaluate((el) =>
     Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished)),
   );
+  const frames = await motion.jsonValue();
+  await motion.dispose();
+  assert.equal(frames.length, 5);
+  assert.ok(frames[0].opacity < frames[4].opacity, JSON.stringify(frames));
+  assert.ok(frames.every(f => f.x === frames[0].x && f.y === frames[0].y), JSON.stringify(frames));
   for (const n of [2, 3, 4, 5]) await expect(preset(n)).toBeEnabled();
   // All four rows from one frame, so they are compared at the same moment.
   const presetBoxes = await grid.evaluate((el) =>

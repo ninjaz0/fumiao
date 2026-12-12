@@ -71,3 +71,47 @@ test("reconciliation sorts retained chats and incoming chats by updated descendi
   accept(retained);
   assert.deepEqual(accept.reconcile([newest, older], [retained], started), [newest, retained, older]);
 });
+
+test("every three-event history keeps the greatest revision per chat, with deletion winning ties", () => {
+  const events = ["first", "second"].flatMap(id =>
+    [1, 2, 2_147_483_647].flatMap(revision =>
+      [false, true].map(deleted => ({ id, revision, deleted }))));
+  for (const first of events) {
+    for (const second of events) {
+      for (const third of events) {
+        const accept = chatFreshness();
+        const greatest = new Map<string, number>();
+        for (const event of [first, second, third]) {
+          const rank = 2 * event.revision + Number(event.deleted);
+          const previous = greatest.get(event.id) ?? -1;
+          const observed = event.deleted ? accept.remove(event) : accept(event);
+          assert.equal(observed, rank >= previous, JSON.stringify({ first, second, third, event }));
+          greatest.set(event.id, Math.max(previous, rank));
+        }
+      }
+    }
+  }
+});
+
+test("a history poll merges fresh, retained and deleted chats in descending update order", () => {
+  for (const retainedTime of [1, 3, 5]) {
+    for (const remoteTime of [2, 4, 6]) {
+      for (const remoteFirst of [false, true]) {
+        for (const includeStale of [false, true]) {
+          const accept = chatFreshness();
+          const start = accept.startList();
+          const retained = { id: "local", revision: 3, updated: retainedTime };
+          const remote = { id: "remote", revision: 1, updated: remoteTime };
+          const removed = { id: "removed", revision: 2, updated: 7 };
+          accept(retained);
+          accept.remove(removed);
+          const list = [removed, remote];
+          if (includeStale) list.push({ ...retained, revision: 2, updated: 0 });
+          if (remoteFirst) list.reverse();
+          const expected = retainedTime > remoteTime ? [retained, remote] : [remote, retained];
+          assert.deepEqual(accept.reconcile(list, [retained], start), expected);
+        }
+      }
+    }
+  }
+});

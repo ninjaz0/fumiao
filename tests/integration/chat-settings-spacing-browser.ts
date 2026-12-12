@@ -99,7 +99,7 @@ test(
       const status = provider.locator(".form-message");
       await expect(status).toBeEmpty();
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      const idle = await provider.evaluate((card) => {
+      const readGeometry = () => provider.evaluate((card) => {
         const title = card.parentElement!.querySelector("h2")!;
         const header = card.querySelector("header")!;
         const heading = header.querySelector("h3")!;
@@ -131,23 +131,24 @@ test(
         };
       });
 
-      await provider.getByRole("button", { name: "保存", exact: true }).click();
-      const feedback = provider.getByRole("status");
-      await expect(feedback).toHaveText("请输入密钥");
-      await expect(feedback).toBeVisible();
-
-      assert.deepEqual(
-        { openAIMargin, ...idle },
-        {
-          openAIMargin: "16px",
+      assert.equal(openAIMargin, "16px");
+      for (const [width, height] of [[320, 568], [390, 844], [768, 800], [1280, 800]]) {
+        await page.setViewportSize({ width, height });
+        await expect.poll(readGeometry, { message: `Provider card at ${width}×${height}` }).toEqual({
           titleGap: 16,
           headingMargin: "0px",
           headingAndBadgeAligned: true,
           headerGap: 16,
           bottomGap: 20,
           emptyStatusHeight: 0,
-        },
-      );
+        });
+      }
+
+      await provider.getByRole("button", { name: "保存", exact: true }).click();
+      const feedback = provider.getByRole("status");
+      await expect(feedback).toHaveText("请输入密钥");
+      await expect(feedback).toBeVisible();
+
       await section
         .getByRole("button", { name: "接入模型或接管兼容对话连接" })
         .click();

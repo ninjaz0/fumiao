@@ -3,6 +3,37 @@ import test from "node:test";
 import { ESLint } from "eslint";
 import tseslint from "typescript-eslint";
 
+test("declared sibling modules resolve by package name and reject relative imports", async () => {
+  const lint = new ESLint({
+    overrideConfig: [
+      tseslint.configs.disableTypeChecked,
+      { rules: { "import-x/no-unresolved": "error" } },
+    ],
+  });
+  const filePath = "packages/original-api/src/jobs.ts";
+  for (const module of ["db", "catalog"]) {
+    const paths = [
+      `@fumiao/platform/${module}.js`,
+      `../../platform/src/${module}.js`,
+      "./request.js",
+      "./missing-sibling-fixture.js",
+    ];
+    for (const statement of [
+      (p: string) => `import "${p}"`,
+      (p: string) => `export * from "${p}"`,
+      (p: string) => `void import("${p}")`,
+    ]) {
+      const source = paths.map(statement).join("\n");
+      const [result] = await lint.lintText(source, { filePath });
+      assert.deepEqual(
+        result.messages.map(({ line, ruleId, messageId }) => [line, ruleId, messageId]),
+        [[2, "workspace/imports", "relative"], [4, "import-x/no-unresolved", "unresolved"]],
+        source,
+      );
+    }
+  }
+});
+
 test("workspace boundaries cover type imports, re-exports and lazy frozen adapters", async () => {
   // The paths select the real workspace rules. Parse each in-memory snippet
   // directly so CI's type-aware parser cannot substitute the file on disk.
