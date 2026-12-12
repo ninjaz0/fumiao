@@ -14,11 +14,11 @@ The initial candidate set comes from the same subject rule used for the earlier 
 
 | Selection | Audited | Quantified | Example | Retired | Unresolved | Multi-fix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fix title | 134 | 38 | 83 | 6 | 7 | 33 |
-| Additional | 86 | 27 | 47 | 3 | 9 | 37 |
+| Fix title | 134 | 40 | 83 | 6 | 5 | 33 |
+| Additional | 86 | 28 | 47 | 3 | 8 | 37 |
 | Diff screen | 14 | 6 | 8 | 0 | 0 | 5 |
 | Merge resolution | 7 | 1 | 6 | 0 | 0 | 4 |
-| Total | 241 | 72 | 144 | 9 | 16 | 79 |
+| Total | 241 | 75 | 144 | 9 | 13 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
