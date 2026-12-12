@@ -2,16 +2,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { allAssetsSelected, assetSelectionScope, selectAllAssets } from "../../apps/web/studio/library-selection.ts";
-import { chatFreshness } from "../../apps/web/canvas-editor/chat/freshness.ts";
-import { firstCanvasView } from "../../apps/web/canvas-editor/selection.ts";
-import { newNode } from "../../apps/web/canvas-editor/types.ts";
 import {
-  buildPersistedScriptDraftForSession, reconcileLoadedScriptDraft,
-  reconcileRenamedOpenScriptSession, scriptDraftEditStatus,
-} from "../../apps/web/canvas-editor/script-drafts.ts";
-import { MAX_ASSET_SELECTION } from "../../packages/original-api/src/asset-limits.ts";
-import { tokenCost } from "../../packages/platform/src/credit-amount.ts";
+  allAssetsSelected, assetSelectionScope, selectAllAssets, chatFreshness, firstCanvasView, newNode,
+  buildPersistedScriptDraftForSession, reconcileLoadedScriptDraft, reconcileRenamedOpenScriptSession,
+  scriptDraftEditStatus,
+} from "../../tests/proofs/studio-subjects.ts";
+import { MAX_ASSET_SELECTION } from "@fumiao/original-api/asset-limits";
+import { tokenCost } from "@fumiao/platform/credit-amount.js";
 
 function assetSelection(check) {
   const cap = MAX_ASSET_SELECTION;
