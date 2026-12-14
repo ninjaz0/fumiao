@@ -115,6 +115,9 @@ for (const { id, archive, archiveDigest, sandboxBuild } of releases) {
     const prior = await readFile(join(root, "package/legacy-2.1.0.fmplugin.json"));
     if (hash(prior) !== "97cf7b930529a7a29cabcf585ac221246eb887b128c5f5518bd8d36b616f85ef")
       throw Error("Published 2.1.0 Muse package digest mismatch");
+    const v22 = await readFile(join(root, "package/legacy-2.2.0.fmplugin.json"));
+    if (hash(v22) !== "906fa1f1be558c61dd28919201d88d936d70919661a28f98de2ae76631b00fee")
+      throw Error("Published 2.2.0 Muse package digest mismatch");
   }
   if (sandboxBuild) {
     Object.assign(
@@ -150,7 +153,7 @@ for (const { id, archive, archiveDigest, sandboxBuild } of releases) {
           : id === "gpu"
             ? "节点池协议升级，排空任务后重新接入实例"
             : id === "muse"
-              ? "成片校验并转存私有存储后自动清理 Muse2API 临时落盘文件；支持按 Muse2API 启用账号数回退并发派发（图片最多 8 路，请结合上游 MUSE2API_CONCURRENCY 与共享占用评估），存量连接保留原并行任务数量"
+              ? "检测 Muse2API 连接时核对可用账号数，生成账号认证失败时提示重新登录。存量连接保留原并发上限，请按 MUSE2API_CONCURRENCY 和共享负载设置。"
               : id === "flow"
                 ? "图片和视频生成请求迁入沙箱，服务地址须使用公网 HTTPS"
                 : id === "bgm-generator"

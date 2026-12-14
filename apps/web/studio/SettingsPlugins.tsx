@@ -331,7 +331,7 @@ function ServiceForm({
         />
         <p id={`${prefix}-concurrency-hint`} className="plugin-field-hint">
           {plugin.id === "muse"
-            ? `单条服务允许同时执行的任务上限（1–100 的整数，默认 ${pluginDefaultConcurrency}），实际派发取上游容量与本上限的较小值（图片任务同时最多接单 8 张，队列接口返回外部图片或未标注类型任务时按图片槽位保守扣减）。标准 /readyz 仅提供启用账号数而无法反映外部在途任务与 MUSE2API_CONCURRENCY，请结合共享占用谨慎设置，避免任务提前进入上游排队后无法在本地取消。`
+            ? `单条服务允许同时执行的任务上限（1–100 的整数，默认 ${pluginDefaultConcurrency}），实际派发取上游容量与本上限的较小值（图片任务同时最多接单 8 张，队列接口返回外部图片或未标注类型任务时按图片槽位保守扣减）。/readyz 返回的账号数不反映外部在途任务与 MUSE2API_CONCURRENCY。旧版 Muse2API 还会计入认证失败的账号。请结合共享占用设置上限，避免任务提前进入上游排队后无法在本地取消。`
             : `单条服务允许同时执行的任务上限（1–100 的整数，默认 ${pluginDefaultConcurrency}），可按上游配额或吞吐能力调整。`}
         </p>
       </div>
@@ -1336,8 +1336,9 @@ export function PluginSettings({
                                                       setReportErrors(
                                                         (old) => ({
                                                           ...old,
-                                                          [s.id]:
-                                                            "连接检查未通过，请核对服务地址、网络连通性与密钥配置",
+                                                          [s.id]: p.id === "muse"
+                                                            ? "连接检查未通过，请检查 Muse2API 的账号登录状态、服务地址、网络和密钥"
+                                                            : "连接检查未通过，请核对服务地址、网络连通性与密钥配置",
                                                         }),
                                                       );
                                                     return;
