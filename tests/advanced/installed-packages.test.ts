@@ -2535,7 +2535,7 @@ for (const id of ["muse", "flow"])
     },
   );
 
-test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video work and preserves saved connection concurrency", async () => {
+test("upgrading Muse preserves in-flight videos, connection concurrency, media cleanup and authentication refunds", async () => {
   const f = await setup();
   const v20 = JSON.parse(
     await readFile("plugins/muse/package/legacy-2.0.0.fmplugin.json", "utf8"),
@@ -2543,7 +2543,9 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
   const v21 = JSON.parse(
     await readFile("plugins/muse/package/legacy-2.1.0.fmplugin.json", "utf8"),
   ) as PackageFile;
-  const v22 = await load("muse");
+  const v22 = JSON.parse(
+    await readFile("plugins/muse/package/legacy-2.2.0.fmplugin.json", "utf8"),
+  ) as PackageFile;
   const mp4Path = join(f.directory, "muse-upgrade.mp4");
   execFileSync("ffmpeg", [
     "-loglevel",
@@ -2562,6 +2564,7 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
   let createdTasks = 0;
   const completedTaskIds = new Set<string>();
   const fixtureDeletes: string[] = [];
+  let sessionRejected = false;
   let deletedCount = 0;
   const fixture = createServer(async (req, res) => {
     if (req.headers.authorization !== "Bearer muse-key")
@@ -2583,6 +2586,15 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
     if (req.url?.startsWith("/v1/videos/task_")) {
       const id = req.url.slice("/v1/videos/".length);
       const now = Math.floor(Date.now() / 1000);
+      if (sessionRejected)
+        return void res.end(
+          JSON.stringify({
+            id,
+            status: "failed",
+            error_code: "account_auth_failed",
+            error: "private provider diagnostic",
+          }),
+        );
       if (completedTaskIds.has(id))
         return void res.end(
           JSON.stringify({
@@ -2867,6 +2879,36 @@ test("upgrading Muse from sandbox 2.0.0 to 2.1.0 drains in-flight 2.0.0 video wo
       Number((await f.p.wallet(f.actor, team.id)).balance),
       75,
     );
+
+    // A session may be rejected after admission, before the next health poll.
+    const pkg22 = (await f.packages.list(f.actor)).find((p) => p.id === "muse")!;
+    await f.packages.install(f.actor, await load("muse"), pkg22.revision);
+    await f.db.query(
+      "UPDATE connections SET queue_refresh_until=NULL WHERE id=$1",
+      [connId],
+    );
+    await new QueueHealthPoller(f.p).refresh(connId);
+    const rejected = await submitVideo("失效会话退款");
+    assert.equal(rejected.plugin_version, "2.2.1");
+    await executor.execute(rejected.id);
+    sessionRejected = true;
+    await executor.execute(rejected.id);
+    const state = await new OriginalState(f.p).readJob(
+      f.actor,
+      Number(rejected.public_id),
+      String(team.public_id),
+    );
+    assert.ok("status" in state);
+    assert.equal(state.status, "failed");
+    assert.equal(
+      state.note,
+      "Muse 生成账号认证失败，请联系管理员在 Muse2API 重新登录后再试",
+    );
+    assert.equal(state.result, null);
+    const wallet = await f.p.wallet(f.actor, team.id);
+    assert.equal(Number(wallet.balance), 75);
+    assert.equal(Number(wallet.held), 0);
+    assert.deepEqual(fixtureDeletes, ["/v1/media/upgrade.mp4"]);
   } finally {
     fixture.closeAllConnections();
     await new Promise<void>((done) => fixture.close(() => done()));
@@ -2882,7 +2924,9 @@ test("database migrations 066+067 upgrade installed Muse 2.0.0/2.1.0 to 2.2.0, l
   const v21 = JSON.parse(
     await readFile("plugins/muse/package/legacy-2.1.0.fmplugin.json", "utf8"),
   ) as PackageFile;
-  const v22 = await load("muse");
+  const v22 = JSON.parse(
+    await readFile("plugins/muse/package/legacy-2.2.0.fmplugin.json", "utf8"),
+  ) as PackageFile;
   const mp4Path = join(f.directory, "muse-migrate-22.mp4");
   execFileSync("ffmpeg", [
     "-loglevel",

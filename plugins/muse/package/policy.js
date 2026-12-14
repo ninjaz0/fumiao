@@ -282,8 +282,17 @@ function polled(value, status, id) {
       ? { ...obs, receipt: { state: "completed", artifacts: [{ url }] } }
       : fail("Muse 未返回可下载的成品", obs);
   }
-  if (value.status === "failed")
+  if (value.status === "failed") {
+    // Older Muse2API releases report session rejection only in the task error.
+    if (
+      value.error_code === "account_auth_failed" ||
+      (value.error_code == null &&
+        typeof value.error === "string" &&
+        value.error.startsWith("会话认证失败 (/api/session HTTP 401)"))
+    )
+      return fail("Muse 生成账号认证失败，请联系管理员在 Muse2API 重新登录后再试", obs);
     return fail("Muse 生成未成功，请检查服务端任务记录后重新生成", obs);
+  }
   if (value.status === "processing") {
     if (!Object.hasOwn(value, "phase"))
       obs.timing = { job_phase: "generating" };
@@ -292,6 +301,13 @@ function polled(value, status, id) {
   return { ...obs, receipt: pending(id) };
 }
 
+function hasAccounts(ready) {
+  return (
+    ready?.status === "ready" &&
+    healthTruthy(ready.accounts) &&
+    (typeof ready.accounts !== "number" || ready.accounts > 0)
+  );
+}
 function accountCapacity(accounts) {
   if (Array.isArray(accounts))
     return accounts.length > 0 ? Math.min(16, accounts.length) : 1;
@@ -341,6 +357,8 @@ export default {
       : submitted(json(reply), reply.status);
   },
   async serviceProbe(host) {
+    if (!hasAccounts(json(await host.service.read("/readyz"))))
+      return { ready: false };
     const reply = await host.service.read("/v1/models");
     if (reply.status < 200 || reply.status >= 300) return { ready: false };
     try {
@@ -359,12 +377,7 @@ export default {
     }
     try {
       const ready = await read("/readyz");
-      if (
-        ready.status !== "ready" ||
-        !healthTruthy(ready.accounts) ||
-        (typeof ready.accounts === "number" && ready.accounts <= 0)
-      )
-        return { ready: false };
+      if (!hasAccounts(ready)) return { ready: false };
       const fallbackCapacity = accountCapacity(ready.accounts);
       const models = await read("/v1/models");
       if (!Array.isArray(models.data) || !models.data.length)

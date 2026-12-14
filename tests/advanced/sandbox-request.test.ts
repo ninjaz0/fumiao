@@ -195,6 +195,18 @@ test("Muse uses bounded JSON policies for signed submissions, large frozen refer
     "fail",
     "Muse 未返回可下载的成品",
   );
+  const accountFailure = "Muse 生成账号认证失败，请联系管理员在 Muse2API 重新登录后再试";
+  const genericFailure = "Muse 生成未成功，请检查服务端任务记录后重新生成";
+  for (const [failure, note] of [
+    [{ error_code: "account_auth_failed", error: "private diagnostic" }, accountFailure],
+    [{ error: "会话认证失败 (/api/session HTTP 401)，请在官网确认登录后重新导入 cookie" }, accountFailure],
+    [{ error: "GET /v1/media/fixture HTTP 401" }, genericFailure],
+    [{ error: "/api/session HTTP 503", last_error: "HTTP 401" }, genericFailure],
+    [{ error: { message: "private diagnostic" } }, genericFailure],
+  ] as const) {
+    bytes = Buffer.from(JSON.stringify({ status: "failed", ...failure }));
+    await rejects(() => adapter.inspect!(e, id), "fail", note);
+  }
   const download = (url: string) =>
     adapter.downloadArtifact!({ config, url, recovering: false }, signal);
   const before = calls;
@@ -274,6 +286,11 @@ test("Muse uses bounded JSON policies for signed submissions, large frozen refer
     release.studioProgram,
     queueProbe,
   );
+  readyBody = { status: "no_account", accounts: 0 };
+  assert.equal(await healthAdapter.health(config, signal), false);
+  assert.deepEqual(await healthAdapter.queueHealth!(config, signal), { ready: false });
+  readyBody = { status: "ready", accounts: 4 };
+  assert.equal(await healthAdapter.health(config, signal), true);
   assert.deepEqual(await healthAdapter.queueHealth!(config, signal), {
     ready: true,
     capacity: 4,
@@ -931,14 +948,14 @@ test("Flow's installed sandbox streams split and large results, scopes service c
   assert.equal(sent.length, before);
 });
 
-test("Muse 2.2.0 releases staged media via authenticated DELETE /v1/media/{name} while prior 2.0.0 and 2.1.0 packages do not", async () => {
+test("Muse retains staged media cleanup and timing history across the session health update", async () => {
   const release = JSON.parse(
     await readFile("plugins/muse/muse.fmplugin.json", "utf8"),
   );
-  assert.equal(release.version, "2.2.0");
+  assert.equal(release.version, "2.2.1");
   const manifest = manifestSchema.parse(release.manifest);
   assert.deepEqual(
-    ["2.0.0", "2.1.0", "2.2.0"].every((v) =>
+    ["2.0.0", "2.1.0", "2.2.0", "2.2.1"].every((v) =>
       manifest.queue?.timingVersions.includes(v),
     ),
     true,
