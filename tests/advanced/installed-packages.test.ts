@@ -2897,12 +2897,14 @@ test("upgrading Muse preserves in-flight videos, connection concurrency, media c
     await executor.execute(rejected.id);
     failureCode = "account_auth_failed";
     await executor.execute(rejected.id);
-    const state = await new OriginalState(f.p).readJob(
+    const studio = await new OriginalState(f.p).read(
       f.actor,
-      Number(rejected.public_id),
       String(team.public_id),
     );
-    assert.ok("status" in state);
+    const state = studio.jobs.find(
+      (job: { id: number }) => job.id === Number(rejected.public_id),
+    );
+    assert.ok(state);
     assert.equal(state.status, "failed");
     assert.equal(
       state.note,
