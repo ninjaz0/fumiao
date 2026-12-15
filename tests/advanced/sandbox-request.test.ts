@@ -197,7 +197,13 @@ test("Muse uses bounded JSON policies for signed submissions, large frozen refer
   );
   const accountFailure = "Muse 生成账号认证失败，请联系管理员在 Muse2API 重新登录后再试";
   const genericFailure = "Muse 生成未成功，请检查服务端任务记录后重新生成";
+  const timeout = "等待 Muse 成品超时，请先核对上游任务记录，避免重复生成";
   for (const [failure, note] of [
+    [{ error_code: "media_generation_failed", error: "private diagnostic" }, "Muse 报告生成失败，没有返回成品"],
+    [{ error_code: "media_delivery_failed", error: "private diagnostic" }, "未能从 Muse 取回有效成品，请先核对上游任务记录"],
+    [{ error_code: "media_result_timeout", error: "private diagnostic" }, timeout],
+    [{ error: "等待生成超时，未出现新的生成结果" }, timeout],
+    [{ error: "等待生成超时，未出现新的生成结果 private diagnostic" }, genericFailure],
     [{ error_code: "account_auth_failed", error: "private diagnostic" }, accountFailure],
     [{ error: "会话认证失败 (/api/session HTTP 401)，请在官网确认登录后重新导入 cookie" }, accountFailure],
     [{ error: "GET /v1/media/fixture HTTP 401" }, genericFailure],
@@ -952,10 +958,10 @@ test("Muse retains staged media cleanup and timing history across the session he
   const release = JSON.parse(
     await readFile("plugins/muse/muse.fmplugin.json", "utf8"),
   );
-  assert.equal(release.version, "2.2.1");
+  assert.equal(release.version, "2.2.2");
   const manifest = manifestSchema.parse(release.manifest);
   assert.deepEqual(
-    ["2.0.0", "2.1.0", "2.2.0", "2.2.1"].every((v) =>
+    ["2.0.0", "2.1.0", "2.2.0", "2.2.1", "2.2.2"].every((v) =>
       manifest.queue?.timingVersions.includes(v),
     ),
     true,

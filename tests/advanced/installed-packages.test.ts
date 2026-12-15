@@ -2564,7 +2564,7 @@ test("upgrading Muse preserves in-flight videos, connection concurrency, media c
   let createdTasks = 0;
   const completedTaskIds = new Set<string>();
   const fixtureDeletes: string[] = [];
-  let sessionRejected = false;
+  let failureCode = "";
   let deletedCount = 0;
   const fixture = createServer(async (req, res) => {
     if (req.headers.authorization !== "Bearer muse-key")
@@ -2586,12 +2586,12 @@ test("upgrading Muse preserves in-flight videos, connection concurrency, media c
     if (req.url?.startsWith("/v1/videos/task_")) {
       const id = req.url.slice("/v1/videos/".length);
       const now = Math.floor(Date.now() / 1000);
-      if (sessionRejected)
+      if (failureCode)
         return void res.end(
           JSON.stringify({
             id,
             status: "failed",
-            error_code: "account_auth_failed",
+            error_code: failureCode,
             error: "private provider diagnostic",
           }),
         );
@@ -2882,7 +2882,10 @@ test("upgrading Muse preserves in-flight videos, connection concurrency, media c
 
     // A session may be rejected after admission, before the next health poll.
     const pkg22 = (await f.packages.list(f.actor)).find((p) => p.id === "muse")!;
-    await f.packages.install(f.actor, await load("muse"), pkg22.revision);
+    const v221 = JSON.parse(
+      await readFile("plugins/muse/package/legacy-2.2.1.fmplugin.json", "utf8"),
+    ) as PackageFile;
+    await f.packages.install(f.actor, v221, pkg22.revision);
     await f.db.query(
       "UPDATE connections SET queue_refresh_until=NULL WHERE id=$1",
       [connId],
@@ -2891,7 +2894,7 @@ test("upgrading Muse preserves in-flight videos, connection concurrency, media c
     const rejected = await submitVideo("失效会话退款");
     assert.equal(rejected.plugin_version, "2.2.1");
     await executor.execute(rejected.id);
-    sessionRejected = true;
+    failureCode = "account_auth_failed";
     await executor.execute(rejected.id);
     const state = await new OriginalState(f.p).readJob(
       f.actor,
@@ -2905,6 +2908,29 @@ test("upgrading Muse preserves in-flight videos, connection concurrency, media c
       "Muse 生成账号认证失败，请联系管理员在 Muse2API 重新登录后再试",
     );
     assert.equal(state.result, null);
+    const pkg221 = (await f.packages.list(f.actor)).find((p) => p.id === "muse")!;
+    await f.packages.install(f.actor, await load("muse"), pkg221.revision);
+    await f.db.query(
+      "UPDATE connections SET queue_refresh_until=NULL WHERE id=$1",
+      [connId],
+    );
+    await new QueueHealthPoller(f.p).refresh(connId);
+    const timedOut = await submitVideo("等待成品超时退款");
+    assert.equal(timedOut.plugin_version, "2.2.2");
+    await executor.execute(timedOut.id);
+    failureCode = "media_result_timeout";
+    const submissions = createdTasks;
+    await executor.execute(timedOut.id);
+    const outcome = await new OriginalState(f.p).readJob(
+      f.actor,
+      Number(timedOut.public_id),
+      String(team.public_id),
+    );
+    assert.ok("status" in outcome);
+    assert.equal(outcome.status, "failed");
+    assert.equal(outcome.note, "等待 Muse 成品超时，请先核对上游任务记录，避免重复生成");
+    assert.equal(outcome.result, null);
+    assert.equal(createdTasks, submissions);
     const wallet = await f.p.wallet(f.actor, team.id);
     assert.equal(Number(wallet.balance), 75);
     assert.equal(Number(wallet.held), 0);

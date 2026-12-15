@@ -291,6 +291,16 @@ function polled(value, status, id) {
         value.error.startsWith("会话认证失败 (/api/session HTTP 401)"))
     )
       return fail("Muse 生成账号认证失败，请联系管理员在 Muse2API 重新登录后再试", obs);
+    if (value.error_code === "media_generation_failed")
+      return fail("Muse 报告生成失败，没有返回成品", obs);
+    if (value.error_code === "media_delivery_failed")
+      return fail("未能从 Muse 取回有效成品，请先核对上游任务记录", obs);
+    if (
+      value.error_code === "media_result_timeout" ||
+      (value.error_code == null &&
+        value.error === "等待生成超时，未出现新的生成结果")
+    )
+      return fail("等待 Muse 成品超时，请先核对上游任务记录，避免重复生成", obs);
     return fail("Muse 生成未成功，请检查服务端任务记录后重新生成", obs);
   }
   if (value.status === "processing") {
