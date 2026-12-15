@@ -1,7 +1,7 @@
 {
   "id": "muse",
-  "version": "2.2.1",
-  "notes": "检测 Muse2API 连接时核对可用账号数，生成账号认证失败时提示重新登录。存量连接保留原并发上限，请按 MUSE2API_CONCURRENCY 和共享负载设置。",
+  "version": "2.2.2",
+  "notes": "区分 Muse 生成失败、等待超时和取回失败。超时或取回失败时请先核对上游记录。存量连接保留并发上限和历史耗时。Muse2API 1.7.4 可设置 MUSE2API_CONCURRENCY=auto，按可用账号数调整并发。",
   "package": "muse.fmplugin.json",
-  "sha256": "470aa591b0e5616e8d1fec65ba9d20f460d17d715a2315619d0620210fa35978"
+  "sha256": "332e294f3d31c4e3ee4545f3083f0499a75fba7edad80b42e45447bf314b9263"
 }
