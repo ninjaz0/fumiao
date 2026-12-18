@@ -22,6 +22,48 @@ fumiao logout
 
 脚本可以通过 `FUMIAO_TOKEN` 提供工作区 Token。服务器按签发范围和所在工作区授权。如果同时配置了 Token 和账号会话，传入 `--session` 可选用账号会话。管理、充值和聊天等操作是否可用，由 Studio 对该账号的权限决定。
 
+## 查询余额和单次生成报价
+
+在 Studio 创建 Token，或用账号会话调用 `POST /api/tokens`，通过 `X-Workspace-Id` 选择工作区。只需查询余额和报价时，请求体可用 `{"name":"Desktop","scopes":["credits:read","quote:read"]}`。已有 Token 不会自动获得新权限。保存签发结果中的 `token` 和工作区公开编号 `workspace` 后即可退出登录。后续请求使用 `Authorization: Bearer <token>`，无需 Cookie。
+
+| 权限 | 接口 | Token 能读取的内容 |
+| --- | --- | --- |
+| `credits:read` | `GET /api/credits` | 仅绑定工作区的 `wallet`，含余额 `balance`、已冻结 `reserved`、可用 `available` 和对应的精确字符串 `exact`。流水和账单仍需账号会话。 |
+| `quote:read` | `POST /api/quotes/job` | 单次图片或视频生成的积分报价和版本。另有 `credits:read` 时才提供可用积分及是否足够。 |
+
+将示例中的 `video-model` 换成工作区已开放的模型编号。报价只接收一项任务的计费参数，无需提示词或画布。原生模型的参数放在 `params`，视频也可在顶层传 `seconds`。插件模型按提交接口传入画幅、时长、清晰度等选项。有参考图时，报价传 `reference_count`，实际提交时再传 `refs`。画布批量预估 `POST /api/quotes/batch` 仍要求 `canvas:read`。
+
+```sh
+fumiao credits show
+fumiao api POST /api/quotes/job --data '{"kind":"video","model":"video-model","seconds":8}'
+```
+
+同时拥有上述两项权限时，原生视频报价示例如下。报价不会创建任务或冻结积分。
+
+```json
+{
+  "kind": "video", "model": "video-model", "credits": 24, "max_charge": "24",
+  "price_revision": 7,
+  "route_revision": "7427aa51-2091-451d-9957-f42ab5a5af12",
+  "price_revision_id": "de56bace-9203-484a-9feb-2ac7d5599d05",
+  "available_credits": 100, "exact_available_credits": "100", "sufficient": true
+}
+```
+
+确认价格后，保留同一工作区、模型和生成参数，添加提示词和新的 UUID。把返回的 `price_revision` 和字符串 `max_charge` 原样传给生成接口。报价含 `route_revision` 和 `price_revision_id` 时一并传回。下面是 `POST /api/jobs` 的请求示例。图片报价传 `kind: "image"`，提交到 `POST /api/image-jobs`。
+
+```json
+{
+  "model": "video-model", "seconds": 8, "prompt": "海边日出",
+  "uid": "487256c0-f924-4421-b8d6-7326aee92f38",
+  "price_revision": 7, "max_charge": "24",
+  "route_revision": "7427aa51-2091-451d-9957-f42ab5a5af12",
+  "price_revision_id": "de56bace-9203-484a-9feb-2ac7d5599d05"
+}
+```
+
+提交另需 `job:submit`。工作区默认的 `plan_only` 会拒绝扣费。无画布的 Token 直接提交需工作区允许 `auto_within_budget` 且已启用有效的硬上限预算。余额足够不代表策略允许。缺少权限或指定其他工作区时返回 403。价格、线路或扣费上限校验失败时返回 409，请重新报价并让用户确认。
+
 ## 操作任务和素材
 
 将示例中的工作区、画布、任务和素材编号换成你的编号。

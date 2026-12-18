@@ -6,6 +6,8 @@ export const WORKSPACE_TOKEN_SCOPES = [
   "canvas:write",
   "job:submit",
   "job:read",
+  "credits:read",
+  "quote:read",
   "asset:read",
   "asset:write",
   "pack:read",

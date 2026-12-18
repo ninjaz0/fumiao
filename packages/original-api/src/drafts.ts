@@ -16,6 +16,25 @@ const packs: Field = {
   },
 };
 const price: Field = { kind: "integer", nullable: true, default: null, min: 1 };
+const ratio: Field = { kind: "string", default: "16:9" };
+const imagePricingFields: Fields = {
+  resolution: { kind: "literal", values: ["1K", "2K", "4K"], default: "1K" },
+  image_quality: { kind: "literal", values: ["low", "medium", "high"], default: "medium" },
+};
+const videoPricingFields: Fields = {
+  quality: { kind: "integer", default: 480 },
+  seconds: { kind: "integer", default: 5 },
+};
+// A standalone quote never resolves a canvas, job, pack or asset identifier.
+export const jobQuoteFields: Fields = {
+  kind: { kind: "literal", values: ["image", "video"] },
+  model: { kind: "string", min: 1, max: 180 },
+  ratio,
+  ...imagePricingFields,
+  ...videoPricingFields,
+  params: { kind: "dictionary", optional: true },
+  reference_count: { kind: "integer", min: 0, max: 12, default: 0 },
+};
 export const mediaQuoteFields: Fields = {
   route_revision: { kind: "uuid", optional: true },
   price_revision_id: { kind: "uuid", optional: true },
@@ -78,17 +97,8 @@ export function parseDraft(
             uid,
             prompt: { kind: "string", min: 1, max: 12000 },
             refs: { kind: "strings", max: 9, default: [] },
-            ratio: { kind: "string", default: "16:9" },
-            resolution: {
-              kind: "literal",
-              values: ["1K", "2K", "4K"],
-              default: "1K",
-            },
-            image_quality: {
-              kind: "literal",
-              values: ["low", "medium", "high"],
-              default: "medium",
-            },
+            ratio,
+            ...imagePricingFields,
             model: model("gpt-image-2.6-sunburst"),
             parent,
           }
@@ -105,9 +115,8 @@ export function parseDraft(
             prompt: { kind: "string", min: 1, max: 12000 },
             refs: { kind: "strings", max: 12, default: [] },
             h3: h3Field,
-            ratio: { kind: "string", default: "16:9" },
-            quality: { kind: "integer", default: 480 },
-            seconds: { kind: "integer", default: 5 },
+            ratio,
+            ...videoPricingFields,
             sampling_steps: {
               kind: "literal",
               values: [4, 16, 20, 32, 50],

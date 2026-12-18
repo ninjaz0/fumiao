@@ -12,6 +12,7 @@ import {
   type Fields,
 } from "./validation.js";
 import { estimateFields } from "./estimate-draft.js";
+import { jobQuoteFields } from "./drafts.js";
 import {
   batchQuoteFields,
   canvasBatchPrecheckFields,
@@ -65,6 +66,7 @@ export const identityBodies: Record<string, Fields> = {
   canvasGridCrop: canvasGridCropFields,
   canvasGridSplit: canvasGridSplitFields,
   batchQuote: batchQuoteFields,
+  jobQuote: jobQuoteFields,
   tokenCreate: tokenCreateFields,
   skillCreate: skillCreateFields,
   skillUpdate: skillUpdateFields,
@@ -354,6 +356,7 @@ export const identityContracts: Contract[] = [
   { method: "GET", path: /^\/api\/state$/ },
   { method: "POST", path: /^\/api\/estimate$/, body: "estimate" },
   { method: "POST", path: /^\/api\/quotes\/batch$/, body: "batchQuote" },
+  { method: "POST", path: /^\/api\/quotes\/job$/, body: "jobQuote" },
   { method: "POST", path: /^\/api\/jobs$/, generation: "video" },
   { method: "GET", path: /^\/api\/jobs$/ },
   { method: "POST", path: /^\/api\/image-jobs$/, generation: "image" },
@@ -559,6 +562,7 @@ export function validateIdentityRequest(
           "canvasGridCrop",
           "canvasGridSplit",
           "batchQuote",
+          "jobQuote",
           "tokenCreate",
           "skillCreate",
           "skillUpdate",

@@ -1,4 +1,6 @@
 import { resolvePublishedRoute } from "@fumiao/platform/model-access/publication.js";
+import { StudioCatalog } from "@fumiao/platform/catalog.js";
+import { creditUnits } from "@fumiao/platform/credit-amount.js";
 import { prepareNativeMedia } from "./native-media.js";
 import type { Platform } from "@fumiao/platform/platform.js";
 import { one } from "@fumiao/platform/db.js";
@@ -24,6 +26,8 @@ import { referenceMediaTiming, validateH3References } from "./h3-references.js";
 import { OriginalLibrary } from "./library.js";
 import { parseBody } from "./validation.js";
 import { estimateFields } from "./estimate-draft.js";
+import { jobQuoteFields } from "./drafts.js";
+import { OriginalCredits } from "./credits.js";
 import { needsH3VideoDerivative } from "@fumiao/platform/h3-reference-video.js";
 
 // These are original protocol defaults, not provider dispatch branches.
@@ -32,6 +36,87 @@ const candidateId = "00000000-0000-4000-8000-000000000001";
 const virtualConnectionId = "00000000-0000-4000-8000-000000000002";
 export class OriginalEstimates {
   constructor(readonly p: Platform) {}
+  async quoteJob(user: OriginalActor, value: unknown, selected?: string) {
+    const {
+      kind,
+      model,
+      ratio,
+      resolution,
+      image_quality,
+      quality,
+      seconds,
+      params,
+      reference_count,
+    } = parseBody(value, jobQuoteFields, true);
+    return this.p.db.transaction(async (sql) => {
+      await sql.query(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      );
+      const workspace = await new OriginalIdentity(this.p).activeWorkspace(
+        sql,
+        user,
+        selected,
+      );
+      const entry = await one(
+        sql,
+        `SELECT c.source_kind, f.forms->c.id->'parameterObject' AS parameter_object
+         FROM studio_catalog c LEFT JOIN plugin_model_forms f
+           ON (f.plugin_id,f.plugin_version)=(c.plugin_id,c.plugin_version)
+         WHERE c.id=$1 AND c.descriptor->>'kind'=$2`,
+        [model, kind],
+      );
+      requireValue(entry, 400, "未知生成模型或任务类型不匹配");
+      let pricing: Record<string, unknown>;
+      if (entry.source_kind === "builtin") {
+        // Like prepareNativeMedia, let the route choose its default duration.
+        pricing = Object.hasOwn(value as object, "seconds") ? { seconds } : {};
+      } else if (entry.parameter_object) {
+        pricing = params ?? {};
+      } else {
+        pricing =
+          kind === "image"
+            ? { ratio, resolution, image_quality }
+            : { ratio, quality, seconds };
+      }
+      const quote = await new StudioCatalog(this.p.db).quoteReadOnly(
+        sql,
+        model,
+        workspace.id,
+        pricing,
+        { kind, nativeParams: params, referenceCount: reference_count },
+      );
+      requireValue(
+        quote.allowed && quote.priced,
+        400,
+        quote.reason ?? "该模型当前无法报价",
+      );
+      const maxCharge = quote.exactAmount ?? String(quote.amount);
+      const result = {
+        kind,
+        model,
+        credits: quote.amount,
+        max_charge: maxCharge,
+        price_revision: quote.revision,
+        ...(quote.route_revision && {
+          route_revision: quote.route_revision,
+          price_revision_id: quote.price_revision_id,
+        }),
+      };
+      if (user.tokenId && !user.tokenScopes?.includes("credits:read"))
+        return result;
+      const wallet = await new OriginalCredits(this.p).wallet(
+        sql,
+        Number(workspace.public_id),
+      );
+      return {
+        ...result,
+        available_credits: wallet.available,
+        exact_available_credits: wallet.exact.available,
+        sufficient:
+          creditUnits(wallet.exact.available) >= creditUnits(maxCharge),
+      };
+    });
+  }
   async read(user: OriginalActor, value: unknown, selected?: string) {
     const draft = parseBody(value, estimateFields) as EstimateDraft & {
       params?: Record<string, unknown>;

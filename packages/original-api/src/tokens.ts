@@ -111,6 +111,8 @@ function tokenRule(
 export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   // Workspace state & quoting (read-only; state response is scope-projected for tokens)
   tokenRule("GET", "/api/state", "canvas:read", "Workspace", "读取当前工作区受 scope 裁剪的状态快照"),
+  tokenRule("GET", "/api/credits", "credits:read", "Billing", "读取当前工作区积分余额（Token 不含账本明细）"),
+  tokenRule("POST", "/api/quotes/job", "quote:read", "Billing", "预估单次图片或视频生成费用并返回提交所需的价格版本"),
   tokenRule("POST", "/api/estimate", "canvas:read", "Billing", "估算单任务耗时与积分"),
   tokenRule("POST", "/api/quotes/batch", "canvas:read", "Billing", "只读批量积分预估（单事务无锁）"),
   // Canvases & storyboard exports

@@ -101,7 +101,7 @@ Fumiao (弗淼) is a self-hosted, multi-model AI creative studio for individuals
 With Node.js 24 or later and npm installed, run this command from any directory on Windows, Linux or macOS.
 
 ```sh
-npm install --global https://github.com/ninjaz0/fumiao/archive/9c3ea1940df08f548bf20a8fce6f853b101987b5.tar.gz
+npm install --global https://github.com/ninjaz0/fumiao/archive/bdfea4fa241fded3b6658d8d76be51d0bbec8300.tar.gz
 ```
 
 Run `fumiao --help` to check the installation. To list canvases, create a workspace API token in Studio with the `canvas:read` scope and set the `FUMIAO_TOKEN` environment variable. Replace the example address with your Studio URL.
@@ -110,7 +110,7 @@ Run `fumiao --help` to check the installation. To list canvases, create a worksp
 fumiao --url https://studio.example.com canvases list
 ```
 
-Set `FUMIAO_STUDIO_URL` to reuse the address. For account login, media exports and other commands, see the [CLI guide](apps/cli/README.md).
+Set `FUMIAO_STUDIO_URL` to reuse the address. For standalone generation, `credits:read` lets a token check its workspace balance and `quote:read` lets it price an image or video job without canvas access. See the [CLI guide](apps/cli/README.md) for examples, account login and media exports.
 
 ### 2.1 Multimodal creation, asset library and job queue
 

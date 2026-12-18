@@ -470,6 +470,15 @@ class OriginalApi {
   batchQuotes(@Req() req: AuthRequest, @Body() body: unknown) {
     return this.batchPrecheck.quoteBatch(req.actor, body, originalWorkspace(req));
   }
+  @Post("api/quotes/job")
+  @HttpCode(200)
+  jobQuote(@Req() req: AuthRequest, @Body() body: unknown) {
+    return new OriginalEstimates(this.identity.p).quoteJob(
+      req.actor,
+      body,
+      originalWorkspace(req),
+    );
+  }
   @Post(["api/jobs", "api/image-jobs", "api/audio-jobs"])
   @HttpCode(200)
   submitJob(@Req() req: AuthRequest) {
@@ -926,6 +935,8 @@ class OriginalApi {
     }
   }
   @Get("api/credits") creditHistory(@Req() req: AuthRequest) {
+    if (req.tokenAuth)
+      return this.credits.balance(req.actor, originalWorkspace(req));
     const query = requestQuery(req);
     return this.credits.list(
       req.actor,

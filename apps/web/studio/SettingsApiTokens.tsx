@@ -24,6 +24,8 @@ const SCOPE_LABELS: Record<string, string> = {
   "canvas:write": "修改画布/导出",
   "job:submit": "提交扣费生成任务",
   "job:read": "查询任务状态",
+  "credits:read": "读取工作区积分余额",
+  "quote:read": "预估单次图片或视频生成费用",
   "asset:read": "读取资产",
   "asset:write": "上传资产",
   "pack:read": "读取历史素材包",

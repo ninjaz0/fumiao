@@ -102,7 +102,7 @@
 准备好 Node.js 24 或更高版本及 npm 后，在 Windows、Linux 或 macOS 的任意目录运行同一条命令。
 
 ```sh
-npm install --global https://github.com/ninjaz0/fumiao/archive/9c3ea1940df08f548bf20a8fce6f853b101987b5.tar.gz
+npm install --global https://github.com/ninjaz0/fumiao/archive/bdfea4fa241fded3b6658d8d76be51d0bbec8300.tar.gz
 ```
 
 运行 `fumiao --help` 检查安装结果。要查看画布列表，请在 Studio 创建具备 `canvas:read` 权限的工作区 API Token，并设置环境变量 `FUMIAO_TOKEN`。将下面的示例地址替换为你的 Studio 地址。
@@ -111,7 +111,7 @@ npm install --global https://github.com/ninjaz0/fumiao/archive/9c3ea1940df08f548
 fumiao --url https://studio.example.com canvases list
 ```
 
-设置 `FUMIAO_STUDIO_URL` 后可省略 `--url`。账号登录、媒体导出和其他命令见 [CLI 使用指南](apps/cli/README.md)。
+设置 `FUMIAO_STUDIO_URL` 后可省略 `--url`。独立生成时，Token 可用 `credits:read` 查询所属工作区余额，用 `quote:read` 获取单次图片或视频生成报价，无需画布权限。调用示例、账号登录和媒体导出见 [CLI 使用指南](apps/cli/README.md)。
 
 ### 2.1 多模态创作、资产库与任务队列
 

@@ -84,6 +84,15 @@ export class OriginalCredits {
       actor_name: r.actor_name,
     }));
   }
+  async balance(user: Actor, explicit?: string) {
+    return this.p.db.transaction(async (sql) => {
+      await sql.query(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      );
+      const workspace = await this.identity.activeWorkspace(sql, user, explicit);
+      return { wallet: await this.wallet(sql, Number(workspace.public_id)) };
+    });
+  }
   async list(user: Actor, explicit?: string, before?: number) {
     return this.p.db.transaction(async (sql) => {
       await sql.query(
