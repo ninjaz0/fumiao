@@ -125,6 +125,18 @@ export class OliverBuild {
         created.id,
         noPassword,
       ]);
+      // Initialize only the new personal workspace. Linking and later logins preserve its policy.
+      const policy = this.oidc.config.defaultSpendPolicy;
+      await sql.query(
+        "INSERT INTO workspace_agent_policies(workspace_id, execution_policy) VALUES($1, $2)",
+        [created.workspaceId, policy],
+      );
+      await this.identity.p.audit(
+        sql,
+        user as OriginalActor,
+        `agent.policy.${policy}`,
+        created.workspaceId,
+      );
     }
     const id: string = link?.id ?? randomUUID();
     if (link) {

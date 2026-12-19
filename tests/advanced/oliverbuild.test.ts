@@ -104,9 +104,11 @@ test("OliverBuild verifies exact ES256 assertion claims, caches keys and follows
 
 test("OliverBuild account, Studio access, rotation, and web OIDC against in-memory PostgreSQL", async (t) => {
   delete process.env.FUMIAO_OLIVERBUILD_ISSUER;
+  delete process.env.FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY;
   const f = await canvasRunsFixture();
   t.after(() => f.cleanup());
   const { db, identity } = f;
+  const policies = new OriginalAgentPolicies(f.p);
   const disabled = await createOriginalApp(f.p);
   await disabled.listen(0, "127.0.0.1");
   try {
@@ -129,7 +131,17 @@ test("OliverBuild account, Studio access, rotation, and web OIDC against in-memo
     await disabled.close();
   }
 
-  const { state: g } = await fakeGateway(t);
+  const { issuer, state: g } = await fakeGateway(t);
+  await t.test("invalid spend policy stops API startup", async () => {
+    try {
+      for (const value of ["unlimited", ""]) {
+        process.env.FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY = value;
+        await assert.rejects(createOriginalApp(f.p), /FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY/);
+      }
+    } finally {
+      delete process.env.FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY;
+    }
+  });
   const app = await createOriginalApp(f.p);
   await app.listen(0, "127.0.0.1");
   t.after(() => app.close());
@@ -231,6 +243,92 @@ test("OliverBuild account, Studio access, rotation, and web OIDC against in-memo
     await refresh(refresh_token, 401);
     await db.query("UPDATE users SET active=true WHERE public_id=$1", [state.me.id]);
   });
+
+  await t.test("new Studio accounts spend only available credits and settle once", async () => {
+    const pair = await exchange(g.issue({ sub: randomUUID(), email: null }));
+    const auth = bearer(pair.access_token);
+    const space = await one(db, "SELECT id FROM workspaces WHERE public_id=$1", [pair.account.id]);
+    const funds = async () => {
+      const { policy, balance, held, available } = await wallet(pair.access_token);
+      assert.equal(policy, "auto_unlimited");
+      return { balance, held, available };
+    };
+    const caps = await expect(request("/api/v1/creative/capabilities", undefined, auth));
+    const job = {
+      uid: randomUUID(),
+      model: "gpt-image-2.6-sunburst",
+      prompt: "synthetic",
+      price_revision: caps.price_revision,
+    };
+    const submit = (uid = job.uid) => request("/api/image-jobs", { ...job, uid }, auth);
+    assert.deepEqual(await funds(), { balance: "0", held: "0", available: "0" });
+    assert.match((await expect(submit(), 409)).detail, /积分不足/);
+    assert.equal(
+      (await db.query("SELECT id FROM jobs WHERE workspace_id=$1", [space.id])).rows.length,
+      0,
+    );
+    assert.deepEqual(await funds(), { balance: "0", held: "0", available: "0" });
+
+    await db.transaction((sql) => f.p.credit(sql, space.id, 3, randomUUID(), "adjust"));
+    const submitted = await expect(submit());
+    assert.equal((await expect(submit())).id, submitted.id);
+    assert.deepEqual(await funds(), { balance: "3", held: "2", available: "1" });
+    assert.match((await expect(submit(randomUUID()), 409)).detail, /积分不足/);
+
+    // Simulate completion of the fixture job without calling a model provider.
+    const jobId = await db.transaction(async (sql) => {
+      const row = await one(sql, "SELECT * FROM jobs WHERE public_id=$1 FOR UPDATE", [
+        submitted.id,
+      ]);
+      await f.p.settle(sql, row, "completed");
+      return row.id;
+    });
+    assert.deepEqual(await funds(), { balance: "1", held: "0", available: "1" });
+    const ledger = await db.query(
+      "SELECT action, amount FROM ledger WHERE job_id=$1 ORDER BY action",
+      [jobId],
+    );
+    assert.deepEqual(
+      ledger.rows.map((r) => [r.action, Number(r.amount)]),
+      [
+        ["hold", 2],
+        ["spend", 2],
+      ],
+    );
+  });
+
+  await t.test(
+    "the configured default applies once and never to regular registration",
+    async () => {
+      const config = oliverBuildConfig({
+        FUMIAO_OLIVERBUILD_ISSUER: issuer,
+        FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY: "propose_and_confirm",
+      })!;
+      const svc = new OliverBuild(identity, new OliverBuildOidc(config));
+      const profile = { sub: randomUUID(), email: null };
+      const first = await svc.exchange(g.issue(profile), "configured");
+      assert.equal((await wallet(first.access_token)).policy, "propose_and_confirm");
+      const again = await exchange(g.issue(profile));
+      assert.equal(again.account.id, first.account.id);
+      assert.equal((await wallet(again.access_token)).policy, "propose_and_confirm");
+
+      const invite = await identity.createInvite(f.admin, { name: "regular" });
+      assert.ok(invite);
+      const session = await identity.register(
+        {
+          name: "regular",
+          nickname: "普通用户",
+          password: "synthetic-password",
+          code: invite.code,
+        },
+        "regular",
+      );
+      assert.equal(
+        (await policies.get(await identity.actor(session))).execution_policy,
+        "plan_only",
+      );
+    },
+  );
 
   await t.test(
     "refresh invalidates old access, replay revokes descendants, independent chains survive",
@@ -366,8 +464,9 @@ test("OliverBuild account, Studio access, rotation, and web OIDC against in-memo
   );
 
   await t.test(
-    "explicit web binding retains the original user and balance, blocks either conflicting direction",
+    "explicit web binding retains the original user, spend policy and balance, blocks either conflicting direction",
     async () => {
+      assert.equal((await policies.get(f.member)).execution_policy, "plan_only");
       await finish(await start(member), member);
       const status = await expect(request(path + "/status", undefined, { cookie: member }));
       assert.deepEqual(status, { web: true, linked: true, needs_password: false });
@@ -383,6 +482,7 @@ test("OliverBuild account, Studio access, rotation, and web OIDC against in-memo
       const pair = await exchange(g.issue());
       assert.equal(pair.account.id, Number(f.memberSpace.public_id));
       assert.equal((await wallet(pair.access_token)).balance, "1000");
+      assert.equal((await wallet(pair.access_token)).policy, "plan_only");
     },
   );
 
@@ -445,7 +545,7 @@ test("OliverBuild account, Studio access, rotation, and web OIDC against in-memo
       assert.equal(quote.items[0].allowed, true);
       await expect(request("/api/image-jobs", job, auth), 403);
       await expect(request("/api/jobs", { uid: randomUUID(), prompt: "synthetic" }, auth), 403);
-      await new OriginalAgentPolicies(f.p).set(
+      await policies.set(
         f.member,
         { execution_policy: "auto_unlimited" },
         String(f.memberSpace.public_id),
@@ -503,8 +603,11 @@ test("OliverBuild account, Studio access, rotation, and web OIDC against in-memo
       await expect(request("/api/workspaces", undefined, { cookie: signed }), 401);
       await expect(request("/api/workspaces", undefined, { cookie: member }));
       await exchange(g.issue({ email: null }), 409, "IDENTITY_NOT_LINKED");
+      await policies.set(f.member, { execution_policy: "propose_and_confirm" });
       await finish(await start(member), member);
-      assert.equal((await exchange(g.issue())).account.id, Number(f.memberSpace.public_id));
+      const relinked = await exchange(g.issue());
+      assert.equal(relinked.account.id, Number(f.memberSpace.public_id));
+      assert.equal((await wallet(relinked.access_token)).policy, "propose_and_confirm");
     },
   );
 
@@ -516,6 +619,7 @@ test("OliverBuild account, Studio access, rotation, and web OIDC against in-memo
       const user = await identity.actor(signed.slice(11));
       assert.equal(user.nickname, "web-example");
       assert.equal(user.role, "member");
+      assert.equal((await policies.get(user)).execution_policy, "auto_unlimited");
       await expect(request(path + "/unlink", {}, { cookie: signed }), 400);
       const password = "synthetic-new-password";
       const result = await expect(request(path + "/unlink", { password }, { cookie: signed }));

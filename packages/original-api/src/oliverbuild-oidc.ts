@@ -1,8 +1,10 @@
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
 import { z } from "zod";
+import { AGENT_EXECUTION_POLICIES } from "@fumiao/platform/agent-policy.js";
 import { DomainError } from "@fumiao/platform/security.js";
 
 const assertionType = "oliverbuild-assertion+jwt";
+const spendPolicy = z.enum(AGENT_EXECUTION_POLICIES);
 export const oliverBuildPath = "/api/v1/auth/oliverbuild";
 
 function endpoint(value: string) {
@@ -20,6 +22,13 @@ function endpoint(value: string) {
 }
 
 export function oliverBuildConfig(env = process.env) {
+  const policy = spendPolicy.safeParse(
+    env.FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY?.trim() ?? "auto_unlimited",
+  );
+  if (!policy.success)
+    throw new Error(
+      `FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY 必须是以下值之一：${AGENT_EXECUTION_POLICIES.join(", ")}`,
+    );
   const issuer = env.FUMIAO_OLIVERBUILD_ISSUER?.trim().replace(/\/+$/, "");
   if (!issuer) return;
   endpoint(issuer);
@@ -30,6 +39,7 @@ export function oliverBuildConfig(env = process.env) {
   return {
     issuer,
     audience: env.FUMIAO_OLIVERBUILD_AUDIENCE?.trim() || "fumiao",
+    defaultSpendPolicy: policy.data,
     web:
       clientId && redirect
         ? {

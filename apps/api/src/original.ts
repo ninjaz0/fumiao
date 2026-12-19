@@ -1178,6 +1178,7 @@ export async function createOriginalApp(
   options: { modelAccessHttp?: HttpTransport<string | Uint8Array> } = {},
 ) {
   const identity = new OriginalIdentity(p);
+  const oliverBuild = oliverBuildRouter(identity, failure);
   const site = process.env.PUBLIC_URL || "http://localhost:3000";
   const aliases = additionalBrowserOrigins();
   const recharge = new OriginalRecharge(identity, site);
@@ -1226,7 +1227,7 @@ export async function createOriginalApp(
     });
     next();
   });
-  app.use(oliverBuildPath, oliverBuildRouter(identity, failure));
+  app.use(oliverBuildPath, oliverBuild);
   const parseJSON = express.json({ limit: "3mb", strict: false });
   const parseChatKey = express.raw({ limit: "3mb", type: () => true });
   const parseSkillZip = express.raw({ limit: "300kb", type: () => true });
