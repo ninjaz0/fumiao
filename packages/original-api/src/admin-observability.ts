@@ -232,11 +232,16 @@ export class OriginalObservability {
 
   async uncertainJobs(actor: Actor) {
     this.p.admin(actor);
+    const nativeJobs = await one(
+      this.p.db,
+      "SELECT to_regclass('model_access_staging') IS NOT NULL AS ok",
+    );
     const { rows } = await this.p.db.query(
       `SELECT j.id, j.public_id, j.workspace_id, w.name AS workspace_name,
               u.name AS owner_name, COALESCE(j.catalog_id, j.provider_model) AS model,
               j.plugin_id, j.kind, j.price, j.error, j.remote_id, j.created_at, j.updated_at,
-              j.connection_id, j.provider_model, CASE WHEN j.plugin_id IS NULL THEN to_jsonb(j)->'native_snapshot'->>'connectionRevisionId' END AS connection_revision_id,
+              j.connection_id, j.provider_model,
+              ${nativeJobs.ok ? "j.native_snapshot->>'connectionRevisionId'" : "NULL"} AS connection_revision_id,
               c.name AS connection_name
          FROM jobs j
          JOIN workspaces w ON w.id = j.workspace_id

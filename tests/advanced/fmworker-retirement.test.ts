@@ -303,7 +303,7 @@ test("old contribution credentials and jobs cannot dispatch or settle through Ne
         (SELECT count(*) FROM fmworker_verifications) AS verifications,
         (SELECT count(*) FROM fmworker_resources) AS resources,
         (SELECT count(*) FROM fmworker_assignments) AS assignments,
-        (SELECT to_jsonb(j) FROM jobs j WHERE id=$1) AS old_job`,
+        (SELECT row_to_json(j) FROM jobs j WHERE id=$1) AS old_job`,
         [oldJob.id],
       );
       return r;

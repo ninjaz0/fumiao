@@ -186,9 +186,14 @@ export async function acceptTask(
     });
   }
   if (model.kind !== "chat") await capacity(sql, p.storage, JOB_RESERVE);
+  const meteredBySecond = quote.deliveryPrice?.field === "seconds";
   await sql.query(
-    `INSERT INTO jobs(id,workspace_id,owner_id,model_id,connection_id,plugin_id,plugin_version,config_snapshot,provider_model,kind,input,idempotency_key,request_hash,price,catalog_id,price_key,price_revision,state,reference_packs${nativeRoute ? ",source_kind,route_revision_id,price_revision_id,native_snapshot,meter" : ""})
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'queued',$18${nativeRoute ? ",'builtin',$19,$20,$21,$22" : ""})`,
+    `INSERT INTO jobs(id,workspace_id,owner_id,model_id,connection_id,plugin_id,plugin_version,config_snapshot,provider_model,kind,input,idempotency_key,request_hash,price,catalog_id,price_key,price_revision,state,reference_packs
+    ${meteredBySecond ? ",metered_by_second" : ""}
+    ${nativeRoute ? ",source_kind,route_revision_id,price_revision_id,native_snapshot,meter" : ""})
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'queued',$18
+    ${meteredBySecond ? ",true" : ""}
+    ${nativeRoute ? ",'builtin',$19,$20,$21,$22" : ""})`,
     [
       id,
       wid,

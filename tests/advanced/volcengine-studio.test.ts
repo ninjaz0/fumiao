@@ -417,4 +417,41 @@ test("Ark Studio package through token REST, frozen sandbox, worker, private ass
   });
   assert.equal((await wallet()).held, "0");
   assert.equal((await wallet()).available, "986");
+
+  await t.test("metered videos preserve NULs and enforce unique remote IDs during dispatch and recovery", async () => {
+    const prompt = "ice\u0000雪\\u0000";
+    const project = await f.project([
+      { id: "clip", type: "video", x: 0, y: 0, prompt, params: { model: video } },
+    ]);
+    const clip = await f.runs.generate(admin, project, "clip", f.body());
+    status = 200;
+    reply = { id: "task-nul" };
+    const running = await run(clip.id);
+    assert.equal(running.remote_id, "task-nul");
+    assert.equal(running.input.prompt, prompt);
+    assert.partialDeepStrictEqual((await f.runs.list(admin, project)).runs[0], {
+      id: clip.id,
+      prompt,
+    });
+    reply = { id: running.remote_id, status: "failed" };
+    assert.equal((await run(clip.id)).state, "failed");
+
+    const retry = await submit(video, {}, { prompt });
+    status = 503;
+    const pending = await run(retry.id);
+    assert.equal(pending.state, "uncertain");
+    await assert.rejects(
+      db.query("UPDATE jobs SET remote_id=$2 WHERE id=$1", [pending.id, running.remote_id]),
+      { code: "23505", constraint: "jobs_metered_video_remote" },
+    );
+    await ops.resolve(admin, pending.id, {
+      action: "resume",
+      remoteId: "task-recovered",
+      reason: "synthetic recovery",
+    });
+    const recovered = await job(retry.id);
+    assert.equal(recovered.state, "running");
+    assert.equal(recovered.remote_id, "task-recovered");
+    assert.equal(recovered.input.prompt, prompt);
+  });
 });

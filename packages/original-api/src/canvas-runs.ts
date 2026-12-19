@@ -107,9 +107,7 @@ export class OriginalCanvasRuns {
           const p = await this.canvases.project(sql, user, project);
           const links = (
             await sql.query(
-              `SELECT l.id::text,l.node,l.inputs,l.fallback_media_id,l.job_id,j.public_id AS job,
-                j.original_view->'audio_settings' AS audio_settings, j.input->'params' AS prepared_audio,
-                j.input->'canvasAnimation'->'frames' AS animation_frames
+              `SELECT l.id::text,l.node,l.inputs,l.fallback_media_id,l.job_id,j.public_id AS job,j.input
                 FROM canvas_job_links l JOIN jobs j ON j.id=l.job_id
           WHERE l.project_id=$1 AND j.deleted_at IS NULL ORDER BY l.id DESC`,
               [p.id],
@@ -174,7 +172,7 @@ export class OriginalCanvasRuns {
               const j = byId.get(Number(l.job));
               requireValue(j, 503, "画布任务尚未完成原状态迁移");
               const inputs = parseCanvasRunJson(canvasText(l.inputs));
-              const voice = j.kind === "audio" ? directorRenderedVoice(j.model, l.audio_settings, l.prepared_audio,
+              const voice = j.kind === "audio" ? directorRenderedVoice(j.model, j.audio_settings, l.input?.params,
                 inputs && typeof inputs === "object" ? inputs as Record<string, unknown> : undefined) : {};
               return {
                 ...Object.fromEntries(fields.map((key) => [key, j[key]])),
@@ -182,7 +180,7 @@ export class OriginalCanvasRuns {
                 ...(Object.keys(voice).length ? { audio_settings: voice } : {}),
                 link_id: parseCanvasRunJson(l.id),
                 canvas_node: l.node,
-                ...(l.animation_frames === 16 && { animation_frames: 16 }),
+                ...(l.input?.canvasAnimation?.frames === 16 && { animation_frames: 16 }),
                 ...(l.fallback_media_id ? { fallback_media_id: l.fallback_media_id } : {}),
                 inputs,
                 batch: byJob.get(j.id) ?? null,

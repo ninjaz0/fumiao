@@ -81,19 +81,19 @@ test("Image admission is serial FIFO; disabled service/configuration and missing
     await f.db.query("UPDATE original_state_settings SET image_enabled=false");
     assert.equal(await f.executor.claim(first.id), undefined);
     await f.db.query("UPDATE original_state_settings SET image_enabled=true");
-    await f.db.query(
-      "UPDATE jobs SET input=jsonb_set(input::jsonb,'{references}',$2::jsonb) WHERE id=$1",
-      [first.id, JSON.stringify([randomUUID()])],
-    );
+    await f.db.query("UPDATE jobs SET input=$2 WHERE id=$1", [
+      first.id,
+      JSON.stringify({ ...first.input, references: [randomUUID()] }),
+    ]);
     assert.equal(await f.executor.claim(first.id), undefined);
     assert.equal((await row(f, first.id)).attempts, 0);
     assert.equal(await new JobTiming(f.p).current(f.db, first.id), undefined);
     assert.equal(await f.executor.claim(second.id), undefined);
     const ref = await f.reference();
-    await f.db.query(
-      "UPDATE jobs SET input=jsonb_set(input::jsonb,'{references}',$2::jsonb) WHERE id=$1",
-      [first.id, JSON.stringify([ref])],
-    );
+    await f.db.query("UPDATE jobs SET input=$2 WHERE id=$1", [
+      first.id,
+      JSON.stringify({ ...first.input, references: [ref] }),
+    ]);
     await f.db.query("UPDATE jobs SET config_snapshot=$2 WHERE id=$1", [
       first.id,
       f.p.vault.seal({ ...f.config, apiKey: "invalid" }),
@@ -268,14 +268,14 @@ test("Images preserve ordered multipart references and Unicode Picture markers w
       }),
     });
     const j = await f.create(imagesModel);
-    await f.db.query(
-      "UPDATE jobs SET input=jsonb_set(jsonb_set(input::jsonb,'{references}',$2::jsonb),'{prompt}',$3::jsonb) WHERE id=$1",
-      [
-        j.id,
-        JSON.stringify(refs),
-        JSON.stringify("<Picture ١> <Picture ２> <Picture 3>"),
-      ],
-    );
+    await f.db.query("UPDATE jobs SET input=$2 WHERE id=$1", [
+      j.id,
+      JSON.stringify({
+        ...j.input,
+        references: refs,
+        prompt: "<Picture ١> <Picture ２> <Picture 3>",
+      }),
+    ]);
     await f.executor.execute(j.id);
     assert.equal((await row(f, j.id)).state, "completed");
     const body = f.requests[0].body;

@@ -674,6 +674,7 @@ test("GPU package installs its administrator panel while disabled and removes th
       native_snapshot: null,
       native_polling_url: null,
       meter: null,
+      metered_by_second: false,
     }));
     await migrate(f.db);
     assert.deepEqual(await snapshot(), prior);
