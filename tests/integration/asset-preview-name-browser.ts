@@ -199,7 +199,10 @@ try {
     await detail.getByRole("button", { name: "删除", exact: true }).click();
     await expect(dialog).toHaveAccessibleName("删除该图片？");
     await expect(dialog).toBeVisible();
-    if (dismiss === "cancel") await dialog.getByRole("button", { name: "取消", exact: true }).click();
+    const cancel = dialog.getByRole("button", { name: "取消", exact: true });
+    await expect(cancel).toBeFocused();
+    await expect(dialog.getByRole("button", { name: "删除", exact: true })).toBeVisible();
+    if (dismiss === "cancel") await cancel.click();
     else await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(picture).toBeVisible();

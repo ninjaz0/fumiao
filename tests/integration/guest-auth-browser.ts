@@ -164,6 +164,31 @@ test("login returns to the requested canvas and preserves its workspace", async 
   }
 });
 
+test("failed payment navigation offers a way back to Studio while JSON clients keep the same error", async () => {
+  const context = await browser!.newContext({ baseURL, viewport });
+  try {
+    const page = await context.newPage();
+    const path = "/api/recharge/orders/FM00000000000000000000000005/pay";
+    for (const [status, message] of [[401, "请先登录"], [404, "充值订单不存在"]] as const) {
+      if (status === 404)
+        assert.equal((await context.request.post("/api/login", { data: credentials })).status(), 200);
+      const response = await page.goto(path);
+      assert.equal(response?.status(), status);
+      assert.match(response.headers()["content-type"], /^text\/html\b/);
+      await expect(page.getByRole("heading", { name: "无法跳转支付页面" })).toBeVisible();
+      await expect(page.getByText(message, { exact: true })).toBeVisible();
+      await page.getByRole("link", { name: "返回工作台" }).click();
+      await expect(page).toHaveURL(baseURL + "/studio");
+      const json = await context.request.get(path, { headers: { Accept: "application/json" } });
+      assert.equal(json.status(), status);
+      assert.match(json.headers()["content-type"], /^application\/json\b/);
+      assert.equal((await json.json()).detail, message);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test("login opens a payment receipt and ignores an external return target", async () => {
   const context = await browser!.newContext({ baseURL, viewport });
   try {
