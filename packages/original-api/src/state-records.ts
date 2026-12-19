@@ -224,6 +224,7 @@ export class OriginalStateRecords {
         prompt: j.input.prompt,
         ...Object.fromEntries(fields.map((k) => [k, j.original_view[k]])),
         parent: j.original_parent === null ? null : number(j.original_parent),
+        phase: j.state,
         status: j.state === "completed" ? "done" : j.state,
         created: Object.hasOwn(j.original_view, "created")
           ? j.original_view.created

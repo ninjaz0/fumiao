@@ -44,6 +44,7 @@ export interface ModelForm {
     maxSeconds?: number;
     conditionalLimits?: ReferenceLimitRule[];
   };
+  frameRoles?: { first: boolean; last: boolean };
   referenceModes?: ("reference" | "frames")[];
   nativeResolution?: boolean;
   fastSteps?: number;

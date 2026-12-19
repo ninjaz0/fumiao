@@ -52,6 +52,7 @@ import { OriginalLibrary } from "@fumiao/original-api/library.js";
 import { OriginalUploads } from "@fumiao/original-api/uploads.js";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalReferences } from "@fumiao/original-api/references.js";
+import { Creative } from "@fumiao/original-api/creative.js";
 import { OriginalJobs } from "@fumiao/original-api/jobs.js";
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";
 import { OriginalEstimates } from "@fumiao/original-api/estimate.js";
@@ -479,6 +480,18 @@ class OriginalApi {
       originalWorkspace(req),
     );
   }
+  @Get("api/v1/creative/capabilities")
+  creativeCapabilities(@Req() req: AuthRequest) {
+    return new Creative(this.identity).capabilities(req.actor, originalWorkspace(req));
+  }
+  @Get("api/v1/creative/wallet")
+  creativeWallet(@Req() req: AuthRequest) {
+    return new Creative(this.identity).wallet(req.actor, originalWorkspace(req));
+  }
+  @Get("api/jobs/by-uid/:uid")
+  jobByUid(@Req() req: AuthRequest, @Param("uid") uid: string) {
+    return new OriginalState(this.identity.p).readJobByUid(req.actor, uid, originalWorkspace(req));
+  }
   @Get("api/jobs/:id")
   job(@Req() req: AuthRequest, @Param("id") id: string) {
     if (!req.actor) throw new DomainError(401, "请先登录");
@@ -490,11 +503,9 @@ class OriginalApi {
   }
   @Get("api/jobs")
   async listJobs(@Req() req: AuthRequest) {
-    const jobs = await new OriginalState(this.identity.p).readWorkspaceJobs(
-      req.actor,
-      originalWorkspace(req),
-    );
-    return { jobs };
+    return new OriginalState(this.identity.p).jobPage(req.actor, originalWorkspace(req), {
+      since: req.query.since, limit: req.query.limit,
+    });
   }
   @Delete("api/jobs/:id")
   removeJob(@Req() req: AuthRequest, @Param("id") id: string) {
