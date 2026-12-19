@@ -120,7 +120,7 @@ export class OriginalIdentity {
     );
     return key;
   }
-  private async signIn(sql: Sql, uid: string) {
+  async signIn(sql: Sql, uid: string) {
     const token = secret();
     await sql.query("DELETE FROM sessions WHERE expires_at<now()");
     await sql.query(
@@ -129,7 +129,7 @@ export class OriginalIdentity {
     );
     return token;
   }
-  private async newUser(
+  async newUser(
     sql: Sql,
     username: string,
     display: string,

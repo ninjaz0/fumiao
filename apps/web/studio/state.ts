@@ -33,7 +33,7 @@ export type Space = {
   revision: number;
   members?: number[];
 };
-export type ManagedMember = Member & { active: number };
+export type ManagedMember = Member & { active: number; oliverbuild_linked?: boolean };
 export type InviteCode = {
   id: number;
   code: string;

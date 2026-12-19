@@ -29,6 +29,9 @@ import express, { type Request, type Response } from "express";
 import { Platform } from "@fumiao/platform/platform.js";
 import { DomainError } from "@fumiao/platform/security.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
+import { oliverBuildAccount } from "@fumiao/original-api/oliverbuild.js";
+import { oliverBuildPath } from "@fumiao/original-api/oliverbuild-oidc.js";
+import { oliverBuildRouter } from "./original-oliverbuild.js";
 import {
   pathId,
   queryId,
@@ -110,6 +113,7 @@ import { ChatAdoptionDocumentError } from "@fumiao/original-api/chat-application
 import {
   originalBearerToken,
   originalSessionToken as token,
+  setOriginalSessionCookie,
   originalWorkspace,
   requestedWorkspace,
   requestQuery,
@@ -481,8 +485,11 @@ class OriginalApi {
     );
   }
   @Get("api/v1/creative/capabilities")
-  creativeCapabilities(@Req() req: AuthRequest) {
-    return new Creative(this.identity).capabilities(req.actor, originalWorkspace(req));
+  async creativeCapabilities(@Req() req: AuthRequest) {
+    const catalog = await new Creative(this.identity).capabilities(req.actor, originalWorkspace(req));
+    if (!req.tokenAuth?.oliverBuild) return catalog;
+    const workspace_id = req.tokenAuth.workspacePublicId;
+    return { ...catalog, workspace_id, account: oliverBuildAccount(workspace_id, req.actor) };
   }
   @Get("api/v1/creative/wallet")
   creativeWallet(@Req() req: AuthRequest) {
@@ -1062,13 +1069,7 @@ class OriginalApi {
     return this.health();
   }
   private signedIn(res: Response, value: string) {
-    res.cookie("fm_session", value, {
-      httpOnly: true,
-      secure: process.env.PUBLIC_URL?.startsWith("https:"),
-      sameSite: "strict",
-      maxAge: 30 * 86400000,
-      path: "/",
-    });
+    setOriginalSessionCookie(res, value);
     originalJson(res, { ok: true });
   }
   @Post("api/login")
@@ -1225,6 +1226,7 @@ export async function createOriginalApp(
     });
     next();
   });
+  app.use(oliverBuildPath, oliverBuildRouter(identity, failure));
   const parseJSON = express.json({ limit: "3mb", strict: false });
   const parseChatKey = express.raw({ limit: "3mb", type: () => true });
   const parseSkillZip = express.raw({ limit: "300kb", type: () => true });

@@ -6,6 +6,11 @@ import {
 } from "react";
 import type { AdminRequest } from "./settings-admin";
 import { api } from "./api";
+import {
+  oliverBuildPath,
+  startOliverBuild,
+  useOliverBuild,
+} from "../auth/oliverbuild";
 import { openDialogFor } from "./AssetDialog";
 import { SavingLabel, useSettingsDialogSave } from "./SettingsDialogSave";
 
@@ -37,6 +42,7 @@ export function Profile({
   const [name, setName] = useState(() => draft.current ?? displayName(state.me));
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const oliverBuild = useOliverBuild();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -134,20 +140,156 @@ export function Profile({
         <h3>账户安全</h3>
         <div className="profile-field-row profile-password-row">
           <span className="profile-field-label">
-            登录密码<small>新密码至少 10 位</small>
+            登录密码
+            <small>
+              {oliverBuild.connection?.needs_password
+                ? "解除绑定时可设置登录密码"
+                : "新密码至少 10 位"}
+            </small>
           </span>
-          <div>
-            <button
-              className="profile-secondary"
-              data-act="own-password"
-              onClick={(event) => password(event.currentTarget)}
-            >
-              更改密码
-            </button>
-          </div>
+          {!oliverBuild.connection?.needs_password && (
+            <div>
+              <button
+                className="profile-secondary"
+                data-act="own-password"
+                onClick={(event) => password(event.currentTarget)}
+              >
+                更改密码
+              </button>
+            </div>
+          )}
         </div>
+        <OliverBuildBinding username={state.me.name} {...oliverBuild} />
       </div>
     </div>
+  );
+}
+
+function OliverBuildBinding({
+  username,
+  connection,
+  message,
+  setMessage,
+}: ReturnType<typeof useOliverBuild> & { username: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!connection?.web && !connection?.linked) return null;
+
+  async function connect() {
+    setMessage("");
+    if (connection?.linked) {
+      setConfirming(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await startOliverBuild("bind");
+    } catch (error) {
+      setMessage((error as Error).message);
+      setBusy(false);
+    }
+  }
+
+  async function unlink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (data.get("password") !== data.get("confirm")) {
+      setMessage("两次输入的密码不一致");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api<{ signed_out: boolean }>(
+        null,
+        oliverBuildPath + "/unlink",
+        {
+          password: data.get("password"),
+        },
+      );
+      location.replace(
+        result.signed_out
+          ? "/studio?oliverbuild=UNLINKED"
+          : "/studio?settings=profile",
+      );
+    } catch (error) {
+      setMessage((error as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="profile-field-row">
+        <span className="profile-field-label">
+          OliverBuild<small>{connection.linked ? "已绑定" : "未绑定"}</small>
+        </span>
+        {!confirming && (
+          <button
+            className="profile-secondary"
+            type="button"
+            disabled={busy}
+            onClick={connect}
+          >
+            {connection.linked ? "解除绑定" : "绑定 OliverBuild 账号"}
+          </button>
+        )}
+      </div>
+      {confirming && (
+        <form onSubmit={unlink}>
+          <p className="console-description">
+            解除后，创作台将断开连接，用 OliverBuild 登录的设备会退出。
+            请记住弗淼用户名 <strong>{username}</strong>。
+          </p>
+          {connection.needs_password && (
+            <>
+              <label className="formlabel">
+                设置弗淼登录密码（至少 10 位）
+                <input
+                  type="password"
+                  name="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={10}
+                  maxLength={200}
+                />
+              </label>
+              <label className="formlabel">
+                再次输入密码
+                <input
+                  type="password"
+                  name="confirm"
+                  autoComplete="new-password"
+                  required
+                  minLength={10}
+                  maxLength={200}
+                />
+              </label>
+            </>
+          )}
+          <div className="profile-input-action">
+            <button
+              className="profile-secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setConfirming(false);
+                setMessage("");
+              }}
+            >
+              取消
+            </button>
+            <button className="profile-save" disabled={busy} type="submit">
+              确认解除绑定
+            </button>
+          </div>
+        </form>
+      )}
+      {message && (
+        <p className="form-message" role="status">
+          {message}
+        </p>
+      )}
+    </>
   );
 }
 

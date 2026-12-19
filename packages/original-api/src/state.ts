@@ -28,6 +28,7 @@ import {
   type ProviderPlugin,
 } from "@fumiao/plugin-sdk/index.js";
 import { OriginalIdentity, avatars, type OriginalActor } from "./identity.js";
+import { oliverBuildConfig } from "./oliverbuild-oidc.js";
 import { OriginalCredits } from "./credits.js";
 import { OriginalLibrary } from "./library.js";
 import { OriginalStateRecords, attachJobResults } from "./state-records.js";
@@ -285,6 +286,7 @@ export class OriginalState {
                 : { jobs: [], assets: [] },
           };
           if (isBrowserAdmin) {
+            const oliverBuild = oliverBuildConfig();
             const capacity = await one(sql, "SELECT * FROM storage_capacity");
             let free = await this.p.storage.availableBytes?.();
             if (free === undefined) {
@@ -314,11 +316,17 @@ export class OriginalState {
               disk_free: free,
               users: (
                 await sql.query(
-                  "SELECT * FROM users WHERE deleted_at IS NULL ORDER BY public_id",
+                  oliverBuild
+                    ? `SELECT u.*, i.id IS NOT NULL AS oliverbuild_linked FROM users u
+                       LEFT JOIN oliverbuild_identities i ON i.user_id=u.id AND i.issuer=$1
+                       WHERE u.deleted_at IS NULL ORDER BY u.public_id`
+                    : "SELECT * FROM users WHERE deleted_at IS NULL ORDER BY public_id",
+                  oliverBuild ? [oliverBuild.issuer] : [],
                 )
               ).rows.map((u) => ({
                 ...identity.profile(u as OriginalActor),
                 active: Number(u.active),
+                ...(oliverBuild && { oliverbuild_linked: u.oliverbuild_linked }),
               })),
               invite_codes: (await identity.invites(actor, sql)).items,
               team_model_policies: policies,

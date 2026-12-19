@@ -4,6 +4,7 @@ import { one } from "@fumiao/platform/db.js";
 import { DomainError, requireValue } from "@fumiao/platform/security.js";
 import { pythonStrip } from "@fumiao/plugin-sdk/python-values.js";
 import { OriginalIdentity, type OriginalActor } from "./identity.js";
+import { oliverBuildConfig } from "./oliverbuild-oidc.js";
 import { parseBody } from "./validation.js";
 import {
   tokenCreateFields,
@@ -14,6 +15,7 @@ import {
 export { WORKSPACE_TOKEN_SCOPES, tokenCreateFields, type WorkspaceTokenScope };
 
 export type TokenAuthContext = {
+  oliverBuild?: boolean;
   tokenId: string;
   workspaceId: string;
   workspacePublicId: number;
@@ -27,10 +29,17 @@ function hashToken(raw: string): string {
 
 // Per-token in-memory sliding 60-second window for RPM enforcement.
 const rateBuckets = new Map<string, number[]>();
+let nextSweep = 0;
 
 export function checkTokenRateLimit(tokenId: string, limitRpm: number): void {
   const now = Date.now();
   const cutoff = now - 60_000;
+  // App grants rotate often. Do not retain a bucket for each past connection.
+  if (now >= nextSweep) {
+    for (const [id, entries] of rateBuckets)
+      if ((entries.at(-1) ?? 0) <= cutoff) rateBuckets.delete(id);
+    nextSweep = now + 60_000;
+  }
   const list = (rateBuckets.get(tokenId) ?? []).filter((ts) => ts > cutoff);
   if (list.length >= limitRpm) {
     rateBuckets.set(tokenId, list);
@@ -186,6 +195,24 @@ export const TOKEN_REST_ALLOWLIST: readonly TokenRouteRule[] = [
   tokenRule("DELETE", "/api/mcp", "mcp:use", "MCP", "关闭 MCP 会话"),
 ];
 
+// Further restrict the five shared Studio scopes. For example, job:submit
+// must not let an app delete jobs, and canvas:read must not expose scripts.
+const studioRoutes = new Set([
+  "GET /api/state",
+  "GET /api/v1/creative/capabilities",
+  "GET /api/v1/creative/wallet",
+  "POST /api/quotes/batch",
+  "POST /api/image-jobs",
+  "POST /api/jobs",
+  "GET /api/jobs",
+  "GET /api/jobs/:id",
+  "GET /api/jobs/by-uid/:uid",
+  "POST /api/jobs/:id/cancel",
+  "GET /api/assets",
+  "POST /api/assets",
+  "GET /media/:key",
+]);
+
 export function authorizeTokenHttpRequest(
   auth: TokenAuthContext,
   method: string,
@@ -195,7 +222,10 @@ export function authorizeTokenHttpRequest(
   const matched = TOKEN_REST_ALLOWLIST.find(
     (rule) => rule.method === upper && rule.path.test(path),
   );
-  if (!matched) {
+  if (
+    !matched ||
+    (auth.oliverBuild && !studioRoutes.has(matched.method + " " + matched.template))
+  ) {
     throw new DomainError(
       403,
       "该接口仅支持浏览器会话访问，不允许使用工作区 API Token",
@@ -207,6 +237,7 @@ export function authorizeTokenHttpRequest(
 
 export class OriginalApiTokens {
   readonly identity: OriginalIdentity;
+  private readonly oliverBuild = oliverBuildConfig();
   constructor(readonly p: Platform) {
     this.identity = new OriginalIdentity(p);
   }
@@ -340,20 +371,35 @@ export class OriginalApiTokens {
   }
 
   /**
-   * Authenticates `Authorization: Bearer fmk_...` and strictly pins access to the token's workspace.
+   * Authenticates workspace and OliverBuild bearer tokens and pins access to one workspace.
    * Any cross-workspace `X-Workspace-Id` header or query param is rejected immediately with 403!
    */
   async authenticateBearer(
     rawToken: string,
     requestedWorkspace?: string,
   ): Promise<TokenAuthContext> {
+    const app = /^fmo_[\w-]{43}$/.test(rawToken) && this.oliverBuild;
     requireValue(
-      rawToken.startsWith("fmk_") && rawToken.length >= 20,
+      app || (rawToken.startsWith("fmk_") && rawToken.length >= 20),
       401,
       "无效的 API Token",
     );
     const tokenHash = hashToken(rawToken);
-    const row = await one(
+    const row = app ? await one(
+      this.p.db,
+      `SELECT g.id AS token_id, g.workspace_id, g.access_expires_at AS expires_at,
+              w.public_id AS workspace_public_id, 120 AS rate_limit_rpm,
+              u.id AS user_id, u.public_id AS user_public_id, u.name, u.nickname, u.role,
+              u.avatar, u.default_workspace, u.active, u.deleted_at
+       FROM oliverbuild_grants g
+       JOIN oliverbuild_identities i ON i.id=g.identity_id
+       JOIN users u ON u.id=i.user_id
+       JOIN workspaces w ON w.id=g.workspace_id
+       WHERE g.access_hash=$1 AND i.issuer=$2 AND g.audience=$3 AND g.expires_at>now()
+       AND ((w.kind='personal' AND w.owner_id=u.id) OR (w.kind='team' AND
+            (u.role='admin' OR EXISTS(SELECT 1 FROM members m WHERE m.user_id=u.id AND m.workspace_id=w.id))))`,
+      [tokenHash, app.issuer, app.audience],
+    ) : await one(
       this.p.db,
       `SELECT t.id AS token_id, t.workspace_id, t.scopes, t.rate_limit_rpm, t.expires_at, t.revoked_at,
               w.public_id AS workspace_public_id,
@@ -392,13 +438,17 @@ export class OriginalApiTokens {
 
     checkTokenRateLimit(String(row.token_id), Number(row.rate_limit_rpm));
 
-    void this.p.db
-      .query("UPDATE workspace_api_tokens SET last_used_at=now() WHERE id=$1", [
-        row.token_id,
-      ])
-      .catch(() => {});
+    if (!app) {
+      void this.p.db
+        .query("UPDATE workspace_api_tokens SET last_used_at=now() WHERE id=$1", [
+          row.token_id,
+        ])
+        .catch(() => {});
+    }
 
-    const scopes = ((row.scopes as string[]) ?? []) as WorkspaceTokenScope[];
+    const scopes: WorkspaceTokenScope[] = app
+      ? ["canvas:read", "job:read", "job:submit", "asset:read", "asset:write"]
+      : (row.scopes ?? []);
     const actor: OriginalActor = {
       id: String(row.user_id),
       public_id: Number(row.user_public_id),
@@ -419,6 +469,7 @@ export class OriginalApiTokens {
     };
 
     return {
+      ...(app && { oliverBuild: true }),
       tokenId: String(row.token_id),
       workspaceId: String(row.workspace_id),
       workspacePublicId: boundWorkspace,
