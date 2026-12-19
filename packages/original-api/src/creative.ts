@@ -179,7 +179,12 @@ export class Creative {
                 route_revision: row.route_revision_id,
                 price_revision_id: row.price_revision_id,
               }
-            : { tiers };
+            : {
+                tiers,
+                ...(form.priceMultiplier
+                  ? { multiplier: form.priceMultiplier }
+                  : {}),
+              };
         models.push({
           id: row.id,
           name: row.name,

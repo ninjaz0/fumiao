@@ -31,6 +31,7 @@ import { parseDraft } from "./drafts.js";
 import {
   InputPreparationError,
   preparedInputSchema,
+  groupedImageInputSchema,
   OriginalSubmissionError,
   type OriginalDraft,
   type OriginalReference,
@@ -881,11 +882,13 @@ export class OriginalGeneration {
           if (!quoting) await capacity(sql, this.p.storage, JOB_RESERVE);
         },
       });
-      const frozen = preparedInputSchema.safeParse({
+      const spec = plugin.manifest.models.find((m) => m.id === draft.model)!;
+      const inputSchema = spec.kind === "image" && spec.studio?.descriptor.maxImageReferences === 14
+        ? groupedImageInputSchema : preparedInputSchema;
+      const frozen = inputSchema.safeParse({
         params: prepared.params,
         references: prepared.references,
       });
-      const spec = plugin.manifest.models.find((m) => m.id === draft.model)!;
       requireValue(
         frozen.success &&
           prepared.references.every((id) =>

@@ -22,6 +22,7 @@ import {
   evaluateFormConstraints,
   matches,
   normalizeForm,
+  priceQuantity,
   type ModelForm,
   type FormValues,
 } from "@fumiao/plugin-sdk/model-form";
@@ -1410,11 +1411,12 @@ export function CanvasWorkspace({
   const flowParameters=flowModel?.family?FlowPicker.options(studio.model_catalog,selectedModel,availableModel):null;
   const form = studio.model_forms?.[selectedModel];
   const nativeMedia = published(selectedModel);
+  const useModelFields = nativeMedia || Boolean(form?.priceMultiplier);
   const displayParams = useMemo(() => {
     const params = single?.params ?? defaultCanvasParams;
     if (!form || !selectedModel || (single?.type !== "image" && single?.type !== "video")) return params;
-    return nativeMedia ? { ...params, model: selectedModel } : legacyGenerationParams(params, selectedModel, form, flowModel);
-  }, [single?.params, single?.type, selectedModel, form, nativeMedia, flowModel]);
+    return useModelFields ? { ...params, model: selectedModel } : legacyGenerationParams(params, selectedModel, form, flowModel);
+  }, [single?.params, single?.type, selectedModel, form, useModelFields, flowModel]);
   const fields = form?.fields;
   const BUILTIN_CANVAS_PARAM_KEYS = useMemo(
     () =>
@@ -2212,7 +2214,7 @@ export function CanvasWorkspace({
       }
       const selectedForm = studio.model_forms[node.params.model];
       node.params.seconds = Number(selectedForm?.fields.seconds?.default ?? node.params.seconds);
-      if (published(node.params.model) && selectedForm) {
+      if (selectedForm && (published(node.params.model) || selectedForm.priceMultiplier)) {
         const { seconds: _duration, ...defaults } = normalizeForm(selectedForm, {});
         node.extra_params = defaults;
       }
@@ -2850,7 +2852,7 @@ export function CanvasWorkspace({
       const choices = (form.fields.seconds?.enum ?? []).map(Number).sort((a, b) => a - b);
       target.params.seconds = choices.find(seconds => seconds >= Math.max(minimum, target.params.seconds)) ?? target.params.seconds;
     }
-    if (published(videoReferenceModel) && form) {
+    if (form && (published(videoReferenceModel) || form.priceMultiplier)) {
       const { seconds: _, ...defaults } = normalizeForm(form, {});
       target.extra_params = defaults;
     }
@@ -3105,7 +3107,7 @@ export function CanvasWorkspace({
     )
       target.params.image_quality = fields.image_quality;
     const form = studio.model_forms[model];
-    if (published(model) && form) {
+    if (form && (published(model) || form.priceMultiplier)) {
       const { seconds: _duration, ...params } = normalizeForm(
         form,
         fields ?? { ratio: target.params.ratio },
@@ -4551,12 +4553,19 @@ export function CanvasWorkspace({
   const pendingRun = pendingRuns.length > 0;
   const latestBatch = current?.latest?.batch;
   const visibleCandidates = latestBatch?.count === 2 ? (current?.list.filter(job=>job.batch?.uid===latestBatch.uid)||[]) : pendingRuns;
-  const creditTiers = single && form?.tiers.filter(t => matches(t.when, { seconds: displayParams.seconds, ratio: displayParams.ratio, resolution: displayParams.resolution, quality: displayParams.quality, image_quality: displayParams.image_quality }));
-  const creditTier=creditTiers?.length===1 ? creditTiers[0].tier : undefined;
-  const nativeValues: FormValues = Object.fromEntries(Object.entries(single?.extra_params ?? {}).filter(
+  let nativeValues: FormValues = Object.fromEntries(Object.entries(single?.extra_params ?? {}).filter(
     (entry): entry is [string, string | number | boolean] => !entry[0].startsWith("script_") && ["number", "string", "boolean"].includes(typeof entry[1]),
   ));
   if (single?.type === "video") nativeValues.seconds = Number(nativeValues.seconds ?? single.params.seconds);
+  if (form?.priceMultiplier) {
+    nativeValues = normalizeForm(form, {
+      ratio: displayParams.ratio,
+      ...(single?.type === "image" && { resolution: displayParams.resolution }),
+      ...nativeValues,
+    });
+  }
+  const creditTiers = single && form?.tiers.filter(t => matches(t.when, form.priceMultiplier ? nativeValues : { seconds: displayParams.seconds, ratio: displayParams.ratio, resolution: displayParams.resolution, quality: displayParams.quality, image_quality: displayParams.image_quality }));
+  const creditTier=creditTiers?.length===1 ? creditTiers[0].tier : undefined;
   const parentShot = single?.type === "video" && single.tail_inherited && tailParentNode(doc.value.document, single.id);
   const quoteRefs = new Set(referenceMedia.filter((id): id is string => Boolean(id)));
   if (single?.generation_mode === "first_last_frame") {
@@ -4571,7 +4580,7 @@ export function CanvasWorkspace({
     ...(parentShot && { canvas_tail: { project: project.id, parent: parentShot } }),
   } : null, studio.workspace_id, studio.pricing.revision, parentRun);
   const creditPrice = nativeMedia ? nativeQuote?.authorization?.max_charge : studio.pricing?.items.find(p=>p.key===selectedModel+'|'+creditTier)?.amount;
-  const candidateCost = creditPrice == null ? null : nativeMedia ? String(creditPrice) : Number(creditPrice) * candidateCount;
+  const candidateCost = creditPrice == null ? null : nativeMedia ? String(creditPrice) : Number(creditPrice) * candidateCount * (priceQuantity(form?.priceMultiplier, nativeValues) ?? 1);
   const availableCredits = studio.credits.exact?.available ?? String(studio.credits.available);
   const creditAvailable = candidateCost !== null && (nativeMedia
     ? creditUnits(availableCredits) >= creditUnits(String(candidateCost))
@@ -4580,7 +4589,10 @@ export function CanvasWorkspace({
     referenceMedia.length>(flowModel.max_refs||0)?flowModel.max_refs?`这个模型最多接收 ${flowModel.max_refs} 张参考图片`:'这个模型不接收参考图片':
     flowModel.mode==='extend'&&!single?.params.flow_source_job?'请选择来源视频':'' : '';
   const flowSources=studio.jobs.filter(j=>j.kind==='video'&&j.status==='done'&&j.actual?.flow_media_id&&j.ratio===flowModel?.ratio);
-  const h3InputError = h3Native && form && !legacyReferenceError
+  const limits = form?.priceMultiplier && evaluateFormConstraints(form, nativeValues).references;
+  const h3InputError = limits && quoteRefs.size > limits.max
+    ? limits.reason || `最多可添加 ${limits.max} 张参考图片`
+    : h3Native && form && !legacyReferenceError
     ? validateCanvasH3References(
         h3Options,
         h3Frames ? [h3Options.first_frame, h3Options.last_frame].filter((k): k is string => Boolean(k)) : referenceMedia,
@@ -4900,7 +4912,7 @@ export function CanvasWorkspace({
       if (studio.model_catalog[model].ratio !== single.params.ratio) params.flow_source_job = null;
     }
     const targetForm = studio.model_forms[model];
-    if (targetForm && !published(model)) {
+    if (targetForm && !published(model) && !targetForm.priceMultiplier) {
       const flow = studio.model_catalog[model]?.provider === "flow" ? studio.model_catalog[model] : null;
       const edited = Object.keys(patch).find(key => key in targetForm.fields);
       params = legacyGenerationParams(params, model, targetForm, flow, edited);
@@ -5958,14 +5970,15 @@ export function CanvasWorkspace({
           {flowModel?.mode==='extend'&&<label className="cv-flow-source">来源视频<select aria-label="画布续写来源视频" value={single.params.flow_source_job||''} onChange={e=>patchParams({flow_source_job:Number(e.target.value)||null})}><option value="">请选择已完成的 Flow 视频</option>{flowSources.map(j=><option key={j.id} value={j.id}>#{j.id} · {j.prompt.slice(0,42)}</option>)}</select></label>}
           {/* The composer message below already carries the hint when it blocks generation. */}
           {(flowInputError||h3InputError)&&(flowInputError||h3InputError)!==generationBlock&&<p className="cv-flow-hint" role="status">{flowInputError||h3InputError}</p>}
-          {nativeMedia && form && <div className="fm-dynamic-form-fields" role="group" aria-label="模型专属参数">
+          {useModelFields && form && <div className="fm-dynamic-form-fields" role="group" aria-label="模型专属参数">
+            {form.frameRoles?.last && <p className="cv-flow-hint">按顺序添加首帧和尾帧，可只提供首帧。</p>}
             <ParameterFields form={form} keepHistorical values={nativeValues} change={values => {
               const { seconds, ...options } = values;
               const metadata = Object.fromEntries(Object.entries(single.extra_params ?? {}).filter(([k]) => k.startsWith("script_")));
               commitGenerationSettings({ extra_params: { ...metadata, ...options }, params: { ...displayParams, ...(typeof seconds === "number" && { seconds }) } });
             }} />
           </div>}
-          {!nativeMedia && (customFormFields.length > 0 || formConstraints?.references.reason) && (
+          {!useModelFields && (customFormFields.length > 0 || formConstraints?.references.reason) && (
             <div className="fm-dynamic-form-fields" role="group" aria-label="模型专属参数">
               {customFormFields.map(([key, field]) => {
                 const state = formConstraints?.fields[key];
@@ -6077,8 +6090,8 @@ export function CanvasWorkspace({
                 }
               }}/>} {!matchingModels.length && <p className="empty" role="status">没有匹配的模型</p>}{matchingModels.map(([value,label]) => <button key={value} role="option" aria-selected={FlowPicker.sameFamily(studio.model_catalog,selectedModel,value)} tabIndex={FlowPicker.sameFamily(studio.model_catalog,selectedModel,value) ? 0 : -1} onClick={() => {
                 const nextForm = studio.model_forms[value];
-                if (value === single.params.model && nativeMedia) { closeModelMenu(); return; }
-                if (published(value)) {
+                if (value === single.params.model && useModelFields) { closeModelMenu(); return; }
+                if (published(value) || nextForm?.priceMultiplier) {
                   const { seconds, ...options } = normalizeForm(nextForm, value === selectedModel ? nativeValues : {});
                   const metadata = Object.fromEntries(Object.entries(single.extra_params ?? {}).filter(([k]) => k.startsWith("script_")));
                   commitGenerationSettings({ params: { ...single.params, model: value, seconds: Number(seconds ?? single.params.seconds), flow_source_job: null }, extra_params: { ...metadata, ...options } }, true);
@@ -6090,7 +6103,7 @@ export function CanvasWorkspace({
               }}>{label}{FlowPicker.sameFamily(studio.model_catalog,selectedModel,value) && <Check size={14}/>}</button>)}</div>}
             </div>
             <div className="composer-options">
-              {!nativeMedia && <div className="parameter-wrap menu-trigger">
+              {!useModelFields && <div className="parameter-wrap menu-trigger">
                 <button
                   className={"parameter " + (flowModel&&!flowParameters ? "fixed-parameter " : "") + (menu === "format" ? "active" : "")}
                   disabled={Boolean(flowModel&&!flowParameters)}
@@ -6165,7 +6178,7 @@ export function CanvasWorkspace({
                   </div>
                 )}
               </div>}
-              {!nativeMedia && !((muse || flowModel) && single.type === 'image') && <div className="parameter-wrap menu-trigger">
+              {!useModelFields && !((muse || flowModel) && single.type === 'image') && <div className="parameter-wrap menu-trigger">
                 <button
                   className="parameter fm-choice-trigger"
                   disabled={Boolean(flowModel&&!flowParameters)}
@@ -6301,7 +6314,7 @@ export function CanvasWorkspace({
               </div>
             </div>
             <span className="canvas-credit" aria-label={!selectedModel?'':creditPrice==null?(nativeMedia?'待估价':'未定价'):`${candidateCost} 积分${creditAvailable?'':'，余额不足'}`} title={`当前空间可用 ${availableCredits} 积分${creditPrice!=null && !creditAvailable?'，余额不足':''}`}>
-              {!selectedModel?'':creditPrice==null?(nativeMedia?'待估价':'未定价'):<><svg className="credit-spark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C13.4 8.7 15.3 10.6 22 12C15.3 13.4 13.4 15.3 12 22C10.6 15.3 8.7 13.4 2 12C8.7 10.6 10.6 8.7 12 2Z"/></svg><span>{nativeMedia && "最高 "}{candidateCost}</span></>}
+              {!selectedModel?'':creditPrice==null?(nativeMedia?'待估价':'未定价'):<><svg className="credit-spark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C13.4 8.7 15.3 10.6 22 12C15.3 13.4 13.4 15.3 12 22C10.6 15.3 8.7 13.4 2 12C8.7 10.6 10.6 8.7 12 2Z"/></svg><span>{useModelFields && "最高 "}{candidateCost}</span></>}
             </span>
             <button
               className="generate-button"

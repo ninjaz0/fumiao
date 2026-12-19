@@ -41,6 +41,15 @@ const submit = {
 };
 export const creativeSchemas = {
   AgentPolicy: object({ execution_policy }),
+  WorkspacePolicy: object(
+    {
+      workspace: integer,
+      execution_policy,
+      can_edit: boolean,
+      has_active_cap_budget: boolean,
+    },
+    ["workspace", "execution_policy"],
+  ),
   CreativeWallet: object({
     balance: credits,
     held: credits,
@@ -67,20 +76,32 @@ export const creativeSchemas = {
     modes: array(string),
     params: array(ref("CreativeParameter")),
     parameter_object: boolean,
-    refs: object({ min: integer, max: integer, kinds: array(string) }),
+    refs: object(
+      {
+        min: integer,
+        max: integer,
+        kinds: array(string),
+        conditional_limits: array({ type: "object" }),
+      },
+      ["min", "max", "kinds"],
+    ),
     frames: object({ first: boolean, last: boolean }),
     pricing_hint: {
       oneOf: [
-        object({
-          tiers: array(
-            object({
-              tier: string,
-              label: string,
-              amount: nullable(credits),
-              when: { type: "object" },
-            }),
-          ),
-        }),
+        object(
+          {
+            multiplier: { enum: ["n", "seconds"] },
+            tiers: array(
+              object({
+                tier: string,
+                label: string,
+                amount: nullable(credits),
+                when: { type: "object" },
+              }),
+            ),
+          },
+          ["tiers"],
+        ),
         object({
           unit: credits,
           per: { enum: ["image", "second"] },
@@ -181,7 +202,7 @@ export function creativeResponses(method: string, path: string) {
   switch (method + " " + path) {
     case "GET /api/workspace/agent-policy":
     case "PUT /api/workspace/agent-policy":
-      return { 200: response("AgentPolicy") };
+      return { 200: response("WorkspacePolicy") };
     case "GET /api/v1/creative/capabilities":
       return { 200: response("CreativeCapabilities") };
     case "GET /api/v1/creative/wallet":
@@ -191,6 +212,9 @@ export function creativeResponses(method: string, path: string) {
       return {
         200: response("CreativeJob"),
         404: { description: "任务不存在" },
+        ...(path.endsWith(":uid")
+          ? { 409: { description: "UID 对应多个任务" } }
+          : {}),
       };
     case "GET /api/jobs":
       return {

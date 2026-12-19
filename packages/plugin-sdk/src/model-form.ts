@@ -44,6 +44,7 @@ export interface ModelForm {
     maxSeconds?: number;
     conditionalLimits?: ReferenceLimitRule[];
   };
+  priceMultiplier?: "n" | "seconds";
   frameRoles?: { first: boolean; last: boolean };
   referenceModes?: ("reference" | "frames")[];
   nativeResolution?: boolean;
@@ -69,6 +70,13 @@ export interface EvaluatedReferences {
 export interface FormConstraintEvaluation {
   fields: Record<string, FieldConstraintState>;
   references: EvaluatedReferences;
+}
+
+export function priceQuantity(field: unknown, params: Record<string, unknown>) {
+  if (field !== "n" && field !== "seconds") return 1;
+  const value = params[field];
+  return typeof value === "number" && Number.isInteger(value) && value > 0 &&
+    value <= (field === "n" ? 15 : 120) ? value : undefined;
 }
 
 export const displayRatios = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];

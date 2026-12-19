@@ -437,6 +437,15 @@ export class PluginRegistry {
         400,
         "原图片设置需要已安装的本地适配器",
       );
+    for (const m of manifest.models) {
+      const field = m.studio?.descriptor.priceMultiplier;
+      if (field !== undefined) requireValue(
+        manifest.originalSubmission?.version === 5 && manifest.artifactValidation?.version === 3 &&
+          manifest.requestLifecycle?.version === 3 && manifest.requestLifecycle.resumeAccepted &&
+          ((m.kind === "image" && field === "n") || (m.kind === "video" && field === "seconds")),
+        400, "交付计价需要可恢复的图片或视频工作台",
+      );
+    }
     if (manifest.requestLifecycle)
       requireValue(
         !endpoint &&

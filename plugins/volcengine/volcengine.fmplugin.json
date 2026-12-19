@@ -1,0 +1,417 @@
+{
+  "format": 1,
+  "id": "volcengine",
+  "label": "即梦 · 火山方舟",
+  "version": "1.0.0",
+  "adapterVersion": "1.0.0",
+  "manifest": {
+    "id": "volcengine",
+    "label": "即梦 · 火山方舟",
+    "contractVersion": 1,
+    "mode": "request",
+    "configSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseUrl",
+        "apiKey",
+        "modelId_jimeng-seedream",
+        "modelId_jimeng-seedance"
+      ],
+      "properties": {
+        "baseUrl": {
+          "type": "string",
+          "title": "方舟 API 根地址（含 /api/v3）",
+          "pattern": "^https://"
+        },
+        "apiKey": {
+          "type": "string",
+          "title": "Ark API Key",
+          "minLength": 1,
+          "writeOnly": true
+        },
+        "modelId_jimeng-seedream": {
+          "type": "string",
+          "title": "即梦 Seedream 4.0 接入点或模型 ID",
+          "writeOnly": true,
+          "pattern": "^[A-Za-z0-9._-]{1,180}$"
+        },
+        "modelId_jimeng-seedance": {
+          "type": "string",
+          "title": "即梦 Seedance 2.0 接入点或模型 ID",
+          "writeOnly": true,
+          "pattern": "^[A-Za-z0-9._-]{1,180}$"
+        }
+      }
+    },
+    "models": [
+      {
+        "id": "jimeng-seedream",
+        "label": "即梦 Seedream 4.0",
+        "kind": "image",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ratio",
+            "resolution",
+            "n",
+            "seed"
+          ],
+          "properties": {
+            "ratio": {
+              "type": "string",
+              "title": "画幅",
+              "enum": [
+                "16:9",
+                "9:16",
+                "1:1",
+                "4:3",
+                "3:4",
+                "3:2",
+                "2:3",
+                "21:9"
+              ],
+              "default": "16:9"
+            },
+            "resolution": {
+              "type": "string",
+              "title": "分辨率",
+              "enum": [
+                "1K",
+                "2K",
+                "4K"
+              ],
+              "default": "2K"
+            },
+            "n": {
+              "type": "integer",
+              "title": "组图上限",
+              "enum": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15
+              ],
+              "minimum": 1,
+              "maximum": 15,
+              "default": 1
+            },
+            "seed": {
+              "type": "integer",
+              "title": "随机种子（仅兼容端点，-1 随机）",
+              "minimum": -1,
+              "maximum": 2147483647,
+              "default": -1
+            }
+          },
+          "x-references": {
+            "min": 0,
+            "max": 14,
+            "types": [
+              "image"
+            ]
+          }
+        },
+        "studio": {
+          "order": 80,
+          "priceOrder": 800,
+          "descriptor": {
+            "kind": "image",
+            "label": "即梦 Seedream 4.0",
+            "priceMultiplier": "n",
+            "maxImageReferences": 14
+          },
+          "prices": [
+            {
+              "tier": "1K",
+              "label": "1K · 每张",
+              "amount": null,
+              "match": {
+                "type": "object",
+                "required": [
+                  "resolution"
+                ],
+                "properties": {
+                  "resolution": {
+                    "const": "1K"
+                  }
+                }
+              }
+            },
+            {
+              "tier": "2K",
+              "label": "2K · 每张",
+              "amount": null,
+              "match": {
+                "type": "object",
+                "required": [
+                  "resolution"
+                ],
+                "properties": {
+                  "resolution": {
+                    "const": "2K"
+                  }
+                }
+              }
+            },
+            {
+              "tier": "4K",
+              "label": "4K · 每张",
+              "amount": null,
+              "match": {
+                "type": "object",
+                "required": [
+                  "resolution"
+                ],
+                "properties": {
+                  "resolution": {
+                    "const": "4K"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "jimeng-seedance",
+        "label": "即梦 Seedance 2.0",
+        "kind": "video",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ratio",
+            "resolution",
+            "seconds",
+            "seed"
+          ],
+          "properties": {
+            "ratio": {
+              "type": "string",
+              "title": "画幅",
+              "enum": [
+                "16:9",
+                "9:16",
+                "1:1",
+                "4:3",
+                "3:4",
+                "21:9",
+                "adaptive"
+              ],
+              "default": "16:9"
+            },
+            "resolution": {
+              "type": "string",
+              "title": "分辨率",
+              "enum": [
+                "480p",
+                "720p",
+                "1080p"
+              ],
+              "default": "720p"
+            },
+            "seconds": {
+              "type": "integer",
+              "title": "时长（秒）",
+              "enum": [
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15
+              ],
+              "minimum": 4,
+              "maximum": 15,
+              "default": 5
+            },
+            "seed": {
+              "type": "integer",
+              "title": "随机种子（-1 随机）",
+              "minimum": -1,
+              "maximum": 2147483647,
+              "default": -1
+            }
+          },
+          "x-references": {
+            "min": 0,
+            "max": 2,
+            "types": [
+              "image"
+            ]
+          }
+        },
+        "studio": {
+          "order": 81,
+          "priceOrder": 801,
+          "descriptor": {
+            "kind": "video",
+            "label": "即梦 Seedance 2.0",
+            "priceMultiplier": "seconds",
+            "orderedFrames": true
+          },
+          "prices": [
+            {
+              "tier": "480p",
+              "label": "480p · 每秒",
+              "amount": null,
+              "match": {
+                "type": "object",
+                "required": [
+                  "resolution"
+                ],
+                "properties": {
+                  "resolution": {
+                    "const": "480p"
+                  }
+                }
+              }
+            },
+            {
+              "tier": "720p",
+              "label": "720p · 每秒",
+              "amount": null,
+              "match": {
+                "type": "object",
+                "required": [
+                  "resolution"
+                ],
+                "properties": {
+                  "resolution": {
+                    "const": "720p"
+                  }
+                }
+              }
+            },
+            {
+              "tier": "1080p",
+              "label": "1080p · 每秒",
+              "amount": null,
+              "match": {
+                "type": "object",
+                "required": [
+                  "resolution"
+                ],
+                "properties": {
+                  "resolution": {
+                    "const": "1080p"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "canvas": {
+      "version": 1,
+      "models": [
+        {
+          "model": "jimeng-seedream",
+          "kind": "image"
+        },
+        {
+          "model": "jimeng-seedance",
+          "kind": "video"
+        }
+      ]
+    },
+    "canvasSubmission": {
+      "version": 1,
+      "models": [
+        {
+          "model": "jimeng-seedream",
+          "kind": "image"
+        },
+        {
+          "model": "jimeng-seedance",
+          "kind": "video"
+        }
+      ]
+    },
+    "artifactDownload": {
+      "version": 1
+    },
+    "requestLifecycle": {
+      "version": 3,
+      "honorImageEnabled": false,
+      "cancelDisabled": true,
+      "referenceKinds": [
+        "ref",
+        "image"
+      ],
+      "queueOrder": "fifo",
+      "progressUpdatesHealth": false,
+      "recordCancelledRun": false,
+      "preferFinalizing": false,
+      "requireConfigured": true,
+      "atomicReferences": false,
+      "resumeAccepted": true,
+      "holdUncertain": true,
+      "cancelOnlyWhenAvailable": false,
+      "executionDeadlineMs": 600000,
+      "notes": {
+        "submitting": "正在提交方舟任务",
+        "unavailable": "正在等待方舟服务",
+        "inputUnavailable": "参考图不可用",
+        "inputFailed": "参考图准备失败",
+        "saveFailed": "方舟成品未能保存",
+        "recoverySaveFailed": "方舟成品恢复失败",
+        "submitFailed": "方舟请求失败",
+        "unknownSubmission": "方舟受理结果未知，请核对原单",
+        "disabled": "账号已停用"
+      }
+    },
+    "version": "1.0.0",
+    "artifactValidation": {
+      "version": 3,
+      "errors": {
+        "imageFormat": "方舟图片格式或尺寸无效",
+        "imageDecode": "方舟图片无法解码",
+        "video": "方舟视频无法完整解码",
+        "failed": "方舟成品验收失败"
+      }
+    },
+    "originalSubmission": {
+      "version": 5,
+      "artifactOrigins": [
+        "https://*.volces.com"
+      ],
+      "studioDigest": "935f2b9299b0b8c7598026c24698854fa24a726b7cc0ae8c1e2253e7a02488a5"
+    }
+  },
+  "studioProgram": "(()=>{\"use strict\";var policy=(()=>{var d=Object.defineProperty;var O=Object.getOwnPropertyDescriptor;var v=Object.getOwnPropertyNames;var S=Object.prototype.hasOwnProperty;var F=(e,n)=>{for(var i in n)d(e,i,{get:n[i],enumerable:!0})},R=(e,n,i,r)=>{if(n&&typeof n==\"object\"||typeof n==\"function\")for(let t of v(n))!S.call(e,t)&&t!==i&&d(e,t,{get:()=>n[t],enumerable:!(r=O(n,t))||r.enumerable});return e};var j=e=>R(d({},\"__esModule\",{value:!0}),e);var k={};F(k,{default:()=>M});var u={\"jimeng-seedream\":{parameterObject:!0,fields:{ratio:{type:\"string\",title:\"\\u753B\\u5E45\",enum:[\"16:9\",\"9:16\",\"1:1\",\"4:3\",\"3:4\",\"3:2\",\"2:3\",\"21:9\"],default:\"16:9\"},resolution:{type:\"string\",title:\"\\u5206\\u8FA8\\u7387\",enum:[\"1K\",\"2K\",\"4K\"],default:\"2K\"},n:{type:\"integer\",title:\"\\u7EC4\\u56FE\\u4E0A\\u9650\",enum:[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],minimum:1,maximum:15,default:1},seed:{type:\"integer\",title:\"\\u968F\\u673A\\u79CD\\u5B50\\uFF08\\u4EC5\\u517C\\u5BB9\\u7AEF\\u70B9\\uFF0C-1 \\u968F\\u673A\\uFF09\",minimum:-1,maximum:2147483647,default:-1}},required:[\"ratio\",\"resolution\",\"n\",\"seed\"],priceMultiplier:\"n\",tiers:[{tier:\"1K\",when:{resolution:[\"1K\"]}},{tier:\"2K\",when:{resolution:[\"2K\"]}},{tier:\"4K\",when:{resolution:[\"4K\"]}}],references:{min:0,max:14,conditionalLimits:[{when:{n:[2]},max:13,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[3]},max:12,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[4]},max:11,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[5]},max:10,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[6]},max:9,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[7]},max:8,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[8]},max:7,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[9]},max:6,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[10]},max:5,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[11]},max:4,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[12]},max:3,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[13]},max:2,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[14]},max:1,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"},{when:{n:[15]},max:0,reason:\"\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\"}]}},\"jimeng-seedance\":{parameterObject:!0,fields:{ratio:{type:\"string\",title:\"\\u753B\\u5E45\",enum:[\"16:9\",\"9:16\",\"1:1\",\"4:3\",\"3:4\",\"21:9\",\"adaptive\"],default:\"16:9\"},resolution:{type:\"string\",title:\"\\u5206\\u8FA8\\u7387\",enum:[\"480p\",\"720p\",\"1080p\"],default:\"720p\"},seconds:{type:\"integer\",title:\"\\u65F6\\u957F\\uFF08\\u79D2\\uFF09\",enum:[4,5,6,7,8,9,10,11,12,13,14,15],minimum:4,maximum:15,default:5},seed:{type:\"integer\",title:\"\\u968F\\u673A\\u79CD\\u5B50\\uFF08-1 \\u968F\\u673A\\uFF09\",minimum:-1,maximum:2147483647,default:-1}},required:[\"ratio\",\"resolution\",\"seconds\",\"seed\"],priceMultiplier:\"seconds\",tiers:[{tier:\"480p\",when:{resolution:[\"480p\"]}},{tier:\"720p\",when:{resolution:[\"720p\"]}},{tier:\"1080p\",when:{resolution:[\"1080p\"]}}],frameRoles:{first:!0,last:!0},references:{min:0,max:2}}};var a=class extends Error{constructor(i,r=400){super(i);this.status=r}status};function p(e,n,i){if(e.parent&&(!n||i!==\"any\"&&n.kind!==i))throw new a(\"\\u5185\\u5BB9\\u4E0D\\u5B58\\u5728\\u6216\\u65E0\\u6743\\u8BBF\\u95EE\",404)}function g(e,n){return e.enum&&!e.enum.includes(n)?!1:e.type===\"string\"?typeof n==\"string\"&&[...n].length>=(e.minLength??0)&&[...n].length<=(e.maxLength??1/0):e.type===\"boolean\"?typeof n==\"boolean\":typeof n==\"number\"&&Number.isFinite(n)&&(e.type!==\"integer\"||Number.isSafeInteger(n))&&n>=(e.minimum??-1/0)&&n<=(e.maximum??1/0)}var b={\"16:9\":[\"1280x720\",\"2848x1600\",\"5504x3040\"],\"9:16\":[\"720x1280\",\"1600x2848\",\"3040x5504\"],\"1:1\":[\"1024x1024\",\"2048x2048\",\"4096x4096\"],\"4:3\":[\"1152x864\",\"2304x1728\",\"4704x3520\"],\"3:4\":[\"864x1152\",\"1728x2304\",\"3520x4704\"],\"3:2\":[\"1248x832\",\"2496x1664\",\"4992x3328\"],\"2:3\":[\"832x1248\",\"1664x2496\",\"3328x4992\"],\"21:9\":[\"1512x648\",\"3136x1344\",\"6240x2656\"]};var x=e=>\"-volcengine-\"+e.kind;function m(e){let n=u[e.model].fields,i={...e.params};for(let r of Object.keys(i)){if(r.startsWith(\"script_\")){delete i[r];continue}if(!Object.hasOwn(n,r))throw new a(\"\\u672A\\u77E5\\u5373\\u68A6\\u53C2\\u6570\")}for(let[r,t]of Object.entries(n))if(Object.hasOwn(i,r)||(i[r]=e.provided?.includes(r)&&e[r]!=null?e[r]:t.default),!g(t,i[r]))throw new a(t.title+\"\\u4E0D\\u5728\\u652F\\u6301\\u8303\\u56F4\\u5185\");return i}var f=e=>({receipt:{state:\"failed\",error:e}}),l=e=>({disposition:{action:\"fail\",uncertain:!0,interrupted:!0,note:e}}),h=\"/contents/generations/tasks\",w=e=>typeof e==\"string\"&&/^[A-Za-z0-9_-]{1,200}$/.test(e),y=e=>typeof e==\"string\"&&e.startsWith(\"https://\")&&e.length<=65536,M={modelForm:e=>u[e.id],namespace:x,validate(e,n){if(!e.prompt.trim())throw new a(\"\\u8BF7\\u8F93\\u5165\\u63D0\\u793A\\u8BCD\");if(e.h3||e.flow_source_job)throw new a(\"\\u5373\\u68A6\\u8BF7\\u6309\\u987A\\u5E8F\\u63D0\\u4F9B\\u9996\\u5E27\\u548C\\u5C3E\\u5E27\");if(n!==\"prepare\")return;let i=m(e);if(e.kind===\"image\"&&(e.refs.length+i.n>15||new Set(e.refs).size!==e.refs.length))throw new a(\"\\u8BF7\\u4F7F\\u7528\\u4E0D\\u540C\\u7684\\u53C2\\u8003\\u56FE\\uFF0C\\u53C2\\u8003\\u56FE\\u548C\\u7EC4\\u56FE\\u4E0A\\u9650\\u5408\\u8BA1\\u4E0D\\u80FD\\u8D85\\u8FC7 15 \\u5F20\");if(e.kind===\"video\"&&e.refs.length>2)throw new a(\"\\u89C6\\u9891\\u4EC5\\u652F\\u6301\\u4E00\\u5F20\\u9996\\u5E27\\uFF0C\\u6216\\u4E00\\u5BF9\\u9996\\u5C3E\\u5E27\")},plan(e){return{namespace:x(e),refs:e.refs,roles:[\"ref\",\"image\"],parentKind:e.kind,missing:{status:404,message:\"\\u53C2\\u8003\\u56FE\\u4E0D\\u5B58\\u5728\\u6216\\u65E0\\u6743\\u8BBF\\u95EE\"},requireConfigured:\"\\u8BF7\\u5148\\u914D\\u7F6E\\u65B9\\u821F\\u670D\\u52A1\",referenceBytes:{max:46*1024*1024,message:\"\\u53C2\\u8003\\u56FE\\u603B\\u5927\\u5C0F\\u8D85\\u8FC7 46 MiB\\uFF0C\\u8BF7\\u538B\\u7F29\\u540E\\u63D0\\u4EA4\"}}},async prepare(e,n,i){p(e,n.parent,e.kind);for(let t of n.references){if(![\"image/png\",\"image/jpeg\",\"image/webp\"].includes(t.mime)||t.size>=3e7)throw new a(\"\\u8BF7\\u4F7F\\u7528\\u5C0F\\u4E8E 30 MB \\u7684 PNG\\u3001JPEG \\u6216 WebP \\u56FE\\u7247\");let{width:o,height:s}=t;if(e.kind===\"video\"&&(Math.min(o,s)<300||Math.max(o,s)>6e3||o/s<.4||o/s>2.5))throw new a(\"\\u9996\\u5C3E\\u5E27\\u8FB9\\u957F\\u5E94\\u4E3A 300\\u20136000 \\u50CF\\u7D20\\uFF0C\\u5BBD\\u9AD8\\u6BD4\\u5E94\\u5728 0.4\\u20132.5 \\u4E4B\\u95F4\");if(e.kind===\"image\"&&(o*s<512*512||o*s>6e3*6e3||o/s<1/16||o/s>16))throw new a(\"\\u8BF7\\u68C0\\u67E5\\u53C2\\u8003\\u56FE\\u50CF\\u7D20\\u603B\\u6570\\u4E0E\\u5BBD\\u9AD8\\u6BD4\")}await i.task.capacity();let r=m(e);return{params:r,references:n.references.map(t=>t.id),view:{params:r,ratio:r.ratio,quality:e.kind===\"video\"?parseInt(r.resolution):parseInt(r.resolution)*1024,seconds:r.seconds??0,sampling_steps:0,seed:r.seed,width:0,height:0,image_quality:\"standard\",audio_settings:{},h3_inputs:{}}}},estimate(e){return{model:e.model,kind:e.kind,params:m(e),references:[]}},configuration(){return{}},project(){return{}},timingFeatures(){return{}},requestCapacity(){return null},queuePlan(){return{}},async serviceProbe(e){return{ready:(await e.service.read(\"/models\")).status===200}},queueHealth(){return{ready:!0}},request({kind:e,prompt:n,params:i,references:r,remoteId:t}){if(t){if(e!==\"video\"||!w(t))throw new Error(\"\\u65E0\\u6548\\u65B9\\u821F\\u4EFB\\u52A1\\u7F16\\u53F7\");return{path:h+\"/\"+t,timeoutMs:15e3}}let o={model:\"$configuredModel\",...i.seed===-1?{}:{seed:i.seed}};if(e===\"image\"){let s=i.n>1;return{path:\"/images/generations\",timeoutMs:54e4,body:{...o,prompt:n,size:b[i.ratio][[\"1K\",\"2K\",\"4K\"].indexOf(i.resolution)],response_format:\"url\",stream:!1,...r.length?{image:r.map(c=>c.value)}:{},sequential_image_generation:s?\"auto\":\"disabled\",...s?{sequential_image_generation_options:{max_images:i.n}}:{}}}}return{path:h,timeoutMs:6e4,body:{...o,duration:i.seconds,resolution:i.resolution,ratio:i.ratio,content:[{type:\"text\",text:n},...r.map((s,c)=>({type:\"image_url\",image_url:{url:s.value},role:c===0?\"first_frame\":\"last_frame\"}))]}}},result(e,n,{kind:i,params:r}){let t;try{t=JSON.parse(e.text)}catch{}if(n)return[400,401,403,404,410].includes(e.status)?l(\"\\u65B9\\u821F\\u539F\\u4EFB\\u52A1\\u65E0\\u6CD5\\u67E5\\u8BE2\\uFF0C\\u8BF7\\u6838\\u5BF9\\u539F\\u5355\"):!t||e.status!==200?{disposition:{action:\"poll\"}}:t.id!==n?l(\"\\u65B9\\u821F\\u56DE\\u6267\\u4E0E\\u539F\\u4EFB\\u52A1\\u7F16\\u53F7\\u4E0D\\u7B26\"):[\"failed\",\"expired\",\"cancelled\"].includes(t.status)?f(\"\\u65B9\\u821F\\u89C6\\u9891\\u751F\\u6210\\u5931\\u8D25\\u3001\\u5DF2\\u8FC7\\u671F\\u6216\\u5DF2\\u53D6\\u6D88\"):[\"running\",\"queued\"].includes(t.status)?{disposition:{action:\"poll\"}}:t.status===\"succeeded\"&&y(t.content?.video_url)?{receipt:{state:\"completed\",artifacts:[{url:t.content.video_url}]}}:l(\"\\u65B9\\u821F\\u89C6\\u9891\\u56DE\\u6267\\u7F3A\\u5C11\\u53EF\\u7528\\u6210\\u54C1\\uFF0C\\u8BF7\\u6838\\u5BF9\\u539F\\u5355\");if(e.status>=400&&e.status<500&&e.status!==408)return f(\"\\u65B9\\u821F\\u62D2\\u7EDD\\u4E86\\u8BF7\\u6C42\\uFF0C\\u8BF7\\u68C0\\u67E5\\u63A5\\u5165\\u70B9\\u3001\\u6743\\u9650\\u3001\\u9650\\u6D41\\u548C\\u751F\\u6210\\u53C2\\u6570\");if(e.status>=200&&e.status<300&&t){if(i===\"video\"&&w(t.id))return{receipt:{state:\"pending\",remoteId:t.id},note:\"\\u65B9\\u821F\\u89C6\\u9891\\u751F\\u6210\\u4E2D\"};if(i===\"image\"&&Array.isArray(t.data)){let o=[...new Set(t.data.map(s=>s?.url).filter(y))];if(o.length&&o.length<=r.n)return{receipt:{state:\"completed\",artifacts:o.map(s=>({url:s}))}};if(!o.length&&t.data.every(s=>s?.error))return f(\"\\u65B9\\u821F\\u6CA1\\u6709\\u751F\\u6210\\u56FE\\u7247\")}}return l(\"\\u65B9\\u821F\\u53D7\\u7406\\u7ED3\\u679C\\u672A\\u77E5\\uFF0C\\u8BF7\\u6838\\u5BF9\\u539F\\u5355\\u540E\\u518D\\u64CD\\u4F5C\")},artifact(e){return{external:e,timeoutMs:9e4}},downloadError(e,n){return{note:\"\\u65B9\\u821F\\u6210\\u54C1\\u4E0B\\u8F7D\\u5931\\u8D25\",disposition:e===\"oversized\"||n?\"failed\":\"retry\"}}};return j(k);})();\n;return policy.default})()",
+  "contributes": {
+    "version": 1,
+    "hostCapabilities": [
+      "http",
+      "secrets",
+      "media"
+    ],
+    "http": {
+      "origins": [
+        "https://*.volces.com"
+      ],
+      "connection": true
+    }
+  }
+}

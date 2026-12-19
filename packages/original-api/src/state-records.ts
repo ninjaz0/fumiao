@@ -22,7 +22,7 @@ export async function attachJobResults(sql: Sql, jobs: Record<string, any>[]) {
   const idsOf = (job: Record<string, any>): string[] => {
     const raw = job.result?.assets;
     if (!Array.isArray(raw)) return [];
-    return (job.builtin ? raw : raw.slice(0, 1)).filter(
+    return (job.builtin || job.input?.deliveryPrice ? raw : raw.slice(0, 1)).filter(
       (id): id is string =>
         typeof id === "string" &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
@@ -43,7 +43,7 @@ export async function attachJobResults(sql: Sql, jobs: Record<string, any>[]) {
   for (const job of jobs) {
     const jobIds = idsOf(job);
     const asset = byId.get(jobIds[0]);
-    if (job.builtin)
+    if (job.builtin || job.input?.deliveryPrice)
       job.result_public_ids = jobIds.flatMap((id) => {
         const output = byId.get(id);
         return output && output.workspace_id === job.workspace_id

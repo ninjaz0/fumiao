@@ -197,7 +197,7 @@ export async function canvasMediaQuotes(
           ));
           const form = await formFor(model);
           const limits = form ? evaluateFormConstraints(form, values).references : { min: 0, max: 9 };
-          const max = h3 ? limits.max : Math.min(9, limits.max);
+          const max = h3 || form?.priceMultiplier ? limits.max : Math.min(9, limits.max);
           requireValue(referenceCount >= limits.min, 400, `至少选择 ${limits.min} 个参考素材`);
           requireValue(referenceCount <= max, 400, `参考素材合计 ${referenceCount} 个，超过上限 ${max} 个`);
           if (h3 && (refs.size || h3.video_audio.length)) {

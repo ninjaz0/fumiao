@@ -7,10 +7,12 @@ import {
 } from "@fumiao/plugin-sdk/media-filename";
 import { resolve as resolveFlow } from "../canvas-editor/flowPicker";
 import {
+  evaluateFormConstraints,
   formError,
   imageFormatName,
   matches,
   normalizeForm,
+  priceQuantity,
   type FormValues,
   type ModelForm,
 } from "@fumiao/plugin-sdk/model-form";
@@ -754,7 +756,7 @@ export function normalizeParams(state: StudioState, draft: Draft, preserveNative
   if (form) {
     values = native && preserveNative && draft.params
       ? historicalNativeParameters(draft.kind, form, draft.params)
-      : normalizeForm(form, native ? draft.params ?? {} : { ...draftValues(draft), ...draft.params });
+      : normalizeForm(form, native || form.priceMultiplier ? draft.params ?? {} : { ...draftValues(draft), ...draft.params });
   }
   const seed = typeof draft.seed === "string" ? draft.seed.trim() : "";
   const h3 = supportsH3
@@ -1505,7 +1507,8 @@ export function checkImages(
   )
     throw new Error("图片已移除或不在当前空间，请重新选择");
   const combined = [...new Set([...existing, ...images])];
-  const limits = modelForm(state, session.draft)?.references;
+  const form = modelForm(state, session.draft);
+  const limits = form && evaluateFormConstraints(form, session.draft.params ?? {}).references;
   const max = limits?.max ?? 0;
   const pictures = limits?.counts?.image ?? max;
   if (pictures <= 0 || max <= 0)
@@ -1552,7 +1555,10 @@ export function referenceIssue(
   }
   if (kind === "audio") return "";
   if (!state.model_forms?.[model]?.referenceModes) {
-    const limits = state.model_forms?.[model]?.references;
+    const limits = form && evaluateFormConstraints(
+      form,
+      job ? jobFormParameters(job, form, publishedMedia(state, model)) : draft.params ?? {},
+    ).references;
     if (
       limits &&
       !flowSpec(state, model) &&
@@ -1886,11 +1892,13 @@ export function quoteLegacyModel(
   const form = state.model_forms?.[model];
   const tiers = form?.tiers.filter((t) => matches(t.when, values));
   const tier = tiers?.length === 1 ? tiers[0].tier : undefined;
-  const amount =
+  const unit =
     tier === undefined
       ? undefined
       : (state.pricing?.items.find(({ key }) => key === `${model}|${tier}`)
           ?.amount ?? undefined);
+  const quantity = priceQuantity(form?.priceMultiplier, values);
+  const amount = unit !== undefined && quantity ? unit * quantity : undefined;
   const available = state.credits?.available || 0;
   const exactAvailable = state.credits?.exact?.available;
   const allowed =
@@ -1905,7 +1913,7 @@ export function quoteLegacyModel(
     label:
       amount === undefined
         ? "未定价"
-        : `${amount} 积分${!allowed ? " · 余额不足" : ""}`,
+        : `${form?.priceMultiplier ? "最高 " : ""}${amount} 积分${!allowed ? " · 余额不足" : ""}`,
   };
 }
 

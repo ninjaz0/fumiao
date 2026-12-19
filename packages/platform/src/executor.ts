@@ -23,6 +23,7 @@ import {
   type RequestDisposition,
   type RequestLifecycle,
   receiptSchema,
+  groupedImageReceiptSchema,
   type Execution,
   type Receipt,
 } from "@fumiao/plugin-sdk/index.js";
@@ -241,7 +242,7 @@ export class Executor {
             note: manifest.requestLifecycle.notes.unknownSubmission,
             interrupted: true,
             uncertain: true,
-          });
+          }, manifest.requestLifecycle);
         continue;
       }
       await new JobTiming(p).end(
@@ -770,7 +771,8 @@ export class Executor {
           receipt = await plugin.submit(execution!);
         }
       }
-      receipt = receiptSchema.parse(receipt);
+      receipt = (job.input.deliveryPrice?.field === "n"
+        ? groupedImageReceiptSchema : receiptSchema).parse(receipt);
       if (receipt.state === "pending") {
         await p.db.query(
           "UPDATE jobs SET state='running',remote_id=$3,lease_token=NULL,lease_until=NULL,updated_at=CASE WHEN $4 THEN updated_at ELSE now() END WHERE id=$1 AND lease_token=$2",
@@ -818,6 +820,14 @@ export class Executor {
           );
         return;
       }
+      if (stage === "save" && lifecycle?.version === 3 && lifecycle.holdUncertain) {
+        // The provider receipt is durable. A local storage failure must not refund delivered assets.
+        await p.db.query(
+          "UPDATE jobs SET state='finalizing',lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2 AND receipt IS NOT NULL",
+          [id, job.lease_token],
+        );
+        return;
+      }
       if (lifecycle) {
         const outcome: RequestDisposition =
           error instanceof RequestLifecycleError
@@ -840,7 +850,8 @@ export class Executor {
                           ? lifecycle.notes.submitFailed
                           : lifecycle.notes.unknownSubmission,
                   interrupted: stage === "submit" && lifecycle.version === 1,
-                  uncertain: stage === "submit" && lifecycle.version === 1,
+                  uncertain: stage === "submit" && (lifecycle.version === 1 ||
+                    (lifecycle.version === 3 && lifecycle.holdUncertain === true)),
                 };
         let settledFailed = false;
         await p.db.transaction(async (sql) => {
@@ -850,7 +861,7 @@ export class Executor {
             [id, job.lease_token],
           );
           if (current) {
-            settledFailed = await this.requestOutcome(sql, current, outcome);
+            settledFailed = await this.requestOutcome(sql, current, outcome, lifecycle);
           }
         });
         if (settledFailed) {
@@ -1073,9 +1084,20 @@ export class Executor {
     sql: Sql,
     job: any,
     value: RequestDisposition,
+    lifecycle?: RequestLifecycle,
   ): Promise<boolean> {
     const outcome = requestDispositionSchema.parse(value),
       timing = new JobTiming(this.platform);
+    if (lifecycle?.version === 3 && lifecycle.holdUncertain &&
+        outcome.action === "fail" && outcome.uncertain) {
+      await timing.end(sql, job, "interrupted");
+      await sql.query(
+        `UPDATE jobs SET state='uncertain', request_uncertain=true, request_note=NULL, error=$2,
+           lease_token=NULL, lease_until=NULL WHERE id=$1`,
+        [job.id, outcome.note]);
+      await sql.query("INSERT INTO job_events(job_id,state) VALUES($1,'uncertain')", [job.id]);
+      return false;
+    }
     if (outcome.action === "poll") {
       requireValue(job.remote_id && !job.receipt, 500, "插件轮询状态无效");
       await sql.query(
@@ -1187,7 +1209,8 @@ export class Executor {
     if (atomic)
       requireValue(receipt.artifacts.length === 1, 500, "单次结果契约无效");
     requireValue(
-      Array.isArray(receipt.artifacts) && receipt.artifacts.length <= 8,
+      Array.isArray(receipt.artifacts) && receipt.artifacts.length <=
+        (job.input.deliveryPrice ? (job.kind === "image" ? job.input.params.n : 1) : 8),
       400,
       "插件产物数量无效",
     );
@@ -1200,6 +1223,7 @@ export class Executor {
     if (job.kind !== "chat")
       requireValue(receipt.artifacts.length, 400, "生成结果缺少媒体");
     const ids: string[] = [];
+    const group = job.input.deliveryPrice?.field === "n" && receipt.artifacts.length > 1;
     for (let index = 0; index < receipt.artifacts.length; index++) {
       const item = receipt.artifacts[index];
       const old = await one(
@@ -1233,16 +1257,21 @@ export class Executor {
           job.plugin_version,
         );
         requireValue(plugin.downloadArtifact, 503, "产物下载适配器不可用");
-        bytes = Buffer.from(
-          await plugin.downloadArtifact(
-            {
-              url: item.url,
-              config: p.vault.open(job.config_snapshot),
-              recovering: Boolean(job.receipt),
-            },
-            signal,
-          ),
-        );
+        try {
+          bytes = Buffer.from(
+            await plugin.downloadArtifact(
+              {
+                url: item.url,
+                config: p.vault.open(job.config_snapshot),
+                recovering: Boolean(job.receipt),
+              },
+              signal,
+            ),
+          );
+        } catch (error) {
+          if (group && error instanceof ArtifactDownloadError && error.disposition === "failed") continue;
+          throw error;
+        }
       } else {
         const config = p.vault.open(job.config_snapshot);
         const url = new URL(item.url);
@@ -1276,13 +1305,19 @@ export class Executor {
       let metadata: Record<string, any> & { mime: string };
       const validation = version?.manifest.artifactValidation;
       if (validation?.version === 3) {
-        metadata = await inspectProviderOutput(
-          validation,
-          bytes,
-          job.kind,
-          Boolean(job.receipt),
-          signal,
-        );
+        try {
+          metadata = await inspectProviderOutput(
+            validation,
+            bytes,
+            job.kind,
+            Boolean(job.receipt),
+            signal,
+            job.input.deliveryPrice?.field === "seconds",
+          );
+        } catch (error) {
+          if (group && error instanceof ArtifactValidationError && error.status !== 503) continue;
+          throw error;
+        }
       } else if (validation?.version === 2) {
         const plugin = await p.registry.resolve(
           p.db,
@@ -1381,6 +1416,7 @@ export class Executor {
         throw error;
       }
     }
+    if (group && !ids.length) throw new ArtifactValidationError("没有可交付的组图");
     return result(ids);
   }
   async finish(

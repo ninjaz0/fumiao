@@ -101,6 +101,7 @@ export async function acceptTask(
     amount: number | string;
     key: string | null;
     revision: number | null;
+    deliveryPrice?: { field: string; unit: string };
   },
   snapshots: unknown[] = [],
   meta?: AcceptTaskMeta,
@@ -200,7 +201,7 @@ export async function acceptTask(
       model.config,
       model.provider_model,
       model.kind,
-      JSON.stringify({ ...input, canvasAnimation: animation, canvasImageSize: translationSize ?? meta?.canvasImageSize, canvasSourceLayout: translationSize ? true : undefined }),
+      JSON.stringify({ ...input, deliveryPrice: quote.deliveryPrice, canvasAnimation: animation, canvasImageSize: translationSize ?? meta?.canvasImageSize, canvasSourceLayout: translationSize ? true : undefined }),
       input.key,
       fingerprint,
       quote.amount,

@@ -33,6 +33,9 @@ export const preparedInputSchema = z
     references: z.array(z.string().uuid()).max(12),
   })
   .strict();
+export const groupedImageInputSchema = preparedInputSchema.extend({
+  references: z.array(z.string().uuid()).max(14),
+});
 export type PreparedInput = z.infer<typeof preparedInputSchema>;
 export { InputPreparationError } from "./submission-errors.js";
 const outputMessage = z.string().min(1).max(300);

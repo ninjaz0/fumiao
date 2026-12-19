@@ -432,7 +432,7 @@ export async function health(
   }
 }
 
-export const receiptSchema = z.discriminatedUnion("state", [
+const receiptWithLimit = (max: number) => z.discriminatedUnion("state", [
   z.object({
     state: z.literal("pending"),
     remoteId: z.string().min(1).max(500),
@@ -447,7 +447,7 @@ export const receiptSchema = z.discriminatedUnion("state", [
           mime: z.string().optional(),
         }),
       )
-      .max(8),
+      .max(max),
     text: z.string().max(1000000).optional(),
     usage: z.record(z.string(), z.unknown()).optional(),
     providerResponse: z
@@ -460,4 +460,6 @@ export const receiptSchema = z.discriminatedUnion("state", [
       .optional(),
   }),
 ]);
+export const receiptSchema = receiptWithLimit(8);
+export const groupedImageReceiptSchema = receiptWithLimit(15);
 export * from "./contributions.js";
