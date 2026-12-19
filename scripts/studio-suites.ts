@@ -88,7 +88,7 @@ export const studioExclusions: Record<string, string> = {
   "library-bulk-bench.ts": "Manual library bulk operation benchmark",
   "shot-pack-bench.ts": "Manual shot pack benchmark",
   "state-jobs-bench.ts": "Manual job state benchmark",
-  "plugin-authors.test.ts": "Separate pnpm test:plugin-authors job builds the SDK first",
+  "plugin-authors.test.ts": "Separate pnpm test:plugin-authors CI step builds the SDK first",
   "studio-model-access-transport.ts":
     "Smoke preloads the provider fixture via NODE_OPTIONS --import",
   "studio-nest-https.ts": "Only runs under pnpm test:studio:https",

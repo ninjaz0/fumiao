@@ -49,13 +49,15 @@ The 187-node drag uses one synthetic PNG and one MP4 repeatedly. Chromium checks
 
 ## Verification commands
 
-From the repository root, run the inventory and source-reference check.
+From the repository root, run the inventory and source-reference check. The examples use a local wrapper for temporary storage. On other machines, omit `~/.local/bin/fumiao-test` and use an isolated test environment.
 
 ```sh
 ~/.local/bin/fumiao-test python3 verification/regressions/check-commit-behaviors.py
 ```
 
-For the follow-up and the [15 browser checks](../../tests/HISTORICAL-REGRESSIONS.md), use the Studio prerequisites in [README section 5](../../README.md), with `PG_BINDIR` and `REDIS_SERVER` pointing to local PostgreSQL 18 and Redis 8 binaries. Each browser file starts its own isolated services.
+In CI, `pnpm test` includes the [budget policy](../../tests/advanced/authz-tokens-mcp-and-agent-policy.test.ts) and [composer](../../tests/advanced/studio-prompt-state.test.ts) tests. `pnpm test:studio` runs the browser checks through the [Studio manifest](../../scripts/studio-suites.ts).
+
+To reproduce just this follow-up and the [15 browser checks](../../tests/HISTORICAL-REGRESSIONS.md), use the Studio prerequisites in [README section 5](../../README.md#development), with `PG_BINDIR` and `REDIS_SERVER` pointing to local PostgreSQL 18 and Redis 8 binaries. Each browser file below starts its own isolated services.
 
 ```sh
 ~/.local/bin/fumiao-test pnpm build
