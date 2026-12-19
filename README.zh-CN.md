@@ -323,9 +323,13 @@ pnpm dev:web
 | **类型检查** | `pnpm typecheck` / `pnpm typecheck:web` | 分别检查后端共享库与 Next.js 前端类型 |
 | **平台与插件单测** | `pnpm test` | 传入专属 `TEST_DATABASE_URL` 和 `TEST_REDIS_URL` 可运行真实 PG / Redis / BullMQ 并发用例 |
 | **生产构建与端到端验收** | `pnpm build && pnpm exec playwright install chromium && pnpm test:studio` | 从正式入口验证登录、生成、支付回跳、画布、私有媒体、结算、重启与路由；需 `initdb`、`postgres`、`redis-server`（支持 `PG_BINDIR`、`REDIS_SERVER`） |
-| **专项高可靠套件** | `pnpm test:studio:remote-provider` / `restore` / `replicas` / `https` | 分别覆盖远程插件、停写备份还原、多实例并发与 HTTPS 反向代理入口 |
+| **Studio 专项演练** | `pnpm test:studio:remote-provider` / `pnpm test:studio:restore` / `pnpm test:studio:replicas` / `pnpm test:studio:https` | 先运行 `pnpm build`。还原与多副本演练使用 SeaweedFS 4.58，还原还需 Chromium。HTTPS 使用 Firefox、OpenSSL 和 NSS `certutil`，仅在临时配置中导入证书。 |
+| **[不变量](.github/workflows/invariants.yml)** | `sh tests/proofs/check.sh` / `sh tests/proofs/check.sh --replay` | [符号验证](tests/proofs/README.md)使用 Python 3.12 和 `z3-solver==4.13.4.0`。复验还需安装工作区依赖。 |
+| **[提交审计](verification/regressions/README.md)** | `python3 verification/regressions/check-commit-behaviors.py` | 核对冻结的提交清单与当前测试引用，需要完整 Git 历史。 |
 
-向 `main` 提 PR 或推送代码时，GitHub Actions 的 [`verify`](.github/workflows/ci.yml) 工作流会在 PostgreSQL 18 + Redis 8 环境中自动执行 lint、原生解码器编译、平台测试、生产构建、Chromium 正式入口验收、远程插件验收与 Docker 镜像构建。
+向 `main` 提 PR 或推送代码时，[CI](.github/workflows/ci.yml) 会执行符号验证、复验和提交审计，同时在 PostgreSQL 18 + Redis 8 环境中执行 lint、原生解码器编译、平台测试、生产构建、Chromium 正式入口验收、远程插件验收与 Docker 镜像构建。
+
+[夜间验证](.github/workflows/nightly.yml) 每天 **02:23 UTC** 运行，也可手动触发。工作流重跑符号验证、复验和提交审计，并用合成数据分别演练[停写备份还原、多副本结算和 HTTPS 入口](docs/OPERATIONS.md#夜间验证)，各项独立报告结果。
 
 ---
 
