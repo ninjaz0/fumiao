@@ -54,12 +54,10 @@ const codeBlockStyle = {
 
 export function SettingsApiTokens({
   workspace,
-  canEditPolicy,
   confirm,
   notify,
 }: {
   workspace: number;
-  canEditPolicy: boolean;
   confirm: AdminConfirm;
   notify: (msg: string) => void;
 }) {
@@ -67,6 +65,7 @@ export function SettingsApiTokens({
   const [availableScopes, setAvailableScopes] = useState<string[]>(
     Object.keys(SCOPE_LABELS),
   );
+  const [canEditPolicy, setCanEditPolicy] = useState(false);
   const [policy, setPolicy] = useState<AgentPolicy>("plan_only");
   const [hasActiveCapBudget, setHasActiveCapBudget] = useState(false);
   const [name, setName] = useState("Claude Code / Cursor MCP");
@@ -89,13 +88,14 @@ export function SettingsApiTokens({
         api(String(workspace), "/api/workspace/agent-policy"),
       ])) as [
         { tokens?: ApiToken[]; available_scopes?: string[] },
-        { execution_policy?: AgentPolicy; has_active_cap_budget?: boolean },
+        { execution_policy?: AgentPolicy; has_active_cap_budget?: boolean; can_edit?: boolean },
       ];
       setTokens(tRes.tokens || []);
       if (Array.isArray(tRes.available_scopes)) {
         setAvailableScopes(tRes.available_scopes);
       }
       if (pRes.execution_policy) setPolicy(pRes.execution_policy);
+      setCanEditPolicy(pRes.can_edit === true);
       setHasActiveCapBudget(Boolean(pRes.has_active_cap_budget));
     } catch (e) {
       setError((e as Error).message);

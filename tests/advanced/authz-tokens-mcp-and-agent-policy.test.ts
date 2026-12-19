@@ -792,6 +792,8 @@ test("auto_unlimited delegates to scoped tokens only, keeps atomic holds, refund
   const ws = String(f.workspace.public_id);
   const choice = { execution_policy: "auto_unlimited" };
   assert.equal((await policies.get(f.admin, ws)).execution_policy, "plan_only");
+  assert.equal((await policies.get(f.admin, ws)).can_edit, true);
+  assert.equal((await policies.get(f.member, String(f.team.public_id))).can_edit, false);
   await assert.rejects(policies.set(f.member, choice, String(f.team.public_id)), { status: 403 });
   await assert.rejects(policies.set({ ...f.admin, tokenId: randomUUID() }, choice, ws), { status: 403 });
   await policies.set(f.admin, choice, ws);

@@ -523,6 +523,7 @@ export class OriginalAgentPolicies {
         workspace: Number(workspace.public_id),
         execution_policy: policy,
         has_active_cap_budget: hasCapBudget,
+        can_edit: !user.tokenId && (user.role === "admin" || workspace.owner_id === user.id),
       };
     });
   }
