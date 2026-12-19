@@ -101,7 +101,7 @@ Fumiao (弗淼) is a self-hosted, multi-model AI creative studio for individuals
 With Node.js 24 or later and npm installed, run this command from any directory on Windows, Linux or macOS.
 
 ```sh
-npm install --global https://github.com/ninjaz0/fumiao/archive/9c3ea1940df08f548bf20a8fce6f853b101987b5.tar.gz
+npm install --global https://github.com/ninjaz0/fumiao/archive/eeada5b2511900f3e1c225bddce61512636c4417.tar.gz
 ```
 
 Run `fumiao --help` to check the installation. To list canvases, create a workspace API token in Studio with the `canvas:read` scope and set the `FUMIAO_TOKEN` environment variable. Replace the example address with your Studio URL.
@@ -265,6 +265,16 @@ A production write-freeze backup must cover PostgreSQL (`pg_dump --format=custom
 - **Media storage & multi-replica scaling**: a single host uses the shared `media` volume (`MEDIA_DIRECTORY`) by default. Before scaling API / worker / web horizontally, switch to private S3 object storage (`S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_PATH_STYLE`, `STUDIO_MEDIA_ORIGIN` and credentials), use the same `ENCRYPTION_KEY` on every instance, and plan total PostgreSQL connections (pool limit of 15 per process).
 - **Credentials, sandbox boundaries & in-flight job protection**: provider keys are encrypted with AES-256-GCM in the database, never returned to the frontend in plain text, and injected by the host into outbound requests. Sandboxed connections for Flow, Muse and Compatible chat must target an approved public HTTPS service. Existing jobs keep an encrypted config snapshot, so rotating keys doesn't affect jobs in flight.
 - **Migrating legacy instances**: to migrate from a Pure workspace, follow the [Migration guide](docs/MIGRATION.md); for historical contributor devices or earnings-ledger reconciliation, see [Contribution data retirement and reconciliation](docs/FMWORKER_RETIREMENT_UPGRADE.md).
+
+### 4.3 OliverBuild accounts (optional)
+
+Set `FUMIAO_OLIVERBUILD_ISSUER` to the issuer's HTTPS URL in the API environment. Leave it empty to disable the integration. `FUMIAO_OLIVERBUILD_AUDIENCE` must match the assertion audience and defaults to `fumiao`.
+
+For web sign-in and account linking, set `FUMIAO_OLIVERBUILD_WEB_CLIENT_ID` to `fumiao-web` and `FUMIAO_OLIVERBUILD_WEB_REDIRECT_URI` to the exact registered callback URL, such as `https://studio.example.org/api/v1/auth/oliverbuild/callback`. This public client uses PKCE (S256). Leave `FUMIAO_OLIVERBUILD_WEB_CLIENT_SECRET` empty.
+
+**Accounts created automatically through OliverBuild default to `auto_unlimited`.** An agent using the account's app token can spend the personal workspace's available balance without approval or a separate budget cap. To change the default for future accounts, set `FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY` to `plan_only`, `propose_and_confirm` or `auto_within_budget` (requires an active workspace budget cap). Linking an existing account or signing in again preserves its policy.
+
+Keep `FUMIAO_OLIVERBUILD_TRUST_REAL_IP=false` unless every request passes through a trusted ingress proxy that overwrites `X-Real-IP` with the client IP. When enabled, the API uses that address to rate-limit token exchanges and refreshes.
 
 ---
 

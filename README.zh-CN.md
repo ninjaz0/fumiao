@@ -102,7 +102,7 @@
 准备好 Node.js 24 或更高版本及 npm 后，在 Windows、Linux 或 macOS 的任意目录运行同一条命令。
 
 ```sh
-npm install --global https://github.com/ninjaz0/fumiao/archive/9c3ea1940df08f548bf20a8fce6f853b101987b5.tar.gz
+npm install --global https://github.com/ninjaz0/fumiao/archive/eeada5b2511900f3e1c225bddce61512636c4417.tar.gz
 ```
 
 运行 `fumiao --help` 检查安装结果。要查看画布列表，请在 Studio 创建具备 `canvas:read` 权限的工作区 API Token，并设置环境变量 `FUMIAO_TOKEN`。将下面的示例地址替换为你的 Studio 地址。
@@ -266,6 +266,10 @@ docker compose down               # 停止并移除容器（保留数据卷）
 - **媒体存储与多副本扩容**：单机默认使用共享 `media` 卷（`MEDIA_DIRECTORY`）；水平扩容多副本 API / Worker / Web 前，请切换为私有 S3 对象存储（配置 `S3_BUCKET`、`S3_ENDPOINT`、`S3_REGION`、`S3_PATH_STYLE`、`STUDIO_MEDIA_ORIGIN` 及凭据），统一所有实例的 `ENCRYPTION_KEY` 并规划 PostgreSQL 连接总量（单进程连接池上限 15）。
 - **凭据、沙箱边界与在途任务保护**：服务商密钥以 AES-256-GCM 加密写入数据库且不向前端明文回传，由宿主在出站请求时注入；Flow、Muse 与兼容对话的沙箱连接须配置获准的公网 HTTPS 服务；旧任务保留加密配置快照，更换密钥不影响在途任务。
 - **旧实例迁移**：从 Pure 工作区迁移请遵循 [迁移指南](docs/MIGRATION.md)；涉及历史贡献设备或收益账本核对见 [贡献数据退役和对账](docs/FMWORKER_RETIREMENT_UPGRADE.md)。
+
+### 4.3 OliverBuild 账号（可选）
+
+通过 OliverBuild 自动开通的新账号，其个人工作区默认使用 `auto_unlimited`。Agent 使用应用令牌即可在可用余额内直接消费，无需审批，也没有单独的预算上限。启用前请核对[账号登录、消费策略与代理配置](docs/OPERATIONS.md#oliverbuild-账号)。
 
 ---
 

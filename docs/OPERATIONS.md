@@ -46,6 +46,22 @@ Studio 媒体请求先验证会话和工作区权限。创作、资产和详情�
 
 备份包含 PostgreSQL、对象存储、加密密钥和部署配置。定期演练还原，禁止仅备份 Redis。上传后数据库提交失败可能产生未引用媒体对象，清理应以数据库引用核对并保留宽限期；当前未附带自动对象垃圾回收器。
 
+## OliverBuild 账号
+
+在 API 服务的环境变量中配置 OliverBuild。将 `FUMIAO_OLIVERBUILD_ISSUER` 设为签发方的 HTTPS 地址，留空则关闭账号集成。`FUMIAO_OLIVERBUILD_AUDIENCE` 默认是 `fumiao`，须与断言中的 `aud` 一致。
+
+网页登录和绑定已有账号使用公共客户端 `fumiao-web`。
+
+| 环境变量 | 设置 |
+| --- | --- |
+| `FUMIAO_OLIVERBUILD_WEB_CLIENT_ID` | 填写 `fumiao-web`。 |
+| `FUMIAO_OLIVERBUILD_WEB_REDIRECT_URI` | 填写与登记值完全一致的回调地址，例如 `https://studio.example.org/api/v1/auth/oliverbuild/callback`。 |
+| `FUMIAO_OLIVERBUILD_WEB_CLIENT_SECRET` | 留空。`fumiao-web` 使用 PKCE（S256），无需客户端密钥。 |
+
+**通过 OliverBuild 自动开通的新账号，其个人工作区默认使用 `auto_unlimited`。** Agent 使用此账号的应用令牌即可在可用余额内直接消费，无需审批，也没有单独的预算上限。可将 `FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY` 改为 `plan_only`、`propose_and_confirm` 或 `auto_within_budget`（需要生效中的硬预算上限）。此设置只影响之后自动开通的账号。绑定已有账号或再次登录都不会改变原有策略。
+
+`FUMIAO_OLIVERBUILD_TRUST_REAL_IP` 默认为 `false`。仅在确认所有请求都经过可信入口代理，且代理会用真实客户端地址覆盖每个请求的 `X-Real-IP` 后，才能设为 `true`。开启后，API 按该地址对断言兑换和令牌刷新限流。
+
 ## 从私有磁盘卷切换到腾讯云 COS
 
 创建与服务器同地域的私有桶。迁移目标桶保持关闭版本控制，使 COS 的同键防覆盖条件生效。用独立服务身份授权当前桶的对象读取、元数据查询、写入及删除。把以下配置放在镜像构建目录之外的受限环境文件中，`AWS_ACCESS_KEY_ID` 和 `AWS_SECRET_ACCESS_KEY` 分别使用该身份的 SecretId 和 SecretKey。
