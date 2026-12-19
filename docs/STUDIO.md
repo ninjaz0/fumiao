@@ -24,6 +24,10 @@
 
 可安装的 `fumiao` 命令支持账号会话和工作区 Token。从命令目录查找 Studio 操作，也可以直接查询任务、下载素材、截取视频画面和识别图片文字。 [终端客户端使用说明](../apps/cli/README.md)
 
+## 外部创作客户端
+
+管理员可以安装[即梦工作台插件](../plugins/volcengine/volcengine.fmplugin.json)。工作区负责人或管理员在「设置 → API 与 MCP」管理外部 Agent 的付费权限。默认只允许规划。启用「不限额委托」后，本工作区所有具备提交权限的 API Token 都能用完全部可用积分。详见[即梦接入、计费与任务找回](CREATIVE-API.md)。
+
 ## 持久预览
 
 先准备专用于这套工作台的 PostgreSQL 数据库和持久 Redis 实例，Redis 启用持久化并使用 `noeviction`。使用 Node 24 和项目的 pnpm。创建本机专用配置 `.env.studio-nest`，权限设为 0600。以下为配置格式，连接地址和密钥按自己的实例填写。
