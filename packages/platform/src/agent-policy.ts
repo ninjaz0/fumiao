@@ -2,14 +2,18 @@ import { creditUnits, formatCredits } from "./credit-amount.js";
 import { one, type Sql } from "./db.js";
 import { DomainError, requireValue } from "./security.js";
 
-export type AgentExecutionPolicy =
-  | "plan_only"
-  | "propose_and_confirm"
-  | "auto_within_budget";
+export const AGENT_EXECUTION_POLICIES = [
+  "plan_only",
+  "propose_and_confirm",
+  "auto_within_budget",
+  "auto_unlimited",
+] as const;
+export type AgentExecutionPolicy = (typeof AGENT_EXECUTION_POLICIES)[number];
 
 export async function readAgentExecutionPolicy(
   sql: Sql,
   workspaceId: string,
+  lock = false,
 ): Promise<AgentExecutionPolicy> {
   const exists = await one(
     sql,
@@ -18,7 +22,7 @@ export async function readAgentExecutionPolicy(
   if (!exists?.ok) return "plan_only";
   const row = await one(
     sql,
-    "SELECT execution_policy FROM workspace_agent_policies WHERE workspace_id=$1",
+    `SELECT execution_policy FROM workspace_agent_policies WHERE workspace_id=$1${lock ? " FOR SHARE" : ""}`,
     [workspaceId],
   );
   return (row?.execution_policy as AgentExecutionPolicy) ?? "plan_only";
@@ -48,6 +52,8 @@ export async function hasActiveWorkspaceCapBudget(
 }
 
 export type AgentActionGuardOptions = {
+  tokenId?: string;
+  accepting?: boolean;
   projectId?: string | null;
   nodeId?: string | null;
   amount?: number | string;
@@ -71,8 +77,9 @@ export async function enforceAgentPolicyInTx(
   sql: Sql,
   workspaceId: string,
   options: AgentActionGuardOptions = {},
-): Promise<VerifiedAgentProposal | null> {
-  const policy = await readAgentExecutionPolicy(sql, workspaceId);
+): Promise<VerifiedAgentProposal | "auto_unlimited" | null> {
+  const policy = await readAgentExecutionPolicy(sql, workspaceId, options.accepting);
+  if (policy === "auto_unlimited" && options.tokenId) return policy;
   if (policy === "plan_only") {
     throw new DomainError(
       403,
@@ -91,12 +98,14 @@ export async function enforceAgentPolicyInTx(
     return null;
   }
 
-  // policy === "propose_and_confirm"
+  // Unlimited delegation applies only to workspace tokens. Internal agents still need approval.
   const pid = options.approvedProposalId?.trim();
   if (!pid) {
     throw new DomainError(
       403,
-      "当前工作区处于「提案人工批准后执行 (propose_and_confirm)」模式，Agent 必须引用已由用户在画布批准落图的提案编号 (approved_proposal_id) 才能执行扣费任务",
+      policy === "auto_unlimited"
+        ? "内置 Agent 执行扣费任务前，必须引用人工批准的画布提案编号 (approved_proposal_id)"
+        : "当前工作区处于「提案人工批准后执行 (propose_and_confirm)」模式，Agent 必须引用已由用户在画布批准落图的提案编号 (approved_proposal_id) 才能执行扣费任务",
     );
   }
 

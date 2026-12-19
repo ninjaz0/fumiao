@@ -101,10 +101,13 @@ test("Muse polling preserves the acknowledged job, notes, timestamps, timing and
     const initial = await row(f, j.id),
       initialRun = (await new JobTiming(f.p).current(f.db, j.id))!;
     // Acknowledged tasks no longer read references while polling or saving results.
-    await f.db.query(
-      "UPDATE jobs SET input=jsonb_set(input::jsonb,'{references}',$2::jsonb) WHERE id=$1",
-      [j.id, JSON.stringify(["00000000-0000-4000-8000-000000000000"])],
-    );
+    await f.db.query("UPDATE jobs SET input=$2 WHERE id=$1", [
+      j.id,
+      JSON.stringify({
+        ...initial.input,
+        references: ["00000000-0000-4000-8000-000000000000"],
+      }),
+    ]);
     for (const wire of [
       { status: 503 },
       { disconnect: true },

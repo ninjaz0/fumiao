@@ -523,6 +523,7 @@ export class OriginalAgentPolicies {
         workspace: Number(workspace.public_id),
         execution_policy: policy,
         has_active_cap_budget: hasCapBudget,
+        can_edit: !user.tokenId && (user.role === "admin" || workspace.owner_id === user.id),
       };
     });
   }
@@ -563,6 +564,7 @@ export class OriginalAgentPolicies {
            updated_at = now()`,
         [workspace.id, body.execution_policy, user.id],
       );
+      await this.p.audit(sql, user, `agent.policy.${body.execution_policy}`, workspace.id);
       return {
         workspace: Number(workspace.public_id),
         execution_policy: body.execution_policy,

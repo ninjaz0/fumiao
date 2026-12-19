@@ -278,6 +278,7 @@ export class OriginalMcpController {
           this.identity.p.db,
           target.workspace_id,
           {
+            tokenId: mcpActor.tokenId,
             projectId: target.id,
             nodeId: args.node_id,
             executionKey: `canvas-run:${target.id}:${args.node_id}:${jobUid}`,

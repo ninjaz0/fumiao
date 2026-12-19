@@ -1,3 +1,4 @@
+import { selectJobs, type JobLookup } from "./job-page.js";
 import { mediaModelForm } from "@fumiao/platform/model-access/media-form.js";
 import { canvasNodeEntries } from "@fumiao/platform/canvas-node-plugins.js";
 import { CanvasSubmissionModels } from "@fumiao/platform/canvas-submission.js";
@@ -27,6 +28,7 @@ import {
   type ProviderPlugin,
 } from "@fumiao/plugin-sdk/index.js";
 import { OriginalIdentity, avatars, type OriginalActor } from "./identity.js";
+import { oliverBuildConfig } from "./oliverbuild-oidc.js";
 import { OriginalCredits } from "./credits.js";
 import { OriginalLibrary } from "./library.js";
 import { OriginalStateRecords, attachJobResults } from "./state-records.js";
@@ -70,11 +72,19 @@ async function stateActor(sql: Sql, user: OriginalActor): Promise<OriginalActor>
 export class OriginalState {
   constructor(readonly p: Platform) {}
   async readJob(user: OriginalActor, id: number, selected?: string) {
-    const [job] = await this.readWorkspaceJobs(user, selected, id);
+    const { jobs: [job] } = await this.jobPage(user, selected, { id });
+    requireValue(job, 404, "任务不存在");
+    return job;
+  }
+  async readJobByUid(user: OriginalActor, uid: string, selected?: string) {
+    const { jobs: [job] } = await this.jobPage(user, selected, { uid });
     requireValue(job, 404, "任务不存在");
     return job;
   }
   async readWorkspaceJobs(user: OriginalActor, selected?: string, id?: number) {
+    return (await this.jobPage(user, selected, id === undefined ? {} : { id })).jobs;
+  }
+  async jobPage(user: OriginalActor, selected: string | undefined, lookup: JobLookup) {
     return this.p.db.transaction(async (sql) => {
       await sql.query(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
@@ -86,20 +96,13 @@ export class OriginalState {
         selected,
       );
       requireValue(workspace, 403, "无法访问这个工作区");
-      let jobIds: string[] | undefined;
-      if (id !== undefined) {
-        const row = await one(
-          sql,
-          "SELECT id FROM jobs WHERE workspace_id=$1 AND public_id=$2 AND deleted_at IS NULL",
-          [workspace.id, id],
-        );
-        if (!row) return [];
-        jobIds = [row.id];
-      }
-      const jobs = await this.projectSelectedJobs(sql, workspace.id, jobIds, true);
-      return actor.role === "admin" && !actor.tokenId
-        ? jobs
-        : jobs.map((job) => ({ ...job, node: null }));
+      const { ids, next_cursor, order } = await selectJobs(sql, workspace.id, actor.id, lookup);
+      const jobs = ids?.length === 0 ? [] : await this.projectSelectedJobs(sql, workspace.id, ids, true);
+      if (order) jobs.sort((a,b) => order.get(a.id)! - order.get(b.id)!);
+      return {
+        jobs: actor.role === "admin" && !actor.tokenId ? jobs : jobs.map(job => ({ ...job, node: null })),
+        next_cursor,
+      };
     });
   }
   async readWorkspaceAssets(user: OriginalActor, selected?: string) {
@@ -283,6 +286,7 @@ export class OriginalState {
                 : { jobs: [], assets: [] },
           };
           if (isBrowserAdmin) {
+            const oliverBuild = oliverBuildConfig();
             const capacity = await one(sql, "SELECT * FROM storage_capacity");
             let free = await this.p.storage.availableBytes?.();
             if (free === undefined) {
@@ -312,11 +316,17 @@ export class OriginalState {
               disk_free: free,
               users: (
                 await sql.query(
-                  "SELECT * FROM users WHERE deleted_at IS NULL ORDER BY public_id",
+                  oliverBuild
+                    ? `SELECT u.*, i.id IS NOT NULL AS oliverbuild_linked FROM users u
+                       LEFT JOIN oliverbuild_identities i ON i.user_id=u.id AND i.issuer=$1
+                       WHERE u.deleted_at IS NULL ORDER BY u.public_id`
+                    : "SELECT * FROM users WHERE deleted_at IS NULL ORDER BY public_id",
+                  oliverBuild ? [oliverBuild.issuer] : [],
                 )
               ).rows.map((u) => ({
                 ...identity.profile(u as OriginalActor),
                 active: Number(u.active),
+                ...(oliverBuild && { oliverbuild_linked: u.oliverbuild_linked }),
               })),
               invite_codes: (await identity.invites(actor, sql)).items,
               team_model_policies: policies,
@@ -613,6 +623,7 @@ export class OriginalState {
         prompt: j.input.prompt,
         ...view,
         parent: j.original_parent === null ? null : Number(j.original_parent),
+        phase: j.state,
         status:
           j.state === "completed"
             ? "done"
@@ -621,7 +632,7 @@ export class OriginalState {
               : j.state,
         created: epoch(j.created_at),
         result: j.result_public_id ?? null,
-        ...(j.builtin ? { results: j.result_public_ids } : {}),
+        ...(j.result_public_ids ? { results: j.result_public_ids } : {}),
         ...(j.result_mime ? { result_mime: j.result_mime } : {}),
         note:
           admissionNote && j.state === "queued" && !j.allowed

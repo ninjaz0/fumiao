@@ -41,6 +41,7 @@ const releases = [
     archiveDigest: "f4c8134cc3d0928e16991d6159e0a31355dcda10a16555a33fdc0dfc4cba7970",
     sandboxBuild: "package/build.mjs",
   },
+  { id: "volcengine", sandboxBuild: "package/build.mjs" },
   { id: "storyboard" },
   { id: "jianying-exporter" },
   { id: "fcpxml-exporter" },
@@ -79,7 +80,11 @@ async function packContributions(root, contributes) {
     delete contributes.settings.migrateFile;
   }
 }
+const targets = process.argv.slice(2);
+if (targets.some(target => !releases.some(release => release.id === target)))
+  throw Error("Unknown Studio plugin");
 for (const { id, archive, archiveDigest, sandboxBuild } of releases) {
+  if (targets.length && !targets.includes(id)) continue;
   const root = "plugins/" + id,
     file = JSON.parse(await readFile(root + "/package/release.json", "utf8"));
   if (archive) {

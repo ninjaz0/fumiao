@@ -149,8 +149,8 @@ test("Flow keeps a completed receipt across worker interruption and defers queue
     const before = (await new JobTiming(f.p).current(f.db, j.id))!;
     await f.executor.claim(j.id);
     await f.db.query(
-      "UPDATE jobs SET lease_until=now()-interval '1 second',input=jsonb_set(input::jsonb,'{references}',$2::jsonb) WHERE id=$1",
-      [j.id, JSON.stringify([randomUUID()])],
+      "UPDATE jobs SET lease_until=now()-interval '1 second',input=$2 WHERE id=$1",
+      [j.id, JSON.stringify({ ...j.input, references: [randomUUID()] })],
     );
     await f.executor.recover();
     assert.equal((await row(f, queued.id)).state, "queued");
@@ -184,10 +184,10 @@ test("Flow separates missing reference, storage failure, stream failure and reco
   const f = await flowLifecycleFixture();
   try {
     const missing = await f.create(flowImage);
-    await f.db.query(
-      "UPDATE jobs SET input=jsonb_set(input::jsonb,'{references}',$2::jsonb) WHERE id=$1",
-      [missing.id, JSON.stringify([randomUUID()])],
-    );
+    await f.db.query("UPDATE jobs SET input=$2 WHERE id=$1", [
+      missing.id,
+      JSON.stringify({ ...missing.input, references: [randomUUID()] }),
+    ]);
     await f.executor.execute(missing.id);
     assert.equal(
       (await row(f, missing.id)).error,
@@ -198,10 +198,10 @@ test("Flow separates missing reference, storage failure, stream failure and reco
       asset = await one(f.db, "SELECT * FROM assets WHERE id=$1", [ref]);
     await f.p.storage.remove(asset.object_key);
     const broken = await f.create(flowImage);
-    await f.db.query(
-      "UPDATE jobs SET input=jsonb_set(input::jsonb,'{references}',$2::jsonb) WHERE id=$1",
-      [broken.id, JSON.stringify([ref])],
-    );
+    await f.db.query("UPDATE jobs SET input=$2 WHERE id=$1", [
+      broken.id,
+      JSON.stringify({ ...broken.input, references: [ref] }),
+    ]);
     await f.executor.execute(broken.id);
     assert.equal(
       (await row(f, broken.id)).error,

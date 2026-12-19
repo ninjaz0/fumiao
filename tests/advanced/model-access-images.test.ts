@@ -299,7 +299,8 @@ test("画布候选确认的是全部候选总价，分镜脚本文档信息不�
   assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   assert.equal(accepted.body.exact_credits, "1");
   assert.deepEqual((await post("1")).body, accepted.body);
-  assert.deepEqual((await f.db.query("SELECT input->'params' AS params FROM jobs WHERE catalog_id=$1", [f.model])).rows, [{ params: { n: 2 } }, { params: { n: 2 } }]);
+  const { rows } = await f.db.query("SELECT input FROM jobs WHERE catalog_id=$1", [f.model]);
+  assert.deepEqual(rows.map(({ input }) => input.params), [{ n: 2 }, { n: 2 }]);
 });
 
 test("画布多尺寸按接单时的目标像素交付，重试保持原价，输出尺寸不发送给提供方", async (t) => {

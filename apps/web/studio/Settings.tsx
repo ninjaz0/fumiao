@@ -356,11 +356,6 @@ export function Settings({
             key={workspace}
             workspace={workspace}
             confirm={confirm}
-            canEditPolicy={
-              admin ||
-              state.workspaces.find((w) => w.id === workspace)?.kind ===
-                "personal"
-            }
             notify={notify}
           />
         )}

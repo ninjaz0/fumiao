@@ -14,7 +14,7 @@ import {
   providerClockReportSchema,
   timingReportSchema,
   queueHealthSchema,
-  receiptSchema,
+  groupedImageReceiptSchema,
   requestDispositionSchema,
   type Execution,
   type Manifest,
@@ -49,7 +49,7 @@ const instruction = z
   .strict();
 const outcome = z
   .object({
-    receipt: receiptSchema.optional(),
+    receipt: groupedImageReceiptSchema.optional(),
     disposition: requestDispositionSchema.optional(),
     note: z.string().max(500).optional(),
     clock: providerClockReportSchema.optional(),
@@ -313,6 +313,11 @@ export async function sandboxRequest(
       400,
       "插件请求与执行阶段不匹配",
     );
+    if (plan.body?.model === "$configuredModel") {
+      const model = e.config["modelId_" + e.model];
+      requireValue(typeof model === "string" && model.trim(), 400, "未配置模型接入点");
+      plan.body.model = model;
+    }
     const body = expandReferences(plan.body, e);
     let result: z.infer<typeof outcome>;
     if (policy?.version === 5 && policy.stream && !remoteId) {
@@ -405,6 +410,7 @@ export async function sandboxRequest(
                 : undefined,
           ),
           remoteId ?? null,
+          { kind: e.kind, model: e.model, params: e.input.params },
         ),
       );
     }

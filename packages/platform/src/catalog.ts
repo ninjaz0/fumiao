@@ -16,6 +16,7 @@ import {
   resolvePublishedRoute,
   type PublishedPrice,
 } from "./model-access/published-routes.js";
+import { priceQuantity } from "@fumiao/plugin-sdk/model-form.js";
 import { matcher } from "@fumiao/plugin-sdk/json-schema.js";
 
 type ModelCatalog = Record<
@@ -525,8 +526,14 @@ export class StudioCatalog {
       409,
       "这个档位尚未定价，请联系管理员",
     );
+    const multiplier = catalog.descriptor.priceMultiplier;
+    const quantity = priceQuantity(multiplier, params);
+    requireValue(quantity, 400, "交付计费数量无效");
     return {
-      amount: Number(tiers[0].amount),
+      amount: Number(tiers[0].amount) * quantity,
+      ...(multiplier === "n" || multiplier === "seconds"
+        ? { deliveryPrice: { field: multiplier, unit: String(tiers[0].amount) } }
+        : {}),
       key: tiers[0].key,
       revision: global.price_revision,
     };
@@ -683,6 +690,16 @@ export class StudioCatalog {
         [modelId],
       )
     ).rows;
+    if (catalog.descriptor.priceMultiplier) {
+      const row = await one(sql,
+        "SELECT forms->$1 AS form FROM plugin_model_forms WHERE plugin_id=$2 AND plugin_version=$3",
+        [modelId, catalog.plugin_id, catalog.plugin_version],
+      );
+      const defaults = Object.fromEntries(
+        Object.entries<{ default?: unknown }>(row?.form?.fields ?? {}).map(([k, f]) => [k, f.default]),
+      );
+      params = { ...defaults, ...params, ...options?.nativeParams };
+    }
     const expanded: Record<string, unknown> = { ...params };
     if (
       typeof params.image_quality === "string" &&
@@ -719,8 +736,9 @@ export class StudioCatalog {
         allTiers.find((p) => p.tier === `${qual}|${sec}` || p.tier === sec) ??
         null;
     }
-    if (!chosen && allTiers.length === 1) chosen = allTiers[0];
-    if (!chosen) {
+    const quantity = priceQuantity(catalog.descriptor.priceMultiplier, params);
+    if (!chosen && !catalog.descriptor.priceMultiplier && allTiers.length === 1) chosen = allTiers[0];
+    if (!chosen || !quantity) {
       return {
         allowed: true,
         priced: false,
@@ -743,7 +761,7 @@ export class StudioCatalog {
     return {
       allowed: true,
       priced: true,
-      amount: Number(chosen.amount),
+      amount: Number(chosen.amount) * quantity,
       key: chosen.key,
       revision,
     };

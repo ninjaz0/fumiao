@@ -12,7 +12,7 @@ import { z } from "zod";
 import { Platform, uuid, type Actor } from "./platform.js";
 import { one } from "./db.js";
 import { executableJob } from "./retired-jobs.js";
-import { requireValue } from "./security.js";
+import { DomainError, requireValue } from "./security.js";
 export class Operations {
   constructor(private p: Platform) {}
   async resolve(actor: Actor, id: string, value: unknown) {
@@ -78,15 +78,26 @@ export class Operations {
             job.plugin_id,
             job.plugin_version,
           );
+          if (plugin.manifest.requestLifecycle?.version === 3 && plugin.manifest.requestLifecycle.holdUncertain) {
+            requireValue(job.kind === "video" && input.remoteId && /^[A-Za-z0-9_-]{1,200}$/.test(input.remoteId),
+              400, "仅异步视频任务可按原上游编号恢复");
+            requireValue(!job.remote_id || job.remote_id === input.remoteId, 409, "只能恢复原上游任务");
+          }
           requireValue(
             plugin.inspect && input.remoteId,
             400,
             "需要支持查询的插件及上游任务编号",
           );
-          await sql.query(
-            "UPDATE jobs SET state='running',remote_id=$2,error=NULL,lease_token=NULL,lease_until=NULL WHERE id=$1",
-            [id, input.remoteId],
-          );
+          try {
+            await sql.query(
+              "UPDATE jobs SET state='running',remote_id=$2,request_uncertain=false,request_note=NULL,error=NULL,lease_token=NULL,lease_until=NULL WHERE id=$1",
+              [id, input.remoteId],
+            );
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "23505")
+              throw new DomainError(409, "上游编号已关联其他任务");
+            throw error;
+          }
         }
       }
       await sql.query(

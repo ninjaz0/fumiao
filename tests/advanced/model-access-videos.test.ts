@@ -127,6 +127,7 @@ async function fixture(
   const admit = async (
     params: Record<string, unknown> = { seconds: 8 },
     refs: string[] = [],
+    prompt = "电影",
   ) => {
     const body = {
       model,
@@ -134,7 +135,7 @@ async function fixture(
       params,
       refs,
       uid: randomUUID(),
-      prompt: "电影",
+      prompt,
     };
     const quote = await request("/api/estimate", body);
     assert.equal(quote.status, 200, JSON.stringify(quote.body));
@@ -512,7 +513,7 @@ test("视频首段可完整解码但文件截断，零交付零实扣", async (t
 
 test("视频 POST 回执丢失，核查只接受原线路上的上游编号", async (t) => {
   const f = await fixture(t, "openrouter-videos");
-  const { job } = await f.admit();
+  const { job } = await f.admit(undefined, [], "电影\u0000片段");
   let creates = 0,
     polls = 0;
   const http: HttpTransport<string | Uint8Array> = async (url, init) => {

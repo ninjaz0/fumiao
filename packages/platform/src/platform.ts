@@ -1009,7 +1009,19 @@ export class Platform {
         timing,
       );
     let charged = state === "completed" ? job.price : "0";
-    if (job.source_kind === "builtin" && state === "completed") {
+    if (job.input?.deliveryPrice && state === "completed") {
+      const { unit, field } = job.input.deliveryPrice;
+      const row = await one(sql,
+        `SELECT count(*)::int AS count, sum((a.metadata->>'milliseconds')::bigint) AS ms
+           FROM job_assets ja JOIN assets a ON a.id=ja.asset_id
+          WHERE ja.job_id=$1 AND ja.role='output' AND a.state='ready' AND a.workspace_id=$2`,
+        [job.id, job.workspace_id]);
+      const delivered = field === "n" ? { images: row.count } : { milliseconds: Number(row.ms) };
+      requireValue(field === "n" ? row.count > 0 : row.count === 1 && Number(row.ms) > 0, 500, "缺少交付计量");
+      const bill = mediaCharge(unit, delivered, String(job.price));
+      charged = bill.charged;
+      result = { ...(result as object), media_bill: { ...delivered, unit, reserved: formatCredits(creditUnits(String(job.price))), ...bill } };
+    } else if (job.source_kind === "builtin" && state === "completed") {
       requireValue(
         options.delivered && job.meter in options.delivered,
         500,

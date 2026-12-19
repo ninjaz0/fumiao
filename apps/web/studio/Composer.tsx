@@ -602,6 +602,8 @@ export function Composer({
           data-placeholder={
             frameMode
               ? "描述画面的运动与首尾帧之间的过渡"
+              : form?.frameRoles?.last
+                ? "描述想生成的视频，可按顺序添加首帧和尾帧"
               : h3
                 ? "添加图片、视频或音频，输入 @ 引用参考内容"
                 : audio

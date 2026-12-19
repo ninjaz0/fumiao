@@ -9,3 +9,25 @@
   min-inline-size: 44px;
   min-block-size: 44px;
 }
+
+.oliverBuild {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-weight: 500;
+}
+
+.oliverBuild:hover:not(:disabled) {
+  background: var(--selected);
+}
+
+.linkHint {
+  margin: 8px 0 0;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}

@@ -16,7 +16,7 @@ type ApiToken = {
   creator: string;
 };
 
-type AgentPolicy = "plan_only" | "propose_and_confirm" | "auto_within_budget";
+type AgentPolicy = "plan_only" | "propose_and_confirm" | "auto_within_budget" | "auto_unlimited";
 
 const SCOPE_LABELS: Record<string, string> = {
   "canvas:read": "读取画布",
@@ -54,12 +54,10 @@ const codeBlockStyle = {
 
 export function SettingsApiTokens({
   workspace,
-  canEditPolicy,
   confirm,
   notify,
 }: {
   workspace: number;
-  canEditPolicy: boolean;
   confirm: AdminConfirm;
   notify: (msg: string) => void;
 }) {
@@ -67,6 +65,7 @@ export function SettingsApiTokens({
   const [availableScopes, setAvailableScopes] = useState<string[]>(
     Object.keys(SCOPE_LABELS),
   );
+  const [canEditPolicy, setCanEditPolicy] = useState(false);
   const [policy, setPolicy] = useState<AgentPolicy>("plan_only");
   const [hasActiveCapBudget, setHasActiveCapBudget] = useState(false);
   const [name, setName] = useState("Claude Code / Cursor MCP");
@@ -89,13 +88,14 @@ export function SettingsApiTokens({
         api(String(workspace), "/api/workspace/agent-policy"),
       ])) as [
         { tokens?: ApiToken[]; available_scopes?: string[] },
-        { execution_policy?: AgentPolicy; has_active_cap_budget?: boolean },
+        { execution_policy?: AgentPolicy; has_active_cap_budget?: boolean; can_edit?: boolean },
       ];
       setTokens(tRes.tokens || []);
       if (Array.isArray(tRes.available_scopes)) {
         setAvailableScopes(tRes.available_scopes);
       }
       if (pRes.execution_policy) setPolicy(pRes.execution_policy);
+      setCanEditPolicy(pRes.can_edit === true);
       setHasActiveCapBudget(Boolean(pRes.has_active_cap_budget));
     } catch (e) {
       setError((e as Error).message);
@@ -218,8 +218,12 @@ export function SettingsApiTokens({
           <option value="plan_only">只建图不烧费（推荐）</option>
           <option value="propose_and_confirm">仅执行历史已批准的提案</option>
           <option value="auto_within_budget">预算硬上限内自动执行</option>
+          <option value="auto_unlimited">不限额委托（仅受可用余额限制）</option>
         </select>
-        {!hasActiveCapBudget && (
+        <p className="console-description" style={{ marginTop: 6 }}>
+          不限额委托允许所有有提交权限的工作区 API Token 直接消费，无需审批，忽略空间和项目预算，可能用完全部可用积分。
+        </p>
+        {!hasActiveCapBudget && policy !== "auto_unlimited" && (
           <p className="console-description" style={{ marginTop: 6, fontSize: 12 }}>
             提示：如需切换为「预算硬上限内自动执行」，请先在「预算控制」中启用工作区硬上限预算策略。
           </p>

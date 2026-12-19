@@ -1,4 +1,4 @@
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import type { OriginalActor } from "./identity.js";
 import type { TokenAuthContext } from "./tokens.js";
 
@@ -18,10 +18,20 @@ export function originalSessionToken(req: Request) {
   );
 }
 
+export function setOriginalSessionCookie(res: Response, value: string) {
+  res.cookie("fm_session", value, {
+    httpOnly: true,
+    secure: process.env.PUBLIC_URL?.startsWith("https:"),
+    sameSite: "strict",
+    maxAge: 30 * 86400000,
+    path: "/",
+  });
+}
+
 export function originalBearerToken(req: Request): string {
   const header = req.headers.authorization;
   if (typeof header !== "string") return "";
-  const match = header.match(/^Bearer\s+(fmk_[A-Za-z0-9_-]+)$/i);
+  const match = header.match(/^Bearer\s+(fm[kor]_[A-Za-z0-9_-]+)$/i);
   return match ? match[1] : "";
 }
 

@@ -1,3 +1,4 @@
+import { requireValue } from "@fumiao/platform/security.js";
 import { parseBody, type Fields, type Field } from "./validation.js";
 import type { OriginalDraft } from "@fumiao/plugin-sdk/original.js";
 
@@ -19,7 +20,13 @@ const price: Field = { kind: "integer", nullable: true, default: null, min: 1 };
 export const mediaQuoteFields: Fields = {
   route_revision: { kind: "uuid", optional: true },
   price_revision_id: { kind: "uuid", optional: true },
-  max_charge: { kind: "string", max: 36, pattern: "^[0-9]+(?:\\.[0-9]{1,12})?$", strictPattern: true, optional: true },
+  max_charge: {
+    kind: "string",
+    max: 36,
+    pattern: "^[0-9]+(?:\\.[0-9]{1,12})?$",
+    strictPattern: true,
+    optional: true,
+  },
 };
 const parent: Field = { kind: "integer", nullable: true, default: null };
 const uid: Field = { kind: "uuid" };
@@ -45,7 +52,10 @@ export const h3Field: Field = {
 export function parseDraft(
   kind: OriginalDraft["kind"],
   value: unknown,
-  models: Record<string, { kind: string }>,
+  models: Record<
+    string,
+    { kind: string; maxImageReferences?: unknown; orderedFrames?: unknown }
+  >,
 ): OriginalDraft {
   const model = (fallback: string, max = 180): Field => ({
     kind: "string",
@@ -60,6 +70,11 @@ export function parseDraft(
         }
       : {}),
   });
+  const requested = (value as { model?: unknown } | null)?.model;
+  const spec =
+    typeof requested === "string" && Object.hasOwn(models, requested)
+      ? models[requested]
+      : undefined;
   const fields: Fields =
     kind === "audio"
       ? {
@@ -77,7 +92,11 @@ export function parseDraft(
             price_revision: price,
             uid,
             prompt: { kind: "string", min: 1, max: 12000 },
-            refs: { kind: "strings", max: 9, default: [] },
+            refs: {
+              kind: "strings",
+              max: spec?.maxImageReferences === 14 ? 14 : 9,
+              default: [],
+            },
             ratio: { kind: "string", default: "16:9" },
             resolution: {
               kind: "literal",
@@ -105,6 +124,8 @@ export function parseDraft(
             prompt: { kind: "string", min: 1, max: 12000 },
             refs: { kind: "strings", max: 12, default: [] },
             h3: h3Field,
+            first_frame: { ...media, optional: true },
+            last_frame: { ...media, optional: true },
             ratio: { kind: "string", default: "16:9" },
             quality: { kind: "integer", default: 480 },
             seconds: { kind: "integer", default: 5 },
@@ -122,6 +143,22 @@ export function parseDraft(
     ...(kind !== "audio" ? mediaQuoteFields : {}),
     params: { kind: "dictionary", optional: true },
   });
+  if (parsed.first_frame !== undefined || parsed.last_frame !== undefined) {
+    requireValue(spec?.orderedFrames === true, 400, "该模型不支持独立首尾帧");
+    requireValue(
+      parsed.first_frame &&
+        !(parsed.refs as string[]).length &&
+        !(parsed.asset_packs as unknown[]).length,
+      400,
+      "请提供首帧，且不要同时提交 refs 或素材包",
+    );
+    parsed.refs = [
+      parsed.first_frame,
+      ...(parsed.last_frame ? [parsed.last_frame] : []),
+    ];
+    delete parsed.first_frame;
+    delete parsed.last_frame;
+  }
   return {
     refs: [],
     asset_packs: [],

@@ -29,6 +29,9 @@ import express, { type Request, type Response } from "express";
 import { Platform } from "@fumiao/platform/platform.js";
 import { DomainError } from "@fumiao/platform/security.js";
 import { OriginalIdentity } from "@fumiao/original-api/identity.js";
+import { oliverBuildAccount } from "@fumiao/original-api/oliverbuild.js";
+import { oliverBuildPath } from "@fumiao/original-api/oliverbuild-oidc.js";
+import { oliverBuildRouter } from "./original-oliverbuild.js";
 import {
   pathId,
   queryId,
@@ -52,6 +55,7 @@ import { OriginalLibrary } from "@fumiao/original-api/library.js";
 import { OriginalUploads } from "@fumiao/original-api/uploads.js";
 import { OriginalPacks } from "@fumiao/original-api/packs.js";
 import { OriginalReferences } from "@fumiao/original-api/references.js";
+import { Creative } from "@fumiao/original-api/creative.js";
 import { OriginalJobs } from "@fumiao/original-api/jobs.js";
 import { OriginalGeneration } from "@fumiao/original-api/generation.js";
 import { OriginalEstimates } from "@fumiao/original-api/estimate.js";
@@ -109,6 +113,7 @@ import { ChatAdoptionDocumentError } from "@fumiao/original-api/chat-application
 import {
   originalBearerToken,
   originalSessionToken as token,
+  setOriginalSessionCookie,
   originalWorkspace,
   requestedWorkspace,
   requestQuery,
@@ -479,6 +484,21 @@ class OriginalApi {
       originalWorkspace(req),
     );
   }
+  @Get("api/v1/creative/capabilities")
+  async creativeCapabilities(@Req() req: AuthRequest) {
+    const catalog = await new Creative(this.identity).capabilities(req.actor, originalWorkspace(req));
+    if (!req.tokenAuth?.oliverBuild) return catalog;
+    const workspace_id = req.tokenAuth.workspacePublicId;
+    return { ...catalog, workspace_id, account: oliverBuildAccount(workspace_id, req.actor) };
+  }
+  @Get("api/v1/creative/wallet")
+  creativeWallet(@Req() req: AuthRequest) {
+    return new Creative(this.identity).wallet(req.actor, originalWorkspace(req));
+  }
+  @Get("api/jobs/by-uid/:uid")
+  jobByUid(@Req() req: AuthRequest, @Param("uid") uid: string) {
+    return new OriginalState(this.identity.p).readJobByUid(req.actor, uid, originalWorkspace(req));
+  }
   @Get("api/jobs/:id")
   job(@Req() req: AuthRequest, @Param("id") id: string) {
     if (!req.actor) throw new DomainError(401, "请先登录");
@@ -490,11 +510,9 @@ class OriginalApi {
   }
   @Get("api/jobs")
   async listJobs(@Req() req: AuthRequest) {
-    const jobs = await new OriginalState(this.identity.p).readWorkspaceJobs(
-      req.actor,
-      originalWorkspace(req),
-    );
-    return { jobs };
+    return new OriginalState(this.identity.p).jobPage(req.actor, originalWorkspace(req), {
+      since: req.query.since, limit: req.query.limit,
+    });
   }
   @Delete("api/jobs/:id")
   removeJob(@Req() req: AuthRequest, @Param("id") id: string) {
@@ -1051,13 +1069,7 @@ class OriginalApi {
     return this.health();
   }
   private signedIn(res: Response, value: string) {
-    res.cookie("fm_session", value, {
-      httpOnly: true,
-      secure: process.env.PUBLIC_URL?.startsWith("https:"),
-      sameSite: "strict",
-      maxAge: 30 * 86400000,
-      path: "/",
-    });
+    setOriginalSessionCookie(res, value);
     originalJson(res, { ok: true });
   }
   @Post("api/login")
@@ -1166,6 +1178,7 @@ export async function createOriginalApp(
   options: { modelAccessHttp?: HttpTransport<string | Uint8Array> } = {},
 ) {
   const identity = new OriginalIdentity(p);
+  const oliverBuild = oliverBuildRouter(identity, failure);
   const site = process.env.PUBLIC_URL || "http://localhost:3000";
   const aliases = additionalBrowserOrigins();
   const recharge = new OriginalRecharge(identity, site);
@@ -1214,6 +1227,7 @@ export async function createOriginalApp(
     });
     next();
   });
+  app.use(oliverBuildPath, oliverBuild);
   const parseJSON = express.json({ limit: "3mb", strict: false });
   const parseChatKey = express.raw({ limit: "3mb", type: () => true });
   const parseSkillZip = express.raw({ limit: "300kb", type: () => true });
@@ -1259,18 +1273,15 @@ export async function createOriginalApp(
         // Fast-fail on plan_only / missing-cap / missing proposal header; authoritative locked
         // target project/node/budget check runs inside acceptTask() & runCanvasPlugin().
         const policy = await agentPolicies.readPolicy(p.db, auth.workspaceId);
-        if (policy === "plan_only") {
+        if (
+          policy === "plan_only" ||
+          policy === "auto_within_budget" ||
+          (policy === "propose_and_confirm" && !actor.agentAction.approvedProposalId)
+        ) {
           await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId, {
-            approvedProposalId: actor.agentAction?.approvedProposalId ?? null,
+            tokenId: auth.tokenId,
+            approvedProposalId: actor.agentAction.approvedProposalId,
           });
-        } else if (policy === "auto_within_budget") {
-          await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId);
-        } else if (policy === "propose_and_confirm") {
-          if (!actor.agentAction?.approvedProposalId) {
-            await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId, {
-              approvedProposalId: null,
-            });
-          }
         }
       }
       return actor;
@@ -1297,7 +1308,9 @@ export async function createOriginalApp(
         if (rule.paidAgentAction) {
           const policy = await agentPolicies.readPolicy(p.db, auth.workspaceId);
           if (policy === "plan_only" || policy === "auto_within_budget") {
-            await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId);
+            await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId, {
+              tokenId: auth.tokenId,
+            });
           }
         }
       } catch (error) {

@@ -83,6 +83,9 @@ export function Members({
                 </span>
               </div>
               <small>{member.name}</small>
+              {member.oliverbuild_linked !== undefined && (
+                <small>OliverBuild · {member.oliverbuild_linked ? "已绑定" : "未绑定"}</small>
+              )}
             </div>
             <span className="member-role">
               {member.role === "admin" ? "管理员" : "成员"}

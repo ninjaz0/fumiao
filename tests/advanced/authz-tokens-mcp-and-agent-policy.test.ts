@@ -784,3 +784,105 @@ test("F035: REST allowlist and OpenAPI spec stay 1-to-1 with real NestJS control
   assert.deepEqual(await undo.json(), { archived_at: null, undo_token: null });
 
 });
+
+test("auto_unlimited delegates to scoped tokens only, keeps atomic holds, refunds and audit", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const policies = new OriginalAgentPolicies(f.p);
+  const ws = String(f.workspace.public_id);
+  const choice = { execution_policy: "auto_unlimited" };
+  assert.equal((await policies.get(f.admin, ws)).execution_policy, "plan_only");
+  assert.equal((await policies.get(f.admin, ws)).can_edit, true);
+  assert.equal((await policies.get(f.member, String(f.team.public_id))).can_edit, false);
+  await assert.rejects(policies.set(f.member, choice, String(f.team.public_id)), { status: 403 });
+  await assert.rejects(policies.set({ ...f.admin, tokenId: randomUUID() }, choice, ws), { status: 403 });
+  await policies.set(f.admin, choice, ws);
+  await new OriginalBudgets(f.p).upsertPolicy(f.admin, {
+    scope_type: "workspace", period: "daily", mode: "cap", cap_limit: 1, warn_limit: 0, enabled: true,
+  }, ws);
+  await f.db.query("UPDATE wallets SET balance=3 WHERE workspace_id=$1", [f.workspace.id]);
+  const app = await startHttp(await createOriginalApp(f.p));
+  t.after(() => app.close());
+  const mint = await new OriginalApiTokens(f.p).create(f.admin, {
+    name: "studio", scopes: ["job:submit", "mcp:use"], rate_limit_rpm: 60,
+  }, ws);
+  const headers = { Authorization: `Bearer ${mint.token}`, "Content-Type": "application/json" };
+  const params = { model: "gpt-image-2.6-sunburst", ratio: "16:9", resolution: "1K", image_quality: "medium" };
+  const submit = () => fetch(app.url + "/api/image-jobs", {
+    method: "POST", headers, body: JSON.stringify({ uid: randomUUID(), prompt: "snow", ...params }),
+  });
+  const cancel = async (id: number) => {
+    const response = await fetch(app.url + "/api/jobs/" + id + "/cancel", { method: "POST", headers, body: "{}" });
+    assert.equal(response.status, 200);
+  };
+  const first = await submit();
+  const payload = await first.json();
+  assert.equal(first.status, 200, JSON.stringify(payload));
+  assert.equal((await submit()).status, 409);
+  const held = async () => Number((await f.db.query("SELECT held FROM wallets WHERE workspace_id=$1", [f.workspace.id])).rows[0].held);
+  assert.equal(await held(), 2);
+  await cancel(payload.id);
+  assert.equal(await held(), 0);
+  const project = await f.project([{ id: "draw", type: "image", x: 0, y: 0, prompt: "snow", params }]);
+  const mcp = await fetch(app.url + "/api/mcp", {
+    method: "POST", headers, body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: {
+        name: "submit_generation_job",
+        arguments: { project_id: project, node_id: "draw", expected_revision: 2 },
+      },
+    }),
+  });
+  const { result } = await mcp.json();
+  assert.equal(result.isError, false);
+  assert.equal(await held(), 2);
+  await cancel(result.structuredContent.id);
+  assert.equal(await held(), 0);
+  await policies.set(f.admin, {execution_policy:"auto_within_budget"}, ws);
+  assert.equal((await submit()).status, 402);
+  assert.equal(await held(), 0);
+  const audit = await f.db.query("SELECT action FROM audit_events WHERE action LIKE 'agent.%' ORDER BY action");
+  assert.deepEqual(audit.rows.map((r) => r.action), [
+    "agent.auto_unlimited", "agent.auto_unlimited", "agent.policy.auto_unlimited", "agent.policy.auto_within_budget",
+  ]);
+});
+
+test("auto_unlimited still requires approval and enforces budgets for a canvas agent without a token", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const ws = String(f.workspace.public_id);
+  await new OriginalAgentPolicies(f.p).set(f.admin, { execution_policy: "auto_unlimited" }, ws);
+  const project = await f.project([{
+    id: "draw", type: "image", x: 0, y: 0, prompt: "lake",
+    params: { model: "gpt-image-2.6-sunburst", ratio: "16:9", resolution: "1K", image_quality: "medium" },
+  }]);
+  const proposals = new OriginalCanvasProposals(f.p);
+  const proposal = await proposals.create(f.admin, project, {
+    operations: [{ op: "update_node", id: "draw", patch: { prompt: "lake at dusk" } }],
+  });
+  const generate = (revision: number, approvedProposalId?: string) =>
+    f.runs.generate(
+      { ...f.admin, agentAction: { source: "chat", approvedProposalId } },
+      project, "draw", f.body({ expected_revision: revision }),
+    );
+  await assert.rejects(generate(2), { status: 403, message: /approved_proposal_id/ });
+  await assert.rejects(generate(2, proposal.id), { status: 403, message: /尚未获得人工批准/ });
+  const { canvas } = await proposals.apply(f.admin, project, proposal.id, { expected_revision: 2 });
+  const budgets = new OriginalBudgets(f.p);
+  const setCap = (cap: number) => budgets.upsertPolicy(f.admin, {
+    scope_type: "workspace", period: "daily", mode: "cap", cap_limit: cap, warn_limit: 1, enabled: true,
+  }, ws);
+  await setCap(1);
+  await assert.rejects(generate(canvas.revision, proposal.id), { status: 402 });
+  await setCap(2);
+  const job = await generate(canvas.revision, proposal.id);
+  const executions = await f.db.query(
+    `SELECT p.public_id, e.node_id, trim_scale(e.amount)::text AS amount
+       FROM agent_proposal_executions e JOIN canvas_proposals p ON p.id=e.proposal_id
+       JOIN jobs j ON j.id=e.job_id WHERE j.public_id=$1`,
+    [job.id],
+  );
+  assert.deepEqual(executions.rows, [{ public_id: proposal.id, node_id: "draw", amount: "2" }]);
+  assert.deepEqual((await f.db.query("SELECT action FROM budget_alerts")).rows, [{ action: "warn" }]);
+  assert.equal((await f.db.query("SELECT 1 FROM audit_events WHERE action='agent.auto_unlimited'")).rows.length, 0);
+});

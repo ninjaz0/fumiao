@@ -39,6 +39,7 @@ const lifecycleV3 = lifecycleV2
     requireConfigured: z.boolean(),
     atomicReferences: z.boolean(),
     resumeAccepted: z.boolean(),
+    holdUncertain: z.boolean().optional(),
     cancelOnlyWhenAvailable: z.boolean(),
     /** Null delegates timeout enforcement to the local adapter's idle timer. */
     executionDeadlineMs: z.number().int().min(1).max(86_400_000).nullable(),

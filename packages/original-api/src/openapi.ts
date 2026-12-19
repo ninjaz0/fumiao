@@ -1,3 +1,4 @@
+import { creativeOperation, creativeResponses, creativeSchemas, jobPageParams } from "./creative-openapi.js";
 import { TOKEN_REST_ALLOWLIST, WORKSPACE_TOKEN_SCOPES } from "./tokens.js";
 
 export type SessionOnlyRouteDoc = {
@@ -192,10 +193,12 @@ export function buildOpenApiSpec(serverUrl = "/") {
             },
           ]
         : [];
-    const allParams = [...params, ...extraParams, ...viewParams];
+    const page = rule.method === "GET" && rule.template === "/api/jobs" ? jobPageParams : [];
+    const allParams = [...params.map(p => p.name === "uid" ? { ...p, schema: { type: "string", format: "uuid" } } : p), ...extraParams, ...viewParams, ...page];
     paths[openApiPath] ??= {};
     paths[openApiPath][methodKey] = {
       summary: rule.summary,
+      ...creativeOperation(rule.method, rule.template),
       tags: [rule.tag],
       security: [{ bearerAuth: [rule.scope] }, { sessionCookie: [] }],
       "x-required-scope": rule.scope,
@@ -203,6 +206,7 @@ export function buildOpenApiSpec(serverUrl = "/") {
       ...(allParams.length ? { parameters: allParams } : {}),
       responses: {
         "200": { description: "成功" },
+        ...creativeResponses(rule.method, rule.template),
         "403": {
           description: `缺少权限 ${rule.scope}、跨工作区拒绝${rule.paidAgentAction ? "或被 F031 Agent 安全策略拦截" : ""}`,
         },
@@ -228,6 +232,7 @@ export function buildOpenApiSpec(serverUrl = "/") {
     paths[openApiPath] ??= {};
     paths[openApiPath][methodKey] = {
       summary: doc.summary,
+      ...creativeOperation(doc.method, doc.template),
       tags: [doc.tag],
       security: [{ sessionCookie: [] }],
       "x-session-only": true,
@@ -238,6 +243,7 @@ export function buildOpenApiSpec(serverUrl = "/") {
             ? "返回 archived_at。直接操作实际改变状态时同时返回 undo_token"
             : "成功",
         },
+        ...creativeResponses(doc.method, doc.template),
         "403": {
           description: "该接口仅支持浏览器会话访问，禁止使用 API Token",
         },
@@ -258,6 +264,7 @@ export function buildOpenApiSpec(serverUrl = "/") {
     },
     servers: [{ url: serverUrl }],
     components: {
+      schemas: creativeSchemas,
       securitySchemes: {
         bearerAuth: {
           type: "http",

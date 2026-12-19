@@ -11,7 +11,7 @@ export async function packageRequestPolicy(
   const manifest = structuredClone(adapter.manifest);
   manifest.version = version;
   if (queueVersion !== undefined) manifest.queue.version = queueVersion;
-  manifest.queue.timingVersions.push(...priorTimingVersions, version);
+  manifest.queue?.timingVersions.push(...priorTimingVersions, version);
   manifest.configSchema.properties.baseUrl.pattern = "^https://";
   manifest.artifactValidation = { version: 3, errors };
   const compiled = await build({

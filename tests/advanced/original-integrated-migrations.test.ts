@@ -678,6 +678,7 @@ test("PostgreSQL contribution cutover preserves settled history and quarantines 
         native_snapshot: null,
         native_polling_url: null,
         meter: null,
+        metered_by_second: false,
       },
     );
     const ordinary = await one(f.db, "SELECT * FROM gpu_nodes WHERE id=$1", [

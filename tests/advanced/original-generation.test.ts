@@ -668,6 +668,7 @@ test("023 leaves accepted jobs and immutable plugin manifests unchanged", async 
         native_snapshot: null,
         native_polling_url: null,
         meter: null,
+        metered_by_second: false,
       })),
     );
     assert.deepEqual(

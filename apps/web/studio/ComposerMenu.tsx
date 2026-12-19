@@ -647,7 +647,7 @@ export function ComposerMenuContents({
       return (
         <>
           <div className="popover-label">
-            参考内容
+            {form?.frameRoles?.last ? "按顺序添加首帧、尾帧" : "参考内容"}
             <span>{`${selected.length}/${form?.references.max ?? 0}`}</span>
           </div>
           {selected.length ? (

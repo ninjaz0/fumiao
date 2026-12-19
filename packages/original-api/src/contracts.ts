@@ -352,6 +352,8 @@ export const identityContracts: Contract[] = [
   { method: "PUT", path: /^\/api\/admin\/chat\/([^/]+)$/ },
   { method: "POST", path: /^\/api\/admin\/chat\/([^/]+)\/test$/ },
   { method: "GET", path: /^\/api\/state$/ },
+  { method: "GET", path: /^\/api\/v1\/creative\/(?:capabilities|wallet)$/ },
+  { method: "GET", path: /^\/api\/jobs\/by-uid\/[^/]+$/ },
   { method: "POST", path: /^\/api\/estimate$/, body: "estimate" },
   { method: "POST", path: /^\/api\/quotes\/batch$/, body: "batchQuote" },
   { method: "POST", path: /^\/api\/jobs$/, generation: "video" },
