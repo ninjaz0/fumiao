@@ -2,6 +2,10 @@ import type { Sql } from "@fumiao/platform/db.js";
 import { requireValue } from "@fumiao/platform/security.js";
 import { parseBody } from "./validation.js";
 
+// Phase timestamps precede commit. The worker does provider I/O and downloads
+// outside the phase writes, so allow five seconds for SQL and short lock waits.
+export const JOB_CURSOR_LAG_SECONDS = 5;
+
 export type JobLookup =
   { id: number } | { uid: string } | { since?: unknown; limit?: unknown };
 
@@ -52,18 +56,21 @@ export async function selectJobs(
     "since 游标无效",
   );
   // Keep PostgreSQL microseconds. JS Date truncation can repeat the final row forever.
+  // The full list reads all jobs separately, but its cursor also seeds incremental reads.
   const { rows } = await sql.query(
     `SELECT j.id, j.public_id, to_char(j.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS stamp
        FROM jobs j LEFT JOIN plugin_versions v ON v.id=j.plugin_id AND v.version=j.plugin_version
       WHERE j.workspace_id=$1 AND j.deleted_at IS NULL AND j.kind IN ('image','video','audio')
         AND (j.plugin_id='legacy-archive' OR v.endpoint IS NULL OR j.original_uid IS NOT NULL)
         AND (j.updated_at,j.public_id)>($2::timestamptz,$3::bigint)
+        AND j.updated_at <= (SELECT clock_timestamp() - $5 * interval '1 second')
       ORDER BY ${paged ? "j.updated_at, j.public_id" : "j.updated_at DESC, j.public_id DESC"} LIMIT $4`,
     [
       workspace,
       cursor ? cursor[1] : "-infinity",
       cursor ? cursor[2] : 0,
       paged ? Number(limit ?? 50) : 1,
+      JOB_CURSOR_LAG_SECONDS,
     ],
   );
   const last = rows.at(-1);

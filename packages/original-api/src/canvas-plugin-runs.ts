@@ -38,6 +38,7 @@ export async function runCanvasPlugin(
       const row = await canvases.project(sql, actor, project, true);
       if (actor.tokenId || actor.agentAction) {
         await enforceAgentPolicyInTx(sql, String(row.workspace_id), {
+          tokenId: actor.tokenId,
           projectId: String(row.id),
           nodeId,
           amount: 0,

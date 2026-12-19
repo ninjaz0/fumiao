@@ -289,6 +289,7 @@ export class OriginalCanvasRuns {
     );
     if (user.tokenId || user.agentAction) {
       await enforceAgentPolicyInTx(sql, String(p.workspace_id), {
+        tokenId: user.tokenId,
         projectId: String(p.id),
         nodeId: nid,
         executionKey: `canvas-run:${p.id}:${nid}:${body.uid}`,
@@ -426,6 +427,7 @@ export class OriginalCanvasRuns {
       if (user.tokenId || user.agentAction) {
         try {
           await enforceAgentPolicyInTx(sql, String(p.workspace_id), {
+            tokenId: user.tokenId,
             projectId: String(p.id),
             nodeId,
             executionKey: `canvas-run:${p.id}:${nodeId}:${body.uid}`,
@@ -896,6 +898,7 @@ export class OriginalCanvasRuns {
     const executionKey = `canvas-director:${project.id}:${key}:${uid}`;
     if ((target.stage === "image" || target.stage === "video") && (user.tokenId || user.agentAction)) {
       await enforceAgentPolicyInTx(sql, project.workspace_id, {
+        tokenId: user.tokenId,
         projectId: project.id,
         nodeId: target.node_id,
         executionKey,

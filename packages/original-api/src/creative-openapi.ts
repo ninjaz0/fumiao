@@ -1,3 +1,4 @@
+import { JOB_CURSOR_LAG_SECONDS } from "./job-page.js";
 import { agentPolicyFields } from "./wave4-fields.js";
 
 const string = { type: "string" };
@@ -170,8 +171,7 @@ export const jobPageParams = [
     name: "since",
     in: "query",
     schema: string,
-    description:
-      "上次的 next_cursor。传空串或仅传 limit 从头读取，按更新时间正序。",
+    description: `上次的 next_cursor。传空串或仅传 limit 从头读取，按更新时间正序。增量结果约延迟 ${JOB_CURSOR_LAG_SECONDS} 秒，请定期按编号复查进行中的任务。`,
   },
   {
     name: "limit",

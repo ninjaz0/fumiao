@@ -105,6 +105,7 @@ test("creative REST projects only accessible models, exact wallet and stable inc
   const uid = randomUUID();
   const first = await submit(uid);
   const second = await submit(randomUUID());
+  assert.deepEqual(await get("jobs?limit=1"), { jobs: [], next_cursor: null });
   const wallet = await get("v1/creative/wallet");
   assert.deepEqual(wallet.budget, { limit: "12", used: "4" });
   assert.equal(wallet.available, "96.000000000001");
@@ -117,8 +118,10 @@ test("creative REST projects only accessible models, exact wallet and stable inc
   assert.equal(job.phase, "queued");
   const page = await get("jobs?limit=1");
   assert.equal(page.jobs[0].id, first);
+  assert.equal(page.next_cursor, "2025-01-01T00:00:00.123456Z_" + first);
   const next = await get("jobs?since=" + page.next_cursor + "&limit=1");
   assert.equal(next.jobs[0].id, second);
+  assert.equal(next.next_cursor, "2025-01-01T00:00:00.123456Z_" + second);
   assert.deepEqual(await get("jobs?since=" + next.next_cursor), {
     jobs: [],
     next_cursor: next.next_cursor,
@@ -126,10 +129,33 @@ test("creative REST projects only accessible models, exact wallet and stable inc
   await f.db.query("UPDATE jobs SET state='uncertain' WHERE public_id=$1", [
     first,
   ]);
+  const recent = await get("jobs/" + first);
+  assert.equal(recent.phase, "uncertain");
+  assert.equal((await get("jobs/by-uid/" + uid)).phase, "uncertain");
+  const full = await get("jobs");
+  assert.equal(full.jobs.length, 2);
+  assert.equal(full.next_cursor, next.next_cursor);
+  const mixed = await get("jobs?since=" + page.next_cursor);
+  assert.equal(mixed.jobs.length, 1);
+  assert.equal(mixed.jobs[0].id, second);
+  assert.equal(mixed.next_cursor, next.next_cursor);
+  assert.deepEqual(await get("jobs?since=" + mixed.next_cursor), {
+    jobs: [],
+    next_cursor: next.next_cursor,
+  });
+  await f.db.query(
+    "UPDATE jobs SET updated_at=clock_timestamp() - interval '6 seconds' WHERE public_id=$1",
+    [first],
+  );
   const changed = await get("jobs?since=" + next.next_cursor);
   assert.equal(changed.jobs.length, 1);
+  assert.equal(changed.jobs[0].id, first);
   assert.equal(changed.jobs[0].phase, "uncertain");
   assert.equal(changed.jobs[0].status, "running");
+  assert.deepEqual(await get("jobs?since=" + changed.next_cursor), {
+    jobs: [],
+    next_cursor: changed.next_cursor,
+  });
   await get("jobs?since=garbage", 400);
   await get("jobs?limit=101", 400);
   const spec = buildOpenApiSpec();

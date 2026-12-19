@@ -135,6 +135,7 @@ export class OriginalGeneration {
     if (user.tokenId || user.agentAction) {
       try {
         await enforceAgentPolicyInTx(this.p.db, String(workspace.id), {
+          tokenId: user.tokenId,
           approvedProposalId: user.agentAction?.approvedProposalId ?? null,
         });
       } catch {

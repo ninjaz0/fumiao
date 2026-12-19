@@ -154,6 +154,7 @@ export async function acceptTask(
   const authorization =
     user.tokenId || user.agentAction
       ? await enforceAgentPolicyInTx(sql, wid, {
+          tokenId: user.tokenId,
           accepting: true,
           projectId,
           nodeId,
@@ -162,8 +163,6 @@ export async function acceptTask(
           approvedProposalId: user.agentAction?.approvedProposalId ?? null,
         })
       : null;
-  if (authorization === "auto_unlimited")
-    requireValue(user.tokenId, 403, "不限额委托仅适用于工作区 API Token");
   const heldWallet = await one(
     sql,
     "UPDATE wallets SET held=held+$2 WHERE workspace_id=$1 AND balance-held>=$2 RETURNING balance,held",

@@ -1270,18 +1270,15 @@ export async function createOriginalApp(
         // Fast-fail on plan_only / missing-cap / missing proposal header; authoritative locked
         // target project/node/budget check runs inside acceptTask() & runCanvasPlugin().
         const policy = await agentPolicies.readPolicy(p.db, auth.workspaceId);
-        if (policy === "plan_only") {
+        if (
+          policy === "plan_only" ||
+          policy === "auto_within_budget" ||
+          (policy === "propose_and_confirm" && !actor.agentAction.approvedProposalId)
+        ) {
           await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId, {
-            approvedProposalId: actor.agentAction?.approvedProposalId ?? null,
+            tokenId: auth.tokenId,
+            approvedProposalId: actor.agentAction.approvedProposalId,
           });
-        } else if (policy === "auto_within_budget") {
-          await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId);
-        } else if (policy === "propose_and_confirm") {
-          if (!actor.agentAction?.approvedProposalId) {
-            await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId, {
-              approvedProposalId: null,
-            });
-          }
         }
       }
       return actor;
@@ -1308,7 +1305,9 @@ export async function createOriginalApp(
         if (rule.paidAgentAction) {
           const policy = await agentPolicies.readPolicy(p.db, auth.workspaceId);
           if (policy === "plan_only" || policy === "auto_within_budget") {
-            await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId);
+            await agentPolicies.enforceForAgentAction(p.db, auth.workspaceId, {
+              tokenId: auth.tokenId,
+            });
           }
         }
       } catch (error) {
