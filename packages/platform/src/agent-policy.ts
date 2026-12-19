@@ -5,11 +5,13 @@ import { DomainError, requireValue } from "./security.js";
 export type AgentExecutionPolicy =
   | "plan_only"
   | "propose_and_confirm"
-  | "auto_within_budget";
+  | "auto_within_budget"
+  | "auto_unlimited";
 
 export async function readAgentExecutionPolicy(
   sql: Sql,
   workspaceId: string,
+  lock = false,
 ): Promise<AgentExecutionPolicy> {
   const exists = await one(
     sql,
@@ -18,7 +20,7 @@ export async function readAgentExecutionPolicy(
   if (!exists?.ok) return "plan_only";
   const row = await one(
     sql,
-    "SELECT execution_policy FROM workspace_agent_policies WHERE workspace_id=$1",
+    `SELECT execution_policy FROM workspace_agent_policies WHERE workspace_id=$1${lock ? " FOR SHARE" : ""}`,
     [workspaceId],
   );
   return (row?.execution_policy as AgentExecutionPolicy) ?? "plan_only";
@@ -48,6 +50,7 @@ export async function hasActiveWorkspaceCapBudget(
 }
 
 export type AgentActionGuardOptions = {
+  accepting?: boolean;
   projectId?: string | null;
   nodeId?: string | null;
   amount?: number | string;
@@ -71,8 +74,9 @@ export async function enforceAgentPolicyInTx(
   sql: Sql,
   workspaceId: string,
   options: AgentActionGuardOptions = {},
-): Promise<VerifiedAgentProposal | null> {
-  const policy = await readAgentExecutionPolicy(sql, workspaceId);
+): Promise<VerifiedAgentProposal | "auto_unlimited" | null> {
+  const policy = await readAgentExecutionPolicy(sql, workspaceId, options.accepting);
+  if (policy === "auto_unlimited") return policy;
   if (policy === "plan_only") {
     throw new DomainError(
       403,

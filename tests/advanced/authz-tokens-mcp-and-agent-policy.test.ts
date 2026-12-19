@@ -784,3 +784,44 @@ test("F035: REST allowlist and OpenAPI spec stay 1-to-1 with real NestJS control
   assert.deepEqual(await undo.json(), { archived_at: null, undo_token: null });
 
 });
+
+test("auto_unlimited delegates to scoped tokens only, keeps atomic holds, refunds and audit", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const policies = new OriginalAgentPolicies(f.p);
+  const ws = String(f.workspace.public_id);
+  const choice = { execution_policy: "auto_unlimited" };
+  assert.equal((await policies.get(f.admin, ws)).execution_policy, "plan_only");
+  await assert.rejects(policies.set(f.member, choice, String(f.team.public_id)), { status: 403 });
+  await assert.rejects(policies.set({ ...f.admin, tokenId: randomUUID() }, choice, ws), { status: 403 });
+  await policies.set(f.admin, choice, ws);
+  await new OriginalBudgets(f.p).upsertPolicy(f.admin, {
+    scope_type: "workspace", period: "daily", mode: "cap", cap_limit: 1, warn_limit: 0, enabled: true,
+  }, ws);
+  await f.db.query("UPDATE wallets SET balance=3 WHERE workspace_id=$1", [f.workspace.id]);
+  const app = await startHttp(await createOriginalApp(f.p));
+  t.after(() => app.close());
+  const mint = await new OriginalApiTokens(f.p).create(f.admin, {
+    name: "studio", scopes: ["job:submit"], rate_limit_rpm: 60,
+  }, ws);
+  const headers = { Authorization: `Bearer ${mint.token}`, "Content-Type": "application/json" };
+  const submit = () => fetch(app.url + "/api/image-jobs", {
+    method: "POST", headers, body: JSON.stringify({
+      uid: randomUUID(), model: "gpt-image-2.6-sunburst", prompt: "snow", ratio: "16:9",
+      resolution: "1K", image_quality: "medium",
+    }),
+  });
+  const first = await submit();
+  const payload = await first.json();
+  assert.equal(first.status, 200, JSON.stringify(payload));
+  assert.equal((await submit()).status, 409);
+  const held = async () => Number((await f.db.query("SELECT held FROM wallets WHERE workspace_id=$1", [f.workspace.id])).rows[0].held);
+  assert.equal(await held(), 2);
+  assert.equal((await fetch(app.url + "/api/jobs/" + payload.id + "/cancel", {method:"POST",headers,body:"{}"})).status, 200);
+  assert.equal(await held(), 0);
+  await policies.set(f.admin, {execution_policy:"auto_within_budget"}, ws);
+  assert.equal((await submit()).status, 402);
+  assert.equal(await held(), 0);
+  const audit = await f.db.query("SELECT action FROM audit_events WHERE action LIKE 'agent.%' ORDER BY action");
+  assert.deepEqual(audit.rows.map((r) => r.action), ["agent.auto_unlimited", "agent.policy.auto_unlimited", "agent.policy.auto_within_budget"]);
+});

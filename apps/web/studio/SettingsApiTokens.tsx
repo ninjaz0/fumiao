@@ -16,7 +16,7 @@ type ApiToken = {
   creator: string;
 };
 
-type AgentPolicy = "plan_only" | "propose_and_confirm" | "auto_within_budget";
+type AgentPolicy = "plan_only" | "propose_and_confirm" | "auto_within_budget" | "auto_unlimited";
 
 const SCOPE_LABELS: Record<string, string> = {
   "canvas:read": "读取画布",
@@ -218,8 +218,12 @@ export function SettingsApiTokens({
           <option value="plan_only">只建图不烧费（推荐）</option>
           <option value="propose_and_confirm">仅执行历史已批准的提案</option>
           <option value="auto_within_budget">预算硬上限内自动执行</option>
+          <option value="auto_unlimited">不限额委托（仅受可用余额限制）</option>
         </select>
-        {!hasActiveCapBudget && (
+        <p className="console-description" style={{ marginTop: 6 }}>
+          不限额委托允许所有有提交权限的工作区 API Token 直接消费，无需审批，忽略空间和项目预算，可能用完全部可用积分。
+        </p>
+        {!hasActiveCapBudget && policy !== "auto_unlimited" && (
           <p className="console-description" style={{ marginTop: 6, fontSize: 12 }}>
             提示：如需切换为「预算硬上限内自动执行」，请先在「预算控制」中启用工作区硬上限预算策略。
           </p>

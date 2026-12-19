@@ -55,7 +55,7 @@ export const skillUpdateFields: Fields = {
 export const agentPolicyFields: Fields = {
   execution_policy: {
     kind: "literal",
-    values: ["plan_only", "propose_and_confirm", "auto_within_budget"],
+    values: ["plan_only", "propose_and_confirm", "auto_within_budget", "auto_unlimited"],
   },
 };
 

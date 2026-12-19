@@ -150,9 +150,10 @@ export async function acceptTask(
     }
   }
   // F031: Authoritative in-transaction Agent execution policy check BEFORE holding wallet funds.
-  const verifiedProposal =
+  const authorization =
     user.tokenId || user.agentAction
       ? await enforceAgentPolicyInTx(sql, wid, {
+          accepting: true,
           projectId,
           nodeId,
           amount: quote.amount,
@@ -160,6 +161,8 @@ export async function acceptTask(
           approvedProposalId: user.agentAction?.approvedProposalId ?? null,
         })
       : null;
+  if (authorization === "auto_unlimited")
+    requireValue(user.tokenId, 403, "不限额委托仅适用于工作区 API Token");
   const heldWallet = await one(
     sql,
     "UPDATE wallets SET held=held+$2 WHERE workspace_id=$1 AND balance-held>=$2 RETURNING balance,held",
@@ -172,13 +175,16 @@ export async function acceptTask(
       ? `当前空间积分不足，需要 ${quote.amount} 积分`
       : "可用积分不足",
   );
-  // F015: Atomic 3-stage budget control while holding the workspace wallet lock.
-  await checkAndRecordBudget(sql, {
-    workspaceId: wid,
-    projectId,
-    amount: quote.amount,
-  });
   const id = randomUUID();
+  if (authorization === "auto_unlimited") {
+    await p.audit(sql, user, "agent.auto_unlimited", id);
+  } else {
+    await checkAndRecordBudget(sql, {
+      workspaceId: wid,
+      projectId,
+      amount: quote.amount,
+    });
+  }
   if (model.kind !== "chat") await capacity(sql, p.storage, JOB_RESERVE);
   await sql.query(
     `INSERT INTO jobs(id,workspace_id,owner_id,model_id,connection_id,plugin_id,plugin_version,config_snapshot,provider_model,kind,input,idempotency_key,request_hash,price,catalog_id,price_key,price_revision,state,reference_packs${nativeRoute ? ",source_kind,route_revision_id,price_revision_id,native_snapshot,meter" : ""})
@@ -229,7 +235,8 @@ export async function acceptTask(
       );
     }
   }
-  await recordAgentProposalExecution(sql, verifiedProposal, id);
+  if (authorization && authorization !== "auto_unlimited")
+    await recordAgentProposalExecution(sql, authorization, id);
   await sql.query(
     "INSERT INTO ledger(id,workspace_id,job_id,key,action,amount,actor_id,balance_snapshot,held_snapshot) VALUES($1,$2,$3,$4,'hold',$5,$6,$7,$8)",
     [

@@ -563,6 +563,7 @@ export class OriginalAgentPolicies {
            updated_at = now()`,
         [workspace.id, body.execution_policy, user.id],
       );
+      await this.p.audit(sql, user, `agent.policy.${body.execution_policy}`, workspace.id);
       return {
         workspace: Number(workspace.public_id),
         execution_policy: body.execution_policy,
