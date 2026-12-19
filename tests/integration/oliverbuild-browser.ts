@@ -1,88 +1,81 @@
-import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:http";
-import { build } from "esbuild";
+import { createServer } from "node:net";
+import test from "node:test";
 import { chromium, expect } from "@playwright/test";
-import { forward } from "@fumiao/web-compat/proxy";
 import { createOriginalApp } from "../../apps/api/src/original.js";
 import { canvasRunsFixture } from "../helpers/canvas-runs.js";
 import { fakeGateway } from "../helpers/oliverbuild.js";
+import { settings, setTab } from "./studio-settings-browser.js";
 
-// Render the real login and profile components without building Next.js or
-// starting workers. Keep the Web proxy, API, Strict cookies and OIDC redirects.
-test("OliverBuild guest conflict, password sign-in, linking, OIDC sign-in and unlink in Chromium", async (t) => {
+// Use localhost for Studio and 127.0.0.1 for the synthetic issuer so that
+// Strict cookies and the cross-site return are exercised by Chromium.
+test("OliverBuild guest conflict, password sign-in, linking, OIDC sign-in, unlink and account creation in Chromium", async (t) => {
   const f = await canvasRunsFixture();
   t.after(() => f.cleanup());
   await f.db.query("UPDATE users SET email='synthetic@example.test' WHERE id=$1", [f.member.id]);
-  const { outputFiles } = await build({
-    stdin: {
-      resolveDir: process.cwd(),
-      loader: "tsx",
-      contents: `
-        import {createRoot} from "react-dom/client";
-        import Auth from "./apps/web/auth/Auth";
-        import {Profile} from "./apps/web/studio/SettingsProfile";
-        const root = createRoot(document.querySelector("main"));
-        fetch("/api/state").then(async res => {
-          root.render(res.ok
-            ? <Profile state={await res.json()} draft={{current:null}} />
-            : <Auth loadingLogo="/mark.svg" />);
-        });`,
-    },
-    bundle: true,
-    jsx: "automatic",
-    write: false,
-    outfile: "test.js",
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  let backend: string;
-  const web = createServer(async (req, res) => {
-    const target = new URL(req.url!, "http://" + req.headers.host);
-    if (target.pathname === "/studio") {
-      res.setHeader("content-type", "text/html; charset=utf-8");
-      res.end(
-        '<!doctype html><html lang="zh-CN"><main></main><script src="/test.js"></script></html>',
-      );
-    } else if (target.pathname === "/test.js") {
-      res.setHeader("content-type", "text/javascript");
-      res.end(outputFiles.find((file) => file.path.endsWith("test.js"))!.contents);
-    } else if (target.pathname.startsWith("/api/")) {
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(req.headers))
-        if (typeof value === "string") headers.set(name, value);
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const response = await forward(
-        new Request(target, {
-          method: req.method,
-          headers,
-          body: chunks.length ? Buffer.concat(chunks) : undefined,
-        }),
-        backend,
-      );
-      response.headers.forEach((value, name) => res.setHeader(name, value));
-      res.setHeader("set-cookie", response.headers.getSetCookie());
-      res.statusCode = response.status;
-      res.end(Buffer.from(await response.arrayBuffer()));
-    } else res.writeHead(204).end();
-  });
-  web.listen(0, "127.0.0.1");
-  await once(web, "listening");
-  t.after(() => {
-    web.close();
-    web.closeAllConnections();
-  });
-  const address = web.address();
-  if (!address || typeof address === "string") throw new Error("No test port");
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  await probe[Symbol.asyncDispose]();
+  assert.ok(address && typeof address !== "string");
   const origin = "http://localhost:" + address.port;
-  const { issuer } = await fakeGateway(t, origin);
+  delete process.env.FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY;
+  const { issuer, state } = await fakeGateway(t, origin);
   const app = await createOriginalApp(f.p);
   await app.listen(0, "127.0.0.1");
   t.after(() => app.close());
-  backend = await app.getUrl();
+  const web = spawn(
+    process.execPath,
+    [
+      "node_modules/next/dist/bin/next",
+      "start",
+      "apps/web",
+      "-H",
+      "127.0.0.1",
+      "-p",
+      String(address.port),
+    ],
+    {
+      env: {
+        ...process.env,
+        API_INTERNAL_URL: await app.getUrl(),
+        FUMIAO_REPOSITORY_ROOT: process.cwd(),
+        NEXT_TELEMETRY_DISABLED: "1",
+      },
+      stdio: "inherit",
+    },
+  );
+  const closed = once(web, "exit");
+  t.after(async () => {
+    web.kill("SIGTERM");
+    await closed;
+  });
+  await expect
+    .poll(
+      () =>
+        fetch(origin + "/health").then(
+          (r) => r.ok,
+          () => false,
+        ),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ baseURL: origin });
+  const profile = async () => {
+    await settings(page);
+    await setTab(page, "profile");
+  };
+  const policy = async () => {
+    const wallet = await page.request.get("/api/v1/creative/wallet");
+    assert.equal(wallet.status(), 200);
+    assert.equal(wallet.headers()["x-fumiao-web"], "next");
+    return (await wallet.json()).policy;
+  };
   await page.route("**/*", (route) =>
     [issuer, origin].includes(new URL(route.request().url()).origin)
       ? route.continue()
@@ -96,19 +89,29 @@ test("OliverBuild guest conflict, password sign-in, linking, OIDC sign-in and un
   };
   await page.goto(origin + "/studio");
   await authorize("用 OliverBuild 账号登录");
-  await expect(page.getByRole("alert")).toContainText("请先用原方式登录");
+  await expect(page.locator(".auth-form").getByRole("alert")).toContainText("请先用原方式登录");
   await page.locator('[name="user"]').fill("member");
   await page.locator('[name="pw"]').fill("canvas-storage-fixture");
   await click("登录");
+  await profile();
+  assert.equal(await policy(), "plan_only");
   await authorize("绑定 OliverBuild 账号");
   await expect(page.getByText("已绑定 OliverBuild 账号。", { exact: true })).toBeVisible();
   await page.context().clearCookies();
   await page.goto(origin + "/studio");
   await authorize("用 OliverBuild 账号登录");
+  await profile();
   await expect(page.locator(".profile-readonly")).toHaveText("member");
+  assert.equal(await policy(), "plan_only");
   await click("解除绑定");
   await click("确认解除绑定");
-  await expect(page.getByRole("alert")).toContainText("已解除绑定");
+  await expect(page.locator(".auth-form").getByRole("alert")).toContainText("已解除绑定");
+  // A fresh subject signs up without a pre-existing Fumiao account.
+  state.profile = { sub: randomUUID(), preferred_username: "new-member" };
+  await authorize("用 OliverBuild 账号登录");
+  await expect(page.locator(".shell")).toBeVisible();
+  assert.equal(await policy(), "auto_unlimited");
+  await page.context().clearCookies();
   await page.route(origin + "/api/v1/auth/oliverbuild/status", (route) =>
     route.fulfill({ status: 404 }),
   );

@@ -1365,9 +1365,13 @@ async function start() {
         child.pid && child.exitCode === null && child.signalCode === null,
         name + " exited",
       );
-    console.log(
-      `Isolated Studio ${webOrigin}/studio\nSynthetic login ${user.name} / ${user.password}`,
-    );
+    if (process.send) {
+      process.send({ origin: webOrigin, name: user.name, password: user.password });
+    } else {
+      console.log(
+        `Isolated Studio ${webOrigin}/studio\nSynthetic login ${user.name} / ${user.password}`,
+      );
+    }
     await Promise.race([
       once(shutdown.signal, "abort"),
       ...Object.entries(services).map(async ([name, child]) => {
