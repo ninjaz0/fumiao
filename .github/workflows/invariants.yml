@@ -1,0 +1,54 @@
+name: Invariants
+on: workflow_call
+permissions:
+  contents: read
+env:
+  Z3_PACKAGE: z3-solver==4.13.4.0
+jobs:
+  proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install "$Z3_PACKAGE"
+      # check.sh calls prove.py for the source-derived obligations and both SMT directories.
+      - run: sh tests/proofs/check.sh
+
+  replays:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: install
+        run: pnpm install --frozen-lockfile
+      - run: python3 -m pip install "$Z3_PACKAGE"
+      - run: sh tests/proofs/check.sh --replay
+      # Report independent replay failures even if an earlier model failed.
+      # The stronger queue, decimal and group-parent claims are diagnostic in scope.json.
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --import tsx verification/invariants/replay.mjs
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --import tsx verification/invariants/wallet-sql.mjs
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --import tsx verification/invariants/canvas-graph.mjs
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --import tsx verification/invariants/canvas-save-replay.mjs --require-stale-rejection
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node verification/invariants/favorites-replay.mjs HEAD --batch-failure
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: >-
+          node --import tsx --test --test-concurrency=1 --test-isolation=none
+          --test-name-pattern='^script shot markers' tests/advanced/historical-properties.test.ts
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node verification/invariants/inventory.mjs > "$RUNNER_TEMP/sites.ndjson"

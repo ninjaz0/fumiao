@@ -41,7 +41,9 @@ export function holdJsonResponse(page: Page, method: "GET" | "POST", path: strin
 }
 
 /** Release a decoded upload receipt while the closed dialog is still mounted. */
-export async function dismissDuringUpload(page: Page, title: string, submit: string, abortUpload = true) {
+export async function dismissDuringUpload(
+  page: Page, title: string, submit: string, abortUpload = true, via: "button" | "Escape" = "button",
+) {
   const modal = page.locator(`dialog[aria-label="${title}"]`);
   const nodeCount = page.locator(".wb-summary .node-count");
   const initial = await nodeCount.innerText();
@@ -57,15 +59,17 @@ export async function dismissDuringUpload(page: Page, title: string, submit: str
   try {
     await modal.getByRole("button", { name: submit, exact: true }).click();
     await expect.poll(() => receipt.evaluate(gate => gate.accepted()), { timeout: 15000 }).toBe(true);
-    await modal.getByRole("button", { name: "关闭", exact: true }).click();
+    if (via === "Escape") await page.keyboard.press("Escape");
+    else await modal.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(modal).not.toHaveAttribute("open", "");
     await expect(modal).toHaveCount(1);
-    if (abortUpload) assert.equal(await receipt.evaluate(gate => gate.aborted()), true);
+    const aborted = await receipt.evaluate(gate => gate.aborted());
     await receipt.evaluate(gate => gate.release());
     await expect.poll(() => receipt.evaluate(gate => gate.processed())).toBe(true);
-    await expect(modal).toHaveCount(1);
     await expect(nodeCount).toHaveText(initial);
     assert.deepEqual(writes, []);
+    if (abortUpload) assert.equal(aborted, true);
+    await expect(modal).toHaveCount(1);
     await page.keyboard.press("Shift");
     await expect(modal).toHaveCount(0);
   } finally {

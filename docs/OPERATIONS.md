@@ -6,6 +6,12 @@
 
 任务结束或取消后，只清理本任务的隔离环境；除非负责人要求保留预览，不保持其在线。固定验收环境和其他任务不属于本次清理范围；永久删除数据另需批准。
 
+### 夜间验证
+
+[Nightly verification](../.github/workflows/nightly.yml) 每天 02:23 UTC 运行，也可在 GitHub Actions 手动触发。除与 PR 共用的[不变量验证与复验](../.github/workflows/invariants.yml)和[提交审计](../verification/regressions/README.md)外，三个独立任务用合成数据演练停写还原、多副本结算和 [HTTPS 反向代理入口](STUDIO.md#https-入口)。
+
+演练仅使用临时服务，无需部署凭据。还原和多副本使用 SeaweedFS 4.58，HTTPS 通过 NSS `certutil` 将临时 CA 导入独立的 Firefox 配置。实际备份的完整性仍需按下文流程定期还原核对。
+
 ## 进程拓扑
 
 ```mermaid

@@ -148,6 +148,30 @@ test("plugin drawer and contributed settings page keep their own heading styles"
   await expect(heading).toHaveCSS("margin-bottom", "0px");
 });
 
+test("reopening the same plugin during its exit outlives the old drawer's timer", async t => {
+  const tab = await page.context().newPage();
+  t.after(() => tab.close());
+  await tab.goto("/studio");
+  await settings(tab);
+  await setTab(tab, "plugins");
+  await tab.clock.install();
+  await tab.addStyleTag({ content: ":root { --motion-sheet-exit: 1500ms !important }" });
+  const opener = tab.locator(cards).filter({ hasText: "GPU 节点" }).getByRole("button", { name: "设置", exact: true });
+  const drawer = tab.getByRole("dialog", { name: /GPU 节点/ });
+  await opener.click();
+  await expect(drawer).toBeVisible();
+  await tab.keyboard.press("Escape");
+  // A click without a preceding pointerdown or keydown does not finish a pending exit.
+  await opener.evaluate((button: HTMLButtonElement) => {
+    const old = document.querySelector<HTMLDialogElement>("dialog.plugin-drawer");
+    if (!old || old.open) throw new Error("Expected the closed drawer to still be mounted");
+    button.click();
+  });
+  await expect(drawer).toBeVisible();
+  await tab.clock.fastForward(1600);
+  await expect(drawer.getByRole("button", { name: "关闭插件设置" })).toBeEnabled();
+});
+
 test("installed versions show a disabled import action while an uninstalled plugin remains importable (#58)", async () => {
   await setTab(page, "plugins");
   const imports: string[] = [];

@@ -14,11 +14,11 @@ The initial candidate set comes from the same subject rule used for the earlier 
 
 | Selection | Audited | Quantified | Example | Retired | Unresolved | Multi-fix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fix title | 134 | 40 | 83 | 6 | 5 | 33 |
-| Additional | 86 | 28 | 47 | 3 | 8 | 37 |
+| Fix title | 134 | 41 | 87 | 6 | 0 | 33 |
+| Additional | 86 | 30 | 53 | 3 | 0 | 37 |
 | Diff screen | 14 | 6 | 8 | 0 | 0 | 5 |
 | Merge resolution | 7 | 1 | 6 | 0 | 0 | 4 |
-| Total | 241 | 75 | 144 | 9 | 13 | 79 |
+| Total | 241 | 78 | 154 | 9 | 0 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
@@ -39,12 +39,36 @@ For `16c24309`, 24 server-rendered Settings cases vary the old and published GPU
 
 For `058983e4` and `6788f096`, the released workspace notes program runs against a synthetic host that enforces the per-key UTF-8 value limit and installation key count. The tests check returned notices, rendered notes and actions, and stored note identities through migration and deletion. Inputs cross the 32-call, 200-row, 2,000-key and 262,144-byte boundaries. SQL rollback and the aggregate installation byte limit require separate checks. [Packaged notes tests](../../tests/advanced/example-extension.test.ts)
 
+## Follow-up on the 13 unresolved rows
+
+The production build at `b211821e` (BUILD_ID `Pgwd7iFiNQXUdI6WEo0dx`) ran in Chromium with synthetic Studio fixtures and the local test additions. Three rows now have enumerated checks covering all seven marketing menu rows, the three empty asset types plus favorites, and 12 workspace budget configurations. The other ten have examples. The budget check runs directly against the policy with the database fixture. The remaining gaps in each multi-fix commit are recorded in the table.
+
+In a scratch copy, restoring the old styles changed the rendered menu width, mention visibility, menu and composer timing, and editor alert background. Removing the dialog and drawer safeguards changed initial focus or lost a reopened drawer. Releasing successful upload receipts after dismissal added nodes to closed image, frame-study, crop and clip edits. Other controls exposed a missing delete button, multi-select on empty views and a JSON payment error on browser navigation. Bypassing the execution-time cap check while retaining the setup check let an enabled zero cap through. These controls restore individual behaviors on the current codebase.
+
+The 187-node drag uses one synthetic PNG and one MP4 repeatedly. Chromium checks four positions before mouse release, the 12 visible nodes and the saved document. Restoring the old loaded-image rule mounted all 187 nodes. This check measures one interactive drag. Frame times, distinct large assets and a general freeze threshold remain unmeasured.
+
 ## Verification commands
 
-From the repository root, run the inventory and source-reference check.
+From the repository root, run the inventory and source-reference check. The examples use a local wrapper for temporary storage. On other machines, omit `~/.local/bin/fumiao-test` and use an isolated test environment.
 
 ```sh
 ~/.local/bin/fumiao-test python3 verification/regressions/check-commit-behaviors.py
+```
+
+In CI, `pnpm test` includes the [budget policy](../../tests/advanced/authz-tokens-mcp-and-agent-policy.test.ts) and [composer](../../tests/advanced/studio-prompt-state.test.ts) tests. `pnpm test:studio` runs the browser checks through the [Studio manifest](../../scripts/studio-suites.ts).
+
+To reproduce just this follow-up and the [15 browser checks](../../tests/HISTORICAL-REGRESSIONS.md), use the Studio prerequisites in [README section 5](../../README.md#development), with `PG_BINDIR` and `REDIS_SERVER` pointing to local PostgreSQL 18 and Redis 8 binaries. Each browser file below starts its own isolated services.
+
+```sh
+~/.local/bin/fumiao-test pnpm build
+~/.local/bin/fumiao-test pnpm exec tsx --test --test-concurrency=1 tests/advanced/authz-tokens-mcp-and-agent-policy.test.ts
+~/.local/bin/fumiao-test pnpm exec tsx --test --test-concurrency=1 tests/advanced/studio-prompt-state.test.ts
+for suite in canvas-replace-cancel guest-auth studio-plugin-grid; do
+  ~/.local/bin/fumiao-test pnpm exec tsx --test "tests/integration/$suite-browser.ts" || exit 1
+done
+for suite in studio-view-motion canvas-dialog-error canvas-delete canvas-escape asset-preview-name library-initial-tab legacy-gpu-models; do
+  ~/.local/bin/fumiao-test pnpm exec tsx "tests/integration/$suite-browser.ts" || exit 1
+done
 ```
 
 ```sh

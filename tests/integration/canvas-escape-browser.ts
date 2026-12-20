@@ -79,6 +79,9 @@ try {
     // node selected; the next one clears the selection.
     await image.click({ button: "right" });
     await expect(contextMenu).toBeVisible();
+    // A node menu should use the shared entrance even with the workbench CSS loaded.
+    await expect(contextMenu).toHaveCSS("animation-duration", "0.18s");
+    await expect(contextMenu).toHaveCSS("animation-timing-function", "cubic-bezier(0.2, 0.75, 0.25, 1)");
     await image.focus();
     await page.keyboard.press("Escape");
     await expect(contextMenu).toHaveCount(0);

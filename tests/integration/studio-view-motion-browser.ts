@@ -72,6 +72,13 @@ try {
       });
       await page.goto("/studio");
       const view = page.locator("#view");
+      // The fixed stylesheet used to win the cascade with 100ms linear feedback.
+      const composer = page.locator("#home-composer .composer");
+      await expect(composer).toBeVisible();
+      await expect(composer).toHaveCSS("transition-duration", "0.12s, 0.12s, 0.12s");
+      await expect(composer).toHaveCSS("transition-property", "border-color, background-color, box-shadow");
+      await expect(composer).toHaveCSS("transition-timing-function",
+        Array(3).fill("cubic-bezier(0.2, 0.75, 0.25, 1)").join(", "));
       await page.locator(phone ? '.mobile-tabbar [data-tab="library"]' : 'nav [data-nav="library"]').click();
       await page.getByRole("tab", { name: "视频", exact: true }).click();
       await page.getByRole("button", { name: `预览视频 #${id}` }).click();

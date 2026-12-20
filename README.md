@@ -327,10 +327,17 @@ To preview a production build, stop the dev server first, then run `pnpm build` 
 | **Lint & package boundaries** | `pnpm lint` | Rejects cross-package relative imports, undeclared dependencies and unhandled Promises |
 | **Type checking** | `pnpm typecheck` / `pnpm typecheck:web` | Checks the backend / shared libraries and the Next.js frontend respectively |
 | **Platform & plugin unit tests** | `pnpm test` | Pass a dedicated `TEST_DATABASE_URL` and `TEST_REDIS_URL` to run real PG / Redis / BullMQ concurrency cases |
+| **Studio suite coverage** | `node --test tests/repository/studio-suites.test.ts` | After installing dependencies, check that every file under `tests/integration/` is an entry in the [Studio manifest](scripts/studio-suites.ts), imported by an entry, or excluded with a reason. |
 | **Production build & end-to-end acceptance** | `pnpm build && pnpm exec playwright install chromium && pnpm test:studio` | Verifies sign-in, generation, payment redirects, canvas, private media, settlement, restarts and routing through the real entry point; needs `initdb`, `postgres`, `redis-server` (`PG_BINDIR`, `REDIS_SERVER` supported) |
-| **High-reliability suites** | `pnpm test:studio:remote-provider` / `restore` / `replicas` / `https` | Cover remote plugins, write-freeze backup restore, multi-instance concurrency and the HTTPS reverse-proxy entry point |
+| **Studio drills** | `pnpm test:studio:remote-provider` / `pnpm test:studio:restore` / `pnpm test:studio:replicas` / `pnpm test:studio:https` | After `pnpm build`, restore and replicas use SeaweedFS 4.58. Restore also needs Chromium. HTTPS uses Firefox, OpenSSL and NSS `certutil` in a temporary profile. |
+| **[Invariants](.github/workflows/invariants.yml)** | `sh tests/proofs/check.sh` / `sh tests/proofs/check.sh --replay` | Python 3.12 and `z3-solver==4.13.4.0` for the [proofs](tests/proofs/README.md). Replays also use the workspace dependencies. |
+| **[Commit audit](verification/regressions/README.md)** | `python3 verification/regressions/check-commit-behaviors.py` | Checks the frozen commit inventory and current test references. Requires full Git history. |
 
-On PRs to and pushes on `main`, the GitHub Actions [`verify`](.github/workflows/ci.yml) workflow runs lint, native decoder compilation, platform tests, the production build, Chromium entry-point acceptance, remote plugin acceptance and the Docker image build against PostgreSQL 18 + Redis 8.
+`pnpm test:studio` runs the [manifest](scripts/studio-suites.ts) in order. Each command has a 15-minute limit. The runner stops on the first failure or timeout and identifies the command in the log. [CI](.github/workflows/ci.yml) runs `pnpm test:plugin-authors` and `pnpm test:studio:remote-provider` separately.
+
+On PRs to and pushes on `main`, CI also checks the manifest and runs proofs, replays, the commit audit, lint, native decoder compilation, platform tests, the production build, Chromium entry-point acceptance and the Docker image build against PostgreSQL 18 + Redis 8.
+
+[Nightly verification](.github/workflows/nightly.yml) runs daily at **02:23 UTC** and on manual dispatch. It repeats the proofs, replays and audit, and runs [backup restore, multi-replica settlement and HTTPS entry](docs/OPERATIONS.md#夜间验证) in independent jobs with synthetic data.
 
 ---
 

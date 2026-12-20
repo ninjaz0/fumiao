@@ -10,6 +10,8 @@ concurrency:
   group: fumiao-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  invariants:
+    uses: ./.github/workflows/invariants.yml
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -47,6 +49,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python3 verification/regressions/check-commit-behaviors.py
       # The Studio suite starts its own password-protected PG/Redis instances.
       # The service containers above are for platform tests with real concurrency.
       - name: Prepare Studio test binaries
@@ -64,6 +67,8 @@ jobs:
           echo "REDIS_SERVER=$RUNNER_TEMP/redis-server" >> "$GITHUB_ENV"
           echo "PG_BINDIR=/usr/lib/postgresql/18/bin" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
+      - name: Check Studio integration test coverage
+        run: node --test tests/repository/studio-suites.test.ts
       - run: pnpm lint
       - run: pnpm images:prepare
       - run: pnpm test
