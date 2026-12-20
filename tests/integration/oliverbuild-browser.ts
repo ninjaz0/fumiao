@@ -12,9 +12,15 @@ import { settings, setTab } from "./studio-settings-browser.js";
 
 // Use localhost for Studio and 127.0.0.1 for the synthetic issuer so that
 // Strict cookies and the cross-site return are exercised by Chromium.
-test("OliverBuild guest conflict, password sign-in, linking, OIDC sign-in, unlink and account creation in Chromium", async (t) => {
+const scenario =
+  "OliverBuild guest conflict, password sign-in, linking, OIDC sign-in, unlink and account creation in Chromium";
+test(scenario, { timeout: 120_000 }, async (t) => {
+  // node:test runs after hooks in registration order. Drain clients before
+  // servers so an in-flight browser request can't hold app.close() open.
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
   const f = await canvasRunsFixture();
-  t.after(() => f.cleanup());
+  cleanup.defer(() => f.cleanup());
   await f.db.query("UPDATE users SET email='synthetic@example.test' WHERE id=$1", [f.member.id]);
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -25,8 +31,11 @@ test("OliverBuild guest conflict, password sign-in, linking, OIDC sign-in, unlin
   delete process.env.FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY;
   const { issuer, state } = await fakeGateway(t, origin);
   const app = await createOriginalApp(f.p);
+  cleanup.defer(async () => {
+    app.getHttpServer().closeAllConnections();
+    await app.close();
+  });
   await app.listen(0, "127.0.0.1");
-  t.after(() => app.close());
   const web = spawn(
     process.execPath,
     [
@@ -49,22 +58,27 @@ test("OliverBuild guest conflict, password sign-in, linking, OIDC sign-in, unlin
     },
   );
   const closed = once(web, "exit");
-  t.after(async () => {
+  cleanup.defer(async () => {
+    const timer = setTimeout(() => web.kill("SIGKILL"), 10_000);
     web.kill("SIGTERM");
-    await closed;
+    await closed.finally(() => clearTimeout(timer));
   });
   await expect
     .poll(
-      () =>
-        fetch(origin + "/health").then(
-          (r) => r.ok,
-          () => false,
-        ),
+      async () => {
+        try {
+          const response = await fetch(origin + "/health", { signal: AbortSignal.timeout(2_000) });
+          await response.text();
+          return response.ok;
+        } catch {
+          return false;
+        }
+      },
       { timeout: 30_000 },
     )
     .toBe(true);
   const browser = await chromium.launch();
-  t.after(() => browser.close());
+  cleanup.defer(() => browser.close());
   const page = await browser.newPage({ baseURL: origin });
   const profile = async () => {
     await settings(page);

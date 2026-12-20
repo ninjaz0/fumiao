@@ -328,7 +328,7 @@ pnpm dev:web
 | **[不变量](.github/workflows/invariants.yml)** | `sh tests/proofs/check.sh` / `sh tests/proofs/check.sh --replay` | [符号验证](tests/proofs/README.md)使用 Python 3.12 和 `z3-solver==4.13.4.0`。复验还需安装工作区依赖。 |
 | **[提交审计](verification/regressions/README.md)** | `python3 verification/regressions/check-commit-behaviors.py` | 核对冻结的提交清单与当前测试引用，需要完整 Git 历史。 |
 
-`pnpm test:studio` 按[清单](scripts/studio-suites.ts)顺序执行，遇到首个失败的命令即停止。[CI](.github/workflows/ci.yml) 单独执行 `pnpm test:plugin-authors` 和 `pnpm test:studio:remote-provider`。
+`pnpm test:studio` 按[清单](scripts/studio-suites.ts)顺序执行，每条命令限时 15 分钟。一旦有命令失败或超时，运行器就会停止执行，并在日志中标明该命令。[CI](.github/workflows/ci.yml) 单独执行 `pnpm test:plugin-authors` 和 `pnpm test:studio:remote-provider`。
 
 向 `main` 提 PR 或推送代码时，CI 还会检查清单，执行符号验证、复验和提交审计，同时在 PostgreSQL 18 + Redis 8 环境中执行 lint、原生解码器编译、平台测试、生产构建、Chromium 正式入口验收与 Docker 镜像构建。
 

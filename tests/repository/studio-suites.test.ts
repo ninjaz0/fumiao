@@ -5,6 +5,31 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { studioExclusions, studioSuites } from "../../scripts/studio-suites.ts";
+import { runStudioSuites } from "../../scripts/test-studio.ts";
+
+test("a stalled Studio command reports its file and mode at the deadline", async () => {
+  await assert.rejects(
+    runStudioSuites(
+      [
+        {
+          runner: [process.execPath, "-e", "setTimeout(() => {}, 5000)"],
+          files: ["stalled.ts"],
+          args: ["--routes"],
+        },
+      ],
+      100,
+    ),
+    /tests\/integration\/stalled\.ts --routes timed out after 100 ms/,
+  );
+});
+
+test("Studio stops at the first nonzero exit and preserves its status", async () => {
+  const status = await runStudioSuites([
+    { runner: [process.execPath, "-e", "process.exit(7)"], files: ["failure.ts"] },
+    { runner: ["must-not-run"], files: ["next.ts"] },
+  ]);
+  assert.equal(status, 7);
+});
 
 test("every integration file is run by test:studio, imported by a suite, or explicitly excluded", async () => {
   const root = fileURLToPath(new URL("../integration/", import.meta.url));

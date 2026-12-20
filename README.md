@@ -333,7 +333,7 @@ To preview a production build, stop the dev server first, then run `pnpm build` 
 | **[Invariants](.github/workflows/invariants.yml)** | `sh tests/proofs/check.sh` / `sh tests/proofs/check.sh --replay` | Python 3.12 and `z3-solver==4.13.4.0` for the [proofs](tests/proofs/README.md). Replays also use the workspace dependencies. |
 | **[Commit audit](verification/regressions/README.md)** | `python3 verification/regressions/check-commit-behaviors.py` | Checks the frozen commit inventory and current test references. Requires full Git history. |
 
-`pnpm test:studio` runs the [manifest](scripts/studio-suites.ts) in order and stops at the first failed command. [CI](.github/workflows/ci.yml) runs `pnpm test:plugin-authors` and `pnpm test:studio:remote-provider` separately.
+`pnpm test:studio` runs the [manifest](scripts/studio-suites.ts) in order. Each command has a 15-minute limit. The runner stops on the first failure or timeout and identifies the command in the log. [CI](.github/workflows/ci.yml) runs `pnpm test:plugin-authors` and `pnpm test:studio:remote-provider` separately.
 
 On PRs to and pushes on `main`, CI also checks the manifest and runs proofs, replays, the commit audit, lint, native decoder compilation, platform tests, the production build, Chromium entry-point acceptance and the Docker image build against PostgreSQL 18 + Redis 8.
 
