@@ -1,3 +1,4 @@
+import type { ModelForm } from "./model-form.js";
 import { z } from "zod";
 import {
   canvasPolicySchema,
@@ -171,6 +172,7 @@ export type Receipt =
     }
   | { state: "failed"; error: string };
 export interface ProviderPlugin {
+  modelForm?(model: ModelSpec): ModelForm;
   chatProvider?(config: Record<string, unknown>): string | undefined;
   chatConfigured?(config: Record<string, unknown>): boolean;
   chatConfigure?(

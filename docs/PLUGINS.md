@@ -83,7 +83,7 @@ PORT=4100 pnpm exec tsx plugins/example-studio/server.ts
 
 进入 `/studio`，选择「图片生成」和「本地示例图片」。可使用原比例、分辨率、画质和参考图控件。输入提示词后生成，结果出现在图片历史，积分记录显示冻结和扣除。默认示例的 1K 标准档为 7 积分。
 
-新插件在 manifest 中声明 `mode: "request"` 和 `originalSubmission: {"version":2}`。每个模型声明 `studio` 的排序、基础描述（`kind`、`label`、可选 `hidden`）及档位，`inputSchema` 校验下列参数。
+使用固定字段的插件在 manifest 中声明 `mode: "request"` 和 `originalSubmission: {"version":2}`。每个模型声明 `studio` 的排序、基础描述（`kind`、`label`、可选 `hidden`）及档位，`inputSchema` 校验下列参数。
 
 | 创作类型 | HTTP `input.params` | Studio 档位 |
 |---|---|---|
@@ -96,6 +96,34 @@ PORT=4100 pnpm exec tsx plugins/example-studio/server.ts
 初装注册目录，连接启用后可提交。升级仍通过下节的显式目录激活。服务端在接受请求时冻结版本、配置、引用及价格。排队任务依然遵守连接启用状态、并发限制和当前工作区模型权限。同一用户、插件和创作类型的 UID 在同一空间重试会返回原任务，在其他空间重试会被拒绝。远程工作台契约覆盖通用图片、视频和语音表单，专属模型控件、画布提交、时长预测和本地适配器能力各有独立契约。
 
 运行 `pnpm build && pnpm test:studio:remote-provider` 可用临时 PostgreSQL、Redis、私有存储和回环提供方复现。需要 Chromium、`initdb`、`postgres`、`redis-server`、`ffmpeg` 和 `ffprobe`。PostgreSQL 和 Redis 可分别用 `PG_BINDIR` 和 `REDIS_SERVER` 指定。
+
+## 按模型注册 Studio 参数
+
+内置插件通过 `modelForm(model)` 注册比例、清晰度、时长、参考模式等控件和默认值。平台按插件 ID 和版本保存这份声明，Studio 通过 `/api/state` 的 `model_forms[模型 ID]` 读取当前生效的版本。画布使用已注册画布提交能力的模型。已有的 v2 远程连接会在启动时补齐表单。
+
+新远程插件可声明 `originalSubmission: {"version":3}`。每个模型的 `inputSchema` 同时定义可编辑参数和服务端验证规则。以下视频模型允许 480P 搭配 5 秒、1080P 搭配 8 秒，并接受自定义的镜头运动参数。
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["quality", "seconds", "motion"],
+  "properties": {
+    "quality": {"type":"integer","title":"清晰度","enum":[480,1080],"default":480},
+    "seconds": {"type":"integer","title":"时长（秒）","enum":[5,8],"default":5},
+    "motion": {"type":"string","title":"镜头运动","enum":["固定","跟随"],"default":"固定"}
+  },
+  "anyOf": [
+    {"type":"object","required":["quality","seconds"],"properties":{"quality":{"const":480},"seconds":{"const":5}}},
+    {"type":"object","required":["quality","seconds"],"properties":{"quality":{"const":1080},"seconds":{"const":8}}}
+  ]
+}
+```
+
+- 字段支持字符串、整数、数字和布尔值。`enum`、`default`、数值上下限和字符串长度限制分别控制选项、初值和输入范围。`anyOf` 可声明枚举字段的合法组合，用户选择一个参数时，其余选择随之调整。
+- 每个 `studio.prices[]` 档位仍声明 `tier`、`label`、`amount` 和 `match`。上例的两条组合可分别直接作为两个档位的 `match`。条件支持 `const` 和 `enum`，参与匹配的字段须全部列入 `required`；统一价格使用 `{"type":"object"}`。每次生成必须匹配唯一的已定价档位。
+- Studio 向生成接口提交 `params` 对象，远程服务在 `input.params` 中收到校验后的值。图片、视频可继续用 `x-references` 约束图片素材数量。提示词、素材授权及工作区权限沿用现有协议。
+- 改动已注册的字段、默认值或组合需要发布新插件版本并激活模型目录。
 
 ## 升级与停用
 

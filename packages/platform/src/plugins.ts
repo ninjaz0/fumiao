@@ -155,8 +155,21 @@ export class PluginRegistry {
   async installBuiltinsOn(sql: Sql) {
     await sql.query("SELECT pg_advisory_xact_lock(hashtext('studio-catalog'))");
     const fresh = !(await one(sql, "SELECT id FROM studio_catalog LIMIT 1"));
+    const formsReady = !!(
+      await one(sql, "SELECT to_regclass('plugin_model_forms') AS table_name")
+    )?.table_name;
     for (const plugin of this.builtins.values())
-      await this.installOn(sql, plugin.manifest, undefined, !fresh);
+      await this.installOn(sql, plugin.manifest, undefined, !fresh, formsReady);
+    // Backfill remote adapters that were installed before the UI contract existed.
+    if (formsReady) {
+      const missing =
+        await sql.query(`SELECT v.manifest,v.endpoint FROM plugin_versions v
+        LEFT JOIN plugin_model_forms f ON f.plugin_id=v.id AND f.plugin_version=v.version
+        WHERE f.plugin_id IS NULL AND v.endpoint IS NOT NULL AND v.manifest->'originalSubmission'->>'version' IN ('2','3')
+          AND NOT (v.manifest ? 'fmworkerResources')`);
+      for (const row of missing.rows)
+        await this.installOn(sql, row.manifest, row.endpoint, false);
+    }
   }
   private async prepareOriginalStudio(sql: Sql) {
     // Move the original seed catalog to the supported adapters without
@@ -201,6 +214,7 @@ export class PluginRegistry {
     value: unknown,
     endpoint: string | undefined,
     bump: boolean,
+    formsReady = true,
   ) {
     requireValue(
       !(
@@ -344,7 +358,7 @@ export class PluginRegistry {
         400,
         "原提交契约需要已安装的本地适配器",
       );
-    if (manifest.originalSubmission?.version === 2) {
+    if ((manifest.originalSubmission?.version ?? 0) >= 2) {
       requireValue(
         endpoint &&
           validRemoteEndpoint(endpoint) &&
@@ -417,7 +431,7 @@ export class PluginRegistry {
         if (model.preparedSchema) validator.compile(model.preparedSchema);
       }
     } catch (error) {
-      if (manifest.originalSubmission?.version === 2)
+      if ((manifest.originalSubmission?.version ?? 0) >= 2)
         throw new DomainError(400, "远程工作台插件的 JSON Schema 无效");
       throw error;
     }
@@ -429,6 +443,26 @@ export class PluginRegistry {
       );
     if (endpoint)
       requireValue(/^https?:\/\//.test(endpoint), 400, "插件地址无效");
+    const adapter =
+      local ?? (endpoint ? remotePlugin(manifest, endpoint) : undefined);
+    let forms;
+    try {
+      forms = Object.fromEntries(
+        manifest.models
+          .filter((m) => m.studio && adapter?.modelForm)
+          .map((m) => [
+            m.id,
+            {
+              ...adapter!.modelForm!(m),
+              canvas: !!manifest.canvasSubmission?.models.some(
+                (r) => r.model === m.id,
+              ),
+            },
+          ]),
+      );
+    } catch {
+      throw new DomainError(400, "模型表单、参数组合或计费条件无效");
+    }
     const existing = await one(
       sql,
       "SELECT * FROM plugin_versions WHERE id=$1 AND version=$2",
@@ -447,18 +481,34 @@ export class PluginRegistry {
         409,
         "同一插件版本的地址不可修改",
       );
-      await registerStudioModels(sql, manifest, bump);
-      return manifest;
+    } else
+      await sql.query(
+        "INSERT INTO plugin_versions(id,version,manifest,endpoint) VALUES($1,$2,$3,$4)",
+        [
+          manifest.id,
+          manifest.version,
+          JSON.stringify(manifest),
+          endpoint || null,
+        ],
+      );
+    if (formsReady && Object.keys(forms).length) {
+      const args = [manifest.id, manifest.version, JSON.stringify(forms)];
+      const inserted = await sql.query(
+        `INSERT INTO plugin_model_forms(plugin_id,plugin_version,forms) VALUES ($1,$2,$3)
+         ON CONFLICT DO NOTHING RETURNING plugin_id`,
+        args,
+      );
+      if (!inserted.rows.length)
+        requireValue(
+          await one(
+            sql,
+            "SELECT 1 FROM plugin_model_forms WHERE plugin_id=$1 AND plugin_version=$2 AND forms=$3::jsonb",
+            args,
+          ),
+          409,
+          "同一插件版本的模型表单不可修改",
+        );
     }
-    await sql.query(
-      "INSERT INTO plugin_versions(id,version,manifest,endpoint) VALUES($1,$2,$3,$4)",
-      [
-        manifest.id,
-        manifest.version,
-        JSON.stringify(manifest),
-        endpoint || null,
-      ],
-    );
     await registerStudioModels(sql, manifest, bump);
     return manifest;
   }

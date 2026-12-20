@@ -41,7 +41,7 @@ export class OriginalEstimates {
             `SELECT c.id FROM studio_catalog c
           JOIN plugin_versions v ON v.id=c.plugin_id AND v.version=c.plugin_version
           WHERE c.id=$1 AND c.descriptor->>'kind'=$2 AND v.endpoint IS NOT NULL
-            AND v.manifest->'originalSubmission'->>'version'='2'`,
+            AND v.manifest->'originalSubmission'->>'version' IN ('2','3')`,
             [draft.model, draft.kind],
           ))
         ) {

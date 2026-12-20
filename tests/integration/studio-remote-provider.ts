@@ -234,6 +234,18 @@ export async function verifyRemoteProvider(
     const before = await state();
     const workspace = before.workspace_id;
     assert.equal(before.model_catalog[example.id], undefined);
+    assert.deepEqual(
+      Object.keys(before.model_forms).sort(),
+      Object.keys(before.model_catalog).sort(),
+    );
+    assert.deepEqual(before.model_forms["MiniMax H3"].referenceModes, [
+      "reference",
+      "frames",
+    ]);
+    assert.deepEqual(
+      before.model_forms["muse-video"].fields.seconds.enum,
+      [5, 6, 8, 10],
+    );
     const other = await call("/api/workspaces", {
       data: { name: "隔离提供方测试空间" },
     });
@@ -545,6 +557,124 @@ export async function verifyRemoteProvider(
     assert.equal((await state(other.id)).credits.available, 100);
     assert.equal((await queue.getJobCounts("completed", "failed")).failed, 0);
     assert.equal(calls.length, 3);
+    // A parameter combination and field name unknown to the Studio bundle.
+    const model = "custom-video";
+    const combination = (quality: number, seconds: number) => ({
+      type: "object",
+      required: ["quality", "seconds"],
+      properties: { quality: { const: quality }, seconds: { const: seconds } },
+    });
+    const combinations = [combination(480, 5), combination(1080, 8)];
+    const dynamic: Manifest = {
+      ...manifest,
+      id: "custom-provider",
+      originalSubmission: { version: 3 },
+      models: [
+        {
+          id: model,
+          label: "自定义视频",
+          kind: "video",
+          inputSchema: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              quality: {
+                type: "integer",
+                title: "清晰度",
+                enum: [480, 1080],
+                default: 480,
+              },
+              seconds: {
+                type: "integer",
+                title: "时长",
+                enum: [5, 8],
+                default: 5,
+              },
+              motion: {
+                type: "string",
+                title: "镜头运动",
+                enum: ["固定", "跟随"],
+                default: "固定",
+              },
+            },
+            required: ["quality", "seconds", "motion"],
+            anyOf: combinations,
+          },
+          studio: {
+            order: 1100,
+            priceOrder: 1100,
+            descriptor: { kind: "video", label: "自定义视频" },
+            prices: combinations.map((match, i) => ({
+              tier: "level-" + i,
+              label: "档位 " + i,
+              amount: 4 + i,
+              match,
+            })),
+          },
+        },
+      ],
+    };
+    await install(dynamic, "/second");
+    const customConnection = await call("/api/admin/connections", {
+      data: {
+        name: "自定义参数",
+        pluginId: dynamic.id,
+        version: dynamic.version,
+        config: { apiKey: "new-key" },
+      },
+      status: 201,
+    });
+    await call("/api/admin/connections/" + customConnection.id, {
+      method: "PUT",
+      data: { revision: 1, enabled: true, concurrency: 1 },
+    });
+    await page.locator('[data-nav="home"]').first().click();
+    await page.reload();
+    await menu("creation");
+    await option("creation", "video");
+    await menu("image-model");
+    await option("image-model", model);
+    await page.getByLabel("清晰度", { exact: true }).selectOption("1080");
+    await expect(page.getByLabel("时长", { exact: true })).toHaveValue("8");
+    await page
+      .getByLabel("镜头运动", { exact: true })
+      .selectOption({ label: "跟随" });
+    await page.locator("#files").setInputFiles(join(files, "image.png"));
+    await expect(
+      page.locator(".composer-references .reference-layer"),
+    ).toHaveCount(1);
+    await expect(
+      page.getByLabel("参考素材", { exact: true }).first(),
+    ).toBeVisible();
+    const custom = await submit("/api/jobs", "自定义参数视频", 5);
+    const params = { quality: 1080, seconds: 8, motion: "跟随" };
+    assert.deepEqual(custom.body.params, params);
+    await result(custom.id, "video");
+    assert.deepEqual(calls.at(-1)!.body.input.params, params);
+    assert.deepEqual(
+      (await state()).jobs.find((j) => j.id === custom.id)?.params,
+      params,
+    );
+    await call("/api/jobs", {
+      data: {
+        ...custom.body,
+        uid: randomUUID(),
+        params: { ...params, seconds: 5 },
+      },
+      status: 400,
+    });
+    await call("/api/jobs", {
+      data: {
+        ...custom.body,
+        uid: randomUUID(),
+        params: { ...params, undeclared: true },
+      },
+      status: 400,
+    });
+    assert.deepEqual(await call("/api/jobs", { data: custom.body }), {
+      id: custom.id,
+    });
+    assert.equal((await state()).credits.available, balance - 25);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

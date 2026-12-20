@@ -658,7 +658,7 @@ export class Executor {
     const outputPolicy = version?.manifest.originalState;
     const remoteStudio =
       job.original_uid &&
-      version?.manifest.originalSubmission?.version === 2;
+      (version?.manifest.originalSubmission?.version ?? 0) >= 2;
     const lifecycle: RequestLifecycle | undefined =
       version?.manifest.requestLifecycle;
     const atomic = lifecycle?.version === 3 && !lifecycle.resumeAccepted;

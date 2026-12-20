@@ -110,6 +110,14 @@ export class OriginalState {
                 .map(([id, s]) => [id, s.label]),
             ),
             model_catalog: models,
+            model_forms: Object.fromEntries(
+              (
+                await sql.query(
+                  `SELECT c.id, f.forms->c.id AS form FROM studio_catalog c
+               JOIN plugin_model_forms f ON f.plugin_id=c.plugin_id AND f.plugin_version=c.plugin_version`,
+                )
+              ).rows.map((r) => [r.id, r.form]),
+            ),
             model_groups: await catalog.groups(sql),
             model_policy: await catalog.policy(sql),
             model_access: await catalog.effective(sql, workspace.id),
@@ -267,7 +275,7 @@ export class OriginalState {
       await sql.query(`SELECT j.*,u.public_id AS owner_public_id,w.public_id AS workspace_public_id,
       COALESCE(NULLIF(u.nickname,''),u.name) AS author,n.public_id AS node_public_id,
       studio_model_allowed(COALESCE(j.catalog_id,m.catalog_id),j.workspace_id) AS allowed,
-      v.endpoint IS NOT NULL AND v.manifest->'originalSubmission'->>'version'='2' AS remote_studio
+      v.endpoint IS NOT NULL AND v.manifest->'originalSubmission'->>'version' IN ('2','3') AS remote_studio
       FROM jobs j JOIN users u ON u.id=j.owner_id JOIN workspaces w ON w.id=j.workspace_id JOIN models m ON m.id=j.model_id
       JOIN plugin_versions v ON v.id=j.plugin_id AND v.version=j.plugin_version
       LEFT JOIN gpu_nodes n ON n.id::text=j.remote_id
@@ -281,11 +289,7 @@ export class OriginalState {
     for (const j of rows)
       if (j.state === "queued") {
         const plugin = byModel.get(j.provider_model);
-        requireValue(
-          j.remote_studio || plugin,
-          503,
-          "任务模型缺少原状态插件",
-        );
+        requireValue(j.remote_studio || plugin, 503, "任务模型缺少原状态插件");
         const lane = j.remote_studio
           ? "remote:" + j.connection_id
           : plugin!.manifest.originalState!.queueLane === "kind"
@@ -359,6 +363,9 @@ export class OriginalState {
       );
       const view = {
         ...Object.fromEntries(fields.map((k) => [k, j.original_view[k]])),
+        ...(j.remote_studio && j.original_view.params
+          ? { params: j.original_view.params }
+          : {}),
         actual: j.original_view.actual || {},
         ...Object.fromEntries(
           Object.entries(projection).filter(([, v]) => v !== undefined),

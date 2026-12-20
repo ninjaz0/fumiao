@@ -236,7 +236,7 @@ export class OriginalGeneration {
             : "模型执行连接尚未启用"),
       );
       const model = enabled[0];
-      if (catalog.manifest.originalSubmission.version === 2)
+      if (catalog.manifest.originalSubmission.version >= 2)
         requireValue(
           validator.validate(
             plugin.manifest.configSchema,

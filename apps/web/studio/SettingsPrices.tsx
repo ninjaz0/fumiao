@@ -81,14 +81,18 @@ function PriceForm({
     }
   }
 
+  const listed = new Set<string>(sections.map(([id]) => id));
+  const additional = [...new Set(pricing.items.map((p) => p.model))]
+    .filter((id) => !listed.has(id) && catalog[id]?.provider !== "flow")
+    .map((id) => [id, catalog[id]?.label ?? id]);
   return (
     <form id="price-form" onSubmit={save}>
-      {sections.map(([id, label]) => {
+      {[...sections, ...additional].map(([id, label]) => {
         const rows = pricing.items.filter(
           ({ model, kind }) =>
             !catalog?.[model]?.hidden &&
             (id === "flow:image" || id === "flow:video"
-              ? model.startsWith("flow:") && id === "flow:" + kind
+              ? catalog[model]?.provider === "flow" && id === "flow:" + kind
               : model === id),
         );
         if (!rows.length) return null;
