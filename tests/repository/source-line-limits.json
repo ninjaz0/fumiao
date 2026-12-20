@@ -1,0 +1,13 @@
+{
+  "apps/api/src/original.ts": 1528,
+  "apps/web/canvas-editor/CanvasWorkspace.tsx": 7622,
+  "apps/web/canvas-editor/ScriptWorkspace.tsx": 3827,
+  "apps/web/canvas-editor/script-fusion.ts": 2070,
+  "apps/web/canvas-editor/script-workspace.css": 1943,
+  "apps/web/canvas-editor/workbench/DirectorEditor.tsx": 2098,
+  "apps/web/canvas-editor/workbench/workbench.css": 2231,
+  "apps/web/studio/SettingsPlugins.tsx": 2047,
+  "apps/web/studio/Studio.tsx": 2447,
+  "apps/web/studio/state.ts": 1972,
+  "packages/original-api/src/canvas-runs.ts": 1661
+}

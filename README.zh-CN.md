@@ -322,6 +322,7 @@ pnpm dev:web
 | **代码规范与包边界** | `pnpm lint` | 拒绝越包相对路径、未声明依赖及未处理的 Promise |
 | **类型检查** | `pnpm typecheck` / `pnpm typecheck:web` | 分别检查后端共享库与 Next.js 前端类型 |
 | **平台与插件单测** | `pnpm test` | 传入专属 `TEST_DATABASE_URL` 和 `TEST_REDIS_URL` 可运行真实 PG / Redis / BullMQ 并发用例 |
+| **源文件行数上限** | `node --test tests/repository/source-line-limits.test.ts` | 检查[清单](tests/repository/source-line-limits.json)中的文件是否超限或缺失。拆分后按[治理说明](docs/GOVERNANCE.md#大文件行数上限)下调上限。 |
 | **Studio 测试清单** | `node --test tests/repository/studio-suites.test.ts` | 安装依赖后检查 `tests/integration/` 下的文件是否已在[清单](scripts/studio-suites.ts)中登记为入口、由入口导入，或注明了排除原因。 |
 | **生产构建与端到端验收** | `pnpm build && pnpm exec playwright install chromium && pnpm test:studio` | 从正式入口验证登录、生成、支付回跳、画布、私有媒体、结算、重启与路由；需 `initdb`、`postgres`、`redis-server`（支持 `PG_BINDIR`、`REDIS_SERVER`） |
 | **Studio 专项演练** | `pnpm test:studio:remote-provider` / `pnpm test:studio:restore` / `pnpm test:studio:replicas` / `pnpm test:studio:https` | 先运行 `pnpm build`。还原与多副本演练使用 SeaweedFS 4.58，还原还需 Chromium。HTTPS 使用 Firefox、OpenSSL 和 NSS `certutil`，仅在临时配置中导入证书。 |
