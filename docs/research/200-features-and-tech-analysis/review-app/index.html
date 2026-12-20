@@ -1,0 +1,1585 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>弗淼（Fumiao）功能分析与决策评审工作台</title>
+<style>
+  :root {
+    --bg: #0c0e13;
+    --bg-elev: #131722;
+    --bg-card: #171c29;
+    --bg-card-hover: #1c2233;
+    --bg-subtle: #1e2436;
+    --border: #273046;
+    --border-strong: #374463;
+    --text: #eef2fb;
+    --text-muted: #98a4be;
+    --text-dim: #6e7b96;
+    --accent: #5b8cff;
+    --accent-soft: rgba(91, 140, 255, 0.14);
+    --keep: #22c55e;
+    --keep-bg: rgba(34, 197, 94, 0.14);
+    --keep-border: rgba(34, 197, 94, 0.45);
+    --defer: #f59e0b;
+    --defer-bg: rgba(245, 158, 11, 0.14);
+    --defer-border: rgba(245, 158, 11, 0.45);
+    --drop: #ef4444;
+    --drop-bg: rgba(239, 68, 68, 0.14);
+    --drop-border: rgba(239, 68, 68, 0.45);
+    --purple: #a78bfa;
+    --purple-bg: rgba(167, 139, 250, 0.14);
+    --radius: 10px;
+    --radius-sm: 7px;
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  html[data-theme="light"] {
+    --bg: #f5f7fb;
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --bg-card-hover: #fbfcff;
+    --bg-subtle: #eef2f8;
+    --border: #dce3f0;
+    --border-strong: #c2cde2;
+    --text: #111827;
+    --text-muted: #52607a;
+    --text-dim: #7b88a1;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.10);
+    --keep: #16a34a;
+    --keep-bg: rgba(22, 163, 74, 0.11);
+    --keep-border: rgba(22, 163, 74, 0.40);
+    --defer: #d97706;
+    --defer-bg: rgba(217, 119, 6, 0.11);
+    --defer-border: rgba(217, 119, 6, 0.40);
+    --drop: #dc2626;
+    --drop-bg: rgba(220, 38, 38, 0.10);
+    --drop-border: rgba(220, 38, 38, 0.38);
+    --purple: #7c3aed;
+    --purple-bg: rgba(124, 58, 237, 0.10);
+    --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.55;
+    min-height: 100vh;
+    padding-bottom: 64px;
+  }
+
+  /* Sticky Header */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 12px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .topbar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), var(--purple));
+    color: #fff;
+    font-weight: 800;
+    font-size: 14px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .brand h1 {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .brand-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .save-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .save-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--keep);
+  }
+  .save-pill.saving .save-dot { background: var(--defer); }
+  .save-pill.error .save-dot { background: var(--drop); }
+
+  button, select, input, textarea {
+    font: inherit;
+    color: inherit;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--bg-subtle); border-color: var(--border-strong); }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+  .btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-muted);
+  }
+  .btn-ghost:hover { background: var(--bg-subtle); color: var(--text); }
+
+  /* Stats & Progress bar */
+  .stats-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .scope-tabs {
+    display: inline-flex;
+    background: var(--bg-subtle);
+    padding: 3px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .scope-tab {
+    padding: 4px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .scope-tab.active {
+    background: var(--bg-card);
+    color: var(--text);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+  }
+  .stat-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .stat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .stat-chip:hover { border-color: var(--border-strong); }
+  .stat-chip.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .stat-chip.keep { color: var(--keep); background: var(--keep-bg); border-color: var(--keep-border); }
+  .stat-chip.defer { color: var(--defer); background: var(--defer-bg); border-color: var(--defer-border); }
+  .stat-chip.drop { color: var(--drop); background: var(--drop-bg); border-color: var(--drop-border); }
+  .stat-chip.comment { color: var(--purple); background: var(--purple-bg); border-color: rgba(167,139,250,0.4); }
+
+  .progress-wrap {
+    height: 4px;
+    background: var(--bg-subtle);
+    border-radius: 99px;
+    overflow: hidden;
+    display: flex;
+  }
+  .prog-seg { height: 100%; transition: width 0.25s ease; }
+  .prog-keep { background: var(--keep); }
+  .prog-defer { background: var(--defer); }
+  .prog-drop { background: var(--drop); }
+
+  /* Main Container */
+  .container {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 16px 18px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* Open Questions Panel */
+  .panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  .panel-header {
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    user-select: none;
+  }
+  .panel-title {
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: var(--mono);
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+  .badge-accent { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+  .badge-keep { background: var(--keep-bg); color: var(--keep); border-color: var(--keep-border); }
+  .badge-defer { background: var(--defer-bg); color: var(--defer); border-color: var(--defer-border); }
+  .badge-purple { background: var(--purple-bg); color: var(--purple); border-color: rgba(167,139,250,0.4); }
+
+  .oq-grid {
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 12px;
+  }
+  .oq-card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .oq-title { font-size: 13px; font-weight: 600; }
+  .oq-desc { font-size: 12px; color: var(--text-muted); }
+  .oq-opts { display: flex; flex-direction: column; gap: 5px; }
+  .oq-opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .oq-opt:hover { border-color: var(--border-strong); }
+  .oq-opt.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .oq-opt input { margin-top: 2px; accent-color: var(--accent); }
+  .oq-note {
+    width: 100%;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    font-size: 12px;
+    outline: none;
+  }
+  .oq-note:focus { border-color: var(--accent); }
+
+  /* Filter Toolbar */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 14px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .search-input {
+    flex: 1 1 220px;
+    padding: 7px 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    font-size: 13px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .select-ctrl {
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    font-size: 12px;
+    cursor: pointer;
+    outline: none;
+  }
+
+  /* Group Header */
+  .group-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 4px 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .group-title {
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .group-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .group-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* Feature Card */
+  .f-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  }
+  .f-card:hover { background: var(--bg-card-hover); }
+  .f-card.focused { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .f-card.dec-keep { border-left-color: var(--keep); }
+  .f-card.dec-defer { border-left-color: var(--defer); }
+  .f-card.dec-drop { border-left-color: var(--drop); opacity: 0.78; }
+  .f-card.dec-drop:hover { opacity: 1; }
+
+  .f-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .f-head-left {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1 1 380px;
+    min-width: 0;
+  }
+  .f-tags {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .rank-tag {
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 12px;
+    color: var(--accent);
+  }
+  .score-tag {
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 12px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--bg-subtle);
+  }
+  .f-title {
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.38;
+    color: var(--text);
+  }
+  .f-summary {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  /* Decision Segmented Control */
+  .dec-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .dec-btn {
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.13s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .dec-btn:hover { border-color: var(--border-strong); color: var(--text); }
+  .dec-btn.keep.active { background: var(--keep); border-color: var(--keep); color: #fff; }
+  .dec-btn.defer.active { background: var(--defer); border-color: var(--defer); color: #111; }
+  .dec-btn.drop.active { background: var(--drop); border-color: var(--drop); color: #fff; }
+
+  /* Mini Metrics & Meta Row */
+  .f-meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .scores-mini {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .scores-mini span b { color: var(--text); }
+
+  /* Deep Engineering Analysis Drawer */
+  .analysis-box {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .analysis-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .analysis-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--accent);
+  }
+  .analysis-label.warn { color: var(--defer); }
+  .analysis-text {
+    color: var(--text);
+    line-height: 1.55;
+  }
+  .deps-row {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* Inline Comment Area */
+  .comment-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  }
+  .comment-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .comment-input {
+    flex: 1;
+    min-height: 34px;
+    max-height: 180px;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    font-size: 12.5px;
+    line-height: 1.45;
+    resize: vertical;
+    outline: none;
+    transition: border-color 0.14s, min-height 0.14s;
+  }
+  .comment-input:focus {
+    border-color: var(--accent);
+    min-height: 62px;
+  }
+  .comment-input.has-value {
+    border-color: rgba(167, 139, 250, 0.45);
+  }
+  .quick-tags {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .qtag {
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .qtag:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-subtle); }
+
+  /* Global Comment Footer Panel */
+  .global-box {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .global-textarea {
+    width: 100%;
+    min-height: 84px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    font-size: 13px;
+    resize: vertical;
+    outline: none;
+  }
+  .global-textarea:focus { border-color: var(--accent); }
+
+  /* Modal for Previewing Export */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    z-index: 80;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(860px, 100%);
+    max-height: 85vh;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  }
+  .modal-head {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-body {
+    padding: 16px;
+    overflow: auto;
+    flex: 1;
+  }
+  .modal-pre {
+    white-space: pre-wrap;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--text);
+    background: var(--bg-elev);
+    padding: 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .modal-foot {
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .kbd-hint {
+    position: fixed;
+    bottom: 12px;
+    right: 16px;
+    z-index: 30;
+    background: color-mix(in srgb, var(--bg-elev) 90%, transparent);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  kbd {
+    font-family: var(--mono);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 10px;
+    color: var(--text);
+  }
+  .toast {
+    position: fixed;
+    bottom: 52px;
+    right: 16px;
+    z-index: 90;
+    background: var(--text);
+    color: var(--bg);
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: all 0.2s;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .empty {
+    text-align: center;
+    padding: 48px 20px;
+    color: var(--text-muted);
+    background: var(--bg-card);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+  }
+  @media (max-width: 720px) {
+    .kbd-hint { display: none; }
+    .dec-group { width: 100%; justify-content: flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-row">
+      <div class="brand">
+        <div class="brand-mark">弗</div>
+        <div>
+          <h1>弗淼（Fumiao）功能分析与决策评审工作台</h1>
+          <div class="brand-sub">逐项查看源码级工程剖析 · 勾选要做/延后/不做并留评论 · 实时自动写入本地文件</div>
+        </div>
+      </div>
+      <div class="actions">
+        <span id="savePill" class="save-pill"><i class="save-dot"></i><span id="saveText">正在加载...</span></span>
+        <button class="btn" id="btnPreviewMd">查看/复制评审单</button>
+        <button class="btn btn-primary" id="btnDownloadMd">导出 Markdown</button>
+        <button class="btn" id="btnTheme" title="切换明暗主题">☀️ 亮色</button>
+      </div>
+    </div>
+
+    <div class="stats-row">
+      <div class="scope-tabs" role="tablist">
+        <button class="scope-tab active" data-scope="P0">P0 必做精选 (40)</button>
+        <button class="scope-tab" data-scope="ALL">全部 200 项</button>
+        <button class="scope-tab" data-scope="P1">P1 (60)</button>
+        <button class="scope-tab" data-scope="P2">P2 (60)</button>
+        <button class="scope-tab" data-scope="P3">P3 (40)</button>
+      </div>
+      <div class="stat-chips" id="statChips"></div>
+    </div>
+
+    <div class="progress-wrap" id="progressBar">
+      <div class="prog-seg prog-keep" id="progKeep" style="width:0%"></div>
+      <div class="prog-seg prog-defer" id="progDefer" style="width:0%"></div>
+      <div class="prog-seg prog-drop" id="progDrop" style="width:0%"></div>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <!-- 5 Key Architectural Decisions -->
+  <section class="panel" id="oqPanel">
+    <div class="panel-header" id="oqToggle">
+      <div class="panel-title">
+        <span>⚖️ 5 项关键架构决策确认（影响 P0 技术方案选型）</span>
+        <span class="badge badge-accent" id="oqProgress">0 / 5 已确认</span>
+      </div>
+      <span class="badge" id="oqToggleLabel">收起 ▴</span>
+    </div>
+    <div class="oq-grid" id="oqGrid"></div>
+  </section>
+
+  <!-- Filter & Grouping Toolbar -->
+  <section class="toolbar">
+    <input id="searchInput" class="search-input" type="search" placeholder="搜索功能 ID（如 F003）、名称、对标平台或代码文件..." />
+    <select id="groupBySelect" class="select-ctrl">
+      <option value="wave">按实施 Wave 分组（推荐）</option>
+      <option value="domain">按十大业务领域分组</option>
+      <option value="rank">按综合评分排序（不分组）</option>
+    </select>
+    <select id="waveFilter" class="select-ctrl">
+      <option value="ALL">全部波次 / 领域</option>
+    </select>
+    <button class="btn" id="btnExpandAll">展开全部工程剖析</button>
+    <button class="btn" id="btnKeepFiltered" title="将当前列表内尚未决定的项全部标为「要做」">未决项一键标为要做</button>
+  </section>
+
+  <!-- Feature Groups Container -->
+  <div id="featureList"></div>
+
+  <!-- Global Review Notes -->
+  <section class="panel">
+    <div class="panel-header" style="cursor:default">
+      <div class="panel-title">📝 全局评审总评与补充需求</div>
+      <span class="badge">自动保存至 review_decisions.json & review_decisions.md</span>
+    </div>
+    <div class="global-box">
+      <textarea id="globalComment" class="global-textarea" placeholder="在这里写下整体排期偏好、必须新增但榜单未提及的功能、需要调整优先级的原因或业务红线要求..."></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--text-muted)">
+        <span id="filePathHint">本地落盘路径：加载中...</span>
+        <div style="display:flex;gap:8px">
+          <button class="btn" id="btnResetConfirm">清空当前所有选择</button>
+          <button class="btn btn-primary" id="btnPreviewMd2">生成评审摘要并复制</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Export Preview Modal -->
+<div class="modal-backdrop" id="exportModal">
+  <div class="modal">
+    <div class="modal-head">
+      <strong>评审结果摘要（Markdown）</strong>
+      <button class="btn btn-ghost" id="btnCloseModal">✕ 关闭</button>
+    </div>
+    <div class="modal-body">
+      <pre class="modal-pre" id="exportPre"></pre>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btnCopyJson">复制 JSON</button>
+      <button class="btn btn-primary" id="btnCopyMd">复制 Markdown</button>
+    </div>
+  </div>
+</div>
+
+<div class="kbd-hint">
+  <span>快捷键：</span>
+  <span><kbd>J</kbd>/<kbd>K</kbd> 切换</span>
+  <span><kbd>1</kbd> 要做</span>
+  <span><kbd>2</kbd> 延后</span>
+  <span><kbd>3</kbd> 不做</span>
+  <span><kbd>E</kbd> 展开剖析</span>
+  <span><kbd>C</kbd> 评论</span>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const QUICK_COMMENTS = ['强烈需要', '先做最小可用版', '优先级调高', '优先级调低', '依赖第三方Key再定', '暂不符合当前业务定位'];
+
+const state = {
+  features: [],
+  analysis: { waves: [], open_questions: [], features: {} },
+  decisions: { updated_at: null, global_comment: '', open_question_answers: {}, items: {} },
+  files: {},
+  scope: 'P0',
+  decisionFilter: 'ALL', // ALL | undecided | keep | defer | drop | commented
+  groupBy: 'wave',
+  subFilter: 'ALL',
+  search: '',
+  expanded: new Set(),
+  oqOpen: true,
+  focusedIndex: 0,
+  visibleIds: [],
+  saveTimer: null,
+  isOnlineApi: true,
+};
+
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function setSaveState(kind, text) {
+  const pill = document.getElementById('savePill');
+  pill.className = 'save-pill ' + (kind || '');
+  document.getElementById('saveText').textContent = text;
+}
+
+function fmtTime(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString('zh-CN', { hour12: false });
+  } catch { return ''; }
+}
+
+function scheduleSave(immediate = false) {
+  setSaveState('saving', '正在保存...');
+  try {
+    localStorage.setItem('fumiao_feature_review_backup_v1', JSON.stringify(state.decisions));
+  } catch {}
+  clearTimeout(state.saveTimer);
+  const run = async () => {
+    try {
+      const res = await fetch('/api/decisions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state.decisions),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      state.decisions.updated_at = data.updated_at;
+      setSaveState('', '已自动保存 ' + fmtTime(data.updated_at));
+    } catch (e) {
+      setSaveState('error', '本地缓存已存（离线模式）');
+    }
+  };
+  if (immediate) run();
+  else state.saveTimer = setTimeout(run, 380);
+}
+
+function getScopedFeatures() {
+  if (state.scope === 'ALL') return state.features;
+  return state.features.filter(f => f.tier === state.scope);
+}
+
+function getFilteredFeatures() {
+  const q = state.search.trim().toLowerCase();
+  return getScopedFeatures().filter(f => {
+    const rec = state.decisions.items[f.id] || {};
+    const dec = rec.decision || '';
+    const hasComment = !!(rec.comment && rec.comment.trim());
+    if (state.decisionFilter === 'undecided' && dec) return false;
+    if (state.decisionFilter === 'keep' && dec !== 'keep') return false;
+    if (state.decisionFilter === 'defer' && dec !== 'defer') return false;
+    if (state.decisionFilter === 'drop' && dec !== 'drop') return false;
+    if (state.decisionFilter === 'commented' && !hasComment) return false;
+
+    if (state.subFilter !== 'ALL') {
+      if (state.groupBy === 'wave') {
+        const w = state.analysis.features[f.id]?.wave || 'OTHER';
+        if (w !== state.subFilter) return false;
+      } else if (state.groupBy === 'domain') {
+        if (f.domain_id !== state.subFilter) return false;
+      }
+    }
+
+    if (q) {
+      const an = state.analysis.features[f.id] || {};
+      const hay = [
+        f.id, '#' + String(f.rank).padStart(3, '0'), f.title, f.summary,
+        f.domain_id, f.domain_name, f.benchmarks, f.tech_mechanism, f.integration_mode,
+        an.pain_and_value, an.competitor_impl, an.fumiao_current_and_plan, rec.comment
+      ].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderStats() {
+  const scoped = getScopedFeatures();
+  let keep = 0, defer = 0, drop = 0, commented = 0;
+  for (const f of scoped) {
+    const rec = state.decisions.items[f.id] || {};
+    if (rec.decision === 'keep') keep++;
+    else if (rec.decision === 'defer') defer++;
+    else if (rec.decision === 'drop') drop++;
+    if (rec.comment && rec.comment.trim()) commented++;
+  }
+  const total = scoped.length;
+  const undecided = total - keep - defer - drop;
+
+  const chips = [
+    { key: 'ALL', cls: '', label: `全部 ${total}` },
+    { key: 'keep', cls: 'keep', label: `✅ 要做 ${keep}` },
+    { key: 'defer', cls: 'defer', label: `⏸️ 延后 ${defer}` },
+    { key: 'drop', cls: 'drop', label: `❌ 不做 ${drop}` },
+    { key: 'undecided', cls: '', label: `⏳ 未决 ${undecided}` },
+    { key: 'commented', cls: 'comment', label: `💬 有评论 ${commented}` },
+  ];
+
+  const container = document.getElementById('statChips');
+  container.innerHTML = chips.map(c =>
+    `<button class="stat-chip ${c.cls} ${state.decisionFilter === c.key ? 'active' : ''}" data-dfilter="${c.key}">${c.label}</button>`
+  ).join('');
+  container.querySelectorAll('button').forEach(btn => {
+    btn.onclick = () => {
+      state.decisionFilter = btn.dataset.dfilter;
+      renderStats();
+      renderList();
+    };
+  });
+
+  const pct = (n) => total ? (n / total * 100).toFixed(2) + '%' : '0%';
+  document.getElementById('progKeep').style.width = pct(keep);
+  document.getElementById('progDefer').style.width = pct(defer);
+  document.getElementById('progDrop').style.width = pct(drop);
+}
+
+function renderOpenQuestions() {
+  const oqs = state.analysis.open_questions || [];
+  const ans = state.decisions.open_question_answers || {};
+  let answered = 0;
+  for (const q of oqs) {
+    if (ans[q.id]?.choice) answered++;
+  }
+  document.getElementById('oqProgress').textContent = `${answered} / ${oqs.length} 已确认`;
+  const grid = document.getElementById('oqGrid');
+  grid.style.display = state.oqOpen ? 'grid' : 'none';
+  document.getElementById('oqToggleLabel').textContent = state.oqOpen ? '收起 ▴' : '展开 ▾';
+
+  grid.innerHTML = oqs.map(q => {
+    const cur = ans[q.id] || {};
+    const optsHtml = q.options.map((opt, idx) => {
+      const checked = cur.choice === opt;
+      return `
+        <label class="oq-opt ${checked ? 'selected' : ''}">
+          <input type="radio" name="oq_${q.id}" value="${esc(opt)}" ${checked ? 'checked' : ''} data-qid="${q.id}" />
+          <span>${esc(opt)}</span>
+        </label>
+      `;
+    }).join('');
+    return `
+      <div class="oq-card">
+        <div class="oq-title"><span class="badge badge-accent">${esc(q.id)}</span> ${esc(q.title)}</div>
+        <div class="oq-desc">${esc(q.description)}</div>
+        <div class="oq-opts">${optsHtml}</div>
+        <input class="oq-note" data-oqnote="${q.id}" value="${esc(cur.comment || '')}" placeholder="对该决策的补充备注（可选）..." />
+      </div>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('input[type="radio"]').forEach(r => {
+    r.onchange = () => {
+      const qid = r.dataset.qid;
+      state.decisions.open_question_answers[qid] = {
+        ...(state.decisions.open_question_answers[qid] || {}),
+        choice: r.value,
+      };
+      renderOpenQuestions();
+      scheduleSave(true);
+    };
+  });
+  grid.querySelectorAll('input.oq-note').forEach(inp => {
+    inp.oninput = () => {
+      const qid = inp.dataset.oqnote;
+      state.decisions.open_question_answers[qid] = {
+        ...(state.decisions.open_question_answers[qid] || {}),
+        comment: inp.value,
+      };
+      scheduleSave(false);
+    };
+  });
+}
+
+function refreshSubFilterOptions() {
+  const sel = document.getElementById('waveFilter');
+  const prev = state.subFilter;
+  if (state.groupBy === 'wave') {
+    const opts = ['<option value="ALL">全部 Wave</option>']
+      .concat((state.analysis.waves || []).map(w => `<option value="${w.id}">${esc(w.name)}</option>`));
+    if (state.scope !== 'P0') opts.push('<option value="OTHER">P1–P3 非 P0 项</option>');
+    sel.innerHTML = opts.join('');
+    sel.style.display = '';
+  } else if (state.groupBy === 'domain') {
+    const seen = new Map();
+    for (const f of state.features) {
+      if (!seen.has(f.domain_id)) seen.set(f.domain_id, f.domain_name);
+    }
+    const opts = ['<option value="ALL">全部 10 大领域</option>']
+      .concat([...seen.entries()].sort().map(([id, name]) => `<option value="${id}">${id} · ${esc(name)}</option>`));
+    sel.innerHTML = opts.join('');
+    sel.style.display = '';
+  } else {
+    sel.style.display = 'none';
+    state.subFilter = 'ALL';
+    return;
+  }
+  const hasPrev = [...sel.options].some(o => o.value === prev);
+  state.subFilter = hasPrev ? prev : 'ALL';
+  sel.value = state.subFilter;
+}
+
+function renderCardHtml(f, idx) {
+  const an = state.analysis.features[f.id];
+  const rec = state.decisions.items[f.id] || {};
+  const dec = rec.decision || '';
+  const comment = rec.comment || '';
+  const isExp = state.expanded.has(f.id);
+  const rankStr = '#' + String(f.rank).padStart(3, '0');
+
+  const recBadge = an
+    ? (an.recommendation === '强烈推荐'
+      ? `<span class="badge badge-keep">${esc(an.recommendation)}</span>`
+      : an.recommendation === '按商业定位取舍'
+        ? `<span class="badge badge-defer">${esc(an.recommendation)}</span>`
+        : `<span class="badge badge-accent">${esc(an.recommendation)}</span>`)
+    : `<span class="badge">${esc(f.tier)}</span>`;
+
+  const analysisHtml = isExp ? (an ? `
+    <div class="analysis-box">
+      <div class="analysis-col">
+        <div class="analysis-label">为什么值得做 · 业务价值</div>
+        <div class="analysis-text">${esc(an.pain_and_value)}</div>
+      </div>
+      <div class="analysis-col">
+        <div class="analysis-label">竞品源码级技术实现</div>
+        <div class="analysis-text">${esc(an.competitor_impl)}</div>
+      </div>
+      <div class="analysis-col">
+        <div class="analysis-label">弗淼现网实情与精准改造点</div>
+        <div class="analysis-text">${esc(an.fumiao_current_and_plan)}</div>
+      </div>
+      <div class="analysis-col">
+        <div class="analysis-label warn">主要风险与避坑提醒</div>
+        <div class="analysis-text">${esc(an.risks)}</div>
+      </div>
+      <div class="deps-row">
+        <strong>前置依赖：</strong>
+        ${(an.depends_on || []).map(d => `<span class="badge">${esc(d)}</span>`).join('')}
+        <span style="margin-left:auto"><strong>对标开源项目：</strong>${esc(f.benchmarks)}</span>
+      </div>
+    </div>
+  ` : `
+    <div class="analysis-box">
+      <div class="analysis-col">
+        <div class="analysis-label">核心技术实现机制</div>
+        <div class="analysis-text">${esc(f.tech_mechanism)}</div>
+      </div>
+      <div class="analysis-col">
+        <div class="analysis-label">业务价值与定位</div>
+        <div class="analysis-text">${esc(f.summary)}</div>
+      </div>
+      <div class="deps-row">
+        <strong>接入形态：</strong><span class="badge">${esc(f.integration_mode)}</span>
+        <span style="margin-left:auto"><strong>对标平台：</strong>${esc(f.benchmarks)}</span>
+      </div>
+    </div>
+  `) : '';
+
+  return `
+    <article class="f-card ${dec ? 'dec-' + dec : ''} ${idx === state.focusedIndex ? 'focused' : ''}" data-fid="${f.id}" data-idx="${idx}">
+      <div class="f-top">
+        <div class="f-head-left">
+          <div class="f-tags">
+            <span class="rank-tag">${rankStr}</span>
+            <span class="badge">${f.id}</span>
+            <span class="score-tag">${f.score.toFixed(1)} 分</span>
+            ${an ? `<span class="badge badge-purple">${an.wave}</span>` : `<span class="badge">${f.tier}</span>`}
+            ${an ? `<span class="badge">体量 ${esc(an.effort)}</span>` : ''}
+            ${recBadge}
+            <span class="badge">${f.domain_id} · ${esc(f.domain_name)}</span>
+          </div>
+          <div class="f-title">${esc(f.title)}</div>
+          <div class="f-summary">${esc(an ? an.pain_and_value : f.summary)}</div>
+        </div>
+        <div class="dec-group">
+          <button class="dec-btn keep ${dec === 'keep' ? 'active' : ''}" data-act="keep" data-fid="${f.id}">✅ 要做</button>
+          <button class="dec-btn defer ${dec === 'defer' ? 'active' : ''}" data-act="defer" data-fid="${f.id}">⏸️ 延后</button>
+          <button class="dec-btn drop ${dec === 'drop' ? 'active' : ''}" data-act="drop" data-fid="${f.id}">❌ 不做</button>
+        </div>
+      </div>
+
+      <div class="f-meta-bar">
+        <div class="scores-mini">
+          <span>价值 <b>${f.value}</b></span>
+          <span>紧迫 <b>${f.urgency}</b></span>
+          <span>契合 <b>${f.fit}</b></span>
+          <span>易度 <b>${f.ease}</b></span>
+          <span>·</span>
+          <span>接入：<b>${esc(f.integration_mode)}</b></span>
+        </div>
+        <button class="btn" data-toggle="${f.id}">${isExp ? '收起工程剖析 ▴' : '展开工程剖析 ▾'}</button>
+      </div>
+
+      ${analysisHtml}
+
+      <div class="comment-wrap">
+        <div class="comment-row">
+          <textarea class="comment-input ${comment.trim() ? 'has-value' : ''}" data-comment="${f.id}" rows="1" placeholder="留下你对 ${f.id} 的评审意见、裁剪建议或优先级说明...">${esc(comment)}</textarea>
+        </div>
+        <div class="quick-tags">
+          ${QUICK_COMMENTS.map(t => `<button type="button" class="qtag" data-qtag="${esc(t)}" data-fid="${f.id}">+ ${esc(t)}</button>`).join('')}
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderList() {
+  const list = getFilteredFeatures();
+  const root = document.getElementById('featureList');
+
+  if (!list.length) {
+    state.visibleIds = [];
+    root.innerHTML = `<div class="empty">当前筛选条件下没有匹配的功能项，请调整搜索词或筛选标签。</div>`;
+    return;
+  }
+
+  // Group items
+  let groups = [];
+  if (state.groupBy === 'wave') {
+    const waveMap = new Map((state.analysis.waves || []).map(w => [w.id, { ...w, items: [] }]));
+    const other = { id: 'OTHER', name: 'P1 – P3 扩展储备功能', period: '中长期', goal: '非 P0 梯队功能，可按需提拔或提前备注', items: [] };
+    for (const f of list) {
+      const wid = state.analysis.features[f.id]?.wave;
+      if (wid && waveMap.has(wid)) waveMap.get(wid).items.push(f);
+      else other.items.push(f);
+    }
+    groups = [...waveMap.values(), other].filter(g => g.items.length > 0);
+  } else if (state.groupBy === 'domain') {
+    const dmap = new Map();
+    for (const f of list) {
+      if (!dmap.has(f.domain_id)) {
+        dmap.set(f.domain_id, { id: f.domain_id, name: `${f.domain_id} · ${f.domain_name}`, period: '', goal: '', items: [] });
+      }
+      dmap.get(f.domain_id).items.push(f);
+    }
+    groups = [...dmap.values()].sort((a, b) => a.id.localeCompare(b.id));
+  } else {
+    groups = [{ id: 'ALL', name: '按综合评分排序', period: '', goal: '', items: [...list].sort((a, b) => a.rank - b.rank) }];
+  }
+
+  state.visibleIds = [];
+  let idxCounter = 0;
+  const html = groups.map(g => {
+    let k = 0, df = 0, dr = 0;
+    for (const f of g.items) {
+      const d = state.decisions.items[f.id]?.decision;
+      if (d === 'keep') k++; else if (d === 'defer') df++; else if (d === 'drop') dr++;
+    }
+    const cardsHtml = g.items.map(f => {
+      state.visibleIds.push(f.id);
+      return renderCardHtml(f, idxCounter++);
+    }).join('');
+    return `
+      <section class="group-section">
+        <div class="group-head">
+          <div>
+            <div class="group-title">
+              <span>${esc(g.name)}</span>
+              ${g.period ? `<span class="badge badge-accent">${esc(g.period)}</span>` : ''}
+            </div>
+            ${g.goal ? `<div class="group-sub">${esc(g.goal)}</div>` : ''}
+          </div>
+          <div class="group-meta">
+            <span>共 ${g.items.length} 项</span>
+            <span>· ✅ ${k}</span>
+            <span>· ⏸️ ${df}</span>
+            <span>· ❌ ${dr}</span>
+          </div>
+        </div>
+        ${cardsHtml}
+      </section>
+    `;
+  }).join('');
+
+  root.innerHTML = html;
+  if (state.focusedIndex >= state.visibleIds.length) state.focusedIndex = Math.max(0, state.visibleIds.length - 1);
+  bindCardEvents(root);
+}
+
+function setDecision(fid, act) {
+  const prev = state.decisions.items[fid] || {};
+  const nextDec = prev.decision === act ? '' : act;
+  if (!nextDec && !(prev.comment && prev.comment.trim())) {
+    delete state.decisions.items[fid];
+  } else {
+    state.decisions.items[fid] = { ...prev, decision: nextDec || undefined };
+  }
+  renderStats();
+  renderList();
+  scheduleSave(true);
+}
+
+function bindCardEvents(root) {
+  root.querySelectorAll('.f-card').forEach(card => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button, textarea, input')) return;
+      state.focusedIndex = Number(card.dataset.idx);
+      root.querySelectorAll('.f-card.focused').forEach(c => c.classList.remove('focused'));
+      card.classList.add('focused');
+    });
+  });
+
+  root.querySelectorAll('.dec-btn').forEach(btn => {
+    btn.onclick = () => {
+      const card = btn.closest('.f-card');
+      if (card) state.focusedIndex = Number(card.dataset.idx);
+      setDecision(btn.dataset.fid, btn.dataset.act);
+    };
+  });
+
+  root.querySelectorAll('[data-toggle]').forEach(btn => {
+    btn.onclick = () => {
+      const fid = btn.dataset.toggle;
+      if (state.expanded.has(fid)) state.expanded.delete(fid);
+      else state.expanded.add(fid);
+      renderList();
+    };
+  });
+
+  root.querySelectorAll('textarea[data-comment]').forEach(ta => {
+    ta.oninput = () => {
+      const fid = ta.dataset.comment;
+      const prev = state.decisions.items[fid] || {};
+      const val = ta.value;
+      ta.classList.toggle('has-value', !!val.trim());
+      if (!val.trim() && !prev.decision) {
+        delete state.decisions.items[fid];
+      } else {
+        state.decisions.items[fid] = { ...prev, comment: val };
+      }
+      renderStats();
+      scheduleSave(false);
+    };
+  });
+
+  root.querySelectorAll('.qtag').forEach(btn => {
+    btn.onclick = () => {
+      const fid = btn.dataset.fid;
+      const tag = btn.dataset.qtag;
+      const ta = root.querySelector(`textarea[data-comment="${fid}"]`);
+      const prev = state.decisions.items[fid] || {};
+      const cur = (prev.comment || '').trim();
+      const nextText = cur ? `${cur}；${tag}` : tag;
+      state.decisions.items[fid] = { ...prev, comment: nextText };
+      if (ta) {
+        ta.value = nextText;
+        ta.classList.add('has-value');
+        ta.focus();
+      }
+      renderStats();
+      scheduleSave(true);
+    };
+  });
+}
+
+function buildClientMarkdown() {
+  const items = state.decisions.items || {};
+  const keep = [], defer = [], drop = [], commentOnly = [];
+  for (const f of state.features) {
+    const r = items[f.id];
+    if (!r) continue;
+    if (r.decision === 'keep') keep.push({ f, r });
+    else if (r.decision === 'defer') defer.push({ f, r });
+    else if (r.decision === 'drop') drop.push({ f, r });
+    else if (r.comment && r.comment.trim()) commentOnly.push({ f, r });
+  }
+  const lines = [
+    '# 弗淼（Fumiao）功能评审决策汇总',
+    '',
+    `> 统计：✅ 要做 ${keep.length} 项 · ⏸️ 延后 ${defer.length} 项 · ❌ 不做 ${drop.length} 项 · 💬 仅评论 ${commentOnly.length} 项`,
+    '',
+  ];
+  if (state.decisions.global_comment?.trim()) {
+    lines.push('## 全局评审意见', '', state.decisions.global_comment.trim(), '');
+  }
+  lines.push('## 关键架构决策确认', '');
+  for (const q of (state.analysis.open_questions || [])) {
+    const a = state.decisions.open_question_answers?.[q.id] || {};
+    lines.push(`- **${q.id} · ${q.title}**：${a.choice || '（未选择，默认：' + q.default + '）'}${a.comment ? ' — 备注：' + a.comment : ''}`);
+  }
+  lines.push('');
+  const sec = (title, arr) => {
+    lines.push(`## ${title}（${arr.length} 项）`, '');
+    if (!arr.length) { lines.push('_暂无_', ''); return; }
+    for (const { f, r } of arr) {
+      const w = state.analysis.features[f.id]?.wave || f.tier;
+      lines.push(`- **#${String(f.rank).padStart(3, '0')} ${f.id}** [${w}] ${f.title}${r.comment?.trim() ? ` —— 💬 ${r.comment.trim().replace(/\n+/g, ' / ')}` : ''}`);
+    }
+    lines.push('');
+  };
+  sec('✅ 决定要做', keep);
+  sec('⏸️ 延后 / 降级', defer);
+  sec('❌ 决定不做', drop);
+  if (commentOnly.length) sec('💬 仅留评论待决定', commentOnly);
+  return lines.join('\n');
+}
+
+function openExportModal() {
+  document.getElementById('exportPre').textContent = buildClientMarkdown();
+  document.getElementById('exportModal').classList.add('open');
+}
+
+async function copyText(txt, label) {
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast(`已复制 ${label} 到剪贴板`);
+  } catch {
+    showToast('浏览器阻止了剪贴板复制，请手动全选复制');
+  }
+}
+
+async function init() {
+  try {
+    const res = await fetch('/api/data');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    state.features = data.features || [];
+    state.analysis = data.analysis || { waves: [], open_questions: [], features: {} };
+    state.decisions = data.decisions || state.decisions;
+    state.files = data.files || {};
+
+    // Default expand top 3 P0 cards so user immediately sees rich engineering breakdown
+    ['F001', 'F002', 'F003'].forEach(id => state.expanded.add(id));
+
+    document.getElementById('globalComment').value = state.decisions.global_comment || '';
+    document.getElementById('filePathHint').textContent =
+      `实时落盘路径：${state.files.json || 'data/review_decisions.json'}（同步生成 Markdown 汇总）`;
+    setSaveState('', state.decisions.updated_at ? '上次保存 ' + fmtTime(state.decisions.updated_at) : '已就绪 · 修改即自动保存');
+
+    refreshSubFilterOptions();
+    renderOpenQuestions();
+    renderStats();
+    renderList();
+  } catch (err) {
+    setSaveState('error', '数据加载失败: ' + err.message);
+  }
+}
+
+// Event Wiring
+document.querySelectorAll('.scope-tab').forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll('.scope-tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    state.scope = tab.dataset.scope;
+    state.decisionFilter = 'ALL';
+    if (state.scope !== 'P0' && state.groupBy === 'wave') {
+      state.groupBy = 'domain';
+      document.getElementById('groupBySelect').value = 'domain';
+    } else if (state.scope === 'P0') {
+      state.groupBy = 'wave';
+      document.getElementById('groupBySelect').value = 'wave';
+    }
+    refreshSubFilterOptions();
+    renderStats();
+    renderList();
+  };
+});
+
+document.getElementById('oqToggle').onclick = () => {
+  state.oqOpen = !state.oqOpen;
+  renderOpenQuestions();
+};
+
+document.getElementById('searchInput').oninput = (e) => {
+  state.search = e.target.value;
+  renderList();
+};
+
+document.getElementById('groupBySelect').onchange = (e) => {
+  state.groupBy = e.target.value;
+  refreshSubFilterOptions();
+  renderList();
+};
+
+document.getElementById('waveFilter').onchange = (e) => {
+  state.subFilter = e.target.value;
+  renderList();
+};
+
+let allExpanded = false;
+document.getElementById('btnExpandAll').onclick = () => {
+  allExpanded = !allExpanded;
+  const visible = getFilteredFeatures();
+  if (allExpanded) visible.forEach(f => state.expanded.add(f.id));
+  else visible.forEach(f => state.expanded.delete(f.id));
+  document.getElementById('btnExpandAll').textContent = allExpanded ? '收起全部工程剖析' : '展开全部工程剖析';
+  renderList();
+};
+
+document.getElementById('btnKeepFiltered').onclick = () => {
+  const visible = getFilteredFeatures();
+  let changed = 0;
+  for (const f of visible) {
+    if (!state.decisions.items[f.id]?.decision) {
+      state.decisions.items[f.id] = { ...(state.decisions.items[f.id] || {}), decision: 'keep' };
+      changed++;
+    }
+  }
+  if (!changed) {
+    showToast('当前列表没有未决定的项');
+    return;
+  }
+  renderStats();
+  renderList();
+  scheduleSave(true);
+  showToast(`已将 ${changed} 项未决功能标记为「要做」`);
+};
+
+document.getElementById('globalComment').oninput = (e) => {
+  state.decisions.global_comment = e.target.value;
+  scheduleSave(false);
+};
+
+document.getElementById('btnPreviewMd').onclick = openExportModal;
+document.getElementById('btnPreviewMd2').onclick = openExportModal;
+document.getElementById('btnCloseModal').onclick = () => document.getElementById('exportModal').classList.remove('open');
+document.getElementById('exportModal').onclick = (e) => {
+  if (e.target.id === 'exportModal') document.getElementById('exportModal').classList.remove('open');
+};
+document.getElementById('btnCopyMd').onclick = () => copyText(buildClientMarkdown(), 'Markdown 评审单');
+document.getElementById('btnCopyJson').onclick = () => copyText(JSON.stringify(state.decisions, null, 2), 'JSON 数据');
+document.getElementById('btnDownloadMd').onclick = () => { window.location.href = '/api/export.md'; };
+
+document.getElementById('btnResetConfirm').onclick = () => {
+  if (!confirm('确定要清空所有已选决策、架构问题回答与评论吗？')) return;
+  state.decisions = { updated_at: null, global_comment: '', open_question_answers: {}, items: {} };
+  document.getElementById('globalComment').value = '';
+  renderOpenQuestions();
+  renderStats();
+  renderList();
+  scheduleSave(true);
+  showToast('已清空全部评审记录');
+};
+
+document.getElementById('btnTheme').onclick = () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  document.getElementById('btnTheme').textContent = next === 'dark' ? '☀️ 亮色' : '🌙 暗色';
+};
+
+// Keyboard Shortcuts
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea, select')) return;
+  if (!state.visibleIds.length) return;
+  const fid = state.visibleIds[state.focusedIndex];
+  if (e.key === 'j' || e.key === 'J') {
+    state.focusedIndex = Math.min(state.visibleIds.length - 1, state.focusedIndex + 1);
+    renderList();
+    document.querySelector(`.f-card[data-fid="${state.visibleIds[state.focusedIndex]}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } else if (e.key === 'k' || e.key === 'K') {
+    state.focusedIndex = Math.max(0, state.focusedIndex - 1);
+    renderList();
+    document.querySelector(`.f-card[data-fid="${state.visibleIds[state.focusedIndex]}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } else if (e.key === '1' && fid) {
+    setDecision(fid, 'keep');
+  } else if (e.key === '2' && fid) {
+    setDecision(fid, 'defer');
+  } else if (e.key === '3' && fid) {
+    setDecision(fid, 'drop');
+  } else if ((e.key === 'e' || e.key === 'E') && fid) {
+    if (state.expanded.has(fid)) state.expanded.delete(fid);
+    else state.expanded.add(fid);
+    renderList();
+  } else if ((e.key === 'c' || e.key === 'C') && fid) {
+    e.preventDefault();
+    const ta = document.querySelector(`textarea[data-comment="${fid}"]`);
+    ta?.focus();
+    ta?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+});
+
+init();
+</script>
+</body>
+</html>

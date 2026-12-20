@@ -1,0 +1,503 @@
+{
+  "waves": [
+    {
+      "id": "W1",
+      "name": "Wave 1 · 底层契约、主力模型与 NLE 交付",
+      "period": "第 1–2 周",
+      "goal": "补齐 2026 中文主力视频/生图模型、剪映与 FCPXML 交付出口、多渠道容错与 Playground 首屏体验",
+      "features": ["F001", "F002", "F003", "F004", "F006", "F021", "F025", "F039", "F040"]
+    },
+    {
+      "id": "W2",
+      "name": "Wave 2 · 音频多角色对白、克隆与广播级混音",
+      "period": "第 2–3 周",
+      "goal": "让弗淼成片从「单轨干巴旁白」跃迁为「多角色对白 + 声音克隆 + 原声混合 + BGM 自动闪避 + 尾帧衔接」",
+      "features": ["F014", "F020", "F023", "F027", "F028", "F029", "F032", "F033"]
+    },
+    {
+      "id": "W3",
+      "name": "Wave 3 · 多集剧集树、大画布引擎与导演分镜",
+      "period": "第 3–5 周",
+      "goal": "突破 12 镜头单短片天花板，打通列表↔画布双轨、大画布 LOD、框选重跑、三视图/@挂载与 Precheck 成本门禁",
+      "features": ["F007", "F009", "F010", "F011", "F016", "F019", "F022", "F026", "F030", "F036", "F038"]
+    },
+    {
+      "id": "W4",
+      "name": "Wave 4 · AI Agent 提案编排、MCP 与 Skills",
+      "period": "第 5–6 周",
+      "goal": "对外开放 Scoped API & MCP 接入 Claude Code/Cursor，对内实现安全提案式画布 Agent 与 SKILL.md 生态",
+      "features": ["F012", "F017", "F018", "F031", "F035"]
+    },
+    {
+      "id": "W5",
+      "name": "Wave 5 · ComfyUI 槽位器、微应用与显存保护",
+      "period": "第 6 周",
+      "goal": "彻底激活弗淼 Pull GPU 节点池，零代码导入 ComfyUI 工作流为标准模型并杜绝换模 CUDA OOM",
+      "features": ["F008", "F013", "F037"]
+    },
+    {
+      "id": "W6",
+      "name": "Wave 6 · 商业可观测、预算风控与变现闭环",
+      "period": "第 7–8 周",
+      "goal": "补齐运营毛利大盘、项目/工作区三段预算锁、审核拦截无双扣费重试与兑换码/订阅变现闭环",
+      "features": ["F005", "F015", "F024", "F034"]
+    }
+  ],
+  "open_questions": [
+    {
+      "id": "Q1",
+      "title": "分波次交付顺序与首期范围",
+      "description": "40 项 P0 已按强依赖拆分为 Wave 1–6，每个 Wave 独立可测、可上验收实例。",
+      "options": [
+        "按 Wave 1 → 6 逐波交付验收（推荐）",
+        "只先做我下面勾选「要做」的子集并重新排波次",
+        "优先先做画布/剧集/Agent（调高 Wave 3/4 优先级）"
+      ],
+      "default": "按 Wave 1 → 6 逐波交付验收（推荐）"
+    },
+    {
+      "id": "Q2",
+      "title": "缩略图与视频海报帧派生（F038）是否计入用户 20 GiB 配额",
+      "description": "现网 011_storage_capacity 触发器监控 assets 表；若存入独立 asset_derivatives 表，可与用户存储配额解耦。",
+      "options": [
+        "不计入用户 20 GiB 配额，随主资产级联删除（推荐）",
+        "计入用户存储配额，严格核算全部字节"
+      ],
+      "default": "不计入用户 20 GiB 配额，随主资产级联删除（推荐）"
+    },
+    {
+      "id": "Q3",
+      "title": "免费兜底 TTS 引擎选型（F029）",
+      "description": "保障新部署未填商业 API Key 时也能开箱跑通有声分镜成片。",
+      "options": [
+        "内置 Edge TTS 插件默认兜底 + GPU 节点可选本地 Piper/CosyVoice（推荐）",
+        "纯本地离线 Piper/Kokoro（不依赖公网微软接口，镜像增 ~80MB）",
+        "不做免费兜底，全部走商业 TTS 通道"
+      ],
+      "default": "内置 Edge TTS 插件默认兜底 + GPU 节点可选本地 Piper/CosyVoice（推荐）"
+    },
+    {
+      "id": "Q4",
+      "title": "ComfyUI 工作流与 app.json 微应用持久化方式（F008 / F037）",
+      "description": "现网 manifest.models 按 (plugin_id, version) 不可变，用于保障在途任务与旧账单快照不漂移。",
+      "options": [
+        "槽位映射试跑通过后自动编译签发为标准版本化 .fmplugin.json（推荐）",
+        "另建动态可变工作流注册表，绕开不可变插件发布流"
+      ],
+      "default": "槽位映射试跑通过后自动编译签发为标准版本化 .fmplugin.json（推荐）"
+    },
+    {
+      "id": "Q5",
+      "title": "订阅与变现体系 P0 收口范围（F034）",
+      "description": "现网支付插件仅支持网关跳转型单次充值（固定 1 元 = 10 积分）。",
+      "options": [
+        "P0 先落周期配额包 + 批量兑换码 + 邀请裂变 + CSV/PDF 账单（复用支付宝/USDT，推荐）",
+        "P0 同步补齐国际 Stripe 自动续费 Webhook",
+        "P0 仅做批量兑换码与账单导出，订阅延至 P1"
+      ],
+      "default": "P0 先落周期配额包 + 批量兑换码 + 邀请裂变 + CSV/PDF 账单（复用支付宝/USDT，推荐）"
+    }
+  ],
+  "features": {
+    "F001": {
+      "wave": "W1",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["SDK 出站扩展(视频/音频参考与参数透传)", "F025"],
+      "pain_and_value": "2026 年中文漫剧、广告短片与音画同出视频的绝对主力；缺此插件将直接丧失大量国内创作者首要选型场景。",
+      "competitor_impl": "DramaClaw、Toonflow-app、huobao-drama、LumenX 均作为一等公民接入，显式校验 <=9图/3视/3音配额并自动将 @参考图 映射至方舟异步提交端点。",
+      "fumiao_current_and_plan": "现网 sandboxRequest (v5) 已支持 $reference 内联与 pending→inspect 轮询，但 form.ts/original.ts 限制参考仅图片且画布不支持 v3/v5 通用参数透传。需先补齐 SDK 视频/音频参考槽，再新增 plugins/volcengine-ark/ 沙箱插件。",
+      "risks": "需注意方舟对参考视频总时长及公网 URL/Base64 大小限制，超过 64 MiB 成品需检查 provider-output.ts 上限。"
+    },
+    "F002": {
+      "wave": "W1",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["SDK 白名单自定义 Header"],
+      "pain_and_value": "阿里云 DashScope 是国内企业采购最稳定的合规渠道，一把 Key 覆盖 T2V/I2V/R2V/V2V/生图与语音。",
+      "competitor_impl": "LumenX、Pixelle-Video、VideoClaw 均使用 X-DashScope-Async: enable 异步提交并轮询 task_id，按 480p/720p/1080p 与是否带声差异计价。",
+      "fumiao_current_and_plan": "现网 sandbox-request.ts 禁止客体脚本附加自定义 Header。在 contributes.http 新增白名单 allowedHeaders 后，即可纯插件交付 plugins/dashscope-wan/。",
+      "risks": "DashScope 异步轮询频率需配置合理 backoff 避免触发查询限流。"
+    },
+    "F003": {
+      "wave": "W1",
+      "effort": "M (4-5天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["Exporter 契约扩展 outputKind=project"],
+      "pain_and_value": "中文创作者最高频呼声：在平台完成 80% 生成粗活后一键进剪映专业版精修定稿，且全网仅 6% 开源平台做好，极强差异化卖点。",
+      "competitor_impl": "NarratoAI 用微秒时间基 + 12 强制目录 + 54 键 materials 模板 + 相对路径占位符 + ffprobe 毫秒向下取整防黑屏；ArcReel 用规范化 ArtifactBasis SHA-256 做确定性缓存。",
+      "fumiao_current_and_plan": "现网 039 迁移已有 exporter_plugin 字段，但 exporters.ts & storyboard-exports.ts 写死跑 FFmpeg 渲染 MP4 并创建假视频任务。需扩展 outputKind='project' + 宿主侧流式 ZIP 打包，再新增 plugins/jianying-exporter/。",
+      "risks": "剪映不同大版本对空数组键极其敏感，必须严格保留 54 个 materials 键并在 Windows/macOS 实测导入不丢素材。"
+    },
+    "F004": {
+      "wave": "W1",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["SDK 宿主侧 HS256 JWT 签名器"],
+      "pain_and_value": "可灵 V3/4.0（写实人物与运镜）与 Vidu Q3（动漫短剧与高速多主体）分列国内双强，补齐即完成国产头部视频模型满配。",
+      "competitor_impl": "LumenX、LocalMiniDrama、OpenMotion 均用 (accessKey, secretKey) 实时签发 30 分钟短时 HS256 JWT 请求可灵原厂 API，暴露标准/专家、首尾帧、Omni 主体槽。",
+      "fumiao_current_and_plan": "现网仅支持静态 Bearer Token。在 sandbox-request.ts 增加宿主机 authScheme='hs256-jwt'（node:crypto 签名，密钥不进入 QuickJS 堆），即可安全交付 plugins/kling/ 与 plugins/vidu/。",
+      "risks": "Kling 原厂并发配额严格，建议与 F039 多 Key 轮询配合使用。"
+    },
+    "F005": {
+      "wave": "W6",
+      "effort": "M (4-5天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["jobs.upstream_cost_fen 列", "暴露 Operations.resolve()"],
+      "pain_and_value": "任何运营团队每天必须看清渠道成功率、P95 延迟、上游实耗与积分毛利以及卡死的 uncertain 订单，否则无法商业化运营。",
+      "competitor_impl": "影策、AID Studio 将任务状态、渠道耗时与真实成本聚合为可下钻后台大盘，并提供异常订单一键对账台。",
+      "fumiao_current_and_plan": "现网 PG 已有极其完整的 jobs/job_runs/ledger/chat_turns/gpu_nodes/studio_event_deliveries，甚至 Operations.resolve() 已写好但未挂 HTTP 路由！新增 /api/admin/observability/* 与前端 SettingsObservability.tsx 即可高性价比盘活。",
+      "risks": "大表聚合需建合适时间索引或按小时物化查询，避免慢 SQL 拖垮主库。"
+    },
+    "F006": {
+      "wave": "W1",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["sandbox-chat 扩展头与动态模型拉取"],
+      "pain_and_value": "新部署用户填 1 把 Key 即可同时打通全球百款文本/图像/视频中转模型（OpenRouter / New API），将冷启动配置门槛压降 90%。",
+      "competitor_impl": "waoowaoo、DramaClaw、printfilm 均把 OpenAI 兼容 + 中转站聚合作为开箱默认选项。",
+      "fumiao_current_and_plan": "复用 plugins/compatible-chat 模式，扩展 sandbox-chat.ts 支持可选 HTTP-Referer / X-Title 与动态 /v1/models 探测，新增 plugins/openrouter-gateway/。",
+      "risks": "动态拉取模型后需明确每款启用模型的默认积分价格与隐藏策略，防止 0 元误暴露高价模型。"
+    },
+    "F007": {
+      "wave": "W3",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F010", "canvas-draft 支持 group 节点"],
+      "pain_and_value": "改了一件衣服或一段台词，创作者只想框选第 4–8 镜重跑「首帧+视频」，不想逐镜点 10 次也不想整集全重跑，体感提升极强。",
+      "competitor_impl": "LocalMiniDrama 基于 React Flow Group 节点框选镜头，提供组头一键勾选重跑（图/视频/旁白）并按依赖拓扑依次提交。",
+      "fumiao_current_and_plan": "在 canvas-draft.ts 与 CanvasWorkspace.tsx 注册 GroupNode 及 parent_id，新增 POST /api/canvases/:key/batch-runs（注册入 canvasContracts），联动 F010 预检弹窗一次确认提交。",
+      "risks": "局部重跑须严格做 DAG 拓扑校验并防止重复提交同一 running 节点。"
+    },
+    "F008": {
+      "wave": "W5",
+      "effort": "L (5-7天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F013", "F037", "nodePools v1"],
+      "pain_and_value": "彻底释放弗淼现有 Pull GPU 算力池最大潜能：管理员后台上传任意 ComfyUI API JSON，零写代码 3 分钟发布为带定价档位的标准模型。",
+      "competitor_impl": "Freefield 用静态反向消费者图 BFS 自动识别正/负向 Prompt、参考图槽与 12 类权重加载器；ai-fusion-video 用不可变 workflowHash + TestRun 状态机验收上线。",
+      "fumiao_current_and_plan": "现网 example-node-pool/client/worker.py 写死单个工作流与单环境变量 COMFY_PROMPT_NODE。升级 worker.py 支持多槽位模板与媒体上传，前端在 SettingsPlugins Drawer 内新增 ComfySlotMapper.tsx 并导出标准 .fmplugin.json。",
+      "risks": "须在发布前强制做目标节点 /object_info 自定义节点缺失检查，避免上架即报错。"
+    },
+    "F009": {
+      "wave": "W3",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F022", "asset_pack_meta 表"],
+      "pain_and_value": "解决 AI 视频人物侧脸、转身、背影瞬间换脸换衣的第一刚需，开发量小但成片一致性肉眼可见跃升。",
+      "competitor_impl": "Toonflow-app、影策、LumenX、BigBanana 均在角色卡片内置「一键生成正/侧/背标准三视图」模板流，生成后自动归档为角色多角度槽位。",
+      "fumiao_current_and_plan": "在 asset_pack_meta 表增加 turnaround_views JSONB（front/side/back/sheet），在 AssetPacks.tsx 角色卡片增加一键三视图生成与视图槽位管理。",
+      "risks": "需保证生成三视图时默认选择工作区已启用的强一致性参考图模型（如 Seedream / Flux Kontext），缺模时给出清晰引导。"
+    },
+    "F010": {
+      "wave": "W3",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["POST /api/canvases/:key/batch-precheck"],
+      "pain_and_value": "商业团队最怕手滑一键批跑 30 镜把余额烧光，或跑一半因第 7 镜缺参考图报错；前置预检+总价确认是极高安全感护栏。",
+      "competitor_impl": "Jellyfish、huobao-drama、ArcReel 在批量提交前用只读事务一次性校验参数、素材与同源计价，弹窗列出逐镜明细与余额差额。",
+      "fumiao_current_and_plan": "现网 /api/estimate 只算耗时不算钱，且前端只有双候选确认框。新增 REPEATABLE READ READ ONLY 预检接口直调 StudioCatalog.quote(..., priceRevision)，前端用统一 PrecheckCostModal 接管单镜与批量派发。",
+      "risks": "提交确认时必须透传预检拿到的 price_revision，防止预检与提交之间改价产生差额。"
+    },
+    "F011": {
+      "wave": "W3",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["AssetPacks"],
+      "pain_and_value": "彻底告别手动传图再数“图 1 是谁、图 2 是谁”的反人类操作，键入 @角色名/@场景名 即可自动挂载参考图，极大提升多参考视频操控效率。",
+      "competitor_impl": "huobao-drama、LocalMiniDrama、Toonflow-app、moyin-creator 均支持光标锚定 @ 模糊检索资产并自动编译为模型参考槽序号。",
+      "fumiao_current_and_plan": "现网 H3Prompt.tsx 与 Composer.tsx 仅有静态按钮点击插入、不支持键入 @ 自动触发。重构为全局 ReferencePromptInput 组件，支持 @ 模糊搜索工作区 AssetPack 与画布节点并自动补全挂载。",
+      "risks": "删掉提示词里的 @胶囊 时要同步提示或联动解除多余参考槽，防止超过模型参考图上限。"
+    },
+    "F012": {
+      "wave": "W4",
+      "effort": "M (4-5天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F035", "F018", "F031"],
+      "pain_and_value": "暴露标准 Streamable HTTP MCP 端点，零获客成本接入全球数百万 Claude Code / Cursor / Codex / OpenClaw 外部 Agent 用户生态。",
+      "competitor_impl": "OpenChatCut、DramaClaw、OpenMotion、BeefTV 均已标配 MCP Server，复用租户鉴权与乐观并发操控画布与任务。",
+      "fumiao_current_and_plan": "在 apps/api 新增 OriginalMcpController 挂载 /api/mcp（apps/web 代理自动透传流式响应），强制绑定 F035 工作区 Scoped Token 与 F031 安全策略，复用全部现有 OriginalCanvases/Packs/Jobs 服务。",
+      "risks": "需验证 apps/web/app/api/[...path]/route.ts 透传 mcp-session-id 与 SSE 不缓冲（X-Accel-Buffering: no），且绝不旁路工作区鉴权。"
+    },
+    "F013": {
+      "wave": "W5",
+      "effort": "S (1-2天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["nodePools v1"],
+      "pain_and_value": "几十行代码即可根治自建 GPU 节点切换不同 ComfyUI 工作流时的 CUDA OOM 连环崩溃，ROI 极高。",
+      "competitor_impl": "Freefield runner.ts 仅当本次任务 modelKey 指纹与上次不同时才发 POST /free 清显存，同模型连跑保持热驻留零冷启动。",
+      "fumiao_current_and_plan": "在 node-pools.ts dispatch 载荷增加 modelKey，在 worker.py 实例状态记录 last_model_key，换模前先 POST /free {unload_models:true,free_memory:true}；严禁照抄 Freefield 修改全局 process.env 的并发缺陷。",
+      "risks": "需在 ComfyUI 无空闲或正在解码时做好超时捕获，不因 /free 网络抖动导致正常任务误判失败。"
+    },
+    "F014": {
+      "wave": "W2",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F020", "F033"],
+      "pain_and_value": "开发成本极低（纯 FFmpeg 滤镜链），但能瞬间把成片听感从“业余配乐盖过人声”拉升至广播级稳定响度。",
+      "competitor_impl": "OpenChatCut、OpenMontage 在合成器引入 sidechaincompress 侧链闪避（人声起压低 BGM 10-14dB）+ loudnorm (-14 LUFS) 归一化。",
+      "fumiao_current_and_plan": "改造 packages/platform/src/composition/renderer.ts：在逐镜 concat 后增加全局母带混音阶段，接入 sidechaincompress + loudnorm + AAC 2048 采样延迟补偿。",
+      "risks": "全局混音需在视频流 -c:v copy 下仅重编音频轨，避免视频二次有损重编码拖慢导出。"
+    },
+    "F015": {
+      "wave": "W6",
+      "effort": "M (3-4天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["jobs.project_id 列", "budget_policies 表"],
+      "pain_and_value": "企业团队与开启自动化 Agent 的工作区刚需：防止单个成员或失控循环一晚刷光整月预算。",
+      "competitor_impl": "OpenMontage、ArcReel 在单任务冻结之上叠加项目/租户月度预算池，提供 observe/warn/cap 三级拦截策略。",
+      "fumiao_current_and_plan": "现网 jobs 表没有 project_id（canvas_job_links 在 submitOn 之后才写）。先在 045 补齐 jobs.project_id 透传至 acceptTask，再在 budgets.ts 中持钱包锁内校验周期消耗+冻结总额。",
+      "risks": "预算统计必须覆盖 jobs 与 chat_charges 双通道消耗，不能漏算对话扣费。"
+    },
+    "F016": {
+      "wave": "W3",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F011", "F025"],
+      "pain_and_value": "2026 视频模型已分化为“经典首尾帧连贯”与“多图/视/音全能参考”双范式，同集分镜表必须原生兼容两路混排。",
+      "competitor_impl": "LocalMiniDrama、VideoClaw、ArcReel 允许每个镜头卡片独立切换首帧/首尾帧或全能 @图N 参考模式。",
+      "fumiao_current_and_plan": "在 canvas-draft.ts 分镜节点增加 generation_mode 字段，在 ShotList.tsx 与 CanvasWorkspace 节点面板按模式动态渲染对应参考槽位。",
+      "risks": "切换模式时保留用户已填提示词与关联资产，避免误清空已选参考图。"
+    },
+    "F017": {
+      "wave": "W4",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["workspace_skills 表", "chat-context.ts"],
+      "pain_and_value": "2026 社区爆发大量现成短剧/分镜/广告方法论包（drama-skills 等均遵循 SKILL.md 规范），兼容它即可零成本吸收海量行业剧本与导演 SOP。",
+      "competitor_impl": "DramaClaw、huobao-drama、BeefTV、影策均支持解析 YAML Frontmatter + Markdown 指令动态注入 Agent System Prompt。",
+      "fumiao_current_and_plan": "新增 workspace_skills 表与 /api/skills CRUD/ZIP 导入接口；在 chat-context.ts 以有界 <workspace_skills> 区块注入，并在 chat_turns.skill_snapshots 冻结快照保障回放一致。",
+      "risks": "严格限制单 Skill <=64KB、总注入长度受 50,000 字符上下文预算约束，防止 Prompt 注入与 Token 爆炸。"
+    },
+    "F018": {
+      "wave": "W4",
+      "effort": "L (5-7天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F031", "F010", "canvas_proposals 表"],
+      "pain_and_value": "将弗淼对话与画布从“手动复制粘贴”跃迁为真正 Agent-Native 画布：一句话生成带连线、资产绑定与积分预估的可视化变更提案，审批后原子落图。",
+      "competitor_impl": "DramaClaw、BeefTV、影策、OpenChatCut 均采用提案式 Diff 确认 + 批内 temp_id 原子事务（LocalMiniDrama）+ 只读图检查，杜绝静默改坏画布。",
+      "fumiao_current_and_plan": "现网 chat-applications.ts 已有单文本节点事务 apply 雏形。扩展为全画布 canvas_proposals + 只读画布图工具（SET TRANSACTION READ ONLY），前端在 CanvasWorkspace 增设全局 Agent 侧边停靠栏与 ProposalDiffPreview。",
+      "risks": "应用提案时必须严格校验 expected_revision（冲突时保留提案提示刷新）且绝不绕过 F031 私自提交扣费任务。"
+    },
+    "F019": {
+      "wave": "W3",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["CanvasWorkspace showCrop 升级"],
+      "pain_and_value": "用 1 张图的钱一次试 9 种机位构图且天然共享统一画风和脸型，将分镜首帧抽卡成本直接压降 70%+。",
+      "competitor_impl": "moyin-creator grid-calculator.ts 按画幅精算 2×2 / 3×3 像素布局与留白，前端裁切选中格高清回传为下游首帧。",
+      "fumiao_current_and_plan": "在 AiStoryboard 与生图面板新增四宫格/九宫格模式，将 CanvasWorkspace.tsx 现有的静态 showCrop 弹窗升级为交互式网格裁切器（离屏 canvas 切图→直传 /api/assets 派生下游首帧节点）。",
+      "risks": "单格分辨率受限于母图清晰度（建议母图默认使用 2K/4K 档位以保证裁切后首帧清晰度）。"
+    },
+    "F020": {
+      "wave": "W2",
+      "effort": "S (1-2天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["renderer.ts 混音升级"],
+      "pain_and_value": "解决现网一个非常直接的遗憾：H3/Seedance 已能生成精美环境音效与人物原声，但弗淼现网合成只要有旁白就会一刀切把原声抹掉。",
+      "competitor_impl": "Maestro、Pixelle-Video 均提供镜头级音轨策略（保留原声 / 与旁白按比例混音 / 静音替换）。",
+      "fumiao_current_and_plan": "在 canvas-draft.ts 节点与 renderer.ts Shot 增加 audio_strategy 与 original_gain，在 ShotList.tsx 与 Composition.tsx 露出单镜/全局音轨策略切换。",
+      "risks": "原声与旁白混音时需注意电平防削波（借助 F014 loudnorm 兜底）。"
+    },
+    "F021": {
+      "wave": "W1",
+      "effort": "M (3天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["F003 共用 Exporter project 底座"],
+      "pain_and_value": "与剪映草稿形成国内外双保险，打通 Final Cut Pro、DaVinci Resolve 与 Premiere 专业影视后期与出海创作者工作流。",
+      "competitor_impl": "OpenChatCut fcpxml.ts 以零依赖纯同构函数生成 FCPXML 1.10/1.11，踩平有理数帧率、正负泳道、变速 retimed clock 与音视频资产能力提升 5 大深坑。",
+      "fumiao_current_and_plan": "完全复用 F003 搭好的 outputKind='project' 导出器底座，仅需新增纯插件 plugins/fcpxml-exporter/ 即可低成本交付。",
+      "risks": "必须做好 XML 1.0 控制字符过滤与同源音视频资产 hasVideo='1' 提升，否则达芬奇导入会黑屏。"
+    },
+    "F022": {
+      "wave": "W3",
+      "effort": "S (2-3天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["044 迁移 documents.locked/scope"],
+      "pain_and_value": "多集短剧与团队协作中防止成员误改主角定妆照导致全剧人物撕裂，并允许管理员发布全组织复用的公共风格/角色资产库。",
+      "competitor_impl": "影策、BigBanana、DramaClaw 明确区分资产草稿态与锁定态，并支持跨集全局继承。",
+      "fumiao_current_and_plan": "在 packs.ts 增加 lock/unlock 接口与锁定态拒改校验；在 media.ts 仅对显式挂载在 scope='global' 资产包下的媒体放开跨空间只读权限，严格守住普通私有媒体隔离底线。",
+      "risks": "必须写严密的跨工作区权限单测，确保普通个人/团队资产绝不会被全局逻辑误暴露。"
+    },
+    "F023": {
+      "wave": "W2",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["drafts.ts 音频参考槽", "provider-output 音频放行"],
+      "pain_and_value": "每个成熟短剧 IP 或品牌主播都需要独一无二的专属声音，5–15 秒干声零样本克隆是替代“机械营销号配音”的核心刚需。",
+      "competitor_impl": "MoneyPrinterTurbo、NarratoAI、Pixelle-Video、WanGP、LumenX 均支持上传参考音频走 Fish Audio / CosyVoice / IndexTTS-2 复刻音色。",
+      "fumiao_current_and_plan": "先解除 drafts.ts:59 parseDraft('audio') 禁止 refs 的硬限制与 provider-output.ts 拒绝 audio 的校验，再通过 plugins/tts-suite/ 提供云端克隆 + GPU 节点开源克隆双路径。",
+      "risks": "克隆参考音频属于敏感声纹资产，须严禁打入诊断日志并严格限制在当前工作区访问。"
+    },
+    "F024": {
+      "wave": "W6",
+      "effort": "M (3-4天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["lifecycle.ts certainty 原因码", "047 审计列"],
+      "pain_and_value": "短剧武打/冲突台词常偶发误触云端过度审核导致整批中断；温和视觉改写自动重试能显著降低无效失败率。",
+      "competitor_impl": "Pixelle-Video、huobao-drama 提供风控失败重试与切备模型引导（但多未处理好单次结算防线）。",
+      "fumiao_current_and_plan": "利用现网 Executor.requestOutcome 复用原 hold:<job.id> 的重试通道，严格仅在 !remote_id && certainty='rejected' && billable=false 时触发最多 2 次中性化改写，保留 original_prompt 审计列。",
+      "risks": "若上游风控拦截后仍实际计费则绝不可自动重试，须在各模型插件的 requestDisposition 中精确标定 billable 字段。"
+    },
+    "F025": {
+      "wave": "W1",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["plugin-sdk/model-form.ts 扩展"],
+      "pain_and_value": "不同视频模型合法分辨率/时长/参考槽约束差异极大，前端不动态联动禁用会导致用户频频提交后报 400 参数非法，体验极差。",
+      "competitor_impl": "waoowaoo、huobao-drama、LumenX 均用声明式能力矩阵动态联动控件，且 waoowaoo 有专门 CI 门禁防契约漂移。",
+      "fumiao_current_and_plan": "扩展 model-form.ts 新增 visibleWhen/disableWhen/conditionalLimits 与 evaluateFormConstraints()，同步打通 studio/ParameterFields.tsx 与 CanvasWorkspace（目前画布忽略 parameterObject 且硬编码参数联合类型）。",
+      "risks": "需保证旧插件不声明新字段时 100% 向后兼容无报错。"
+    },
+    "F026": {
+      "wave": "W3",
+      "effort": "L (5-6天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["045 series/episodes 迁移", "F038 LOD 性能支撑"],
+      "pain_and_value": "弗淼目前在前端 AiStoryboard.tsx:6 硬编码限制 <=12 镜头，无法承接 60–100 集商业微短剧/漫剧连载市场。",
+      "competitor_impl": "DramaClaw、BigBanana、影策、huobao-drama 均采用「项目 → 季 → 集 → 单集画布」树形架构，单集独立画布共享项目级资产库。",
+      "fumiao_current_and_plan": "后端新增 series + series_episodes 表及 /api/series/*，保持既有 /api/canvases/* 扁平接口完全兼容；前端解除 12 镜头上限并在 /canvas 增加 SeriesTree.tsx 剧集树导航。",
+      "risks": "单集镜头数放开后必须与 F038（大画布 LOD + 缩略图）配套上线，否则百节点画布会卡顿。"
+    },
+    "F027": {
+      "wave": "W2",
+      "effort": "M (4-5天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F032", "F029", "F014"],
+      "pain_and_value": "双人/多人对手戏是剧情短剧的核心，现网单镜头仅支持 1 条 <=300 字旁白无法支撑真正有角色对白的故事片。",
+      "competitor_impl": "DramaClaw、LumenX、WanGP 将分镜台词建模为有序 dialogue[] 数组，按 speaker 自动匹配角色声线分别生成 WAV 并顺序混轨。",
+      "fumiao_current_and_plan": "扩展 CanvasNode 增加 narration_segments[]（向后兼容旧单条 narration_text），在 canvas-runs.ts 支持分句并发派发 TTS，renderer.ts 顺序拼接音轨并产出精准说话人字幕。",
+      "risks": "需处理多段对白总时长超过当前视频片段时长时的提示或自动延长/变速提醒。"
+    },
+    "F028": {
+      "wave": "W2",
+      "effort": "S (2-3天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["jobs.parent_tail_job_id", "renderer.ts 微裁重叠帧"],
+      "pain_and_value": "把弗淼已有的手动抽视频末帧（videoFrame.ts）升级为全自动连续镜头流水线，且拼接时去重重叠帧实现丝滑一镜到底感。",
+      "competitor_impl": "影策、LocalMiniDrama (storyboards_tail_link.js)、VideoClaw 均支持自动继承上镜末帧并在拼接时裁去 1–2 帧重复首帧。",
+      "fumiao_current_and_plan": "Worker 在视频任务落盘后检测 parent_tail_job_id 依赖链，自动 FFmpeg -sseof -0.1 抽末帧写入 ref 资产与 asset_provenance，注入下镜 first_frame 并唤醒入队；renderer.ts 遇 tailInherited 裁去首重叠帧。",
+      "risks": "串行链前镜失败时须清晰标记下游依赖镜头为等待/阻塞态，支持从断点恢复而非重跑全链。"
+    },
+    "F029": {
+      "wave": "W2",
+      "effort": "S (2天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["provider-output 音频校验放行"],
+      "pain_and_value": "让零付费/未配商业 Key 的新用户与 POC 演示环境开箱第一分钟就能跑通完整有声成片，大幅提升开源转化与体验。",
+      "competitor_impl": "MoneyPrinterTurbo、OpenCreator、ShortGPT 全部内置免 Key Edge TTS 免费保底，再按需升级商云高配音色。",
+      "fumiao_current_and_plan": "在 plugins/tts-suite/ 内置免 Key Edge TTS 保底音色 + 商业云（阿里云/豆包/MiniMax）统一路由，管理员可在设置页配置默认与兜底引擎。",
+      "risks": "Edge TTS 依赖公网且非 SLA 商业接口，界面需明确标注“免费体验通道”并支持一键切商云。"
+    },
+    "F030": {
+      "wave": "W3",
+      "effort": "S (2天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["ShotList.tsx & CanvasNode 扩展"],
+      "pain_and_value": "把影视摄影语法（景别/机位/运镜/布光/景深/情绪）做成点选面板，小白无需背英文术语也能稳定产出电影感镜头，投入极小但观感极佳。",
+      "competitor_impl": "LocalMiniDrama、moyin-creator、影策均将导演参数结构化并在提交前编译拼接为适配模型的提示词。",
+      "fumiao_current_and_plan": "在 CanvasNode 增设可选 cinematography JSON 字段，前端新增轻量 CinematographyPanel 嵌入节点面板与分镜表，实时预览编译后的提示词。",
+      "risks": "结构化标签拼接不宜过长避免稀释主体动作描述，提供“自动编译 / 纯手动词”开关。"
+    },
+    "F031": {
+      "wave": "W4",
+      "effort": "S (1天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["046 agent_execution_policy 列"],
+      "pain_and_value": "打消企业客户和保守团队对 AI Agent 最大的心理顾虑：“我允许它帮我画好 30 个节点写好词，但绝不许它未经我点头私自烧费”。",
+      "competitor_impl": "AICON、影策在权限层严格解耦「画布编排权」与「计费生成触发权」。",
+      "fumiao_current_and_plan": "在 studio_workspace_policy 增加 agent_execution_policy（默认 plan_only），在 MCP 与内部 Chat Agent 工具执行层硬拦截任何触发 job.submit 的调用，前端常驻安全状态徽章。",
+      "risks": "几乎零风险，强建议默认开启作为产品安全卖点。"
+    },
+    "F032": {
+      "wave": "W2",
+      "effort": "S (2天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["044 asset_pack_meta.voice_profile"],
+      "pain_and_value": "实现「看到角色即绑定固定声音」，是 F027 多角色自动配音与连载短剧全剧声线统一的前置关键粘合剂。",
+      "competitor_impl": "DramaClaw、影策、WanGP 在角色实体元数据直接挂接 voice_profile（引擎/音色ID/克隆参考WAV/默认情绪）。",
+      "fumiao_current_and_plan": "扩展 asset_pack_meta 与 packs.ts 支持音频参考资产绑定（放开 packs.ts:146 仅接受图片 ref 的限制），Narration.tsx 选说话人自动继承 voice_profile。",
+      "risks": "需在 media 删除保护 OriginalMedia.protect() 中把 voice_profile 引用的参考音频纳入防误删检查。"
+    },
+    "F033": {
+      "wave": "W2",
+      "effort": "S (2-3天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["provider-output 音频校验放行(600s)", "F014"],
+      "pain_and_value": "没有氛围配乐的 AI 短片永远像半成品；接入 AI 音乐生成 + BGM 轨挂载即可一站式产出带配乐成片。",
+      "competitor_impl": "MoneyPrinterTurbo、OpenMotion、Freefield、OpenMontage 均接入 Suno / MiniMax Music / ACE-Step 并支持合成挂载循环淡出。",
+      "fumiao_current_and_plan": "新增 plugins/bgm-music/（kind='audio'），在 Composition.tsx 新增 BGM 选择/上传/AI 生成入口，传入导出器与 F014 自动闪避协同混音。",
+      "risks": "注意放宽 provider-output.ts 音频时长上限至 300–600s 避免完整曲目被 120s 上限截断拒收。"
+    },
+    "F034": {
+      "wave": "W6",
+      "effort": "L (5-6天)",
+      "recommendation": "按商业定位取舍",
+      "depends_on": ["047 兑换码/订阅表", "Platform.credit 幂等流水"],
+      "pain_and_value": "如果弗淼面向对外商业运营或企业采购售卖，批量卡密兑换码、邀请裂变、周期套餐与财务 CSV/PDF 对账单是必备变现拼图；若仅纯内部团队自用可延后。",
+      "competitor_impl": "影策、Conni-X-Pro、OpenCreator 均在充值网关之外配齐兑换码、会员周期额度与财务导出。",
+      "fumiao_current_and_plan": "新建 redeem_codes / subscription_plans / workspace_subscriptions 表，全部复用 Platform.credit() 唯一流水键保证并发零重复入账；在 SettingsCredits 与管理后台增加兑换与财务导出视图。",
+      "risks": "并发兑换与周期发放必须在真实 PG/Redis 上做并发压测，严守单次入账不变量。"
+    },
+    "F035": {
+      "wave": "W4",
+      "effort": "M (3-4天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["046 workspace_api_tokens", "original-request.ts Bearer 中间件"],
+      "pain_and_value": "既是 F012 MCP Server 的认证底座，也能把弗淼升级为企业视频中台，供 n8n、Dify、电商 ERP 直接编程调用。",
+      "competitor_impl": "MoneyPrinterTurbo、printfilm、Jellyfish 均暴露标准 REST API 与 OpenAPI 文档。",
+      "fumiao_current_and_plan": "现网仅支持 Cookie fm_session，且 original.ts CSRF 校验对无 Origin 请求已天然放行。在 original-request.ts 接入 Bearer fmk_ 校验并强绑定 workspace_id + scopes，暴露 /api/tokens 与 /api/v1/openapi.json。",
+      "risks": "Token 明文仅在创建时展示一次（库内仅存 SHA-256），严格校验跨工作区请求返回 403 并记录 audit_events。"
+    },
+    "F036": {
+      "wave": "W3",
+      "effort": "L (5-6天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["F026", "F030", "useDocument 共享源"],
+      "pain_and_value": "编剧/制片习惯表格快扫改词、导演习惯画布连线对比，双视图同源双向同步能同时留住两类核心专业角色。",
+      "competitor_impl": "LocalMiniDrama、DramaClaw、AID Studio 均以单一文档源投影出列表视图与画布视图，彻底避免双写不同步。",
+      "fumiao_current_and_plan": "现网 ShotList.tsx 只是只读/受限弹窗。将 CanvasWorkspace 升级为「画布 / 分屏 / 列表」三态切换，ShotList 直接绑定 useDocument 的 doc.change/edit，支持表内改词、调序、切模式与节点双向定位高亮。",
+      "risks": "高频表内输入须沿用现网 800ms 防抖与乐观锁冲突保护，避免打字触发密集 PUT。"
+    },
+    "F037": {
+      "wave": "W5",
+      "effort": "M (3-4天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["F008", "plugin-sdk microAppSpecSchema"],
+      "pain_and_value": "把 ComfyUI 微应用（超分、去背、换人、擦除等）统一收口为「一文件夹一 app.json」声明规范，后续扩展几十款特效的研发维护成本直降一个数量级。",
+      "competitor_impl": "Freefield 用单一 app.json 声明表单字段、多对多 bind[]、跨字段模板、峰值显存与冒烟用例，自动派生 UI 与 CI 校验。",
+      "fumiao_current_and_plan": "在 plugin-sdk 新增 microAppSpecSchema，在 scripts/build-studio-packages.mjs 增加从 app.json 自动编译输出标准 .fmplugin.json 的流水线。",
+      "risks": "保持规范精简务实，优先覆盖 90% 常见输入/输出槽位类型，避免过度设计成复杂编程语言。"
+    },
+    "F038": {
+      "wave": "W3",
+      "effort": "M (4-5天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["044 asset_derivatives 表", "Worker derivatives 队列"],
+      "pain_and_value": "解除 12 镜头上限后（F026）的必选性能生命线：没有缩略图与 LOD 分级渲染，画布放进 80 个高清视频节点 Chrome 就会直接卡死甚至 OOM。",
+      "competitor_impl": "BeefTV、DramaClaw、huobao-drama 均采用「服务端派生 400px WebP/Poster + 缩放级 LOD 卡片切换 + 视口剔除」三件套。",
+      "fumiao_current_and_plan": "Worker 新增 fumiao-derivatives 队列（现网 @fumiao/platform 已有 sharp 与 ffmpeg），media.ts 支持 ?variant=thumb|poster 优雅回退；前端在 CanvasViewportEffects 通过 DOM data-lod 属性零 React 重渲染切换卡片复杂度。",
+      "risks": "主资产删除时务必级联清理派生存储对象，防止对象存储泄漏孤儿缩略图。"
+    },
+    "F039": {
+      "wave": "W1",
+      "effort": "M (4-5天)",
+      "recommendation": "强烈推荐",
+      "depends_on": ["043 studio_model_routes / connection_credentials"],
+      "pain_and_value": "团队批量跑短剧时单把 API Key 极易撞上上游 429 并发限流导致任务全挂；多 Key/多渠道轮询 + 熔断自动切备线是商用稳定性的硬底座。",
+      "competitor_impl": "moyin-creator、影策均支持同模型多渠道加权轮询与 429/5xx 冷却切备线。",
+      "fumiao_current_and_plan": "解除 studio_model_service 单连接 1:1 限制与 Platform.createConnectionOn 同插件单连接限制；新增 routes-pool.ts，仅在 !job.remote_id && !job.receipt 时允许预接单前自动切备线，绝不双扣费。",
+      "risks": "多渠道切换须确保同一逻辑模型对用户展示单一确定价格，实际命中渠道及采购价记入审计字段。"
+    },
+    "F040": {
+      "wave": "W1",
+      "effort": "M (3-4天)",
+      "recommendation": "推荐必做",
+      "depends_on": ["F025"],
+      "pain_and_value": "不是每次灵感都想先建项目建画布；一个 10 秒上手、图/视/音同框直出且支持「一键发送到画布」的 Playground 首屏能显著提高留存与转化。",
+      "competitor_impl": "LumenX、影策都将极简 Playground 与深度无限画布做成无缝衔接的双工作模式。",
+      "fumiao_current_and_plan": "现网 Studio.tsx 首页 History 仅截断显示 8 条、Composer 无候选数与模板预设。升级首页为带搜索/筛选的瀑布流画廊 + 灵感模板 + 候选数选择 + 单键「发送到画布」。",
+      "risks": "须严守 baseline/production/manifest.json 静态 CSS 不改原则，全部视觉增强写在 studio/*.css 中。"
+    }
+  }
+}
