@@ -1,6 +1,14 @@
 # Commit-to-behavior regression audit
 
-The [commit table](commit-behaviors.tsv) covers the 134 fix-title commits among 340 non-merge commits reachable from `ae8dda029c539c56add8c52efa367b45ac9865fc`. It also records 86 other commits surfaced by a screen of the remaining 206 subjects and a scan of their bodies for fix and regression terms. These include small corrective commits and larger feature commits with specific corrective changes. The remaining 120 subjects have no audit row. That screen leaves their diffs unreviewed for completeness. The 222 merge commits and commits after the baseline are outside the historical inventory. Tests added after the baseline can supply current evidence.
+The [commit table](commit-behaviors.tsv) records 234 non-merge and seven merge commits reachable from `ae8dda029c539c56add8c52efa367b45ac9865fc`. Tests added after that baseline can supply current evidence.
+
+The first pass recorded all 134 fix-title commits and 86 additional commits found through subjects and bodies. The second pass screened the diffs of the other 120 commits and added 14 rows. It used parent diffs for modified behavior, including quieter fixes in performance, refactoring and feature commits. Test-only changes, feature additions without a traced correction, and behavior-preserving moves have no new row. For example, `0533a325` adds poster-style assertions, `3c89f879` adds a 16-frame workflow, and `fb4a5c2f` moves the existing nine-reference and 12,000-character rules to shared helpers.
+
+Of the 106 remaining non-merge commits, 103 had an ordinary patch screen without a separately mapped fix. The three bulk commits have tree-level provenance. `d3fabe36` imports the application in one commit after the initial repository tree. `9001690a` replaces the tree with a deployed snapshot and `7c880015` restores exactly the tree from before that sync. The local history is complete back to the repository root. Fix-by-fix ancestry in the imported application, deployed snapshot, dependency releases, and upstream provider services is unavailable in this checkout.
+
+For the 222 two-parent merges, the union of combined diffs and remerge diffs flagged 126 merges. Ninety-six produced no candidate paths. Fifty-five of the 126 touched only paths outside `apps/`, `packages/`, `plugins/` and `migrations/` in these views. The 71 remaining candidates included branch composition, conflict resolutions, and edits introduced by the merge. The table credits seven merge-only changes. The other 64 source candidates lack a separately mapped merge-only fix. The patch screen leaves semantic interactions across independently changed paths and larger resolutions open.
+
+The merge screen checks the recorded outcome against both parents and the synthetic remerge. A line in both-parent output can still carry one parent's behavior after reformatting. For example, `09050760` retains the parent's export-error clearing after an API refactor, and `4f2d4705` retains the migration validator and audit choices from `882f6bc3`. The table credits those parent fixes through their existing rows. In `854bc7c3`, the resolution adds a new management guard to previews opened from multi-select. In `4ae6b350`, it adds team scope selection to the model-settings link. Both have direct current assertions.
 
 The initial candidate set comes from the same subject rule used for the earlier `history.tsv`. The earlier `property-map.tsv` supplied leads for specific assertions. The [44-issue audit](../../tests/HISTORICAL-REGRESSIONS.md) covers a separate GitHub label snapshot and includes browser run status. The [invariant inventory](../invariants/scope.json) describes proofs and counterexamples with their own boundaries. None of those sources adds a commit or establishes a test mapping by itself.
 
@@ -8,6 +16,9 @@ The initial candidate set comes from the same subject rule used for the earlier 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fix title | 134 | 31 | 87 | 6 | 10 | 33 |
 | Additional | 86 | 19 | 48 | 3 | 16 | 37 |
+| Diff screen | 14 | 4 | 9 | 0 | 1 | 5 |
+| Merge resolution | 7 | 0 | 6 | 0 | 1 | 4 |
+| Total | 241 | 54 | 150 | 9 | 28 | 79 |
 
 Each row describes the behavior and records any known limits. For current tests the evidence column uses `path#text`, with paths relative to `tests/` and text taken from the test title, helper, or relevant assertion. `git:<sha>` identifies a historical removal. Multiple references use ` | ` as a separator. A dash marks missing evidence.
 
@@ -16,20 +27,47 @@ Each row describes the behavior and records any known limits. For current tests 
 - **Retired** records a removed product path. The evidence refers to the removal commit.
 - **Unresolved** records an outcome with no direct current assertion identified.
 
-The table reports the strongest mapped evidence for each row. A multi-fix row can also contain unresolved or retired behaviors. Counts represent commits, including separate SHAs for repeated fixes, and can share a single test. The quantified category describes the test structure. Browser, database, and other existing tests in the table were inspected as source for this pass. The focused credit deduction test was executed locally.
+The table reports the strongest mapped evidence for each row. A multi-fix row can also contain unresolved or retired behaviors. Counts represent commits and can share a test. Quantified describes the scope of the inspected assertions. It does not represent a fresh execution or full coverage of a commit. The first pass ran the credit deduction property. The second pass inspected the existing assertions and checked the new archive property's syntax. It left that property's execution pending and did not promote a row on its basis.
 
 ## Verification commands
 
 From the repository root, run the inventory and source-reference check.
 
 ```sh
-python3 verification/regressions/check-commit-behaviors.py
+~/.local/bin/fumiao-test python3 verification/regressions/check-commit-behaviors.py
 ```
 
-The checker regenerates the non-merge history and candidate set from Git. It checks unique full SHAs, candidate coverage, and whether cited test text and retirement commits still resolve. The checker does not validate the semantics of a test or execute it. To reproduce the secondary metadata screen, read the subjects and bodies in this output.
+The checker regenerates the frozen non-merge and merge history from Git. It checks unique full SHAs, coverage of every fix-title candidate, and resolution of the test references and retirement SHAs. Its counts reflect the table. Use the commands below to reproduce the original 120-commit set and the merge candidate counts. The merge summary prints combined, remerge, union, and source-path counts in that order.
 
 ```sh
-git log --no-merges --format='%h %s%n%b' ae8dda029c539c56add8c52efa367b45ac9865fc
+base=ae8dda029c539c56add8c52efa367b45ac9865fc
+comm -23 <(git rev-list --no-merges "$base" | sort) \
+  <(git show aabbb7e5:verification/regressions/commit-behaviors.tsv |
+    awk 'NR > 1 {print $1}' | sort)
+
+for mode in combined remerge; do
+  git log --merges --diff-merges="$mode" --format="@ $mode %H" --name-only "$base"
+done | awk '
+  /^@ / {mode=$2; sha=$3; next}
+  NF {found[mode,sha]=1; union[sha]=1}
+  /^(apps|packages|plugins|migrations)\// {source[sha]=1}
+  END {
+    for (k in found) {split(k, key, SUBSEP); count[key[1]]++}
+    for (k in union) candidates++
+    for (k in source) production++
+    print count["combined"], count["remerge"], candidates, production
+  }'
+
+git show --cc 854bc7c3
+git show --remerge-diff 854bc7c3
+git rev-parse '9001690a^1^{tree}' '7c880015^{tree}'
+```
+
+Run the archive property in a prepared checkout with the test database fixture. Set `TEST_DATABASE_URL` to a dedicated local PostgreSQL service to use it in place of in-memory PGlite. The test compares exact ticket manifests across all six length-three orders containing both videos and checks ticket ownership. For shot packs every shot keeps its position. For the library only the first occurrence of each video remains, even when the input uses both the asset and job IDs. Both routes preserve byte sizes and derive file extensions from the stored MIME. ZIP stream bytes and query counts have separate tests.
+
+```sh
+~/.local/bin/fumiao-test node --import tsx --test --test-concurrency=1 \
+  --test-name-pattern='archive tickets preserve requested order' tests/advanced/canvases.test.ts
 ```
 
 Run the credit deduction property with the workspace's installed `tsx`.

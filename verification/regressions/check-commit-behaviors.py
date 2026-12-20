@@ -12,6 +12,8 @@ FIX_SUBJECT = re.compile(r"\bfix(?:es|ed)?\b|SWF\(bug\)|修复", re.IGNORECASE)
 REPO = Path(__file__).resolve().parents[2]
 AUDIT = Path(__file__).with_name("commit-behaviors.tsv")
 FIELDS = ["commit", "selection", "coverage", "fix_scope", "behavior and gaps", "current evidence"]
+SELECTIONS = ("fix-title", "additional", "diff", "merge")
+LEVELS = ("quantified", "example", "retired", "unresolved")
 
 
 def git(*args):
@@ -31,7 +33,9 @@ def main():
         line.split("\t", 1)
         for line in git("log", "--no-merges", "--format=%H%x09%s", BASELINE).splitlines()
     )
+    merges = set(git("rev-list", "--merges", BASELINE).splitlines())
     candidates = {sha for sha, subject in history.items() if FIX_SUBJECT.search(subject)}
+    reachable = history.keys() | merges
     with AUDIT.open(encoding="utf-8", newline="") as audit:
         table = csv.DictReader(audit, delimiter="\t", quoting=csv.QUOTE_NONE)
         if table.fieldnames != FIELDS:
@@ -51,10 +55,16 @@ def main():
         selection = row["selection"]
         coverage = row["coverage"]
         scope = row["fix_scope"]
-        if sha in seen or sha not in history:
-            errors.append(f"{sha}: duplicate or outside the baseline's non-merge history")
+        if sha in seen or sha not in reachable:
+            errors.append(f"{sha}: duplicate or outside the baseline's history")
         seen.add(sha)
-        if selection != ("fix-title" if sha in candidates else "additional"):
+        if sha in merges:
+            expected = {"merge"}
+        elif sha in candidates:
+            expected = {"fix-title"}
+        else:
+            expected = {"additional", "diff"}
+        if selection not in expected:
             errors.append(f"{sha}: incorrect selection")
         if scope not in {"single", "multi"} or not row["behavior and gaps"].strip():
             errors.append(f"{sha}: missing scope or behavior")
@@ -79,7 +89,7 @@ def main():
             if not anchor or anchor not in test_source(path):
                 errors.append(f"{sha[:8]}: missing test anchor {link}")
         for prefix in retirements:
-            if len(prefix) < 8 or sum(sha.startswith(prefix) for sha in history) != 1:
+            if len(prefix) < 8 or sum(commit.startswith(prefix) for commit in reachable) != 1:
                 errors.append(f"{sha[:8]}: invalid retirement reference {prefix}")
 
     errors.extend(f"{sha}: missing fix-title commit" for sha in sorted(candidates - seen))
@@ -87,15 +97,13 @@ def main():
         print("\n".join(errors), file=sys.stderr)
         return 1
 
-    print(f"{len(history)} non-merge commits, {len(candidates)} fix-title candidates")
+    print(f"{len(history)} non-merge commits, {len(candidates)} fix-title candidates, {len(merges)} merges")
     print("selection\taudited\tquantified\texample\tretired\tunresolved\tmulti")
-    for selection in ("fix-title", "additional"):
-        values = [
-            counts[selection, coverage]
-            for coverage in ("quantified", "example", "retired", "unresolved")
-        ]
+    for selection in SELECTIONS:
+        values = [counts[selection, level] for level in LEVELS]
         print(selection, sum(values), *values, multiple[selection], sep="\t")
-    print(f"{len(history) - len(seen)} other subjects screened with no audit row")
+    print(f"{len(history.keys() - seen)} non-merge commits without a fix row")
+    print(f"{len(merges - seen)} merges without a merge-only fix row")
     return 0
 
 
