@@ -40,11 +40,11 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
-      - name: Verify pinned assets and migration history
+      - name: Verify source line limits, pinned assets and migration history
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          node --test tests/repository/history-contracts.test.ts
+          node --test tests/repository/history-contracts.test.ts tests/repository/source-line-limits.test.ts
           node scripts/check-history-contracts.mjs "$BASE_SHA" HEAD
       - uses: actions/setup-python@v5
         with:
