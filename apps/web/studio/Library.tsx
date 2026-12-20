@@ -547,7 +547,12 @@ function UploadCard({
         {...hoverVideo}
       >
         {images ? (
-          <MediaImage loading="lazy" id={asset.id} alt="参考图片" />
+          <MediaImage
+            loading="lazy"
+            id={asset.id}
+            variant="thumb"
+            alt="参考图片"
+          />
         ) : (
           <>
             {asset.kind === "ref_video" ? (

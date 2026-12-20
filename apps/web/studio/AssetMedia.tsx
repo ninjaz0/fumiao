@@ -101,7 +101,10 @@ export function MediaImage({
   variant,
   onError,
   ...props
-}: Omit<ComponentProps<"img">, "src"> & { id: string; variant?: "poster" }) {
+}: Omit<ComponentProps<"img">, "src"> & {
+  id: string;
+  variant?: "poster" | "thumb";
+}) {
   const source = mediaURL(id) + (variant ? "?variant=" + variant : "");
   const [fallback, setFallback] = useState<string>();
   return (
@@ -224,15 +227,55 @@ export function VideoCardPreview({
   );
 }
 
+export const HOVER_VIDEO_DELAY_MS = 300;
+
+export function createHoverDelayController(
+  onActivate: () => void,
+  delayMs = HOVER_VIDEO_DELAY_MS,
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return {
+    enter() {
+      cancel();
+      timer = setTimeout(() => {
+        timer = null;
+        onActivate();
+      }, delayMs);
+    },
+    leave: cancel,
+    cancel,
+  };
+}
+
 export function useHoverVideo(enabled: boolean) {
   const [hovering, setHovering] = useState(false);
+  const controllerRef = useRef<ReturnType<typeof createHoverDelayController> | null>(
+    null,
+  );
+  if (!controllerRef.current) {
+    controllerRef.current = createHoverDelayController(() => setHovering(true));
+  }
+  useEffect(() => {
+    const controller = controllerRef.current!;
+    if (!enabled) controller.cancel();
+    return () => controller.cancel();
+  }, [enabled]);
   return {
     active: enabled && hovering,
     onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
       if (enabled && event.pointerType === "mouse" && !reducedMotion())
-        setHovering(true);
+        controllerRef.current!.enter();
     },
-    onPointerLeave: () => setHovering(false),
+    onPointerLeave: () => {
+      controllerRef.current!.leave();
+      setHovering(false);
+    },
   };
 }
 
@@ -264,5 +307,12 @@ export function ReferenceMedia({
         <Icon name="voice" />
       </span>
     );
-  return <MediaImage id={id} alt="" />;
+  return (
+    <MediaImage
+      id={id}
+      variant={controls ? undefined : "thumb"}
+      loading={controls ? undefined : "lazy"}
+      alt=""
+    />
+  );
 }

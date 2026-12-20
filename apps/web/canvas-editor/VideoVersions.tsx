@@ -92,7 +92,7 @@ export function VideoVersions({ runs, adopted, disabled, onAdopt }: {
                 <dt>{label}</dt>
                 <dd>{Array.isArray(value) ? (value.length ? (
                   <div className="version-refs">{value.map((id, i) => (
-                    <img key={id} src={"/media/" + id} alt={`参考图 ${i + 1}`} loading="lazy" />
+                    <img key={id} src={"/media/" + id + "?variant=thumb"} alt={`参考图 ${i + 1}`} loading="lazy" />
                   ))}</div>
                 ) : "无") : value}</dd>
               </div>

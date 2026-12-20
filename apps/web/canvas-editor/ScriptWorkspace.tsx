@@ -3973,7 +3973,12 @@ function CanvasNodeDocumentEditor({
         {resolved.media && (
           <div className="fm-node-doc-media">
             {node.type === "video" ? (
-              <video src={`/media/${resolved.media}`} controls playsInline />
+              <video
+                src={`/media/${resolved.media}`}
+                preload="metadata"
+                controls
+                playsInline
+              />
             ) : (
               <img src={`/media/${resolved.media}`} alt={node.title} />
             )}

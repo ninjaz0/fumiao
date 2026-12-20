@@ -25,6 +25,10 @@ import {
   type QueueJob,
 } from "@fumiao/plugin-sdk/queue.js";
 import { executableJob } from "./retired-jobs.js";
+import {
+  ensureDerivativeQueued,
+  materializeDerivativeFromSource,
+} from "./derivatives.js";
 class Delivered extends Error {
   constructor(readonly result: any) {
     super("Already delivered");
@@ -569,6 +573,7 @@ export class GpuGateway {
           "INSERT INTO job_assets(job_id,asset_id,role) VALUES($1,$2,'output')",
           [id, aid],
         );
+        await ensureDerivativeQueued(sql, aid, metadata.mime);
         const result = { assets: [aid], ...(lease ? { lease } : {}) };
         await this.p.settle(
           sql,
@@ -594,6 +599,10 @@ export class GpuGateway {
       throw error;
     }
     if (!result.assets.includes(aid)) await this.p.storage.remove(key);
+    else
+      await materializeDerivativeFromSource(this.p, aid, metadata.mime, {
+        bytes: data,
+      });
     return result;
   }
 }

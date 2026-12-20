@@ -147,6 +147,10 @@ export class DiskStorage implements Storage {
     }
   }
 }
+const INLINE_SIGN_WINDOW_SECONDS = 7200;
+const INLINE_EXPIRES_SECONDS = 14400;
+const ATTACHMENT_EXPIRES_SECONDS = 300;
+
 export class S3Storage implements Storage {
   client: S3Client;
   private readonly downloadClient?: S3Client;
@@ -274,17 +278,23 @@ export class S3Storage implements Storage {
       disposition?: ContentDispositionType;
     },
   ) {
+    const inline = response?.disposition === "inline";
     const accelerated = normalizeMediaMime(response?.mime).startsWith("video/")
       ? this.downloadClient
       : undefined;
+    const windowMs = INLINE_SIGN_WINDOW_SECONDS * 1000;
     return getSignedUrl(
       accelerated ?? this.client,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
-        ...(accelerated || response?.disposition === "inline"
-          ? { ResponseCacheControl: "private, no-store" }
-          : {}),
+        ...(inline
+          ? {
+              ResponseCacheControl: `private, max-age=${INLINE_EXPIRES_SECONDS}, immutable`,
+            }
+          : accelerated
+            ? { ResponseCacheControl: "private, no-store" }
+            : {}),
         ...(response ? { ResponseContentType: response.mime } : {}),
         ...(response?.filename
           ? {
@@ -295,7 +305,12 @@ export class S3Storage implements Storage {
             }
           : {}),
       }),
-      { expiresIn: 300 },
+      inline
+        ? {
+            expiresIn: INLINE_EXPIRES_SECONDS,
+            signingDate: new Date(Math.floor(Date.now() / windowMs) * windowMs),
+          }
+        : { expiresIn: ATTACHMENT_EXPIRES_SECONDS },
     );
   }
 }

@@ -14,7 +14,10 @@ import { OriginalIdentity, type OriginalActor } from "./identity.js";
 import { OriginalMedia } from "./media.js";
 import { discardAvatar } from "./avatar-storage.js";
 import { capacity } from "@fumiao/platform/capacity.js";
-import { ensureDerivativeQueued } from "@fumiao/platform/derivatives.js";
+import {
+  ensureDerivativeQueued,
+  materializeDerivativeFromSource,
+} from "@fumiao/platform/derivatives.js";
 
 export async function receive(req: Request, directory: string, limit: number) {
   const length = req.headers["content-length"] || "";
@@ -181,6 +184,9 @@ export class OriginalUploads {
           throw new DomainError(507, "空间不足，请先清理素材或作品");
         throw error;
       }
+      await materializeDerivativeFromSource(this.p, id, info.mime, {
+        path: file,
+      });
       return { id: key, ...info };
     });
   }

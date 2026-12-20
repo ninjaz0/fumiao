@@ -523,6 +523,7 @@ export function Composition({
                 <video
                   className="composition-preview"
                   src={"/media/" + r.result}
+                  preload="metadata"
                   controls
                   playsInline
                 >

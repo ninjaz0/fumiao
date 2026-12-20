@@ -39,7 +39,10 @@ import {
 import type { QueueHealth, QueueJob } from "@fumiao/plugin-sdk/queue.js";
 import { executableJob } from "./retired-jobs.js";
 import { hasTailChainTable, wakeTailFrameChildren } from "./tail-frame.js";
-import { ensureDerivativeQueued } from "./derivatives.js";
+import {
+  ensureDerivativeQueued,
+  materializeDerivativeFromSource,
+} from "./derivatives.js";
 import {
   isModerationRejectionMessage,
   recordCompletedJobCost,
@@ -1345,6 +1348,14 @@ export class Executor {
           return id;
         });
         if (saved !== id) await p.storage.remove(key);
+        else
+          await materializeDerivativeFromSource(
+            p,
+            id,
+            metadata.mime,
+            { bytes },
+            signal,
+          );
         ids.push(saved);
       } catch (error) {
         await p.storage.remove(key);

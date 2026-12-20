@@ -121,11 +121,18 @@ function Preview({ job, active }: { job: Job; active: boolean }) {
       </span>
     );
   if (job.result && job.kind === "image")
-    return <MediaImage loading="lazy" id={job.result} alt="生成图片" />;
+    return (
+      <MediaImage
+        loading="lazy"
+        id={job.result}
+        variant="thumb"
+        alt="生成图片"
+      />
+    );
   if (job.result)
     return <VideoCardPreview id={job.result} active={active} loop />;
   return job.refs[0] ? (
-    <MediaImage loading="lazy" id={job.refs[0]} alt="" />
+    <MediaImage loading="lazy" id={job.refs[0]} variant="thumb" alt="" />
   ) : (
     <span className="placeholder-media">
       <Icon name={glyph(job)} />

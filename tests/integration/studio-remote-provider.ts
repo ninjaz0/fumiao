@@ -659,7 +659,7 @@ export async function verifyRemoteProvider(
     );
     await expect(
       page.locator(`#job-${image.id} .asset-preview img`),
-    ).toHaveAttribute("src", "/media/" + imageKey + "?delivery=direct", { timeout: 15_000 });
+    ).toHaveAttribute("src", "/media/" + imageKey + "?variant=thumb&delivery=direct", { timeout: 15_000 });
     await page
       .locator(`#job-${image.id} .asset-preview`)
       .click({ timeout: 15_000 });
