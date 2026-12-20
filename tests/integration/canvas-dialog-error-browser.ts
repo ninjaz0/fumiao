@@ -170,6 +170,9 @@ try {
         path: join(evidence, `canvas-dialog-detail-${label}.png`),
       });
     }
+    // The list's delete alert has a tinted panel. It must not leak into the editor.
+    await expect(alert).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(alert).toHaveCSS("padding", "0px");
     assert.equal(
       color,
       "rgb(162, 61, 54)",

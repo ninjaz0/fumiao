@@ -275,6 +275,33 @@ test("F035 + F012: REST & MCP strictly enforce token scopes, browser-session-onl
   assert.equal((spec.paths["/api/canvases"].post as any)["x-required-scope"], "canvas:write");
 });
 
+test("auto_within_budget rechecks the active workspace cap after each budget edit", async (t) => {
+  const f = await canvasRunsFixture();
+  t.after(() => f.cleanup());
+  const policies = new OriginalAgentPolicies(f.p);
+  const budgets = new OriginalBudgets(f.p);
+  const workspace = String(f.workspace.public_id);
+  const cap = { scope_type: "workspace", period: "monthly", warn_limit: 0, cap_limit: 100, mode: "cap", enabled: true };
+  // A valid policy in another workspace must never authorize this one.
+  await budgets.upsertPolicy(f.admin, cap, String(f.team.public_id));
+  await budgets.upsertPolicy(f.admin, cap, workspace);
+  await policies.set(f.admin, { execution_policy: "auto_within_budget" }, workspace);
+
+  for (const mode of ["cap", "warn", "observe"]) {
+    for (const enabled of [true, false]) {
+      for (const limit of [100, 0]) {
+        const label = `${mode}, enabled=${enabled}, cap=${limit}`;
+        await budgets.upsertPolicy(f.admin, { ...cap, mode, enabled, cap_limit: limit }, workspace);
+        const allowed = mode === "cap" && enabled && limit > 0;
+        const check = () => policies.enforceForAgentAction(f.db, f.workspace.id);
+        if (allowed) await assert.doesNotReject(check, label);
+        else await assert.rejects(check, { status: 403 }, label);
+        assert.equal((await policies.get(f.admin, workspace)).has_active_cap_budget, allowed, label);
+      }
+    }
+  }
+});
+
 test("F031: unified Agent spending policy blocks plan_only across REST/MCP, enforces server-verified approval for propose_and_confirm, and requires active cap budget for auto_within_budget", async (t) => {
   const f = await canvasRunsFixture();
   t.after(() => f.cleanup());

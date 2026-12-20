@@ -8,6 +8,7 @@ import sharp from "sharp";
 import { newNode, type CanvasNode, type Project, type Studio } from "../../apps/web/canvas-editor/types.js";
 import { assetClip } from "../../apps/web/canvas-editor/workbench/sequence.js";
 import { textContrast } from "../helpers/text-contrast.js";
+import { dismissDuringUpload } from "./canvas-dismiss-upload.js";
 
 let baseURL: string;
 let username: string;
@@ -311,6 +312,147 @@ test(
 const pngFile = async () => sharp({
   create: { width: 32, height: 24, channels: 3, background: "#718db2" },
 }).png().toBuffer();
+
+const shortVideo = () => execFileSync("ffmpeg", [
+  "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=96x64:r=24:d=3",
+  "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "pipe:1",
+]);
+
+async function uploadMedia({ context, headers }: Awaited<ReturnType<typeof canvasSession>>, kind: "image" | "video") {
+  const video = kind === "video";
+  const upload = await context.request.post(video ? "/api/assets?kind=video" : "/api/assets", {
+    headers: { ...headers, "Content-Type": video ? "video/mp4" : "image/png" },
+    data: video ? shortVideo() : await pngFile(),
+  });
+  assert.equal(upload.status(), 200, await upload.text());
+  return (await upload.json()).id as string;
+}
+
+async function selectFinishedMedia(t: TestContext, kind: "image" | "video") {
+  const session = await canvasSession(t);
+  const { page, create, open, read } = session;
+  const node = {
+    ...newNode(kind, 100, 150, 1), title: kind === "video" ? "短片" : "商品图",
+    media_id: await uploadMedia(session, kind), use_media: true,
+  };
+  const project = await create("媒体节点操作", [node]);
+  await open(project);
+  const card = page.locator(`.react-flow__node[data-id="${node.id}"]`);
+  const picture = card.getByAltText(node.title, { exact: true });
+  if (kind === "image") await expect(picture).toHaveJSProperty("naturalWidth", 32);
+  await card.click({ position: { x: 20, y: 20 } });
+  return { page, card, picture, toolbar: page.getByRole("toolbar", { name: "节点操作" }), read: () => read(project) };
+}
+
+test("dragging an image on a 187-node media canvas updates on screen before release and saves only that move", { timeout: 30_000 }, async t => {
+  const session = await canvasSession(t);
+  const { page, create, open, read } = session;
+  const image = await uploadMedia(session, "image");
+  const video = await uploadMedia(session, "video");
+  const nodes = Array.from({ length: 187 }, (_, i) => ({
+    ...newNode(i % 2 ? "video" : "image", (i % 17) * 400, Math.floor(i / 17) * 320, i + 1),
+    title: `素材${i + 1}`, media_id: i % 2 ? video : image, use_media: true,
+  }));
+  const project = await create("媒体画布拖动", nodes);
+  const before = await read(project);
+  // Return at 100% zoom with the first image and video in view.
+  await page.addInitScript(id => localStorage.setItem("fm-canvas-view-" + id, JSON.stringify({
+    x: 160, y: 160, zoom: 1, screenWidth: innerWidth, screenHeight: innerHeight,
+  })), project.id);
+  await open(project);
+  await expect(page.locator(".wb-summary .node-count")).toHaveText("节点 187");
+  const card = page.locator(`.react-flow__node[data-id="${nodes[0].id}"]`);
+  await expect(card.getByRole("img")).toHaveJSProperty("naturalWidth", 32);
+  await expect(page.getByRole("button", { name: "播放 素材2", exact: true })).toBeVisible();
+  const start = await card.boundingBox();
+  assert.ok(start);
+  await page.mouse.move(start.x + 32, start.y + 32);
+  await page.mouse.down();
+  try {
+    // React Flow takes its drag origin from the first move past the drag threshold.
+    await page.mouse.move(start.x + 40, start.y + 40);
+    for (const offset of [16, 32, 48, 64]) {
+      await page.mouse.move(start.x + 40 + offset, start.y + 40 + offset, { steps: 4 });
+      await expect.poll(async () => {
+        const box = await card.boundingBox();
+        return box && [box.x - start.x, box.y - start.y];
+      }).toEqual([offset, offset]);
+      // Four columns and three rows intersect this viewport, even with an image loaded.
+      await expect(page.locator(".react-flow__node")).toHaveCount(12);
+    }
+  } finally {
+    await page.mouse.up();
+  }
+  await expect.poll(async () => (await read(project)).revision).toBeGreaterThan(before.revision);
+  const expected = before.document.nodes.map(node =>
+    node.id === nodes[0].id ? { ...node, x: node.x + 64, y: node.y + 64 } : node);
+  assert.deepEqual((await read(project)).document.nodes, expected);
+});
+
+test("the marketing menu aligns all seven icons, labels and descriptions in compact rows", async t => {
+  const { toolbar } = await selectFinishedMedia(t, "image");
+  await toolbar.getByRole("button", { name: "营销", exact: true }).click();
+  const menu = toolbar.locator('[data-tools="营销"]');
+  const buttons = menu.getByRole("button");
+  await expect(buttons).toHaveCount(7);
+  await expect(menu).toHaveCSS("width", "264px");
+  const rows = await buttons.evaluateAll(items => items.map(button => {
+    const icon = button.querySelector("svg")!.getBoundingClientRect();
+    const label = button.querySelector(".wb-marketing-item > span")!.getBoundingClientRect();
+    const description = button.querySelector("small")!;
+    const box = button.getBoundingClientRect();
+    return {
+      height: box.height,
+      iconInset: icon.left - box.left,
+      iconSize: [icon.width, icon.height],
+      gap: label.left - icon.right,
+      indent: description.getBoundingClientRect().left - label.left,
+      clipped: description.scrollWidth > description.clientWidth,
+    };
+  }));
+  for (const row of rows) {
+    assert.deepEqual(row, { height: 44, iconInset: 8, iconSize: [28, 28], gap: 8, indent: 0, clipped: false });
+  }
+});
+
+test("a finished image can be deleted from its toolbar and restored with the advertised shortcut", async t => {
+  const { page, picture, toolbar } = await selectFinishedMedia(t, "image");
+  const src = await picture.getAttribute("src");
+  assert.ok(src);
+  const remove = toolbar.getByRole("button", { name: "删除节点", exact: true });
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(picture).toHaveCount(0);
+  const notice = page.locator(".canvas-toast");
+  await expect(notice).toHaveText(/^已删除 1 个节点，按 (⌘Z|Ctrl\+Z) 撤销$/);
+  await page.keyboard.press((await notice.innerText()).includes("⌘") ? "Meta+z" : "Control+z");
+  await expect(picture).toHaveAttribute("src", src);
+});
+
+test("a small assistant window keeps the first and last mention reachable above a multiline draft", async t => {
+  const { page, create, open } = await canvasSession(t);
+  const nodes = Array.from({ length: 8 }, (_, index) => ({
+    ...newNode("text", 100, index * 250, index + 1), title: `场景${index + 1}`,
+  }));
+  await page.setViewportSize({ width: 900, height: 312 });
+  await open(await create("小窗引用", nodes));
+  await page.getByRole("button", { name: "AI 创作助手", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "AI 创作助手" });
+  await expect(panel).toHaveCSS("height", "280px");
+  const input = panel.getByRole("textbox", { name: "发送消息" });
+  const draft = "分镜说明\n".repeat(10);
+  await input.fill(draft);
+  await panel.getByRole("button", { name: "引用剧本或画布节点" }).click();
+  const choices = panel.getByRole("listbox", { name: "引用剧本或画布节点" });
+  const selected = choices.getByRole("option", { selected: true });
+  await expect(selected).toContainText("场景1");
+  await expect(selected).toBeInViewport({ ratio: 0.99 });
+  for (let i = 1; i < nodes.length; i++) await input.press("ArrowDown");
+  await expect(selected).toContainText("场景8");
+  await expect(selected).toBeInViewport({ ratio: 0.99 });
+  await selected.click();
+  await expect(input).toHaveValue(draft + "@场景8 ");
+});
 
 type DroppedFile = { name: string; type: string; bytes: number[] };
 
@@ -820,6 +962,40 @@ test("replacement rechecks the generated take after the file upload finishes", a
   await expect.poll(async () => (await read(project)).document.nodes[0]).toMatchObject({ id: node.id, media_id: newer, use_media: true });
 });
 
+for (const [action, title, submit] of [
+  ["编辑图片", "编辑图片", "保存到画布"],
+  ["拉片", "视频拉片", "保存拉片图"],
+  ["裁剪与旋转", "裁剪与旋转", "确认"],
+] as const) {
+  test(`dismissing ${title} during an accepted upload leaves the saved document unchanged`, async t => {
+    const { card, page, toolbar, read } = await selectFinishedMedia(t, action === "拉片" ? "video" : "image");
+    const before = await read();
+    const crop = action === "裁剪与旋转";
+    if (crop) {
+      await toolbar.getByRole("button", { name: "更多工具", exact: true }).click();
+      await toolbar.getByRole("button", { name: action, exact: true }).click();
+    } else {
+      await card.click({ button: "right", position: { x: 20, y: 20 } });
+      await page.locator(".wb-context-media summary").click();
+      await page.getByRole("button", { name: action, exact: true }).click();
+    }
+    const editor = page.getByRole("dialog", { name: title, exact: true });
+    if (action === "编辑图片") {
+      await editor.getByRole("button", { name: "旋转", exact: true }).click();
+      await editor.getByRole("button", { name: "向右旋转 90°" }).click();
+    } else if (action === "拉片") {
+      await editor.getByLabel("采样帧数").selectOption("4");
+      await expect(editor.locator(".wb-filmstrip button")).toHaveCount(4);
+    } else {
+      await editor.getByRole("button", { name: "1:1", exact: true }).click();
+    }
+    await dismissDuringUpload(page, title, submit, true, crop ? "Escape" : "button");
+    const after = await read();
+    assert.equal(after.revision, before.revision);
+    assert.deepEqual(after.document, before.document);
+  });
+}
+
 for (const kind of ["fusion-png", "edited-video"] as const) {
   test(`dismissing ${kind} before its accepted upload receipt preserves the graph`, async (t) => {
     const page = await browser.newPage({ baseURL, viewport: { width: 1440, height: 900 } });
@@ -831,8 +1007,7 @@ for (const kind of ["fusion-png", "edited-video"] as const) {
     const fusion = kind === "fusion-png";
     const data = fusion
       ? await sharp({ create: { width: 96, height: 64, channels: 3, background: "#a62" } }).png().toBuffer()
-      : execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=96x64:r=24:d=3",
-          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "pipe:1"]);
+      : shortVideo();
     const upload = await api.post(fusion ? "/api/assets" : "/api/assets?kind=video", {
       headers: { ...headers, "Content-Type": fusion ? "image/png" : "video/mp4" }, data,
     });

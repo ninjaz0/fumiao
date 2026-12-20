@@ -109,13 +109,27 @@ try {
       [uploadedLast, "图片", "an image uploaded after a video job"],
       [generatedLast, "视频", "a video job made after an image upload"],
       [(state: StudioState) => ({ jobs: [videoJob(state, now)], assets: [{ ...imageUpload(state, now), created: undefined }] }), "视频", "an upload without a timestamp"],
-      [() => ({ jobs: [], assets: [] }), "视频", "an empty library"],
     ] as const) {
       library = setup;
       await page.goto("/studio");
       await arrive(expected);
       console.log(`The library opens on ${expected} for ${label}`);
     }
+
+    library = () => ({ jobs: [], assets: [] });
+    await page.goto("/studio");
+    await arrive("视频");
+    console.log("The library opens on 视频 for an empty library");
+    const multiSelect = page.getByRole("button", { name: "多选", exact: true });
+    const empty = page.locator("#library-grid .empty-state");
+    for (const kind of ["视频", "图片", "语音"]) {
+      await tab(kind).click();
+      await expect(empty).toHaveText(`生成或上传的${kind}会出现在这里`);
+      await expect(multiSelect).toHaveCount(0);
+    }
+    await page.getByRole("tab", { name: "收藏夹" }).click();
+    await expect(empty).toHaveText("还没有收藏。在作品上点星标，就会收在这里");
+    await expect(multiSelect).toHaveCount(0);
 
     const memberState: StudioState = await (await context.request.get("/api/state")).json();
     const headers = { Origin: origin, "X-Workspace-Id": String(memberState.workspace_id) };
@@ -141,7 +155,7 @@ try {
     await page.goto("/studio");
     await arrive("图片");
     await page.getByRole("tab", { name: "收藏夹" }).click();
-    await page.getByRole("button", { name: "多选" }).click();
+    await multiSelect.click();
     const all = page.getByRole("checkbox", { name: "全选当前分类" });
     const first = page.locator(`[data-act="select-asset"][data-key="${assetKey}"]`);
     const checkedCards = page.locator("#library-grid").getByRole("checkbox", { checked: true });
