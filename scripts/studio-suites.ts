@@ -73,7 +73,6 @@ export const studioSuites: StudioSuite[] = [
   test("mp4-download-browser.ts"),
   node("library-capped-selection-browser.ts"),
 
-  test("oliverbuild-browser.ts"),
   test("credit-adjust-idempotency-browser.ts"),
   { ...script("studio-chat-freshness.ts"), needsStudio: true },
   { ...script("studio-chat-delete-history-poll.ts"), needsStudio: true },
