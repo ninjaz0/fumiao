@@ -1,4 +1,3 @@
-import { AGENT_EXECUTION_POLICIES } from "@fumiao/platform/agent-policy.js";
 import type { Fields } from "./validation.js";
 
 export const WORKSPACE_TOKEN_SCOPES = [
@@ -56,7 +55,7 @@ export const skillUpdateFields: Fields = {
 export const agentPolicyFields: Fields = {
   execution_policy: {
     kind: "literal",
-    values: [...AGENT_EXECUTION_POLICIES],
+    values: ["plan_only", "propose_and_confirm", "auto_within_budget", "auto_unlimited"],
   },
 };
 

@@ -266,18 +266,6 @@ A production write-freeze backup must cover PostgreSQL (`pg_dump --format=custom
 - **Credentials, sandbox boundaries & in-flight job protection**: provider keys are encrypted with AES-256-GCM in the database, never returned to the frontend in plain text, and injected by the host into outbound requests. Sandboxed connections for Flow, Muse and Compatible chat must target an approved public HTTPS service. Existing jobs keep an encrypted config snapshot, so rotating keys doesn't affect jobs in flight.
 - **Migrating legacy instances**: to migrate from a Pure workspace, follow the [Migration guide](docs/MIGRATION.md); for historical contributor devices or earnings-ledger reconciliation, see [Contribution data retirement and reconciliation](docs/FMWORKER_RETIREMENT_UPGRADE.md).
 
-### 4.3 OliverBuild accounts (optional)
-
-Set `FUMIAO_OLIVERBUILD_ISSUER` to the issuer's HTTPS URL in the API environment. Leave it empty to disable the integration. `FUMIAO_OLIVERBUILD_AUDIENCE` must match the assertion audience and defaults to `fumiao`.
-
-For web sign-in and account linking, set `FUMIAO_OLIVERBUILD_WEB_CLIENT_ID` to `fumiao-web` and `FUMIAO_OLIVERBUILD_WEB_REDIRECT_URI` to the exact registered callback URL, such as `https://studio.example.org/api/v1/auth/oliverbuild/callback`. This public client uses PKCE (S256). Leave `FUMIAO_OLIVERBUILD_WEB_CLIENT_SECRET` empty.
-
-**Accounts created automatically through OliverBuild default to `auto_unlimited`.** An agent using the account's app token can spend the personal workspace's available balance without approval or a separate budget cap. To change the default for future accounts, set `FUMIAO_OLIVERBUILD_DEFAULT_SPEND_POLICY` to `plan_only`, `propose_and_confirm` or `auto_within_budget` (requires an active workspace budget cap). Linking an existing account or signing in again preserves its policy.
-
-Keep `FUMIAO_OLIVERBUILD_TRUST_REAL_IP=false` unless every request passes through a trusted ingress proxy that overwrites `X-Real-IP` with the client IP. When enabled, the API uses that address to rate-limit token exchanges and refreshes.
-
----
-
 ## 5. 🛠️ Local Development and Verification
 
 <a id="development"></a>

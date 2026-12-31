@@ -8,7 +8,6 @@ import {
 } from "react";
 import { useAppearance } from "../home/controls";
 import { AuthPasswordField } from "./AuthPasswordField";
-import { startOliverBuild, useOliverBuild } from "./oliverbuild";
 import { studioLoginDestination } from "./return-path";
 import { usernamePattern } from "./username";
 import "./auth.css";
@@ -116,20 +115,7 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
   const form = useRef<HTMLFormElement>(null);
   const focusNext = useRef(false);
   const registering = locationState.mode === "register";
-  const oliverBuild = useOliverBuild();
-  const statusNote = note || (!registering && oliverBuild.message) ||
-    (expired && !registering ? "登录已过期，请重新登录。" : "");
-  async function signInWithOliverBuild() {
-    if (busy) return;
-    setBusy(true);
-    setNote("");
-    try {
-      await startOliverBuild("login");
-    } catch (error) {
-      setNote((error as Error).message);
-      setBusy(false);
-    }
-  }
+  const statusNote = note || (expired && !registering ? "登录已过期，请重新登录。" : "");
   useEffect(() => {
     try {
       sessionStorage.removeItem("fm-invite");
@@ -183,7 +169,7 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
     setUsernameError(event.currentTarget.validity.patternMismatch);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (pending.current || busy) return;
+    if (pending.current) return;
     const attempt = new AbortController();
     pending.current = attempt;
     setBusy(true);
@@ -394,21 +380,6 @@ export default function Auth({ loadingLogo, expired = false }: { loadingLogo: st
                         ? "注册并登录"
                         : "登录"}
                   </button>
-                  {!registering && oliverBuild.connection?.web && (
-                    <>
-                      <button
-                        type="button"
-                        className={styles.oliverBuild}
-                        onClick={signInWithOliverBuild}
-                        disabled={busy}
-                      >
-                        用 OliverBuild 账号登录
-                      </button>
-                      <p className={styles.linkHint}>
-                        已有弗淼账号？请先用密码登录，在个人资料中绑定，以保留原有余额和作品。
-                      </p>
-                    </>
-                  )}
                   {"\n      "}
                   <p className={`auth-switch ${styles.switchRow}`}>
                     {registering ? "已有账户？" : "还没有账户？"}

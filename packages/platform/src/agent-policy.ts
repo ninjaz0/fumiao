@@ -2,13 +2,11 @@ import { creditUnits, formatCredits } from "./credit-amount.js";
 import { one, type Sql } from "./db.js";
 import { DomainError, requireValue } from "./security.js";
 
-export const AGENT_EXECUTION_POLICIES = [
-  "plan_only",
-  "propose_and_confirm",
-  "auto_within_budget",
-  "auto_unlimited",
-] as const;
-export type AgentExecutionPolicy = (typeof AGENT_EXECUTION_POLICIES)[number];
+export type AgentExecutionPolicy =
+  | "plan_only"
+  | "propose_and_confirm"
+  | "auto_within_budget"
+  | "auto_unlimited";
 
 export async function readAgentExecutionPolicy(
   sql: Sql,
